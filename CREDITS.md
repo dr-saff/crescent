@@ -27,4 +27,13 @@
   ([seajaysec/fm-static#1](https://github.com/seajaysec/fm-static/issues/1#issuecomment-6410795859)).
 - The idea of running FM-1 firmware in the browser: [Groove OS](https://www.groove-os.com/) by Peter Gombos (no
   code from it).
+- **Noise Engineering** and **Arturia**: the idea behind `lib/osc_bass.h`, `lib/osc_harm.h` and `lib/osc_sawx.h`
+  (three oscillators in the spirit of their Bass, Harm and SawX MicroFreak modes, from NE's Virt Iter). Original
+  code, written from their own public descriptions of each mode, not a port; neither company has published that
+  DSP. See LICENSING.md for exactly what each file is and isn't based on.
+- **Emilie Gillet / Mutable Instruments** and **Electrosmith (DaisySP)**: vendored under `third_party/vendor/` for
+  reference (Clouds' reverb as a candidate for this fork's reverb; DaisySP's portable DSP technique), not built
+  into anything yet.
+- **genkigenki**: [fm1-amb](https://github.com/genkigenki/fm1-amb) (AMB-1), vendored under `third_party/vendor/`
+  for its aesthetic and DSP, as reference for future work.
 - Fonts: Barlow by The Barlow Project Authors and Terminus by Dimitar Toshkov Zhekov (both SIL OFL 1.1).
