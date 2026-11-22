@@ -11,6 +11,10 @@
 #define APP_NAME "CRESCENT"
 #define APP_SPLASH_RGB RGB(150, 100, 220)
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
+/* device/gfx.c's off-screen canvas defaults to 240x144 (X0X's two-band layout); app.c draws the whole 240x240
+ * screen in one cv_begin/cv_blit pass, so it needs the full area -- without this, anything below y=144 (found
+ * the hard way: the knob dials, their labels, the bottom of some option lists) is silently clipped, not drawn. */
+#define APP_CANVAS_PX (240u * 240u)
 
 /* the store: the patch (osc/filter/env/lfo/fx settings -- SAVE) and the panel calibration (the platform's) */
 enum { OBJ_PATCH, OBJ_PANEL, OBJ_NOBJ };

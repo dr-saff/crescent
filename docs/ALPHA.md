@@ -145,3 +145,26 @@ taken from the paper; retune via the `REVERB_PLATE_*` defines if it needs to be 
 - A preset bank (PRESETS does nothing yet, as specified for this alpha).
 - Ten more Plaits engines (Additive, Chord, Speech, Swarm, Noise, Particle, Modal, Bass/Snare/HiHat drum) are
   straightforward to add via the same `plaits_wrap.cc` pattern.
+
+## UI refinements (after trying the browser emulator)
+
+- **Option lists** (SEQ mode, ARP mode/direction, SEL's nine algorithms, LFO shape/destination, FX algorithm, GLO's
+  rows) now all go through one shared `list_options()`: every choice shown, the current one highlighted (filled,
+  inverted text), scrolled/centred so it's always visible even when the list is longer than fits (SEL's nine).
+  Two lists can sit side by side on one screen (ARP: mode + direction; LFO: shape + destination).
+- **Knobs are a rotary dial**, not a bar: a dim full ring, a brighter filled arc from the dead-zone start to the
+  current value, and a center-to-edge line at the exact angle. Sweep matches a real potentiometer: value 0 is
+  7 o'clock (210 deg), value 1 is 5 o'clock (510 deg, i.e. 150 deg mod 360), travelling clockwise the long way
+  through 12 -- 300 deg of travel, a 60 deg dead zone at the bottom. `device/gfx.c` has no circle/arc primitive,
+  so the ring and arc are plotted point-by-point (`cv_pset`) from the angle's trig, and the indicator is a single
+  `cv_line` from the dial's centre.
+- Every dial shows an abbreviated label under it (CUT, RES, ATK...) and its value under that; whichever one was
+  last turned shows its *full* name at the top, where the screen title normally sits, for 1.5 s (long enough to
+  read, short enough to feel transient), then the screen title returns.
+- Found while wiring the dial up: `device/gfx.c`'s off-screen canvas defaults to 240x144 (`APP_CANVAS_PX`, sized
+  for X0X's two-band layout), but `draw()` here draws the full 240x240 screen in one `cv_begin`/`cv_blit` pass --
+  without `app.h` declaring the full `APP_CANVAS_PX`, anything below y=144 was silently clipped the whole time
+  (the original bar knobs' labels included, just not obviously enough to notice). Fixed in `app.h`.
+- **PLAY/STOP now also panics** (`voice_all_off` + `arp_panic`) on top of its normal transport start/stop, in
+  either direction, regardless of SEQ sub-mode: the reliable way to silence a stuck note (KEYS mode's chord-hold
+  latch, most likely) rather than only the exact release gesture the latch itself defines.

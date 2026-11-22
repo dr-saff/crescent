@@ -50,6 +50,9 @@ enum { GLO_TEMPO, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, N_GLOITEM };
 
 static char msg[2][24];
 static uint32_t msg_until;
+static char last_param_name[20];     /* the full name of whichever knob was last turned */
+static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
+#define PARAM_POPUP_MS 1500u          /* how long the full name shows at the top before the screen title returns */
 static uint32_t ui_keys, ui_btn;
 static int32_t ui_turns[NE];
 static uint32_t ui_turned_at[NE];
@@ -98,6 +101,16 @@ static int step_enum(int cur, int32_t delta, int n)
     return v;
 }
 
+/* Remembers a knob's full, unabbreviated name for title()'s transient popup (an OP-1/Digitakt-style "what did I
+ * just touch" readout): shown at the top in place of the screen title for PARAM_POPUP_MS after any knob turn. */
+static void touch_param(const char *name)
+{
+    uint32_t i;
+    for (i = 0; i < 19u && name[i]; i++) last_param_name[i] = name[i];
+    last_param_name[i] = 0;
+    last_param_at = plat_ms();
+}
+
 /* ------------------------------------------------------------------ voices --- */
 static void note_on(int8_t note, uint32_t now_ms)
 {
@@ -143,14 +156,16 @@ static void midi_in(void)
 static int input_seq(uint32_t k, int32_t e)
 {
     if (k == EN_SELECT) {
-        if (e && seq.mode == SEQ_STEP) seq_set_edit_step(&seq, (int)e);
-        else if (e) seq_set_mode(&seq, (uint8_t)(seq.mode + (e > 0 ? 1 : N_SEQMODE - 1)));
+        if (e && seq.mode == SEQ_STEP) { seq_set_edit_step(&seq, (int)e); touch_param("EDIT STEP"); }
+        else if (e) { seq_set_mode(&seq, (uint8_t)(seq.mode + (e > 0 ? 1 : N_SEQMODE - 1))); touch_param("SEQ MODE"); }
         app_say("SEQ", SEQMODE_NAMES[seq.mode]);
     } else if (k == EN_ALGO && seq.mode == SEQ_STEP && e) {
         seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS));
+        touch_param("SEQ LENGTH");
         app_say("LENGTH", "");
     } else if (k == EN_K4 && e) {
         seq.chord_hold = (uint8_t)!seq.chord_hold;
+        touch_param("CHORD HOLD");
         app_say("HOLD", seq.chord_hold ? "ON" : "OFF");
     }
     return 0;
@@ -160,20 +175,24 @@ static int input_arp(uint32_t k, int32_t e)
 {
     if (k == EN_SELECT && e) {
         arp.mode = (uint8_t)step_enum(arp.mode, e, N_ARPMODE);
+        touch_param("ARP MODE");
         app_say("ARP", ARPMODE_NAMES[arp.mode]);
     } else if (k == EN_ALGO && e) {
-        if (arp.mode == ARP_ARPEGGIATE) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); app_say("DIR", ARPDIR_NAMES[arp.direction]); }
-        else if (arp.mode == ARP_TURING) { arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16); app_say("LENGTH", ""); }
+        if (arp.mode == ARP_ARPEGGIATE) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); touch_param("ARP DIRECTION"); app_say("DIR", ARPDIR_NAMES[arp.direction]); }
+        else if (arp.mode == ARP_TURING) { arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16); touch_param("TURING LENGTH"); app_say("LENGTH", ""); }
     } else if (arp.mode == ARP_ARPEGGIATE) {
-        if (k == EN_K1) { arp.subdiv = (uint8_t)step_enum(arp.subdiv, e, N_ARPSUBDIV); app_say("SUBDIV", ""); }
-        else if (k == EN_K2) { arp.octaves = (uint8_t)clampi(arp.octaves + e, 1, 4); app_say("OCTAVES", ""); }
-        else if (k == EN_K3) arp.gate_len = step01(arp.gate_len, e, 0.02f);
-        else if (k == EN_K4 && e) { arp.hold = (uint8_t)!arp.hold; app_say("HOLD", arp.hold ? "ON" : "OFF"); }
+        if (k == EN_K1) { arp.subdiv = (uint8_t)step_enum(arp.subdiv, e, N_ARPSUBDIV); touch_param("SUBDIVISION"); app_say("SUBDIV", ""); }
+        else if (k == EN_K2) { arp.octaves = (uint8_t)clampi(arp.octaves + e, 1, 4); touch_param("OCTAVES"); app_say("OCTAVES", ""); }
+        else if (k == EN_K3) { arp.gate_len = step01(arp.gate_len, e, 0.02f); touch_param("GATE LENGTH"); }
+        else if (k == EN_K4 && e) { arp.hold = (uint8_t)!arp.hold; touch_param("ARP HOLD"); app_say("HOLD", arp.hold ? "ON" : "OFF"); }
     } else if (arp.mode == ARP_TURING && k == EN_K1) {
         tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f));
+        touch_param("PROBABILITY");
     }
     return 0;
 }
+
+static const char *const SEL_PARAM_NAMES[4] = {"OSC PARAM 1", "OSC PARAM 2", "OSC PARAM 3", "OSC PARAM 4"};
 
 static int input_sel(uint32_t k, int32_t e)
 {
@@ -181,12 +200,14 @@ static int input_sel(uint32_t k, int32_t e)
         patch.osc_algo = (uint8_t)step_enum(patch.osc_algo, e, N_OSC);
         voice_set_algo(voices, patch.osc_algo);
         voice_apply_osc_k(voices, &patch);
+        touch_param("ALGORITHM");
         app_say("ALGO", OSC_NAMES[patch.osc_algo]);
         return 1;
     }
     if (k >= EN_K1 && k <= EN_K4) {
         patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, 0.02f);
         voice_apply_osc_k(voices, &patch);
+        touch_param(SEL_PARAM_NAMES[k - EN_K1]);
         return 1;
     }
     return 0;
@@ -195,36 +216,38 @@ static int input_sel(uint32_t k, int32_t e)
 static int input_env(uint32_t k, int32_t e)
 {
     int changed = 0;
-    if (k == EN_K1) { patch.env_a = fm_clampf(patch.env_a + (float)e * 0.01f, 0.001f, 4.0f); changed = 1; }
-    else if (k == EN_K2) { patch.env_d = fm_clampf(patch.env_d + (float)e * 0.01f, 0.001f, 4.0f); changed = 1; }
-    else if (k == EN_K3) { patch.env_s = step01(patch.env_s, e, 0.02f); changed = 1; }
-    else if (k == EN_K4) { patch.env_r = fm_clampf(patch.env_r + (float)e * 0.01f, 0.001f, 4.0f); changed = 1; }
+    if (k == EN_K1) { patch.env_a = fm_clampf(patch.env_a + (float)e * 0.01f, 0.001f, 4.0f); touch_param("ATTACK"); changed = 1; }
+    else if (k == EN_K2) { patch.env_d = fm_clampf(patch.env_d + (float)e * 0.01f, 0.001f, 4.0f); touch_param("DECAY"); changed = 1; }
+    else if (k == EN_K3) { patch.env_s = step01(patch.env_s, e, 0.02f); touch_param("SUSTAIN"); changed = 1; }
+    else if (k == EN_K4) { patch.env_r = fm_clampf(patch.env_r + (float)e * 0.01f, 0.001f, 4.0f); touch_param("RELEASE"); changed = 1; }
     if (changed) voice_apply_env_times(voices, &patch, 44100.0f);
     return changed;
 }
 
 static int input_edit(uint32_t k, int32_t e)
 {
-    if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 20.0f, 18000.0f); return 1; }
-    if (k == EN_K2) { patch.filter_reso = step01(patch.filter_reso, e, 0.02f); return 1; }
-    if (k == EN_K3) { patch.filter_env_amt = step01(patch.filter_env_amt, e, 0.02f); return 1; }
-    if (k == EN_K4) { patch.filter_keytrack = step01(patch.filter_keytrack, e, 0.02f); return 1; }
+    if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 20.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
+    if (k == EN_K2) { patch.filter_reso = step01(patch.filter_reso, e, 0.02f); touch_param("RESONANCE"); return 1; }
+    if (k == EN_K3) { patch.filter_env_amt = step01(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
+    if (k == EN_K4) { patch.filter_keytrack = step01(patch.filter_keytrack, e, 0.02f); touch_param("KEY TRACK"); return 1; }
     return 0;
 }
 
 static int input_lfo(uint32_t k, int32_t e)
 {
-    if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); app_say("LFO", LFOSHAPE_NAMES[patch.lfo_shape]); return 1; }
-    if (k == EN_SELECT && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); app_say("DEST", LFODEST_NAMES[patch.lfo_dest]); return 1; }
-    if (k == EN_K1) { patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f); return 1; }
-    if (k == EN_K2) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); return 1; }
+    if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_param("LFO SHAPE"); app_say("LFO", LFOSHAPE_NAMES[patch.lfo_shape]); return 1; }
+    if (k == EN_SELECT && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_param("LFO DESTINATION"); app_say("DEST", LFODEST_NAMES[patch.lfo_dest]); return 1; }
+    if (k == EN_K1) { patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f); touch_param("LFO RATE"); return 1; }
+    if (k == EN_K2) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("LFO DEPTH"); return 1; }
     return 0;
 }
 
+static const char *const FX_PARAM_NAMES[4] = {"FX PARAM 1", "FX PARAM 2", "FX PARAM 3", "FX PARAM 4"};
+
 static int input_fx(uint32_t k, int32_t e)
 {
-    if (k == EN_ALGO && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); app_say("FX", FX_NAMES[patch.fx_algo]); return 1; }
-    if (k >= EN_K1 && k <= EN_K4) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); return 1; }
+    if (k == EN_ALGO && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_param("FX ALGORITHM"); app_say("FX", FX_NAMES[patch.fx_algo]); return 1; }
+    if (k >= EN_K1 && k <= EN_K4) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); touch_param(FX_PARAM_NAMES[k - EN_K1]); return 1; }
     return 0;
 }
 
@@ -233,9 +256,9 @@ static int input_glo(uint32_t k, int32_t e)
     if (k == EN_SELECT && e) { glo_item = (int8_t)step_enum(glo_item, e, N_GLOITEM); return 0; }
     if (k != EN_ALGO || !e) return 0;
     switch (glo_item) {
-    case GLO_TEMPO: patch.tempo_bpm = fm_clampf(patch.tempo_bpm + (float)e, 20.0f, 300.0f); return 1;
-    case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); return 1;
-    case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); return 1;
+    case GLO_TEMPO: patch.tempo_bpm = fm_clampf(patch.tempo_bpm + (float)e, 20.0f, 300.0f); touch_param("TEMPO"); return 1;
+    case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
+    case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
     case GLO_PANIC: voice_all_off(voices); arp_panic(&arp, voices); app_say("PANIC", ""); return 0;
     default: return 0;
     }
@@ -256,7 +279,14 @@ static void input(void)
         if (!(btn & bit) || (ui_btn & bit)) continue;
         if (k == B_OCTDN) { octave = (int8_t)clampi(octave - 1, -3, 3); app_say("OCTAVE", ""); }
         else if (k == B_OCTUP) { octave = (int8_t)clampi(octave + 1, -3, 3); app_say("OCTAVE", ""); }
-        else if (k == B_PLAY) { seq_play(&seq, &arp, voices, !seq.running); app_say(seq.running ? "PLAY" : "STOP", ""); }
+        else if (k == B_PLAY) {
+            seq_play(&seq, &arp, voices, !seq.running);
+            /* PLAY/STOP doubles as panic: the one reliable way to silence a stuck note (a KEYS/chord-hold latch,
+             * say), whichever way the transport goes and whichever SEQ sub-mode is active. */
+            voice_all_off(voices);
+            arp_panic(&arp, voices);
+            app_say(seq.running ? "PLAY" : "STOP", "");
+        }
         else if (k == B_REC) { seq_toggle_rec(&seq); app_say("REC", seq.recording ? "ON" : "OFF"); }
         else if (k == B_SAVE) {
             if (plat_store_save(OBJ_PATCH, &patch, sizeof patch) == 0) { patch_dirty = 0; app_say("SAVED", ""); }
@@ -360,13 +390,52 @@ static void itoa_dec(int32_t v, char *out)
     out[j] = 0;
 }
 
+/* A rotary dial, real-pot sweep: 0 -> 210 deg (7 o'clock), 1 -> 510 deg i.e. 150 deg (5 o'clock), sweeping
+ * clockwise the long way through 12 o'clock (300 deg of travel, a 60 deg dead zone at the bottom, same as a
+ * real potentiometer). 0 deg is straight up; angle increases clockwise. A dim full ring, a brighter filled arc
+ * from the dead-zone start to the current value, and a center-to-edge line at the exact value -- plain
+ * pixels/lines only (device/gfx.c has no circle or arc primitive), no anti-aliasing: this is for clarity over
+ * polish. */
+#define DIAL_START_DEG 210.0f
+#define DIAL_SWEEP_DEG 300.0f
+static void dial_point(int32_t cx, int32_t cy, int32_t r, float deg, int32_t *x, int32_t *y)
+{
+    float rad = deg * (FM_PI / 180.0f);
+    *x = cx + (int32_t)(r * fm_sinf(rad));
+    *y = cy - (int32_t)(r * fm_cosf(rad));
+}
+
+static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
+{
+    int32_t i, steps = 40;
+    float cur_deg = DIAL_START_DEG + DIAL_SWEEP_DEG * fm_clampf(value01, 0.0f, 1.0f);
+    for (i = 0; i <= steps; i++) {
+        int32_t x, y;
+        dial_point(cx, cy, r, DIAL_START_DEG + DIAL_SWEEP_DEG * (float)i / (float)steps, &x, &y);
+        cv_pset(x, y, C_LINE);
+    }
+    steps = 1 + (int32_t)(DIAL_SWEEP_DEG * value01 / 6.0f);
+    for (i = 0; i <= steps; i++) {
+        int32_t x, y;
+        dial_point(cx, cy, r, DIAL_START_DEG + (cur_deg - DIAL_START_DEG) * (float)i / (float)steps, &x, &y);
+        cv_pset(x, y, C_HI);
+        cv_pset(x, y - 1, C_HI); /* a two-pixel-thick arc: a single row of pixels reads as a dotted line, not a fill */
+    }
+    {
+        int32_t x, y;
+        dial_point(cx, cy, r, cur_deg, &x, &y);
+        cv_line(cx, cy, x, y, C_WHITE);
+    }
+}
+
+#define KNOB_R 18
+#define KNOB_CY 168
 static void knob(int32_t col, const char *label, float value01, const char *valtext)
 {
-    int32_t x = 8 + col * 58, bar_h = (int32_t)(value01 * 60.0f);
-    cv_rect(x, 90, 44, 60, C_LINE);
-    cv_rect(x, 150 - bar_h, 44, bar_h, C_HI);
-    cv_text(x, 156, &FONT_XS, label, C_GRAY);
-    if (valtext) cv_text(x, 168, &FONT_XS, valtext, C_WHITE);
+    int32_t cx = 30 + col * 58;
+    dial(cx, KNOB_CY, KNOB_R, value01);
+    cv_text(cx - text_w(&FONT_XS, label) / 2, KNOB_CY + KNOB_R + 6, &FONT_XS, label, C_GRAY);
+    if (valtext) cv_text(cx - text_w(&FONT_XS, valtext) / 2, KNOB_CY + KNOB_R + 18, &FONT_XS, valtext, C_WHITE);
 }
 
 static void knob_num(int32_t col, const char *label, float value01, float lo, float hi, const char *unit)
@@ -384,24 +453,49 @@ static void knob_num(int32_t col, const char *label, float value01, float lo, fl
 
 static void title(const char *sub)
 {
-    int32_t x = cv_text(8, 6, &FONT_B, SCR_NAMES[screen], C_WHITE);
-    if (sub) { cv_text(x + 6, 6, &FONT_XS, "/", C_DIM); cv_text(x + 14, 6, &FONT_B, sub, C_HI); }
+    if (last_param_at && plat_ms() - last_param_at < PARAM_POPUP_MS) {
+        cv_text(8, 6, &FONT_B, last_param_name, C_HI);
+        return;
+    }
+    {
+        int32_t x = cv_text(8, 6, &FONT_B, SCR_NAMES[screen], C_WHITE);
+        if (sub) { cv_text(x + 6, 6, &FONT_XS, "/", C_DIM); cv_text(x + 14, 6, &FONT_B, sub, C_HI); }
+    }
+}
+
+/* Every option in a named-choice list (mode, algorithm, direction...), the current one highlighted (filled,
+ * inverted text); scrolled/centred so the current choice is always visible when the list is longer than fits.
+ * x, w: the list's left edge and width, so two lists can sit side by side on one screen (ARP's mode + direction,
+ * LFO's shape + destination). */
+#define LIST_VISIBLE 5
+#define LIST_ROW_H 18
+static void list_options(int32_t x, int32_t w, int32_t y, const char *const *names, int n, int current)
+{
+    int32_t visible = n < LIST_VISIBLE ? n : LIST_VISIBLE;
+    int32_t top = current - visible / 2, i;
+    if (top > n - visible) top = n - visible;
+    if (top < 0) top = 0;
+    for (i = 0; i < visible; i++) {
+        int32_t idx = top + i, ry = y + i * LIST_ROW_H;
+        int on = idx == current;
+        cv_rect(x, ry, w, LIST_ROW_H - 2, on ? C_HI : C_LINE);
+        cv_text(x + 4, ry + 2, &FONT_S, names[idx], on ? C_BLACK : C_GRAY);
+    }
 }
 
 static void draw_seq_screen(void)
 {
     int32_t i;
-    title(SEQMODE_NAMES[seq.mode]);
+    title(0);
+    list_options(8, 100, 36, SEQMODE_NAMES, N_SEQMODE, seq.mode);
     if (seq.mode == SEQ_KEYS) {
-        cv_text(8, 40, &FONT_XS, "HOLD", C_GRAY);
-        cv_text(8, 54, &FONT_XS, seq.chord_hold ? "ON" : "OFF", seq.chord_hold ? C_HI : C_DIM);
         knob(3, "HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
     } else {
         for (i = 0; i < seq.length; i++) {
             uint16_t c = (uint8_t)i == seq.playhead && seq.running ? C_WHITE
                         : (uint8_t)i == seq.edit_step ? C_AMB
                         : seq.steps[i].note != NOTE_NONE ? C_HI : C_LINE;
-            cv_rect(8 + i * 14, 40, 12, 20, c);
+            cv_rect(120 + (i % 8) * 14, 36 + (i / 8) * 22, 12, 20, c);
         }
         knob_num(1, "LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     }
@@ -409,9 +503,10 @@ static void draw_seq_screen(void)
 
 static void draw_arp_screen(void)
 {
-    title(ARPMODE_NAMES[arp.mode]);
+    title(0);
+    list_options(8, 110, 36, ARPMODE_NAMES, N_ARPMODE, arp.mode);
     if (arp.mode == ARP_ARPEGGIATE) {
-        cv_text(8, 40, &FONT_S, ARPDIR_NAMES[arp.direction], C_HI);
+        list_options(124, 108, 36, ARPDIR_NAMES, N_ARPDIR, arp.direction);
         knob(0, "SUBDIV", (float)arp.subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[arp.subdiv]);
         knob_num(1, "OCTAVES", (float)(arp.octaves - 1) / 3.0f, 1, 4, "");
         knob(2, "GATE", arp.gate_len, 0);
@@ -419,15 +514,13 @@ static void draw_arp_screen(void)
     } else if (arp.mode == ARP_TURING) {
         knob_num(0, "LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
         knob(1, "PROB", arp.tm.probability, 0);
-    } else {
-        cv_text(8, 40, &FONT_XS, "SEQ NOTES PASS THROUGH", C_GRAY);
     }
 }
 
 static void draw_sel_screen(void)
 {
     title(0);
-    cv_text(8, 40, &FONT_S, OSC_NAMES[patch.osc_algo], C_HI);
+    list_options(8, 224, 36, OSC_NAMES, N_OSC, patch.osc_algo);
     knob(0, "K1", patch.osc_k[0], 0);
     knob(1, "K2", patch.osc_k[1], 0);
     knob(2, "K3", patch.osc_k[2], 0);
@@ -437,10 +530,10 @@ static void draw_sel_screen(void)
 static void draw_env_screen(void)
 {
     title(0);
-    knob_num(0, "ATTACK", patch.env_a / 4.0f, 0, 4000, "ms");
-    knob_num(1, "DECAY", patch.env_d / 4.0f, 0, 4000, "ms");
-    knob(2, "SUSTAIN", patch.env_s, 0);
-    knob_num(3, "RELEASE", patch.env_r / 4.0f, 0, 4000, "ms");
+    knob_num(0, "ATK", patch.env_a / 4.0f, 0, 4000, "ms");
+    knob_num(1, "DCY", patch.env_d / 4.0f, 0, 4000, "ms");
+    knob(2, "SUS", patch.env_s, 0);
+    knob_num(3, "REL", patch.env_r / 4.0f, 0, 4000, "ms");
 }
 
 static void draw_edit_screen(void)
@@ -450,18 +543,19 @@ static void draw_edit_screen(void)
     title(0);
     itoa_dec((int32_t)patch.filter_cutoff_hz, t);
     strcat(t, "Hz"); /* t is 16 bytes; filter_cutoff_hz is clamped under 18000, so this always fits */
-    knob(0, "CUTOFF", cutoff01, t);
-    knob(1, "RESO", patch.filter_reso, 0);
-    knob(2, "ENVAMT", patch.filter_env_amt, 0);
-    knob(3, "KEYTRK", patch.filter_keytrack, 0);
+    knob(0, "CUT", cutoff01, t);
+    knob(1, "RES", patch.filter_reso, 0);
+    knob(2, "AMT", patch.filter_env_amt, 0);
+    knob(3, "KEY", patch.filter_keytrack, 0);
 }
 
 static void draw_lfo_screen(void)
 {
     char t[16];
     float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
-    title(LFODEST_NAMES[patch.lfo_dest]);
-    cv_text(8, 40, &FONT_S, LFOSHAPE_NAMES[patch.lfo_shape], C_HI);
+    title(0);
+    list_options(8, 110, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape);
+    list_options(124, 108, 36, LFODEST_NAMES, N_LFODEST, patch.lfo_dest);
     itoa_dec((int32_t)(patch.lfo_rate_hz * 100.0f), t);
     strcat(t, "cHz");
     knob(0, "RATE", rate01, t);
@@ -470,7 +564,8 @@ static void draw_lfo_screen(void)
 
 static void draw_fx_screen(void)
 {
-    title(FX_NAMES[patch.fx_algo]);
+    title(0);
+    list_options(8, 100, 36, FX_NAMES, N_FX, patch.fx_algo);
     knob(0, "K1", patch.fx_k[0], 0);
     knob(1, "K2", patch.fx_k[1], 0);
     knob(2, "K3", patch.fx_k[2], 0);
@@ -479,14 +574,10 @@ static void draw_fx_screen(void)
 
 static void draw_glo_screen(void)
 {
-    int32_t i;
     title(0);
-    for (i = 0; i < N_GLOITEM; i++) {
-        uint16_t c = i == glo_item ? C_HI : C_GRAY;
-        cv_text(8, 40 + i * 16, &FONT_S, GLO_NAMES[i], c);
-    }
+    list_options(8, 110, 36, GLO_NAMES, N_GLOITEM, glo_item);
     if (glo_item == GLO_TEMPO) knob_num(3, "BPM", (patch.tempo_bpm - 20.0f) / 280.0f, 20, 300, "");
-    else if (glo_item == GLO_CLOCK) cv_text(120, 40 + GLO_CLOCK * 16, &FONT_S, patch.clock_source == CLOCK_INTERNAL ? "INTERNAL" : "EXTERNAL", C_HI);
+    else if (glo_item == GLO_CLOCK) cv_text(124, 40, &FONT_S, patch.clock_source == CLOCK_INTERNAL ? "INTERNAL" : "EXTERNAL", C_HI);
     else if (glo_item == GLO_MIDICH) knob_num(3, "MIDI CH", (float)patch.midi_channel / 15.0f, 1, 16, "");
 }
 
@@ -542,10 +633,14 @@ void app_ui_init(void)
 
 void app_frame(void)
 {
-    uint32_t now = plat_ms();
+    uint32_t now;
+    int param_popup_expired;
     input();
-    if (ui_redraw || (msg_until && now >= msg_until)) {
+    now = plat_ms();
+    param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
+    if (ui_redraw || (msg_until && now >= msg_until) || param_popup_expired) {
         if (now >= msg_until) msg_until = 0;
+        if (param_popup_expired) last_param_at = 0; /* one redraw back to the screen title, not one every frame after */
         ui_redraw = 0;
         draw();
     }

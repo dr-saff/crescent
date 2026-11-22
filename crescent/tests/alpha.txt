@@ -29,6 +29,11 @@ shot edit.png
 tap LFO
 wait 30
 shot lfo.png
+turn K1 3
+wait 30
+shot lfo_rate_touched.png
+wait 1600
+shot lfo_rate_reverted.png
 
 tap FX
 wait 30
@@ -91,12 +96,47 @@ wavstop
 key 7 up
 wait 1000
 
-# ARP: cycle through DISABLED / ARP / TURING
+# PLAY/STOP as panic: KEYS mode, chord-hold latches a chord after every key is released (expected to still be
+# sounding); PLAY/STOP must silence it regardless of transport direction, per the UI fixes in docs/ALPHA.md
+tap SEQ
+wait 950
+turn K4 1
+wait 50
+key 0 down
+wait 30
+key 2 down
+wait 30
+key 4 down
+wait 30
+key 0 up
+wait 30
+key 2 up
+wait 30
+key 4 up
+wait 100
+expect any_voice_active 1
+press PLAY
+wait 30
+release PLAY
+wait 50
+expect any_voice_active 0
+expect seq_running 1
+press PLAY
+wait 30
+release PLAY
+wait 50
+expect seq_running 0
+turn K4 1
+wait 50
+
+# ARP: cycle through DISABLED / ARP / TURING; past the toast window, a screenshot of ARPEGGIATE's two option
+# lists (mode, direction) and its four dials together (the UI fixes this test script now also covers)
 tap ARP
 wait 30
 turn SELECT 1
-wait 30
+wait 950
 expect arp_mode 1
+shot arp_arpeggiate.png
 turn SELECT 1
 wait 30
 expect arp_mode 2
