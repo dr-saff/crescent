@@ -1474,7 +1474,10 @@ def build_host():
                                    SRC / "include", SRC / "lib", APP, GEN)]
     cxx_objs = cxx_objects(os.environ.get("CXX", "c++"),
                            ["-O2", "-std=c++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-w",
-                            "-DPLAT_HOST"], out / "cxx", cxx_inc)
+                            # TEST: stmlib/dsp/dsp.h picks portable C over ARM Cortex-M inline asm (ssat/usat/
+                            # vsqrt.f32) it otherwise assumes -- this host is not that target, and neither is a
+                            # real device build (pi32v2 isn't ARM either; TEST belongs there too, unverified).
+                            "-DTEST", "-DPLAT_HOST"], out / "cxx", cxx_inc)
     base_c_flags = ["-O2", "-ffp-contract=off", "-std=c99", "-Wall", "-Wextra", "-Wno-unused-function",
                     "-Wno-unused-parameter", "-DPLAT_HOST", *opt_flags(), f"-DFM1B_BUILD={build_id():#010x}u",
                     *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
@@ -1625,7 +1628,7 @@ def build_web():
                                    SRC / "include", SRC / "lib", APP, GEN)]
     cxx_objs = cxx_objects("em++",
                            ["-O2", "-std=c++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-w",
-                            "-DPLAT_HOST", "-DPLAT_WEB"], emu / "cxx", cxx_inc)
+                            "-DTEST", "-DPLAT_HOST", "-DPLAT_WEB"], emu / "cxx", cxx_inc)
     parts = emu_parts()
     link_flags = ["-O2", "-DPLAT_HOST", "-DPLAT_WEB", *opt_flags(), *(f"-DFM1B_EMU_{p.upper()}=1" for p in parts),
                   *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
