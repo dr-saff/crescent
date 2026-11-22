@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 the Crescent project
+// Implements lib/plaits_voice.h: see that header for what this is and the licensing/attribution of the
+// technique (placement new + stmlib::BufferAllocator + per-voice engine instantiation, informed by KARMA's
+// firmware/mi/plx.cc, GPL-3.0-only, not copied) versus the vendored Plaits DSP itself (Emilie Gillet, MIT).
+#include "plaits_voice.h"
+#include "fastmath.h"
+
+#include <new>
+#include <cstring>
+
+#include "stmlib/utils/buffer_allocator.h"
+#include "plaits/dsp/engine/engine.h"
+#include "plaits/dsp/engine/virtual_analog_engine.h"
+#include "plaits/dsp/engine/waveshaping_engine.h"
+#include "plaits/dsp/engine/fm_engine.h"
+#include "plaits/dsp/engine/grain_engine.h"
+#include "plaits/dsp/engine/wavetable_engine.h"
+#include "plaits/dsp/engine/string_engine.h"
+
+using namespace plaits;
+using namespace stmlib;
+
+namespace {
+
+// Plaits' own frequency math (plaits/dsp/dsp.h) assumes kCorrectedSampleRate = 47872.34 Hz; this codebase plays
+// the result back at 44100 Hz. 12*log2(47872.34/44100) semitones compensates, the same fix KARMA's plx.cc makes
+// for the same reason on the same hardware family.
+const float kTuneOffset = 1.42071f;
+
+const size_t kArenaBytes = 24576;
+
+// Real Plaits normalizes each engine's raw Render() output through its own voice.cc (an LPG/output-post-processor
+// chain this wrapper deliberately doesn't replicate -- Crescent applies its own ADSR and filter instead, per
+// voice, the same as its other oscillators). Bypassing that chain means each engine's raw level is whatever that
+// engine's own internals happen to produce, which varies a lot (measured here, one note, mid parameters: roughly
+// 0.3 to 19 peak). These are empirical makeup gains from that measurement, not Plaits' own out_gain constants
+// (which don't fully explain the spread either, e.g. WavetableEngine's int16-sourced samples): not calibrated
+// for a full sweep of timbre/morph/harmonics, so the final fm_tanhf below is a deliberate safety limiter, not
+// just character.
+const float kEngineGain[N_PLAITS_ENGINE] = {
+    0.75f,  // PLAITS_VIRTUAL_ANALOG
+    0.85f,  // PLAITS_WAVESHAPING
+    0.65f,  // PLAITS_FM
+    0.80f,  // PLAITS_GRAIN
+    0.035f, // PLAITS_WAVETABLE
+    1.60f,  // PLAITS_STRING (also already-enveloped: see docs/ALPHA.md)
+};
+
+// The largest of the six engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
+union EngineUnion {
+    VirtualAnalogEngine va;
+    WaveshapingEngine ws;
+    FMEngine fm;
+    GrainEngine grain;
+    WavetableEngine wavetable;
+    StringEngine str;
+    EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
+    ~EngineUnion() {}
+};
+
+struct Voice {
+    BufferAllocator allocator;
+    uint8_t arena[kArenaBytes];
+    EngineUnion engines;
+    Engine *active;
+    int active_type;
+    float note, timbre, morph, harmonics;
+    int trigger_pending; // 1: the next Render() call reports a rising edge (a fresh note-on)
+    int gate;
+};
+
+static_assert(sizeof(Voice) <= PLAITS_VOICE_BYTES, "PLAITS_VOICE_BYTES: too small for Voice");
+
+Engine *construct_engine(Voice *v, int engine)
+{
+    switch (engine) {
+    case PLAITS_WAVESHAPING: return new (&v->engines.ws) WaveshapingEngine();
+    case PLAITS_FM: return new (&v->engines.fm) FMEngine();
+    case PLAITS_GRAIN: return new (&v->engines.grain) GrainEngine();
+    case PLAITS_WAVETABLE: return new (&v->engines.wavetable) WavetableEngine();
+    case PLAITS_STRING: return new (&v->engines.str) StringEngine();
+    default: return new (&v->engines.va) VirtualAnalogEngine();
+    }
+}
+
+} // namespace
+
+extern "C" void plaits_voice_init(void *storage)
+{
+    Voice *v = static_cast<Voice *>(storage);
+    std::memset(v, 0, sizeof(Voice));
+    v->allocator.Init(v->arena, kArenaBytes);
+    v->note = 60.0f;
+    v->timbre = v->morph = v->harmonics = 0.5f;
+    v->active_type = -1;
+    plaits_voice_set_engine(storage, PLAITS_VIRTUAL_ANALOG);
+}
+
+extern "C" void plaits_voice_set_engine(void *storage, int engine)
+{
+    Voice *v = static_cast<Voice *>(storage);
+    if (engine < 0 || engine >= N_PLAITS_ENGINE)
+        engine = PLAITS_VIRTUAL_ANALOG;
+    v->allocator.Free();
+    v->active = construct_engine(v, engine);
+    v->active_type = engine;
+    v->active->Init(&v->allocator);
+    v->active->Reset();
+    // Every engine's LoadUserData must be called once, even with no user data: WavetableEngine's populates its
+    // wave_map_ from the built-in bank here (it has no other initializer); a no-op for the others.
+    v->active->LoadUserData(0);
+}
+
+extern "C" void plaits_voice_note_on(void *storage, int8_t note)
+{
+    Voice *v = static_cast<Voice *>(storage);
+    v->note = (float)note + kTuneOffset;
+    v->gate = 1;
+    v->trigger_pending = 1;
+}
+
+extern "C" void plaits_voice_note_off(void *storage)
+{
+    Voice *v = static_cast<Voice *>(storage);
+    v->gate = 0;
+}
+
+extern "C" void plaits_voice_set_params(void *storage, float timbre01, float morph01, float harmonics01)
+{
+    Voice *v = static_cast<Voice *>(storage);
+    v->timbre = timbre01;
+    v->morph = morph01;
+    v->harmonics = harmonics01;
+}
+
+extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n)
+{
+    Voice *v = static_cast<Voice *>(storage);
+    float aux[PLAITS_RENDER_BLOCK];
+    bool enveloped = false;
+    EngineParameters p;
+    if (n > PLAITS_RENDER_BLOCK)
+        n = PLAITS_RENDER_BLOCK;
+    p.trigger = v->trigger_pending ? TRIGGER_RISING_EDGE : (v->gate ? TRIGGER_HIGH : TRIGGER_LOW);
+    p.note = v->note;
+    p.timbre = v->timbre;
+    p.morph = v->morph;
+    p.harmonics = v->harmonics;
+    p.accent = 0.8f;
+    v->trigger_pending = 0;
+    if (!v->active) {
+        for (uint32_t i = 0; i < n; i++) out[i] = 0.0f;
+        return;
+    }
+    v->active->Render(p, out, aux, (size_t)n, &enveloped);
+    {
+        float gain = kEngineGain[v->active_type];
+        for (uint32_t i = 0; i < n; i++)
+            out[i] = fm_tanhf(out[i] * gain);
+    }
+}

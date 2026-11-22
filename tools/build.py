@@ -1343,6 +1343,47 @@ def web_objects(base_flags, out):
     return [str(o) for _, o in jobs]
 
 
+def cxx_files():
+    """fm1.toml cxx = [...]: C++ sources to compile and link alongside the app's C (host and web so far; see
+    crescent/fm1.toml for the pattern -- real Mutable Instruments Plaits engines, vendored unmodified under
+    third_party/vendor/, plus the app's own extern-\"C\" wrapper). Paths are relative to ROOT (the repository
+    root), not APP, since vendored sources usually live outside the app's own directory; no globs (an explicit
+    list keeps exactly what's compiled visible in fm1.toml)."""
+    return [ROOT / u for u in CONF.get("cxx", [])]
+
+
+def cxx_objects(cxx, base_flags, out, extra_inc):
+    """the app's C++ units (fm1.toml cxx), compiled apart with a real C++ compiler (`cxx`: \"c++\" on the host,
+    \"em++\" for the browser); their objects. -fno-exceptions -fno-rtti -fno-threadsafe-statics, as KARMA
+    (github.com/eatyourgreensstudio-dotcom/karma-fm1, GPL-3.0-only) uses for the same vendored Plaits sources on
+    the same JieLi pi32v2 toolchain family, on real FM-1 hardware -- confirmed by reading its tools/build.py, not
+    assumed; not copied here. Host and web have a full, real C++ standard library already (clang's / emcc's
+    musl + libc++), so none of KARMA's on-device <algorithm>/<cmath>/... shim headers are needed for these two
+    targets."""
+    files = cxx_files()
+    if not files:
+        return []
+    out.mkdir(parents=True, exist_ok=True)
+    jobs = [(f, out / ("cxx_" + "_".join(f.relative_to(ROOT).with_suffix("").parts) + ".o")) for f in files]
+
+    def one(job):
+        f, o = job
+        # No -I{f.parent} here (unlike o2_objects' C convention): Mutable Instruments' own sources always
+        # include each other by their full path from the vendor root (e.g. "plaits/dsp/engine/engine.h"), and at
+        # least one of their headers is itself named like a C standard header (plaits/dsp/physical_modelling/
+        # string.h) -- putting its directory on the search path shadows libc++'s own <string.h> for every file
+        # compiled afterward, which fails in a very confusing way (found by hitting exactly this).
+        r = subprocess.run([cxx, *base_flags, *extra_inc, "-c", str(f), "-o", str(o)],
+                           capture_output=True, text=True)
+        return r.stderr if r.returncode else ""
+    with ThreadPoolExecutor(8) as ex:
+        errs = [e for e in ex.map(one, jobs) if e]
+    if errs:
+        sys.stderr.write(errs[0])
+        raise SystemExit("build: a cxx unit failed")
+    return [str(o) for _, o in jobs]
+
+
 @functools.cache
 def build_id():
     """this build's sources (the app's, fm1-base's, felucca-bsp's chip/) and version, hashed: the second core's bar
@@ -1429,10 +1470,32 @@ def build_host():
     inc_dirs = [f"-I{d}" for d in (SRC / "device", SRC / "include", SRC / "lib", APP, GEN, *(APP / d for d in CONF.get("include", [])))]
     o2_objs = o2_objects(os.environ.get("CC", "cc"), ["-O2", "-ffp-contract=off", "-std=c99", "-w", "-DPLAT_HOST", *opt_flags(), *inc_dirs],
                          out / "o2")
-    cmd = [os.environ.get("CC", "cc"), "-O2", "-ffp-contract=off", "-std=c99", "-Wall", "-Wextra",
-           "-Wno-unused-function", "-Wno-unused-parameter", "-DPLAT_HOST", *opt_flags(), f"-DFM1B_BUILD={build_id():#010x}u", *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))), *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []), *["-DFM1B_WIFI=1"] * WIFI,
-           *(f"-I{d}" for d in (SRC / "device", SRC / "include", SRC / "lib", APP, GEN, *(APP / d for d in CONF.get("include", [])))),
-           "-o", str(exe), str(SRC / "host" / "plat_host.c"), *o2_objs, "-lm"]
+    cxx_inc = [f"-I{d}" for d in (ROOT / "third_party" / "vendor" / "mutable-instruments",
+                                   SRC / "include", SRC / "lib", APP, GEN)]
+    cxx_objs = cxx_objects(os.environ.get("CXX", "c++"),
+                           ["-O2", "-std=c++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-w",
+                            "-DPLAT_HOST"], out / "cxx", cxx_inc)
+    base_c_flags = ["-O2", "-ffp-contract=off", "-std=c99", "-Wall", "-Wextra", "-Wno-unused-function",
+                    "-Wno-unused-parameter", "-DPLAT_HOST", *opt_flags(), f"-DFM1B_BUILD={build_id():#010x}u",
+                    *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
+                    *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []), *["-DFM1B_WIFI=1"] * WIFI,
+                    *(f"-I{d}" for d in (SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
+                                        *(APP / d for d in CONF.get("include", []))))]
+    if cxx_objs:
+        # plat_host.c stays a *compile* with the C compiler (a .c file handed to c++/g++ is compiled as C++, which
+        # plat_host.c was never written for); only the final *link* goes through c++, for libstdc++/libc++ and the
+        # vendored C++ engines' symbols. A plain C build (no fm1.toml cxx) keeps the single cc compile+link it always
+        # had, unchanged.
+        plat_host_o = out / "plat_host.o"
+        r = subprocess.run([os.environ.get("CC", "cc"), *base_c_flags, "-c", str(SRC / "host" / "plat_host.c"),
+                           "-o", str(plat_host_o)], capture_output=True, text=True)
+        sys.stderr.write(r.stderr)
+        if r.returncode:
+            raise SystemExit("build: the host simulator did not compile")
+        cmd = [os.environ.get("CXX", "c++"), "-O2", "-o", str(exe), str(plat_host_o), *o2_objs, *cxx_objs, "-lm"]
+    else:
+        cmd = [os.environ.get("CC", "cc"), *base_c_flags, "-o", str(exe), str(SRC / "host" / "plat_host.c"),
+               *o2_objs, "-lm"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     sys.stderr.write(r.stderr)
     if r.returncode:
@@ -1558,14 +1621,43 @@ def build_web():
                          emu / "o2")
     o2_objs += web_objects(["-O2", "-ffp-contract=off", "-std=gnu99", "-w", "-DPLAT_HOST", "-DPLAT_WEB", *wf, *opt_flags(), *web_inc],
                            emu / "web")
+    cxx_inc = [f"-I{d}" for d in (ROOT / "third_party" / "vendor" / "mutable-instruments",
+                                   SRC / "include", SRC / "lib", APP, GEN)]
+    cxx_objs = cxx_objects("em++",
+                           ["-O2", "-std=c++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-w",
+                            "-DPLAT_HOST", "-DPLAT_WEB"], emu / "cxx", cxx_inc)
     parts = emu_parts()
-    cmd = ["emcc", "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function", "-Wno-unused-parameter",
-           "-Wno-unused-variable", "-DPLAT_HOST", "-DPLAT_WEB", *opt_flags(), *(f"-DFM1B_EMU_{p.upper()}=1" for p in parts), *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))), *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []), *["-DFM1B_WIFI=1"] * WIFI, *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION),
-           *(f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN, *(APP / d for d in CONF.get("include", [])))),
-           *wf, "--no-entry", "-sSTANDALONE_WASM", "-sSTACK_SIZE=1048576", "-sINITIAL_MEMORY=33554432", "-sFILESYSTEM=0",
-           "-o", str(emu / "app.wasm"), str(SRC / "web" / "emu" / "emu_web.c"), *o2_objs,
-           *[str(f) for u in CONF.get("web_link", []) for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[")
-                                                               else [APP / u])]]
+    link_flags = ["-O2", "-DPLAT_HOST", "-DPLAT_WEB", *opt_flags(), *(f"-DFM1B_EMU_{p.upper()}=1" for p in parts),
+                  *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
+                  *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []), *["-DFM1B_WIFI=1"] * WIFI,
+                  *wf, "--no-entry", "-sSTANDALONE_WASM", "-sSTACK_SIZE=1048576", "-sINITIAL_MEMORY=33554432",
+                  "-sFILESYSTEM=0", "-o", str(emu / "app.wasm")]
+    web_link_files = [str(f) for u in CONF.get("web_link", []) for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[")
+                                                                        else [APP / u])]
+    if cxx_objs:
+        # emu_web.c stays a *compile* with emcc's C mode (em++ would compile a .c file as C++); only the final
+        # *link* goes through em++, for the vendored C++ engines' symbols.
+        emu_web_o = emu / "emu_web.o"
+        r = subprocess.run(["emcc", "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function",
+                           "-Wno-unused-parameter", "-Wno-unused-variable", "-DPLAT_HOST", "-DPLAT_WEB", *opt_flags(),
+                           *(f"-DFM1B_EMU_{p.upper()}=1" for p in parts), *["-DFM1B_BLE=1"] * BLE,
+                           *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
+                           *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []),
+                           *["-DFM1B_WIFI=1"] * WIFI, *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION),
+                           *(f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
+                                                *(APP / d for d in CONF.get("include", [])))),
+                           *wf, "-c", str(SRC / "web" / "emu" / "emu_web.c"), "-o", str(emu_web_o)],
+                          capture_output=True, text=True)
+        sys.stderr.write(r.stderr)
+        if r.returncode:
+            raise SystemExit("build: the emulator did not compile (emcc: Emscripten)")
+        cmd = ["em++", *link_flags, str(emu_web_o), *o2_objs, *cxx_objs, *web_link_files]
+    else:
+        cmd = ["emcc", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function", "-Wno-unused-parameter",
+               "-Wno-unused-variable", *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION), *link_flags,
+               *(f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
+                                    *(APP / d for d in CONF.get("include", [])))),
+               str(SRC / "web" / "emu" / "emu_web.c"), *o2_objs, *web_link_files]
     r = subprocess.run(cmd, capture_output=True, text=True)
     sys.stderr.write(r.stderr)
     if r.returncode:

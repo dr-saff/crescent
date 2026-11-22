@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 the Crescent project */
+/* SEQ: KEYS mode plays the keyboard (with an optional held-chord latch); STEP mode is a simple step sequencer,
+ * clocked sample-accurately off the shared tempo. Both feed note events into ARP (arp.h), which either passes
+ * them straight through to the voice engine or arpeggiates/generates from them -- see arp.h. */
+#pragma once
+#include "state.h"
+#include "arp.h"
+
+void seq_init(seq_t *s);
+
+/* A physical or MIDI key edge. KEYS mode: played live (through a, straight through or chord-held per
+ * s->chord_hold). STEP mode, not running: writes/clears the note at s->edit_step. STEP mode, running + REC:
+ * writes the note at the current playhead step (quantized -- no micro-timing) and sounds it immediately too, so
+ * recording feels responsive. phys_keys: plat_keys() right now, for the chord-hold release rule. */
+void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, uint32_t now_ms);
+
+void seq_set_mode(seq_t *s, uint8_t mode);
+void seq_set_length(seq_t *s, uint8_t length);     /* STEP: 2..16 */
+void seq_set_edit_step(seq_t *s, int delta);       /* STEP: SELECT turned */
+void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on);
+void seq_toggle_rec(seq_t *s);
+
+/* Advances the STEP playhead by one sample (a no-op unless running). Call once per sample, every sample. */
+void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms);

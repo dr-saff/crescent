@@ -1,0 +1,147 @@
+# Crescent's alpha smoke test, in the host simulator: tools/build.py crescent --host, then
+#   crescent/build/host/crescent_host crescent/tests/alpha.txt crescent/build/host
+wait 100
+shot home.png
+
+tap SEQ
+wait 30
+shot seq_keys.png
+expect seq_mode 0
+
+tap ARP
+wait 30
+shot arp.png
+expect arp_mode 0
+
+tap SEL
+wait 30
+shot sel.png
+expect osc_algo 0
+
+tap ENV
+wait 30
+shot env.png
+
+tap EDIT
+wait 30
+shot edit.png
+
+tap LFO
+wait 30
+shot lfo.png
+
+tap FX
+wait 30
+shot fx.png
+
+tap GLO
+wait 30
+shot glo.png
+
+# play a note through SEL (BASS, the default) + ENV + FX (CLIP, the default): confirm real, finite, non-silent audio
+tap SEL
+wait 30
+key 7 down
+wait 50
+expect any_voice_active 1
+wav note_bass.wav
+wait 250
+wavstop
+key 7 up
+wait 1000
+expect any_voice_active 0
+
+# cycle SEL's ALGORITHM through all nine slots (osc_bass/osc_harm/osc_sawx, then the six real Plaits engines)
+turn ALGO 1
+wait 30
+expect osc_algo 1
+turn ALGO 1
+wait 30
+expect osc_algo 2
+turn ALGO 1
+wait 30
+expect osc_algo 3
+turn ALGO 1
+wait 30
+expect osc_algo 4
+turn ALGO 1
+wait 30
+expect osc_algo 5
+key 7 down
+wait 50
+wav fm_engine.wav
+wait 250
+wavstop
+key 7 up
+wait 50
+turn ALGO 1
+wait 30
+expect osc_algo 6
+turn ALGO 1
+wait 30
+expect osc_algo 7
+turn ALGO 1
+wait 30
+expect osc_algo 8
+key 7 down
+wait 50
+wav string_engine.wav
+wait 250
+wavstop
+key 7 up
+wait 1000
+
+# ARP: cycle through DISABLED / ARP / TURING
+tap ARP
+wait 30
+turn SELECT 1
+wait 30
+expect arp_mode 1
+turn SELECT 1
+wait 30
+expect arp_mode 2
+turn SELECT 1
+wait 30
+expect arp_mode 0
+
+# SEQ STEP: set length, write a couple of steps, play, stop
+tap SEQ
+wait 30
+tap SEQ
+wait 30
+expect seq_mode 1
+turn ALGO 2
+wait 30
+key 0 down
+wait 30
+key 0 up
+wait 30
+turn SELECT 1
+wait 30
+key 2 down
+wait 30
+key 2 up
+wait 30
+press PLAY
+wait 30
+release PLAY
+wait 30
+expect seq_running 1
+wait 400
+press PLAY
+wait 30
+release PLAY
+wait 30
+expect seq_running 0
+
+# SAVE, reboot, confirm the patch (osc algorithm) persisted
+tap SEL
+wait 30
+press SAVE
+wait 30
+release SAVE
+wait 30
+expect dirty 0
+reboot
+wait 300
+expect osc_algo 8

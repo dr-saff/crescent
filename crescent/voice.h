@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 the Crescent project */
+/* The voice engine: POLY (4) voices, each oscillator -> 12 dB low-pass filter -> amp (VCA), summed. One ADSR
+ * per voice drives both the amp and (scaled by the patch's filter env amount) the cutoff. A single shared LFO
+ * (app.c owns its phase) modulates either the cutoff or the active oscillator algorithm's own K-parameter,
+ * applied identically to every voice (see state.h's LFODEST_*). */
+#pragma once
+#include <stdint.h>
+#include "state.h"
+
+void voice_init_all(voice_t v[POLY]);
+
+/* Call whenever the SEL screen's ALGORITHM changes: (re)selects the active Plaits engine on every voice
+ * (harmless/cheap for the three non-Plaits stand-ins). Follow with voice_apply_osc_k to push the current K1-4. */
+void voice_set_algo(voice_t v[POLY], int algo);
+
+/* Recomputes every voice's filter target and oscillator K-parameters from the patch (call whenever a knob that
+ * affects them changes, and once at init/load). sample_rate: 44100.0f. */
+void voice_apply_osc_k(voice_t v[POLY], const patch_t *p);
+void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate);
+
+/* note: MIDI note number. velocity01: 0..1. Steals the oldest active voice past POLY simultaneous notes.
+ * Returns the voice index used. */
+int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms);
+void voice_note_off(voice_t v[POLY], int8_t note);
+void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no release tail */
+
+/* 1: at least one voice is sounding (for the HOME screen / tests). */
+int voice_any_active(const voice_t v[POLY]);
+
+/* One sample, mixed across every active voice, roughly -1..1 before the master/FX stage.
+ * lfo_value: -1..1, the shared LFO's current output; the patch says where it goes (p->lfo_dest). */
+float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, float lfo_value);

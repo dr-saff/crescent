@@ -1,0 +1,179 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 the Crescent project */
+#include "voice.h"
+#include "fastmath.h"
+
+void voice_init_all(voice_t v[POLY])
+{
+    int i;
+    for (i = 0; i < POLY; i++) {
+        v[i].note = NOTE_NONE;
+        v[i].gate_on = 0;
+        v[i].age = 0;
+        osc_bass_init(&v[i].bass, (uint32_t)(i + 1));
+        osc_harm_init(&v[i].harm);
+        osc_sawx_init(&v[i].sawx, (uint32_t)(i + 101));
+        plaits_voice_init(v[i].plaits_storage.bytes);
+        v[i].plaits_block_pos = PLAITS_RENDER_BLOCK; /* empty: the first render() call refills it */
+        filter_lp12_init(&v[i].filter);
+        envelope_adsr_init(&v[i].env);
+    }
+}
+
+void voice_set_algo(voice_t v[POLY], int algo)
+{
+    int i;
+    if (!osc_is_plaits(algo))
+        return;
+    for (i = 0; i < POLY; i++) {
+        plaits_voice_set_engine(v[i].plaits_storage.bytes, osc_to_plaits_engine(algo));
+        v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
+    }
+}
+
+void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
+{
+    int i;
+    for (i = 0; i < POLY; i++) {
+        if (osc_is_plaits(p->osc_algo)) {
+            plaits_voice_set_params(v[i].plaits_storage.bytes, p->osc_k[0], p->osc_k[1], p->osc_k[2]);
+            continue;
+        }
+        osc_bass_set_saturate(&v[i].bass, p->osc_k[0]);
+        osc_bass_set_fold(&v[i].bass, p->osc_k[1]);
+        osc_bass_set_noise(&v[i].bass, p->osc_k[2]);
+        osc_harm_set_brightness(&v[i].harm, p->osc_k[0]);
+        osc_harm_set_rectify(&v[i].harm, p->osc_k[1]);
+        osc_sawx_set_shape(&v[i].sawx, p->osc_k[0]);
+        osc_sawx_set_saw_mod(&v[i].sawx, p->osc_k[1]);
+        osc_sawx_set_noise(&v[i].sawx, p->osc_k[2]);
+    }
+}
+
+void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
+{
+    int i;
+    for (i = 0; i < POLY; i++) {
+        envelope_adsr_set(&v[i].env, p->env_a, p->env_d, p->env_s, p->env_r, sample_rate);
+    }
+}
+
+static void voice_freq(voice_t *vv, int8_t note, float sample_rate)
+{
+    float hz = 440.0f * fm_exp2f((float)(note - 69) / 12.0f);
+    osc_bass_set_freq(&vv->bass, hz, sample_rate);
+    osc_harm_set_freq(&vv->harm, hz, sample_rate);
+    osc_sawx_set_freq(&vv->sawx, hz, sample_rate);
+}
+
+int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms)
+{
+    int i, free_i = -1, oldest_i = 0;
+    uint32_t oldest_age = 0xFFFFFFFFu;
+    (void)velocity01; /* velocity shaping is a natural follow-up (envelope peak / osc noise scale); not in this alpha */
+    for (i = 0; i < POLY; i++) {
+        if (v[i].note == NOTE_NONE && free_i < 0)
+            free_i = i;
+        if (v[i].age < oldest_age) { oldest_age = v[i].age; oldest_i = i; }
+    }
+    i = free_i >= 0 ? free_i : oldest_i;
+    v[i].note = note;
+    v[i].gate_on = 1;
+    v[i].age = now_ms;
+    voice_freq(&v[i], note, 44100.0f);
+    plaits_voice_note_on(v[i].plaits_storage.bytes, note);
+    envelope_adsr_gate_on(&v[i].env);
+    return i;
+}
+
+void voice_note_off(voice_t v[POLY], int8_t note)
+{
+    int i;
+    for (i = 0; i < POLY; i++)
+        if (v[i].note == note && v[i].gate_on) {
+            v[i].gate_on = 0;
+            plaits_voice_note_off(v[i].plaits_storage.bytes);
+            envelope_adsr_gate_off(&v[i].env);
+        }
+}
+
+void voice_all_off(voice_t v[POLY])
+{
+    int i;
+    for (i = 0; i < POLY; i++) {
+        v[i].note = NOTE_NONE;
+        v[i].gate_on = 0;
+        plaits_voice_note_off(v[i].plaits_storage.bytes);
+        envelope_adsr_init(&v[i].env);
+    }
+}
+
+int voice_any_active(const voice_t v[POLY])
+{
+    int i;
+    for (i = 0; i < POLY; i++)
+        if (v[i].note != NOTE_NONE)
+            return 1;
+    return 0;
+}
+
+static float voice_osc_sample(voice_t *vv, int algo)
+{
+    if (algo == OSC_BASS) return osc_bass_process(&vv->bass);
+    if (algo == OSC_HARM) return osc_harm_process(&vv->harm);
+    if (algo == OSC_SAWX) return osc_sawx_process(&vv->sawx);
+    if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK) {
+        plaits_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK);
+        vv->plaits_block_pos = 0;
+    }
+    return vv->plaits_block[vv->plaits_block_pos++];
+}
+
+float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, float lfo_value)
+{
+    int i;
+    float sum = 0.0f;
+    float lfo_cutoff_hz = p->lfo_dest == LFODEST_CUTOFF ? lfo_value * p->lfo_depth * 6000.0f : 0.0f;
+    for (i = 0; i < POLY; i++) {
+        voice_t *vv = &v[i];
+        float raw, env_val, cutoff, filtered;
+        if (vv->note == NOTE_NONE)
+            continue;
+
+        raw = voice_osc_sample(vv, p->osc_algo);
+
+        env_val = envelope_adsr_process(&vv->env);
+        if (!vv->gate_on && !envelope_adsr_active(&vv->env))
+            vv->note = NOTE_NONE; /* released and settled: free for the next steal */
+
+        cutoff = p->filter_cutoff_hz + p->filter_env_amt * env_val * 8000.0f
+               + lfo_cutoff_hz
+               + p->filter_cutoff_hz * (fm_exp2f(p->filter_keytrack * (float)(vv->note - 60) / 12.0f) - 1.0f);
+        filter_lp12_set(&vv->filter, cutoff, p->filter_reso, sample_rate);
+        filtered = filter_lp12_process(&vv->filter, raw);
+        sum += filtered * env_val;
+    }
+
+    if (!osc_is_plaits(p->osc_algo) && p->lfo_dest >= LFODEST_OSCK1 && p->lfo_dest <= LFODEST_OSCK4) {
+        int slot = p->lfo_dest - LFODEST_OSCK1;
+        float k[4];
+        int j;
+        for (j = 0; j < 4; j++) k[j] = p->osc_k[j];
+        k[slot] = fm_clampf(k[slot] + lfo_value * p->lfo_depth, 0.0f, 1.0f);
+        for (i = 0; i < POLY; i++) {
+            if (p->osc_algo == OSC_BASS) {
+                osc_bass_set_saturate(&v[i].bass, k[0]);
+                osc_bass_set_fold(&v[i].bass, k[1]);
+                osc_bass_set_noise(&v[i].bass, k[2]);
+            } else if (p->osc_algo == OSC_HARM) {
+                osc_harm_set_brightness(&v[i].harm, k[0]);
+                osc_harm_set_rectify(&v[i].harm, k[1]);
+            } else {
+                osc_sawx_set_shape(&v[i].sawx, k[0]);
+                osc_sawx_set_saw_mod(&v[i].sawx, k[1]);
+                osc_sawx_set_noise(&v[i].sawx, k[2]);
+            }
+        }
+    }
+    return sum * 0.5f; /* headroom across up to POLY voices */
+}

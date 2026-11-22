@@ -1,0 +1,32 @@
+# Crescent's build settings (tools/build.py)
+name = "CRESCENT"              # APP_NAME is in app.h; this names the build's files
+id_prefix = "FM-1_90"          # package identity: dev FM-1_9000
+usb_manufacturer = "Crescent"
+usb_product = "CRESCENT FM-1"
+words = "words.tsv"
+tagline = "a single-part synth, OP-1-style: one screen per function"
+licence = "MPL-2.0"
+
+# The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2
+# mechanism), not folded into app.c's unity build like the template does, since there are several of them.
+o2 = ["voice.c", "seq.c", "arp.c", "fx.c"]
+
+# Real Mutable Instruments Plaits engines (MIT), vendored unmodified under third_party/vendor/mutable-instruments,
+# plus our own extern-"C" wrapper (plaits_wrap.cc): host and web only this alpha (tools/build.py's cxx support).
+# See lib/plaits_voice.h and docs/ALPHA.md.
+cxx = [
+    "crescent/plaits_wrap.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/virtual_analog_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/waveshaping_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/fm_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/grain_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/wavetable_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/string_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/string_voice.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/string.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/resonator.cc",
+    "third_party/vendor/mutable-instruments/plaits/resources.cc",
+    "third_party/vendor/mutable-instruments/stmlib/dsp/units.cc",
+    "third_party/vendor/mutable-instruments/stmlib/dsp/atan.cc",
+    "third_party/vendor/mutable-instruments/stmlib/utils/random.cc",
+]
