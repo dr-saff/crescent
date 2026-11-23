@@ -31,6 +31,7 @@ enum {
     PLAITS_CHORD,          /* wavetable and divide-down organ/string machine chords */
     PLAITS_NOISE,          /* clocked noise processed by a multimode filter */
     PLAITS_PARTICLE,       /* resonant filtered dust particles with all-pass diffuser */
+    PLAITS_BASS_DRUM,      /* analog 808 bass drum (aux: synthetic bass drum) */
     N_PLAITS_ENGINE
 };
 
