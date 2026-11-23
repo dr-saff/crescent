@@ -44,6 +44,7 @@ enum { OSC_BASS, OSC_HARM, OSC_SAWX,
        OSC_PLAITS_SWARM, OSC_PLAITS_MODAL, OSC_PLAITS_ADDITIVE,
        OSC_PLAITS_CHORD, OSC_PLAITS_NOISE, OSC_PLAITS_PARTICLE,
        OSC_PLAITS_BASS_DRUM, OSC_PLAITS_SNARE_DRUM, OSC_PLAITS_HI_HAT,
+       OSC_PLAITS_SPEECH,
        N_OSC };
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG; }
 static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRTUAL_ANALOG; }
