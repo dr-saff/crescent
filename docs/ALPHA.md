@@ -331,3 +331,80 @@ Verified in host-sim: `tests/alpha.txt` screenshots all five at more than one pa
 each, confirming the shape actually changes (ENV's attack/sustain, EDIT's resonance peak, SEL's BASS vs. SAWX
 waveform and a NOISE-knob change, LFO's triangle vs. square), plus one screenshot of a fullscreen list mid-turn
 and one past the timeout showing it collapsed with the tree behind it.
+
+## Nine small fixes
+
+A round of small fixes from the user, two of them real bugs:
+
+- **ENV's SELECT was unused; now cycles LINEAR/EXPONENTIAL**, a real change to `lib/envelope_adsr.h`'s segment
+  generation (`envelope_adsr_t` gained a `curve` field and both a `*_coef` -- EXP -- and `*_rate` -- LINEAR --
+  set of per-stage constants, computed together in `envelope_adsr_set` so switching curve mid-patch needs no
+  re-touch of A/D/R). LINEAR moves at a constant rate for a full 0..1 sweep in the given time (so a release let
+  go partway through attack/decay finishes proportionally sooner, the usual behavior for a rate-based linear
+  envelope); EXPONENTIAL is this file's original asymptotic-approach segments, unchanged. The ADSR
+  visualization's segments are now actually curved for EXPONENTIAL (`draw_env_segment`, `env_exp_progress`: the
+  same per-sample recurrence `envelope_adsr_process` uses, sampled at a fixed resolution for the shape alone --
+  a segment's pixel width already encodes its real duration) and straight for LINEAR, so the picture matches
+  the real curve, not just always showing straight lines that happened to also be correct for one of the two.
+
+- **FX's K4 is now "mix" on CLIP too**, matching the other four algorithms (`fx_clip` in `crescent/fx.c`: added
+  a dry/wet blend around the existing drive/level math). Defaults to fully wet so CLIP's prior
+  always-100%-wet behavior doesn't quietly change for existing patches.
+
+- **Real bug: the transient list was dropping out almost immediately during continuous turning**, not staying
+  up for the full 1.5 s idle window it was supposed to. Root cause: every list-driven touch *also* called
+  `app_say`, whose own fullscreen toast (900 ms, `msg_until`) took drawing priority over the list
+  (`draw()`'s old if/else order) -- so turning the knob again before that 900 ms lapsed (which any real
+  continuous turning does) just restarted the toast, and the list itself was never actually on screen except
+  in the ~600 ms gap after the *last* touch, right before it collapsed. Not a stale-timestamp bug as first
+  suspected -- `last_param_at` was being refreshed correctly on every tick throughout. Fixed by dropping the
+  redundant `app_say` call from every `touch_list()` call site (the fullscreen list already shows the current
+  choice, in context, strictly more informative than a two-word toast) and, for extra robustness, reordering
+  `draw()` so a hot list is checked ahead of `msg_until` regardless.
+
+- **Real bug: turning ARP's HOLD (K4) and SEQ's chord-hold (K4) blanked the rest of the screen.** Same root
+  cause as above, one level simpler: both booleans called `app_say` alongside `touch_param`, so flipping either
+  triggered the same fullscreen toast every other plain knob touch on those two screens doesn't. (The user's
+  own report named "SEL, K4" -- SEL's K4 is a plain oscillator parameter with no hold logic at all; the
+  coordinator traced it to these two instead.) Fixed by dropping `app_say` from both, leaving `touch_param`'s
+  small transient label, same as GATE/SPEED/every other plain knob already behaved.
+
+- **SEL's oscillator waveform preview now auto-scales to the rendered buffer's actual min/max every redraw**,
+  rather than assuming a fixed peak. Root cause: the preview window (2 cycles at a fixed reference pitch) is
+  exact for a single-voice oscillator, but SawX sums several intentionally-detuned voices that can't all be
+  commensurate with any short window at once -- so the combined waveform's actual peak within that window
+  varies depending on where it happened to land, and a fixed assumed scale sometimes left it looking tiny.
+  Auto-scaling is the robust fix either way, per the user's own steer, so the buffer length/reference pitch
+  were left as they were rather than chasing integer-cycle alignment that SawX's multi-voice design can't fully
+  satisfy regardless.
+
+- **LFO's cursor is now a small dot on the curve** (`cv_rect`, 3x3px, `CR_GREEN`) at the exact (phase, value)
+  point, not a full-height vertical bar -- `lfo_shape_value()` factored out of the waveform-drawing loop so the
+  cursor and the trace always agree on the curve's value at any given phase.
+
+- **EDIT now shows the actual filtered oscillator waveform, dim, behind the frequency-response curve.** Reuses
+  SEL's own preview buffer (`sel_preview`, kept current regardless of which screen is showing -- the oscillator
+  only ever changes via SEL's own input handling) run through a `filter_lp12_t` with EDIT's live
+  cutoff/resonance (`draw_edit_filtered_wave`), recomputed fresh every draw rather than cached: 120
+  `filter_lp12_process` calls is nothing, and it needs no dirty-tracking of its own that way. New
+  `CR_YELLOW_DIM` in `colors.h` (CR_YELLOW at ~37% brightness) for this kind of secondary-layer-behind-the-main-
+  curve use.
+
+- **GLO's value readout no longer looks like a K4 dial.** `draw_glo_screen` used to draw it with `knob_num()`
+  at column 3 -- the same screen position a real K4 dial occupies on every other screen -- even though GLO is
+  the one screen where ALGORITHM, not a K knob, edits the selected row (SELECT picks the row; intentional,
+  GLO's own menu-like exception to the knob-grid screens). Replaced with a plain labeled readout (no dial at
+  all) and an explicit "TURN ALGORITHM TO EDIT" hint, so the actual control is unambiguous.
+
+- **Every knob now shows both its name and its current value.** Audited every `knob()` call site; the ones
+  missing a value were all generic 0..1 controls with no more specific unit, so a new `knob_pct()` helper
+  (percentage, rounded) covers them uniformly -- ARP's GATE/PROB/Raintree's four, SEL's and FX's per-algorithm
+  K-knobs, ENV's SUS, EDIT's RES/AMT/KEY, LFO's DEPTH. `knob_num()` (ATK/DCY/REL, CUT/Hz, RATE/cHz, BPM, MIDI
+  CH) already had real units and needed no change.
+
+Verified in host-sim: `tests/alpha.txt` now has a dedicated continuous-turning sequence (three separate touches
+of ARP's DIRECTION list, 300 ms apart, each screenshotted still fullscreen, confirming the list bug fix),
+a screenshot of the HOLD toggle immediately after turning it (confirming the screen stays intact), ENV's
+LINEAR curve next to its existing EXPONENTIAL shot, EDIT's dim filtered-waveform layer, SEL's SawX waveform now
+filling its height, LFO's dot, all three GLO rows' new readout, and FX's CLIP screen showing MIX. Full test
+suite and `--web` build still pass clean.

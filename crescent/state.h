@@ -187,6 +187,7 @@ typedef struct {
     float osc_k[4];                   /* 0..1, meaning depends on osc_algo (see screen.c's OSC_LABELS) */
 
     float env_a, env_d, env_s, env_r; /* seconds, seconds, 0..1, seconds */
+    uint8_t env_curve;                /* ENV_CURVE_* (lib/envelope_adsr.h): SELECT on ENV */
     float filter_cutoff_hz, filter_reso, filter_env_amt, filter_keytrack;
 
     uint8_t lfo_shape, lfo_dest;

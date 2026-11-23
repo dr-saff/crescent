@@ -15,3 +15,5 @@
                                        * highlight -- a cursor/position marker distinct from "selected" yellow */
 #define CR_GREEN  RGB(150, 225, 170)  /* a light, easy green: "alive" feedback -- the transport actually running,
                                        * a Raintree branch that just fired -- distinct from the static yellow UI */
+#define CR_YELLOW_DIM RGB(95, 69, 0)  /* CR_YELLOW at ~37% brightness: a secondary layer behind a screen's main
+                                       * curve -- EDIT's filtered-waveform preview behind the frequency response */

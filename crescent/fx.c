@@ -26,7 +26,9 @@ static float fx_clip(const patch_t *p, float in)
 {
     float drive = 1.0f + p->fx_k[0] * 15.0f;
     float level = p->fx_k[1];
-    return fm_tanhf(in * drive) * level;
+    float mix = p->fx_k[3];
+    float wet = fm_tanhf(in * drive) * level;
+    return in * (1.0f - mix) + wet * mix; /* K4 = mix, same as every other FX algorithm */
 }
 
 static float fx_delay(fx_state_t *fx, const patch_t *p, float in)

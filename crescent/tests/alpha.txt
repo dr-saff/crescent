@@ -41,6 +41,12 @@ turn K3 15
 wait 30
 shot env_shape_slow_attack.png
 
+# ENV's SELECT (previously unused) cycles LINEAR/EXPONENTIAL: a real change to envelope_adsr.h's segment
+# generation, with the visualization's curve following (straight segments vs. the asymptotic-approach shape)
+turn SELECT 1
+wait 1550
+shot env_shape_linear.png
+
 tap EDIT
 wait 1600
 shot edit_response_default.png
@@ -116,7 +122,18 @@ expect fx_algo 0
 
 tap GLO
 wait 1600
-shot glo.png
+shot glo_tempo.png
+
+# GLO's value is edited by ALGORITHM, not a K knob: no dial drawn for it any more, an explicit "TURN ALGORITHM
+# TO EDIT" hint instead, so it can't be mistaken for a K4 control (docs/ALPHA.md)
+turn SELECT 1
+wait 1550
+shot glo_clock.png
+turn SELECT 1
+wait 1550
+shot glo_midich.png
+turn SELECT 1
+wait 30
 
 # play a note through SEL (BASS, the default) + ENV + FX (CLIP, the default): confirm real, finite, non-silent audio
 tap SEL
@@ -214,10 +231,29 @@ wait 30
 turn SELECT 1
 wait 30
 expect arp_mode 1
-wait 950
-shot arp_list_hot.png
-wait 600
+
+# transient list bug fix: continuous turning must keep the list up throughout (each tick both moves the
+# selection and resets the idle timer), not just flash on the first touch -- it used to be masked almost
+# immediately by the old app_say toast firing on every touch, which list controls no longer do (docs/ALPHA.md)
+turn ALGO 1
+wait 300
+shot arp_list_continuous_1.png
+turn ALGO 1
+wait 300
+shot arp_list_continuous_2.png
+turn ALGO 1
+wait 300
+shot arp_list_continuous_3.png
+wait 1550
 shot arp_arpeggiate.png
+
+# K4 (HOLD) is a plain boolean toggle, not a list: turning it must behave like any other knob touch (a small
+# transient label) and must NOT blank the rest of the screen -- a real bug report, traced to this toggle (and
+# SEQ's identical chord-hold) calling app_say's fullscreen toast on top of touch_param (docs/ALPHA.md)
+turn K4 1
+wait 60
+shot arp_hold_toggle.png
+
 turn SELECT 1
 wait 30
 expect arp_mode 2

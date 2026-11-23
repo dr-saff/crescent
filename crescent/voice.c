@@ -58,6 +58,12 @@ void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
     }
 }
 
+void voice_apply_env_curve(voice_t v[POLY], const patch_t *p)
+{
+    int i;
+    for (i = 0; i < POLY; i++) envelope_adsr_set_curve(&v[i].env, p->env_curve);
+}
+
 static void voice_freq(voice_t *vv, float note_f, float sample_rate)
 {
     float hz = 440.0f * fm_exp2f((note_f - 69.0f) / 12.0f);
