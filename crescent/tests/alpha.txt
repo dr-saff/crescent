@@ -20,22 +20,47 @@ wait 30
 shot sel.png
 expect osc_algo 0
 
+# SEL's waveform preview actually renders through the real osc_*_render calls: BASS's shape, then SAWX's (a
+# visibly different waveform), then its SHAPE knob turned (the same algorithm, a different waveform)
+turn ALGO 2
+wait 1550
+shot sel_wave_sawx.png
+turn K3 30
+wait 30
+shot sel_wave_sawx_noisy.png
+turn ALGO 7
+wait 1550
+expect osc_algo 0
+
 tap ENV
 wait 30
-shot env.png
+shot env_shape_default.png
+turn K1 25
+wait 30
+turn K3 15
+wait 30
+shot env_shape_slow_attack.png
 
 tap EDIT
+wait 1600
+shot edit_response_default.png
+turn K1 10
 wait 30
-shot edit.png
+turn K2 25
+wait 30
+shot edit_response_resonant.png
 
 tap LFO
-wait 30
+wait 1600
 shot lfo.png
 turn K1 3
 wait 30
 shot lfo_rate_touched.png
 wait 1600
 shot lfo_rate_reverted.png
+turn ALGO 1
+wait 1550
+shot lfo_square.png
 
 tap FX
 wait 30
@@ -45,7 +70,7 @@ shot fx.png
 # per-algo knob labels, then play a sustained note through each and confirm the output is real and audible but
 # not clipping (docs/ALPHA.md's granular FX task; technique read from clouds/beads dsp/grain.h, not copied)
 turn ALGO 3
-wait 950
+wait 1550
 expect fx_algo 3
 shot fx_grain_cloud.png
 turn K3 15
@@ -67,7 +92,7 @@ expect peak_db_min -40
 tap FX
 wait 30
 turn ALGO 1
-wait 950
+wait 1550
 expect fx_algo 4
 shot fx_grain_beads.png
 peakreset
@@ -90,7 +115,7 @@ wait 30
 expect fx_algo 0
 
 tap GLO
-wait 30
+wait 1600
 shot glo.png
 
 # play a note through SEL (BASS, the default) + ENV + FX (CLIP, the default): confirm real, finite, non-silent audio
@@ -179,13 +204,19 @@ expect seq_running 0
 turn K4 1
 wait 50
 
-# ARP: cycle through DISABLED / ARP / TURING; past the toast window, a screenshot of ARPEGGIATE's two option
-# lists (mode, direction) and its four dials together (the UI fixes this test script now also covers)
+# ARP: cycle through DISABLED / ARP / TURING / RAINTREE. Option lists (mode, direction, topology, ...) are now
+# a transient fullscreen overlay, not a permanent side panel: shown only while the controlling knob is within
+# PARAM_POPUP_MS (1.5s) of being touched, then replaced by a small "current choice" label and the screen's own
+# content (knobs, visualizations) filling the freed space -- docs/ALPHA.md. Captured explicitly here: one shot
+# mid-turn (the fullscreen list), one past the timeout (collapsed, with the enlarged tree already showing).
 tap ARP
 wait 30
 turn SELECT 1
-wait 950
+wait 30
 expect arp_mode 1
+wait 950
+shot arp_list_hot.png
+wait 600
 shot arp_arpeggiate.png
 turn SELECT 1
 wait 30
@@ -195,14 +226,14 @@ expect arp_mode 2
 # screenshot of each, crank Speed up (K1) for a fast test, hold a few notes, and confirm a branch actually
 # excites (visibly "vibrates") from a real note-fire -- docs/raintree_midi_arpeggiator_specification.md
 turn SELECT 1
-wait 950
+wait 1550
 expect arp_mode 3
 shot raintree_broad_oak.png
 turn ALGO 1
-wait 950
+wait 1550
 shot raintree_tall_conifer.png
 turn ALGO 1
-wait 950
+wait 1550
 shot raintree_weeping_willow.png
 turn K1 10
 wait 30

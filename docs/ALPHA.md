@@ -2,8 +2,10 @@
 
 The first working alpha of Crescent's own app (`crescent/`, on fm1-base/felucca-bsp): a single-part synth, OP-1
 style -- one screen per function (SEQ, ARP, SEL, ENV, EDIT, LFO, FX, GLO, plus a plain HOME status screen), a
-knob-per-function page, mostly plain text. Two deliberate exceptions to "no drawings or animation": a boot logo
-and ARP's RAINTREE mode drawing and animating its own generated tree (see below).
+knob-per-function page, mostly plain text -- plus a visualization filling most of the center of most screens
+(see below). Animation stays the exception, not the rule: only a boot logo, ARP's RAINTREE mode (its generated
+tree vibrates on a note-fire), and LFO (a live phase cursor) move on their own; everything else is static until
+a knob changes it.
 
 ## Build and test
 
@@ -265,3 +267,67 @@ labels are now per-algorithm throughout, `FX_K_LABELS` in `app.c`, matching ever
 previously they were generic "K1".."K4" placeholders) and plays a sustained note through each, checking the
 output peak is real and audible (above -40 dBFS) but not clipping (below -0.3 dBFS): -19.9 dBFS for CLOUD,
 -19.7 dBFS for BEADS in the test's exact settings.
+
+## SEL's knob labels, and option lists as a transient overlay
+
+Two more fixes/additions, caught verifying the previous round:
+
+- **SEL's knob labels were still the generic "K1".."K4" placeholders** (`SEL_PARAM_NAMES`) the title popup used,
+  even though the dials themselves showed real abbreviations on every other screen by then. Fixed the same way
+  FX's were: `SEL_K_LABELS[N_OSC][4]` gives each of the three stand-ins its own setters' names (Bass:
+  SAT/FOLD/NOISE; Harm: BRIGHT/RECT; SawX: SHAPE/SAWMOD/NOISE) and all six Plaits engines TIMBRE/MORPH/HARM
+  (K4 unused everywhere), used by both the dial labels and the title popup.
+
+- **Option lists (SEQ mode, ARP mode/direction/topology, SEL's nine algorithms, LFO shape/destination, FX
+  algorithm, GLO's rows) are now a transient fullscreen overlay, not a permanent side panel.** They used to sit
+  permanently at the screen's left, always on screen; now `list_options()` (unchanged itself) is only ever
+  called by `draw_hot_list()`, fullscreen, for exactly as long as its controlling knob is the most recently
+  touched one -- the same `last_param_at`/`PARAM_POPUP_MS` (1.5 s) window `title()`'s full-name popup already
+  used, reused rather than reinvented (`touch_list()`, a thin wrapper over `touch_param()` that also records
+  *which* list, so `draw()` knows which one to show). Once that window elapses, or any other control is
+  touched (a plain `touch_param()` call clears it immediately), it collapses to a small "current choice" label
+  (`list_label()`) where the list used to start, and the screen's own knobs/visualization fill the rest. Every
+  list site was converted the same way, including ARP's RAINTREE topology, which had been a one-off `cv_text`
+  readout rather than a real list -- it's now `list_options`-driven like direction and mode, consistent with
+  everything else.
+
+## Five visualizations, filling most of each screen's center
+
+Raintree's tree (already built, previous round) is now full-width (`8,54` to `232,148`, was `120,52` to
+`224,146`) now that the permanent list it used to share the screen with is gone. Four more screens got the same
+treatment -- all in the same plain-line, `cv_line`/`cv_pset`, `colors.h`-monochrome-yellow style, no new drawing
+technique beyond what Raintree and the dials already established. **Per the coordinator's own scope note, ARP's
+TURING mode and SEQ's STEP mode deliberately get nothing this round** -- undecided what those should look like.
+
+- **ENV**: the classic ADSR shape -- rises to peak over Attack, falls to the Sustain level over Decay, a
+  plateau at Sustain, falls to zero over Release. Attack/Decay/Release each get a pixel width between a floor
+  and a ceiling scaled by their own knob value (not literal milliseconds -- at the extremes every stage would
+  otherwise be an indistinguishable sliver or blow out the whole width); Sustain's plateau is a fixed
+  representative width, its real duration being open-ended (held as long as a key is down). Recomputed fresh
+  every draw -- cheap geometry, no caching needed.
+- **EDIT**: the filter's real frequency response, not a stylized curve. `edit_render_response()` actually runs
+  `lib/filter_lp12.h`'s own `filter_lp12_set`/`filter_lp12_process` against a sine at each of 48 log-spaced
+  frequencies (20 Hz-18 kHz), settles past the filter's own transient, and takes the settled peak as that
+  frequency's measured gain -- the genuine coefficients, not a derived formula for this specific SVF variant
+  that might not match. Cached and only recomputed when CUTOFF/RESONANCE actually change (a few thousand filter
+  calls is nothing for a one-off on a knob turn, not worth repeating every frame). The resonance bump's height
+  tracks the Resonance knob because the real filter actually resonates more -- confirmed in a screenshot at
+  RES=0.2 (gentle) vs. RES~0.7 (a clear peak).
+- **SEL**: the literal waveform of whichever oscillator/Plaits engine is selected, rendered through the exact
+  same `osc_*_render`/`plaits_voice_render` calls `app_render` uses for real audio -- not a lookalike. A fixed
+  reference pitch (2 cycles across the 120-sample preview buffer) that doesn't track whatever's actually
+  playing; refreshed on ALGORITHM/K1-4 change (`sel_preview_dirty`), not every frame -- the three stand-ins are
+  nearly free to re-render, but a Plaits engine's render is real synthesis, not worth repeating when nothing
+  asked it to. A dedicated Plaits storage buffer and dedicated stand-in oscillator instances, separate from the
+  real voices, so the preview never disturbs actual playback.
+- **LFO**: the selected shape (triangle/square/random) over one cycle, animated -- a vertical cursor sweeps
+  across in sync with the real, live `lfo_phase` (`app_frame` now force-redraws this screen continuously, the
+  same treatment Raintree's tree gets, the only two deliberate exceptions to "no animation" besides the boot
+  logo). RANDOM has no history buffer to scroll back through, so its "waveform" is an illustrative staircase (a
+  deterministic function of position, not the live held sample) -- a judgment call, not the literal value;
+  the cursor sweeping over it is still the real thing.
+
+Verified in host-sim: `tests/alpha.txt` screenshots all five at more than one parameter value/topology/shape
+each, confirming the shape actually changes (ENV's attack/sustain, EDIT's resonance peak, SEL's BASS vs. SAWX
+waveform and a NOISE-knob change, LFO's triangle vs. square), plus one screenshot of a fullscreen list mid-turn
+and one past the timeout showing it collapsed with the tree behind it.
