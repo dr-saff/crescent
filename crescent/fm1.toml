@@ -29,6 +29,8 @@ cxx = [
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/swarm_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/modal_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/additive_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/chord_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/chords/chord_bank.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/modal_voice.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/string_voice.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/string.cc",
