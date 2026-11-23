@@ -29,6 +29,7 @@ enum {
     PLAITS_MODAL,          /* mallet-excited modal resonator */
     PLAITS_ADDITIVE,       /* 24-harmonic additive synthesizer (aux: 8-harmonic organ) */
     PLAITS_CHORD,          /* wavetable and divide-down organ/string machine chords */
+    PLAITS_NOISE,          /* clocked noise processed by a multimode filter */
     N_PLAITS_ENGINE
 };
 
