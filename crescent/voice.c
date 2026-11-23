@@ -58,9 +58,9 @@ void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
     }
 }
 
-static void voice_freq(voice_t *vv, int8_t note, float sample_rate)
+static void voice_freq(voice_t *vv, float note_f, float sample_rate)
 {
-    float hz = 440.0f * fm_exp2f((float)(note - 69) / 12.0f);
+    float hz = 440.0f * fm_exp2f((note_f - 69.0f) / 12.0f);
     osc_bass_set_freq(&vv->bass, hz, sample_rate);
     osc_harm_set_freq(&vv->harm, hz, sample_rate);
     osc_sawx_set_freq(&vv->sawx, hz, sample_rate);
@@ -68,8 +68,19 @@ static void voice_freq(voice_t *vv, int8_t note, float sample_rate)
 
 int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms)
 {
+    return voice_note_on_bend(v, note, 0.0f, velocity01, now_ms);
+}
+
+/* Same as voice_note_on, with a fine-tune offset in cents (100 cents = 1 semitone) applied to the actual pitch
+ * -- Raintree's Bend (docs/raintree_midi_arpeggiator_specification.md section 3, applied to this engine's own
+ * oscillators directly rather than as an outgoing MIDI Pitch Bend message, per docs/ALPHA.md). Note identity
+ * (voice stealing, voice_note_off's matching, key tracking) stays the nearest integer semitone; only the
+ * oscillators' actual frequency sees the offset. */
+int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
+{
     int i, free_i = -1, oldest_i = 0;
     uint32_t oldest_age = 0xFFFFFFFFu;
+    float note_f = (float)note + cents * 0.01f;
     (void)velocity01; /* velocity shaping is a natural follow-up (envelope peak / osc noise scale); not in this alpha */
     for (i = 0; i < POLY; i++) {
         if (v[i].note == NOTE_NONE && free_i < 0)
@@ -80,8 +91,8 @@ int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_m
     v[i].note = note;
     v[i].gate_on = 1;
     v[i].age = now_ms;
-    voice_freq(&v[i], note, 44100.0f);
-    plaits_voice_note_on(v[i].plaits_storage.bytes, note);
+    voice_freq(&v[i], note_f, 44100.0f);
+    plaits_voice_note_on(v[i].plaits_storage.bytes, note_f);
     envelope_adsr_gate_on(&v[i].env);
     return i;
 }

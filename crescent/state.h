@@ -22,7 +22,14 @@
 enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, N_SCREEN };
 
 enum { SEQ_KEYS, SEQ_STEP, N_SEQMODE };
-enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, N_ARPMODE };
+enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, N_ARPMODE };
+/* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
+ * (not real MIDI/MPE -- see docs/ALPHA.md for exactly what changed). ALGORITHM both picks and (re)grows one of
+ * six starter topologies; K1-4 are Speed, Centre, Spread, Bend, exactly as the doc's section 2. */
+enum { RT_BROAD_OAK, RT_TALL_CONIFER, RT_WEEPING_WILLOW, RT_DESERT_SCRUB, RT_LIGHTNING_CORAL, RT_ASYMMETRIC_BONSAI,
+       N_RT_TOPOLOGY };
+#define RT_MAX_BRANCHES 64   /* the doc's K_max */
+#define RT_MAX_ACTIVE 4      /* this engine's real polyphony (POLY); at most this many Raintree notes at once */
 enum { ARPDIR_UP, ARPDIR_DOWN, ARPDIR_ASPLAYED, ARPDIR_RANDOM, N_ARPDIR };
 #define N_ARPSUBDIV 4                      /* 1/4, 1/8, 1/16, 1/8T: arp.c's SUBDIV_TICKS */
 
@@ -94,6 +101,23 @@ typedef struct {
 } seq_t;
 
 /* -------------------------------------------------------------------------- arp --- */
+/* One grown branch segment (the doc's section 3): position/shape attributes already normalized to
+ * [-1,1]x[0,1]/[0,1] as grown, so drawing and the pitch/bend mapping can both read them directly. */
+typedef struct {
+    float x0, y0, x1, y1;      /* endpoints, tree space: x in [-1,1], y in [0,1] (0 = root, 1 = crown tip) */
+    float thickness;           /* 0..1, pipe-model, normalized so the thickest trunk segment is 1.0 */
+    float y_pos, x_pos;        /* the doc's y_pos/x_pos: the midpoint, same normalization as x0/y0 above */
+    float length;              /* 0..1, normalized to the longest segment grown this tree */
+    float excitation;          /* 0..1, set to 1 when a note fires on this branch, decays every UI frame:
+                                 * the visualization's "vibrate" (app.c), not read for anything musical */
+} rt_branch_t;
+
+typedef struct {
+    uint8_t branch;            /* RT_MAX_ACTIVE slots: which branch is sounding this note */
+    int8_t note;               /* NOTE_NONE: the slot is free */
+    uint32_t release_at_ms;    /* plat_ms() deadline for this note's own gate length */
+} rt_active_t;
+
 typedef struct {
     uint8_t mode;              /* ARP_* */
     uint8_t direction;         /* ARPDIR_* */
@@ -104,6 +128,14 @@ typedef struct {
 
     uint8_t tm_length;         /* TURING: 1..16 */
     tm_t tm;
+
+    uint8_t rt_topology;       /* RAINTREE: RT_*; also regrows the tree when ALGORITHM changes it */
+    uint8_t rt_n_branches;
+    rt_branch_t rt_branches[RT_MAX_BRANCHES];
+    float rt_speed, rt_centre, rt_spread, rt_bend; /* RAINTREE's K1-4, each 0..1 */
+    float rt_next_event_s;     /* seconds left until the stochastic timer's next event (arp.c) */
+    uint32_t rt_rng;
+    rt_active_t rt_active[RT_MAX_ACTIVE];
 
     int8_t held[POLY];         /* the note-in set from SEQ, as last changed (NOTE_NONE: unused slots) */
     uint8_t held_n;

@@ -112,10 +112,10 @@ extern "C" void plaits_voice_set_engine(void *storage, int engine)
     v->active->LoadUserData(0);
 }
 
-extern "C" void plaits_voice_note_on(void *storage, int8_t note)
+extern "C" void plaits_voice_note_on(void *storage, float note)
 {
     Voice *v = static_cast<Voice *>(storage);
-    v->note = (float)note + kTuneOffset;
+    v->note = note + kTuneOffset;
     v->gate = 1;
     v->trigger_pending = 1;
 }

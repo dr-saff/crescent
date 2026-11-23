@@ -69,7 +69,7 @@ static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "EN
 static const char *const OSC_NAMES[N_OSC] = {
     "BASS", "HARM", "SAWX", "VIRT AN", "WAVSHP", "FM", "GRAIN", "WAVTBL", "STRING"
 };
-static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING"};
+static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
@@ -186,6 +186,14 @@ static int input_arp(uint32_t k, int32_t e)
     } else if (k == EN_ALGO && e) {
         if (arp.mode == ARP_ARPEGGIATE) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); touch_param("ARP DIRECTION"); app_say("DIR", ARPDIR_NAMES[arp.direction]); }
         else if (arp.mode == ARP_TURING) { arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16); touch_param("TURING LENGTH"); app_say("LENGTH", ""); }
+        else if (arp.mode == ARP_RAINTREE) {
+            /* ALGORITHM both picks and regrows the topology in one action, collapsing the doc's separate
+             * Preset Selector + Seed/Grow Trigger into one (per the user's own simplification, docs/ALPHA.md) */
+            int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
+            arp_raintree_grow(&arp, topo);
+            touch_param("RAINTREE TOPOLOGY");
+            app_say("TREE", RT_TOPOLOGY_NAMES[arp.rt_topology]);
+        }
     } else if (arp.mode == ARP_ARPEGGIATE) {
         if (k == EN_K1) { arp.subdiv = (uint8_t)step_enum(arp.subdiv, e, N_ARPSUBDIV); touch_param("SUBDIVISION"); app_say("SUBDIV", ""); }
         else if (k == EN_K2) { arp.octaves = (uint8_t)clampi(arp.octaves + e, 1, 4); touch_param("OCTAVES"); app_say("OCTAVES", ""); }
@@ -194,6 +202,11 @@ static int input_arp(uint32_t k, int32_t e)
     } else if (arp.mode == ARP_TURING && k == EN_K1) {
         tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f));
         touch_param("PROBABILITY");
+    } else if (arp.mode == ARP_RAINTREE) {
+        if (k == EN_K1) { arp.rt_speed = step01(arp.rt_speed, e, 0.02f); touch_param("SPEED"); }
+        else if (k == EN_K2) { arp.rt_centre = step01(arp.rt_centre, e, 0.02f); touch_param("CENTRE"); }
+        else if (k == EN_K3) { arp.rt_spread = step01(arp.rt_spread, e, 0.02f); touch_param("SPREAD"); }
+        else if (k == EN_K4) { arp.rt_bend = step01(arp.rt_bend, e, 0.02f); touch_param("BEND"); }
     }
     return 0;
 }
@@ -507,6 +520,43 @@ static void draw_seq_screen(void)
     }
 }
 
+/* Raintree's own small RNG, for the visualization's jitter only (never musical -- arp.c's rt_rng drives the
+ * actual note math). The one place in this alpha with motion on screen, by explicit request: a branch
+ * vibrates briefly when a note fires on it (app_frame keeps redrawing this screen continuously for it). */
+static uint32_t tree_rng = 7777777u;
+static float tree_randf(void)
+{
+    tree_rng ^= tree_rng << 13; tree_rng ^= tree_rng >> 17; tree_rng ^= tree_rng << 5;
+    return (float)(tree_rng & 0xFFFFFFu) * (1.0f / 16777216.0f);
+}
+
+static void draw_raintree(void)
+{
+    /* to the right of the ARP-mode list (list_options(8,110,36,...), 4 rows * 18px tall: bottom edge y=108),
+     * so the tree never overlaps it */
+    const int32_t cx0 = 120, cy0 = 52, cx1 = 224, cy1 = 146;
+    float cw = (float)(cx1 - cx0), ch = (float)(cy1 - cy0);
+    int i;
+    cv_rect(cx0, cy0, cx1 - cx0, cy1 - cy0, C_LINE);
+    for (i = 0; i < arp.rt_n_branches; i++) {
+        rt_branch_t *b = &arp.rt_branches[i];
+        float sx0 = (float)cx0 + (b->x0 * 0.5f + 0.5f) * cw, sy0 = (float)cy1 - b->y0 * ch;
+        float sx1 = (float)cx0 + (b->x1 * 0.5f + 0.5f) * cw, sy1 = (float)cy1 - b->y1 * ch;
+        uint16_t color = b->excitation > 0.05f ? CR_GREEN : (b->thickness > 0.55f ? CR_YELLOW : C_GRAY);
+        if (b->excitation > 0.05f) { /* jitter the tip, perpendicular to the branch, scaled by excitation */
+            float dx = sx1 - sx0, dy = sy1 - sy0, len = fm_sqrtf(dx * dx + dy * dy);
+            float px, py, off;
+            if (len < 1e-3f) len = 1.0f;
+            px = -dy / len; py = dx / len;
+            off = (tree_randf() * 2.0f - 1.0f) * b->excitation * 3.0f;
+            sx1 += px * off; sy1 += py * off;
+        }
+        cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
+        if (b->thickness > 0.5f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
+        b->excitation *= 0.85f; /* decays every redraw of this screen; cosmetic only */
+    }
+}
+
 static void draw_arp_screen(void)
 {
     title(0);
@@ -520,6 +570,13 @@ static void draw_arp_screen(void)
     } else if (arp.mode == ARP_TURING) {
         knob_num(0, "LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
         knob(1, "PROB", arp.tm.probability, 0);
+    } else if (arp.mode == ARP_RAINTREE) {
+        cv_text(120, 36, &FONT_S, RT_TOPOLOGY_NAMES[arp.rt_topology], CR_YELLOW);
+        draw_raintree();
+        knob(0, "SPEED", arp.rt_speed, 0);
+        knob(1, "CENTRE", arp.rt_centre, 0);
+        knob(2, "SPREAD", arp.rt_spread, 0);
+        knob(3, "BEND", arp.rt_bend, 0);
     }
 }
 
@@ -654,13 +711,16 @@ void app_ui_init(void)
 void app_frame(void)
 {
     uint32_t now;
-    int param_popup_expired, splash_done;
+    int param_popup_expired, splash_done, raintree_animating;
     if (!(boot_splash_until && plat_ms() < boot_splash_until))
         input(); /* no panel input while the splash shows: nothing to act on yet, and nothing should */
     now = plat_ms();
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
     splash_done = boot_splash_until && now >= boot_splash_until;
-    if (ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done) {
+    /* Raintree's branch-vibrate feedback needs this screen to keep redrawing on its own while it's up, the one
+     * deliberate exception to this alpha's general no-animation rule (docs/ALPHA.md) */
+    raintree_animating = screen == SCR_ARP && arp.mode == ARP_RAINTREE && !(boot_splash_until && now < boot_splash_until);
+    if (ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done || raintree_animating) {
         if (now >= msg_until) msg_until = 0;
         if (param_popup_expired) last_param_at = 0; /* one redraw back to the screen title, not one every frame after */
         if (splash_done) boot_splash_until = 0;      /* likewise: one redraw into HOME, not one every frame after */
@@ -705,6 +765,10 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "seq_running")) *got = seq.running;
     else if (!strcmp(what, "seq_recording")) *got = seq.recording;
     else if (!strcmp(what, "any_voice_active")) *got = voice_any_active(voices);
+    else if (!strcmp(what, "rt_excited")) {
+        int i; *got = 0;
+        for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
+    }
     else if (!strncmp(what, "turns", 5)) *got = ui_turns[atoi(what + 5) % NE];
     else return 0;
     return 1;

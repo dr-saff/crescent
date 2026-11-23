@@ -22,6 +22,7 @@ void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
 /* note: MIDI note number. velocity01: 0..1. Steals the oldest active voice past POLY simultaneous notes.
  * Returns the voice index used. */
 int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms);
+int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms);
 void voice_note_off(voice_t v[POLY], int8_t note);
 void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no release tail */
 

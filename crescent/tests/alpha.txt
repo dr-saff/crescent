@@ -142,6 +142,34 @@ shot arp_arpeggiate.png
 turn SELECT 1
 wait 30
 expect arp_mode 2
+
+# RAINTREE: screenshot the default tree (Broad Oak), cycle ALGORITHM through a couple more topologies with a
+# screenshot of each, crank Speed up (K1) for a fast test, hold a few notes, and confirm a branch actually
+# excites (visibly "vibrates") from a real note-fire -- docs/raintree_midi_arpeggiator_specification.md
+turn SELECT 1
+wait 950
+expect arp_mode 3
+shot raintree_broad_oak.png
+turn ALGO 1
+wait 950
+shot raintree_tall_conifer.png
+turn ALGO 1
+wait 950
+shot raintree_weeping_willow.png
+turn K1 10
+wait 30
+key 0 down
+wait 30
+key 2 down
+wait 30
+key 4 down
+wait 400
+expect rt_excited 1
+shot raintree_excited.png
+key 0 up
+key 2 up
+key 4 up
+wait 30
 turn SELECT 1
 wait 30
 expect arp_mode 0

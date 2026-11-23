@@ -50,7 +50,7 @@ void plaits_voice_init(void *storage);
  * to call again with the same engine (a clean Reset()). */
 void plaits_voice_set_engine(void *storage, int engine);
 
-void plaits_voice_note_on(void *storage, int8_t note);
+void plaits_voice_note_on(void *storage, float note);
 void plaits_voice_note_off(void *storage);
 
 /* 0..1 each; mapped to Plaits' own timbre/morph/harmonics (EngineParameters), the three controls every engine

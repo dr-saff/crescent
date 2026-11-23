@@ -17,6 +17,11 @@ void arp_init(arp_t *a)
     a->hold = 0;
     a->tm_length = 8;
     tm_init(&a->tm, 1);
+    a->rt_speed = 0.3f; a->rt_centre = 0.5f; a->rt_spread = 0.3f; a->rt_bend = 0.2f;
+    a->rt_next_event_s = 0.2f;
+    a->rt_rng = 0x52545245u; /* "RTRE", any nonzero seed */
+    for (i = 0; i < RT_MAX_ACTIVE; i++) a->rt_active[i].note = NOTE_NONE;
+    arp_raintree_grow(a, RT_BROAD_OAK);
     for (i = 0; i < POLY; i++) a->held[i] = NOTE_NONE;
     a->held_n = 0;
     a->step_idx = 0;
@@ -80,10 +85,241 @@ void arp_panic(arp_t *a, voice_t v[POLY])
 {
     int i;
     if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
+    for (i = 0; i < RT_MAX_ACTIVE; i++)
+        if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
     for (i = 0; i < POLY; i++) a->held[i] = NOTE_NONE;
     a->held_n = 0;
     a->gate_open = 0;
     a->clock_phase = 0.0f;
+}
+
+/* ------------------------------------------------------------- raintree --- */
+/* docs/raintree_midi_arpeggiator_specification.md section 4: Space Colonization growth (Runions et al., 2007)
+ * and its six starter topologies, run once (control-thread only, never the audio ISR) whenever SEL's ALGORITHM
+ * changes -- see arp_raintree_grow below and input_arp in app.c. */
+enum { RT_SHAPE_ELLIPSE, RT_SHAPE_CONE, RT_SHAPE_RECT };
+typedef struct {
+    uint8_t shape;
+    float p0, p1, p2, p3;      /* ellipse: cx,cy,rx,ry; cone: y0,y1,r0,r1; rect: x0,x1,y0,y1 */
+    int n_points;
+    float d_i, d_k, step, gx, gy;
+    uint8_t gx_random_sign;    /* Desert Scrub's "(+-0.15, -0.05)": randomize gx's sign per node */
+} rt_topology_t;
+static const rt_topology_t RT_TOPO[N_RT_TOPOLOGY] = {
+    /* shape              p0     p1     p2     p3    N    d_i    d_k    step    gx     gy    +-gx */
+    {RT_SHAPE_ELLIPSE,  0.00f, 0.65f, 0.85f, 0.35f, 150, 0.25f, 0.06f, 0.030f, 0.00f,  0.00f, 0}, /* Broad Oak */
+    {RT_SHAPE_CONE,     0.15f, 0.98f, 0.40f, 0.05f, 100, 0.18f, 0.04f, 0.025f, 0.00f,  0.30f, 0}, /* Tall Conifer */
+    {RT_SHAPE_ELLIPSE,  0.00f, 0.72f, 0.85f, 0.52f, 180, 0.22f, 0.04f, 0.040f, 0.00f, -0.45f, 0}, /* Weeping Willow:
+        a dome-plus-skirt reaching y=0.20 approximated as one ellipse of the same vertical extent */
+    {RT_SHAPE_RECT,    -0.90f, 0.90f, 0.15f, 0.45f,  55, 0.35f, 0.09f, 0.025f, 0.15f, -0.05f, 1}, /* Desert Scrub */
+    {RT_SHAPE_RECT,    -0.45f, 0.45f, 0.10f, 0.95f,  45, 0.50f, 0.10f, 0.050f, 0.00f,  0.10f, 0}, /* Lightning/Coral */
+    {RT_SHAPE_ELLIPSE,  0.35f, 0.55f, 0.55f, 0.30f,  75, 0.28f, 0.07f, 0.030f, 0.35f,  0.05f, 0}, /* Asymmetric Bonsai */
+};
+const char *const RT_TOPOLOGY_NAMES[N_RT_TOPOLOGY] = {
+    "BROAD OAK", "TALL CONIFER", "WEEPING WILLOW", "DESERT SCRUB", "LIGHTNING", "BONSAI"
+};
+
+#define RT_MAX_POINTS 180
+#define RT_MAX_NODES (RT_MAX_BRANCHES + 1)
+static float rt_px[RT_MAX_POINTS], rt_py[RT_MAX_POINTS];
+static uint8_t rt_alive[RT_MAX_POINTS];
+static float rt_nx[RT_MAX_NODES], rt_ny[RT_MAX_NODES];
+static int16_t rt_parent[RT_MAX_NODES];
+
+static float rt_randf(uint32_t *rng) { return (float)(tm__xorshift32(rng) & 0xFFFFFFu) * (1.0f / 16777216.0f); }
+
+static void rt_seed_point(const rt_topology_t *t, uint32_t *rng, float *px, float *py)
+{
+    int tries;
+    for (tries = 0; tries < 60; tries++) {
+        float x, y;
+        if (t->shape == RT_SHAPE_ELLIPSE) {
+            float nx = rt_randf(rng) * 2.0f - 1.0f, ny = rt_randf(rng) * 2.0f - 1.0f;
+            if (nx * nx + ny * ny > 1.0f) continue;
+            x = t->p0 + nx * t->p2; y = t->p1 + ny * t->p3;
+        } else if (t->shape == RT_SHAPE_CONE) {
+            float r;
+            y = t->p0 + rt_randf(rng) * (t->p1 - t->p0);
+            r = t->p2 + (t->p3 - t->p2) * (y - t->p0) / (t->p1 - t->p0);
+            x = (rt_randf(rng) * 2.0f - 1.0f) * r;
+        } else {
+            x = t->p0 + rt_randf(rng) * (t->p1 - t->p0);
+            y = t->p2 + rt_randf(rng) * (t->p3 - t->p2);
+        }
+        *px = x; *py = y;
+        return;
+    }
+    *px = 0.0f; *py = (t->shape == RT_SHAPE_CONE) ? t->p0 : t->p1;
+}
+
+void arp_raintree_grow(arp_t *a, int topology)
+{
+    const rt_topology_t *t = &RT_TOPO[topology % N_RT_TOPOLOGY];
+    int n_points = t->n_points > RT_MAX_POINTS ? RT_MAX_POINTS : t->n_points;
+    int n_nodes = 1, i, j, iter;
+    float max_len = 0.0f;
+
+    a->rt_topology = (uint8_t)(topology % N_RT_TOPOLOGY);
+    if (!a->rt_rng) a->rt_rng = 0x52545245u;
+
+    for (i = 0; i < n_points; i++) { rt_seed_point(t, &a->rt_rng, &rt_px[i], &rt_py[i]); rt_alive[i] = 1; }
+    rt_nx[0] = 0.0f; rt_ny[0] = 0.0f; rt_parent[0] = -1;
+
+    /* initial trunk, straight up, until a point enters the influence radius of the tip */
+    while (n_nodes < RT_MAX_BRANCHES) {
+        int has_near = 0;
+        float tx = rt_nx[n_nodes - 1], ty = rt_ny[n_nodes - 1] + t->step;
+        rt_nx[n_nodes] = tx; rt_ny[n_nodes] = ty; rt_parent[n_nodes] = (int16_t)(n_nodes - 1);
+        n_nodes++;
+        for (i = 0; i < n_points; i++) {
+            float dx = rt_px[i] - tx, dy = rt_py[i] - ty;
+            if (rt_alive[i] && dx * dx + dy * dy <= t->d_i * t->d_i) { has_near = 1; break; }
+        }
+        if (has_near || ty > 1.6f) break;
+    }
+
+    /* the Space Colonization loop proper: associate, step, kill, repeat */
+    for (iter = 0; iter < 300 && n_nodes < RT_MAX_BRANCHES; iter++) {
+        float accx[RT_MAX_NODES], accy[RT_MAX_NODES];
+        uint8_t assoc[RT_MAX_NODES];
+        int any_near = 0, n_before = n_nodes;
+        for (j = 0; j < n_nodes; j++) { accx[j] = accy[j] = 0.0f; assoc[j] = 0; }
+        for (i = 0; i < n_points; i++) {
+            float best_d2 = -1.0f; int best_j = -1;
+            if (!rt_alive[i]) continue;
+            for (j = 0; j < n_nodes; j++) {
+                float dx = rt_px[i] - rt_nx[j], dy = rt_py[i] - rt_ny[j], d2 = dx * dx + dy * dy;
+                if (d2 <= t->d_i * t->d_i && (best_j < 0 || d2 < best_d2)) { best_d2 = d2; best_j = j; }
+            }
+            if (best_j >= 0) {
+                float dx = rt_px[i] - rt_nx[best_j], dy = rt_py[i] - rt_ny[best_j];
+                float d = fm_sqrtf(dx * dx + dy * dy); if (d < 1e-6f) d = 1e-6f;
+                accx[best_j] += dx / d; accy[best_j] += dy / d;
+                assoc[best_j]++; any_near = 1;
+            }
+        }
+        if (!any_near) break;
+        for (j = 0; j < n_before && n_nodes < RT_MAX_BRANCHES; j++) {
+            float vx, vy, len, gx = t->gx;
+            if (!assoc[j]) continue;
+            vx = accx[j] / assoc[j]; vy = accy[j] / assoc[j];
+            if (t->gx_random_sign) gx = (rt_randf(&a->rt_rng) < 0.5f) ? -gx : gx;
+            vx += gx; vy += t->gy;
+            len = fm_sqrtf(vx * vx + vy * vy); if (len < 1e-6f) len = 1e-6f;
+            vx /= len; vy /= len;
+            rt_nx[n_nodes] = rt_nx[j] + vx * t->step;
+            rt_ny[n_nodes] = rt_ny[j] + vy * t->step;
+            rt_parent[n_nodes] = (int16_t)j;
+            n_nodes++;
+        }
+        for (i = 0; i < n_points; i++) {
+            if (!rt_alive[i]) continue;
+            for (j = 0; j < n_nodes; j++) {
+                float dx = rt_px[i] - rt_nx[j], dy = rt_py[i] - rt_ny[j];
+                if (dx * dx + dy * dy <= t->d_k * t->d_k) { rt_alive[i] = 0; break; }
+            }
+        }
+    }
+
+    a->rt_n_branches = (uint8_t)(n_nodes - 1);
+    for (i = 1; i < n_nodes; i++) {
+        rt_branch_t *b = &a->rt_branches[i - 1];
+        int p = rt_parent[i];
+        float dx, dy;
+        b->x0 = rt_nx[p]; b->y0 = rt_ny[p]; b->x1 = rt_nx[i]; b->y1 = rt_ny[i];
+        b->x_pos = (b->x0 + b->x1) * 0.5f; b->y_pos = (b->y0 + b->y1) * 0.5f;
+        dx = b->x1 - b->x0; dy = b->y1 - b->y0;
+        b->length = fm_sqrtf(dx * dx + dy * dy);
+        if (b->length > max_len) max_len = b->length;
+        b->excitation = 0.0f;
+    }
+    if (max_len > 0.0f)
+        for (i = 0; i < a->rt_n_branches; i++) a->rt_branches[i].length /= max_len;
+
+    /* pipe model thickness, tips to root: r_parent^n = sum(r_child^n), n = 2.2 (section 3). Every child has a
+     * strictly greater node index than its parent (by construction, above), so one descending pass visits
+     * every child before its parent and the accumulation is exact in one sweep. */
+    {
+        float rp[RT_MAX_NODES];
+        uint8_t has_child[RT_MAX_NODES];
+        float max_r = 0.0f;
+        const float n_exp = 2.2f;
+        for (i = 0; i < n_nodes; i++) { rp[i] = 0.0f; has_child[i] = 0; }
+        for (i = 1; i < n_nodes; i++) has_child[rt_parent[i]] = 1;
+        for (i = 1; i < n_nodes; i++) if (!has_child[i]) rp[i] = 1.0f; /* a tip's own base radius^n */
+        for (i = n_nodes - 1; i >= 1; i--) if (rp[i] > 0.0f) rp[rt_parent[i]] += rp[i];
+        for (i = 1; i < n_nodes; i++) { float r = fm_powf(rp[i], 1.0f / n_exp); if (r > max_r) max_r = r; }
+        if (max_r <= 0.0f) max_r = 1.0f;
+        for (i = 1; i < n_nodes; i++) a->rt_branches[i - 1].thickness = fm_powf(rp[i], 1.0f / n_exp) / max_r;
+    }
+}
+
+static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
+{
+    int i, n, chosen = 0;
+    int8_t sorted[POLY];
+    float speed_hz, total, r, acc;
+    rt_branch_t *b;
+
+    for (i = 0; i < RT_MAX_ACTIVE; i++)
+        if (a->rt_active[i].note != NOTE_NONE && now_ms >= a->rt_active[i].release_at_ms) {
+            voice_note_off(v, a->rt_active[i].note);
+            a->rt_active[i].note = NOTE_NONE;
+        }
+
+    n = held_sorted(a, sorted);
+    speed_hz = 0.1f + a->rt_speed * 29.9f; /* the doc's 0.1-30 Hz */
+    if (n == 0 || a->rt_n_branches == 0) { a->rt_next_event_s = 0.2f; return; } /* M=0: pause (section 5) */
+
+    a->rt_next_event_s -= 1.0f / 44100.0f;
+    if (a->rt_next_event_s > 0.0f) return;
+    r = rt_randf(&a->rt_rng); if (r < 1e-6f) r = 1e-6f;
+    a->rt_next_event_s = -fm_logf(r) / speed_hz; /* Poisson inter-onset: dt = -ln(U)/lambda */
+
+    /* branch selection, weighted toward thicker branches so structural branches fire more reliably */
+    total = 0.0f;
+    for (i = 0; i < a->rt_n_branches; i++) total += 0.3f + 0.7f * a->rt_branches[i].thickness;
+    r = rt_randf(&a->rt_rng) * total; acc = 0.0f;
+    for (i = 0; i < a->rt_n_branches; i++) {
+        acc += 0.3f + 0.7f * a->rt_branches[i].thickness;
+        if (r <= acc) { chosen = i; break; }
+    }
+    b = &a->rt_branches[chosen];
+
+    {
+        float delta_y = 2.0f * (b->y_pos - 0.5f);
+        float r_max = 2.0f * (float)n;
+        float offset_f = delta_y * a->rt_spread * r_max;
+        int c = (int)(a->rt_centre * (float)(n - 1) + 0.5f);
+        int offset = (int)(offset_f >= 0.0f ? offset_f + 0.5f : offset_f - 0.5f);
+        int k = c + offset;
+        int idx = k % n; if (idx < 0) idx += n;
+        int oct = (k - idx) / n;
+        int8_t note = (int8_t)(sorted[idx] + 12 * oct);
+        float bend_cents = a->rt_bend * (1.0f - b->thickness) * b->x_pos * 50.0f; /* MaxBendCents = 50, section 5 */
+        float vel01 = (45.0f + b->thickness * 75.0f) / 127.0f;
+        float gate_ms = (80.0f + b->length * 900.0f) * (6.0f / (1.0f + speed_hz)); /* longer branches sustain
+            longer; faster Speed shortens gates, both per section 3.4 */
+        int slot = -1, oldest = 0;
+
+        if (gate_ms > 4000.0f) gate_ms = 4000.0f;
+        if (gate_ms < 30.0f) gate_ms = 30.0f;
+
+        for (i = 0; i < RT_MAX_ACTIVE; i++) if (a->rt_active[i].note == NOTE_NONE) { slot = i; break; }
+        if (slot < 0) { /* this engine's real polyphony is full: retire the Raintree note due to end soonest
+            (never a literal "stuck note": every slot always has a scheduled release) */
+            uint32_t oldest_deadline = a->rt_active[0].release_at_ms;
+            for (i = 1; i < RT_MAX_ACTIVE; i++)
+                if (a->rt_active[i].release_at_ms < oldest_deadline) { oldest_deadline = a->rt_active[i].release_at_ms; oldest = i; }
+            voice_note_off(v, a->rt_active[oldest].note);
+            slot = oldest;
+        }
+        voice_note_on_bend(v, note, bend_cents, vel01, now_ms);
+        a->rt_active[slot].branch = (uint8_t)chosen;
+        a->rt_active[slot].note = note;
+        a->rt_active[slot].release_at_ms = now_ms + (uint32_t)gate_ms;
+        b->excitation = 1.0f; /* the visualization's "vibrate" (app.c draws and decays it); not musical */
+    }
 }
 
 static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n)
@@ -106,6 +342,7 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
     float samples_per_tick;
     if (a->mode == ARP_DISABLED)
         return;
+    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms); return; }
     samples_per_tick = SUBDIV_QN[a->subdiv] * 60.0f / p->tempo_bpm * 44100.0f;
     if (samples_per_tick < 1.0f) samples_per_tick = 1.0f;
 

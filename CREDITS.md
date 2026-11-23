@@ -42,4 +42,9 @@
   built into anything yet.
 - **genkigenki**: [fm1-amb](https://github.com/genkigenki/fm1-amb) (AMB-1), vendored under `third_party/vendor/`
   for its aesthetic and DSP, as reference for future work.
+- **Runions, Lane & Prusinkiewicz** ("Modeling Trees with a Space Colonization Algorithm", 2007): the growth
+  algorithm ARP's RAINTREE mode uses to grow its six topologies (`crescent/arp.c`'s `arp_raintree_grow`),
+  implemented from the published algorithm's description, not from any of their code. The mode itself follows
+  `docs/raintree_midi_arpeggiator_specification.md`, adapted to drive this codebase's own voice engine directly
+  in place of that spec's generic MIDI/MPE output.
 - Fonts: Barlow by The Barlow Project Authors and Terminus by Dimitar Toshkov Zhekov (both SIL OFL 1.1).

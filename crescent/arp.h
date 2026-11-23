@@ -20,3 +20,9 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
 
 /* All physical keys released and the arp isn't holding (K4): stop whatever arp.c currently has sounding. */
 void arp_panic(arp_t *a, voice_t v[POLY]);
+
+/* RAINTREE (docs/raintree_midi_arpeggiator_specification.md): (re)grows one of the N_RT_TOPOLOGY starter trees
+ * via Space Colonization, filling a->rt_branches[0..rt_n_branches-1]. Control-task only (app.c's input, never
+ * the audio ISR): a one-shot, not sample-rate work -- see plat.h's "control task only" convention. */
+void arp_raintree_grow(arp_t *a, int topology);
+extern const char *const RT_TOPOLOGY_NAMES[N_RT_TOPOLOGY];
