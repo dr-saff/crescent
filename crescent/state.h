@@ -49,7 +49,7 @@ enum { LFO_TRIANGLE, LFO_SQUARE, LFO_RANDOM, N_LFOSHAPE };
  * oscillator algorithm is selected isn't a continuous, modulatable thing. LFODEST_SELECT (the spec's "SELECT")
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
 enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4, N_LFODEST };
-enum { FX_CLIP, FX_DELAY, FX_REVERB, N_FX };
+enum { FX_CLIP, FX_DELAY, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, N_FX };
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, N_CLOCKSRC };
 
 /* ---------------------------------------------------------------------- voice --- */
@@ -147,11 +147,36 @@ typedef struct {
 } arp_t;
 
 /* ------------------------------------------------------------------------- fx --- */
+/* FX_GRAIN_CLOUD and FX_GRAIN_BEADS (crescent/fx.c): both read a shared circular capture buffer through a
+ * small pool of overlap-add grains, in the spirit of Mutable Instruments' Clouds (a frozen-buffer "texture"
+ * granulator) and Beads (a pitched granular delay) -- technique informed by reading
+ * third_party/vendor/mutable-instruments/{clouds,beads}/dsp/grain.h, not copied: an original, much simpler
+ * plain-C implementation (no LUT envelopes, no interpolated buffer class). One buffer and one grain pool is
+ * shared between both FX modes (they differ only in how fx.c maps K1-4 to grain position/pitch/density) rather
+ * than doubling the memory footprint for two near-identical engines. FX_GRAIN_BUF_LEN (1 s mono at 44.1 kHz,
+ * ~172 KB) is deliberately shorter than Clouds' typical buffer: this is a bounded alpha on embedded RAM, and
+ * one second is enough for both a visible "freeze" texture and a felt delay time. */
+#define FX_GRAIN_BUF_LEN 44100
+#define FX_N_GRAINS 8
+typedef struct {
+    float pos;      /* fractional read position into grain_buf, in samples */
+    float pitch;    /* playback rate (1.0 = unison) */
+    float age;      /* samples rendered so far, 0..len */
+    float len;      /* grain length in samples */
+} fx_grain_t;
+
 typedef struct {
     float delay_buf[2][44100]; /* 1 s max at 44.1 kHz, stereo */
     uint32_t delay_pos, delay_len;
     float delay_lp[2];
     reverb_plate_t reverb;
+
+    float grain_buf[FX_GRAIN_BUF_LEN]; /* mono capture ring, shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS */
+    uint32_t grain_write;
+    fx_grain_t grains[FX_N_GRAINS];
+    float grain_next_spawn;            /* samples until the next grain is spawned */
+    uint32_t grain_rng;
+    float grain_fb;                    /* FX_GRAIN_BEADS only: last wet sample, fed back into the capture ring */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */

@@ -2,7 +2,8 @@
 
 The first working alpha of Crescent's own app (`crescent/`, on fm1-base/felucca-bsp): a single-part synth, OP-1
 style -- one screen per function (SEQ, ARP, SEL, ENV, EDIT, LFO, FX, GLO, plus a plain HOME status screen), a
-knob-per-function page, plain text, no drawings or animation this alpha.
+knob-per-function page, mostly plain text. Two deliberate exceptions to "no drawings or animation": a boot logo
+and ARP's RAINTREE mode drawing and animating its own generated tree (see below).
 
 ## Build and test
 
@@ -27,12 +28,12 @@ wires into the `--host` and `--web` paths; extending it to the firmware path is 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | HOME | status | -- | -- | -- | -- | -- | -- |
 | SEQ | sequencer | KEYS / STEP (see below) | STEP: length 2-16 | -- | -- | -- | KEYS: chord-hold |
-| ARP | arp/Turing | DISABLED/ARP/TURING | ARP: direction; TURING: length | ARP: subdivision; TURING: probability | ARP: octaves | ARP: gate length | ARP: hold |
+| ARP | arp/Turing/Raintree | DISABLED/ARP/TURING/RAINTREE | ARP: direction; TURING: length; RAINTREE: topology (regrows) | ARP: subdiv; TURING: probability; RAINTREE: Speed | ARP: octaves; RAINTREE: Centre | ARP: gate length; RAINTREE: Spread | ARP: hold; RAINTREE: Bend |
 | SEL | oscillator | (unused) | which of 9 (3 stand-ins + 6 Plaits) | per-algorithm | per-algorithm | per-algorithm | per-algorithm |
 | ENV | ADSR | (unused) | -- | attack | decay | sustain | release |
 | EDIT | filter | (unused) | -- | cutoff | resonance | env amount | key track |
 | LFO | LFO | destination | shape | rate | depth | -- | -- |
-| FX | master FX | (unused) | clip/delay/reverb | per-algorithm | per-algorithm | per-algorithm | per-algorithm |
+| FX | master FX | (unused) | clip/delay/reverb/cloud/beads | per-algorithm | per-algorithm | per-algorithm | per-algorithm |
 | GLO | settings | row | edit row | -- | -- | -- | -- |
 
 PLAY and REC are global transport controls (SEQ's STEP play/stop and record), not tied to whichever screen is
@@ -168,3 +169,99 @@ taken from the paper; retune via the `REVERB_PLATE_*` defines if it needs to be 
 - **PLAY/STOP now also panics** (`voice_all_off` + `arp_panic`) on top of its normal transport start/stop, in
   either direction, regardless of SEQ sub-mode: the reliable way to silence a stuck note (KEYS mode's chord-hold
   latch, most likely) rather than only the exact release gesture the latch itself defines.
+
+## Boot logo and color theme
+
+`crescent/colors.h` replaces `device/gfx.c`'s generic, 5-palette-selectable `C_HI`/`C_AMB`/`C_WHITE` with three
+fixed constants: `CR_YELLOW` (`#FFB800`, Digitakt 1's yellow, the dominant accent -- dials, the current choice
+in a list, "this is on/active"), `CR_WHITE` (`#F0E8D8`, a warm off-white, a second highlight distinct from
+yellow -- a cursor/position marker), and `CR_GREEN` (`#96E1AA`, a light, easy green -- "alive" feedback: the
+transport actually running, a RAINTREE branch that just fired). The theme-independent neutrals
+(`C_BLACK`/`C_LINE`/`C_DIM`/`C_GRAY`) stay as they were: they're plain greys in every built-in palette already,
+so they fit this theme too without needing their own Crescent-specific names.
+
+The boot logo (`assets/crescent.jpeg`, user-supplied) is converted once, by hand, into a compiled-in RGB565
+array (`crescent/logo_data.h`, via `tools/gen_logo.py`: crop to square, resize to 96x96 with Lanczos, pack
+RGB565), not through `device/res.c`'s resource-region mechanism -- that machinery is for large, separately
+transferred, update-time data (samples, and the like); a small fixed boot image doesn't need an install-time
+transfer step, and a compiled-in array is verifiable in host-sim the same way everything else here is. It is
+*not* wired into `tools/build.py`'s build graph like the fonts/words are: a boot logo doesn't change often
+enough to earn that; regenerate it by hand if `assets/crescent.jpeg` ever changes. `app.c` draws it itself for
+`BOOT_SPLASH_MS` (2 s) before the first real draw, in its own cross-platform state (not `device/main_fm1.c`'s
+`APP_SPLASH` hook, which is device-only and invisible to host-sim) -- so it's something `tests/alpha.txt` can
+actually wait out and verify past, rather than a part of the device build that stays unverified like the
+firmware path itself.
+
+## RAINTREE: a 4th ARP mode (procedural trees)
+
+ARP gained a 4th mode, RAINTREE, implementing `docs/raintree_midi_arpeggiator_specification.md` -- a design
+written for a generic MIDI/MPE arpeggiator -- adapted to drive this codebase's own voice engine directly rather
+than emit real MIDI (there is none to emit here). ALGORITHM cycles and *regrows* one of six named topologies
+(Broad Oak, Tall Conifer, Weeping Willow, Desert Scrub, Lightning/Coral, Asymmetric Bonsai) in a single action,
+collapsing the spec's separate preset-select and grow-trigger steps into one, per simplification agreed for
+this adaptation. K1-4 are Speed, Centre, Spread, Bend, exactly as the spec defines them. The held-note set is
+the same mechanism ARP/TURING already use (`held[]`/`held_sorted()` in `arp.c`), not a second implementation.
+
+**Growth** (`arp_raintree_grow`, `crescent/arp.c`): the Space Colonization algorithm (Runions, Lane &
+Prusinkiewicz, 2007), run once per ALGORITHM change on the control/UI thread, never the audio ISR. Each
+topology seeds its attraction points inside its own crown-envelope shape (an ellipse, cone, or rectangle, with
+its own point count, influence/kill radii, step length, and gravity/tropism bias), grows an initial trunk
+straight up until a point enters its tip's influence radius, then alternates associate/step/kill passes up to
+`K_max` = 64 branches. Pipe-model thickness (`r_parent^2.2 = sum(r_child^2.2)`) is computed tip-to-root in a
+single descending pass over the node array: every child is guaranteed a strictly higher index than its parent
+by construction (new nodes are always appended), so one reverse sweep visits every child before its parent and
+the accumulation is exact without a second pass or an explicit tree walk.
+
+**Firing** (`arp_raintree_tick`): the spec's Poisson inter-onset timer (`dt = -ln(U)/lambda`), implemented on
+the same per-sample clock ARP/TURING already divide down for their own subdivisions -- not a separate timer
+mechanism. Each event picks a branch weighted toward thicker ones (so structural branches fire more reliably,
+as intended), maps it to a note via Centre/Spread against the held set (with octave wraparound for spans beyond
+the held set's size), and fires it with a thickness-driven velocity and a length-and-Speed-driven gate length,
+through a new `voice_note_on_bend()` (`crescent/voice.c`) that applies Bend's cents deviation as a real
+fractional-semitone offset straight to the oscillators' Hz -- not as outgoing MIDI pitch bend, since this engine
+has no MIDI output path. `plaits_voice_note_on()` took the same float-note change so the six Plaits engines bend
+too, not just the three stand-in oscillators.
+
+**Not implemented: per-voice stereo pan** (spec section 3.4's `64 + round(x_pos * 50)`). The render pipeline
+sums every voice to mono before duplicating to L/R (`app_render` in `app.c`); there is no per-voice pan state
+anywhere in the engine. Building real panning felt like more scope than one ARP mode should force onto the
+whole audio path, so it's left out rather than half-built -- RAINTREE's other three expression dimensions
+(pitch via Bend, velocity via thickness, gate length via branch length and Speed) are implemented in full.
+
+**Visualization**, explicitly asked for as the one exception (besides the boot logo) to this alpha's otherwise
+static screens: branches draw as lines (`cv_line`), brighter/double-drawn for higher pipe-model thickness, dim
+grey otherwise. A branch that just fired gets `excitation = 1.0`, decaying by x0.85 every redraw of this screen;
+while `excitation > 0.05` its drawn tip jitters by a small random offset perpendicular to the branch, scaled by
+the current excitation -- the "vibrate on note-trigger" effect asked for. `app_frame` force-redraws the ARP
+screen continuously while RAINTREE is showing (the only screen that does), so the decay/jitter is actually
+visible rather than only updating on the next unrelated input. Verified in host-sim: `tests/alpha.txt`
+screenshots three topologies and a new `rt_excited` expectation confirms a held chord excites a branch for real
+within 400 ms of entering the mode.
+
+## FX: two granular algorithms
+
+FX gained two more algorithms, FX_GRAIN_CLOUD and FX_GRAIN_BEADS, in the spirit of Mutable Instruments' Clouds
+(a frozen-buffer "texture" granulator) and Beads (a pitched granular delay) -- technique read from
+`third_party/vendor/mutable-instruments/{clouds,beads}/dsp/grain.h` for the general approach (a circular
+capture buffer, each grain a read position/phase-increment/envelope, overlap-added into the output), not
+ported: Crescent's version has no LUT-based envelopes and no interpolated-buffer class, just linear
+interpolation matching the rest of this plain-C codebase. Both share one capture buffer and one 8-grain pool
+(`fx_grain_common` in `crescent/fx.c`) rather than doubling the memory for two near-identical engines; the
+buffer is 1 s mono (~172 KB) -- deliberately shorter than Clouds' typical few seconds, a bounded choice for an
+alpha on embedded RAM, long enough for both a felt "freeze" texture and a useful granular-delay time.
+
+- **CLOUD**: K1 Position (how far into the last second of captured audio grains center on, near-live to a
+  second ago), K2 Size (20-400 ms), K3 Density (2-40 Hz spawn rate, i.e. how much grains overlap), K4 Mix.
+  Pitch and position get a small fixed random jitter per grain (the brief's "randomized position/size/pitch"),
+  rather than consuming a 4th knob slot on something that reads better as texture than as a tunable parameter.
+- **BEADS**: K1 Delay (~0.5-790 ms behind the write head, read continuously rather than frozen), K2 Pitch
+  (+-1 octave transpose per grain -- Beads' signature move Clouds' texture mode doesn't make), K3 Density (grain
+  rate traded against grain size: glitchy/stuttery at high density, sparser and more percussive at low),
+  K4 Mix. Feedback (echoes re-entering the capture ring) is a fixed internal constant, not a 5th control --
+  a deliberate, bounded simplification rather than a knob this alpha has room for.
+
+Verified in host-sim: `tests/alpha.txt` screenshots both algorithms' per-algo knob labels (the FX screen's knob
+labels are now per-algorithm throughout, `FX_K_LABELS` in `app.c`, matching every other screen's convention --
+previously they were generic "K1".."K4" placeholders) and plays a sustained note through each, checking the
+output peak is real and audible (above -40 dBFS) but not clipping (below -0.3 dBFS): -19.9 dBFS for CLOUD,
+-19.7 dBFS for BEADS in the test's exact settings.

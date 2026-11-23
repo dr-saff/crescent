@@ -75,7 +75,14 @@ static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "RANDOM"};
 static const char *const LFODEST_NAMES[N_LFODEST] = {"NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4"};
-static const char *const FX_NAMES[N_FX] = {"CLIP", "DELAY", "REVERB"};
+static const char *const FX_NAMES[N_FX] = {"CLIP", "DELAY", "REVERB", "CLOUD", "BEADS"};
+static const char *const FX_K_LABELS[N_FX][4] = {
+    {"DRIVE", "LEVEL", "", ""},
+    {"TIME", "FEEDBACK", "TONE", "MIX"},
+    {"DECAY", "DAMPING", "", "MIX"},
+    {"POSITION", "SIZE", "DENSITY", "MIX"},
+    {"DELAY", "PITCH", "DENSITY", "MIX"},
+};
 static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "CLOCK", "MIDI CH", "PANIC"};
 
 void app_say(const char *a, const char *b);
@@ -261,12 +268,11 @@ static int input_lfo(uint32_t k, int32_t e)
     return 0;
 }
 
-static const char *const FX_PARAM_NAMES[4] = {"FX PARAM 1", "FX PARAM 2", "FX PARAM 3", "FX PARAM 4"};
 
 static int input_fx(uint32_t k, int32_t e)
 {
     if (k == EN_ALGO && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_param("FX ALGORITHM"); app_say("FX", FX_NAMES[patch.fx_algo]); return 1; }
-    if (k >= EN_K1 && k <= EN_K4) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); touch_param(FX_PARAM_NAMES[k - EN_K1]); return 1; }
+    if (k >= EN_K1 && k <= EN_K4) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); touch_param(FX_K_LABELS[patch.fx_algo][k - EN_K1]); return 1; }
     return 0;
 }
 
@@ -627,12 +633,11 @@ static void draw_lfo_screen(void)
 
 static void draw_fx_screen(void)
 {
+    int32_t i;
     title(0);
     list_options(8, 100, 36, FX_NAMES, N_FX, patch.fx_algo);
-    knob(0, "K1", patch.fx_k[0], 0);
-    knob(1, "K2", patch.fx_k[1], 0);
-    knob(2, "K3", patch.fx_k[2], 0);
-    knob(3, "K4", patch.fx_k[3], 0);
+    for (i = 0; i < 4; i++)
+        if (FX_K_LABELS[patch.fx_algo][i][0]) knob(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i], 0);
 }
 
 static void draw_glo_screen(void)
@@ -760,6 +765,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "octave")) *got = octave;
     else if (!strcmp(what, "dirty")) *got = patch_dirty;
     else if (!strcmp(what, "osc_algo")) *got = patch.osc_algo;
+    else if (!strcmp(what, "fx_algo")) *got = patch.fx_algo;
     else if (!strcmp(what, "arp_mode")) *got = arp.mode;
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;
     else if (!strcmp(what, "seq_running")) *got = seq.running;
