@@ -1,6 +1,8 @@
 # Crescent's alpha smoke test, in the host simulator: tools/build.py crescent --host, then
 #   crescent/build/host/crescent_host crescent/tests/alpha.txt crescent/build/host
 wait 100
+shot boot_splash.png
+wait 2100
 shot home.png
 
 tap SEQ
