@@ -27,6 +27,7 @@ enum {
     PLAITS_STRING,         /* Karplus-Strong-family plucked/bowed string physical model */
     PLAITS_SWARM,          /* 8-voice sawtooth/sine grain swarm */
     PLAITS_MODAL,          /* mallet-excited modal resonator */
+    PLAITS_ADDITIVE,       /* 24-harmonic additive synthesizer (aux: 8-harmonic organ) */
     N_PLAITS_ENGINE
 };
 

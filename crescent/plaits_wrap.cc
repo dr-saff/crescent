@@ -19,6 +19,7 @@
 #include "plaits/dsp/engine/string_engine.h"
 #include "plaits/dsp/engine/swarm_engine.h"
 #include "plaits/dsp/engine/modal_engine.h"
+#include "plaits/dsp/engine/additive_engine.h"
 
 using namespace plaits;
 using namespace stmlib;
@@ -49,6 +50,7 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     1.60f,  // PLAITS_STRING (also already-enveloped: see docs/ALPHA.md)
     1.50f,  // PLAITS_SWARM (8-voice sawtooth/sine swarm; matches ~-4.8 dBFS peak of VA/WS/FM/Grain at mid params)
     0.80f,  // PLAITS_MODAL (mallet-excited resonator; already-enveloped like STRING, tanh tames initial strike)
+    0.80f,  // PLAITS_ADDITIVE (24-harmonic additive synth; aux: 8-harmonic organ)
 };
 
 // The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
@@ -61,6 +63,7 @@ union EngineUnion {
     StringEngine str;
     SwarmEngine swarm;
     ModalEngine modal;
+    AdditiveEngine additive;
     EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
     ~EngineUnion() {}
 };
@@ -88,6 +91,7 @@ Engine *construct_engine(Voice *v, int engine)
     case PLAITS_STRING: return new (&v->engines.str) StringEngine();
     case PLAITS_SWARM: return new (&v->engines.swarm) SwarmEngine();
     case PLAITS_MODAL: return new (&v->engines.modal) ModalEngine();
+    case PLAITS_ADDITIVE: return new (&v->engines.additive) AdditiveEngine();
     default: return new (&v->engines.va) VirtualAnalogEngine();
     }
 }
