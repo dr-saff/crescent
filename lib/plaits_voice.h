@@ -25,6 +25,7 @@ enum {
     PLAITS_GRAIN,          /* FOF-style formant/grain synthesis */
     PLAITS_WAVETABLE,      /* a 3-dimensional wavetable scan */
     PLAITS_STRING,         /* Karplus-Strong-family plucked/bowed string physical model */
+    PLAITS_SWARM,          /* 8-voice sawtooth/sine grain swarm */
     N_PLAITS_ENGINE
 };
 
