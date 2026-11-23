@@ -26,7 +26,7 @@ static float fx_clip(const patch_t *p, float in)
 {
     float drive = 1.0f + p->fx_k[0] * 15.0f;
     float level = p->fx_k[1];
-    float mix = p->fx_k[3];
+    float mix = p->fx_mix;
     float wet = fm_tanhf(in * drive) * level;
     return in * (1.0f - mix) + wet * mix; /* K4 = mix, same as every other FX algorithm */
 }
@@ -36,7 +36,7 @@ static float fx_delay(fx_state_t *fx, const patch_t *p, float in)
     float time_s = 0.01f + p->fx_k[0] * 0.99f; /* 10..1000 ms */
     float feedback = p->fx_k[1] * 0.95f;
     float tone_cutoff = 500.0f + p->fx_k[2] * 7500.0f;
-    float mix = p->fx_k[3];
+    float mix = p->fx_mix;
     float lp_coef = fm_clampf(tone_cutoff / 8000.0f, 0.02f, 1.0f);
     uint32_t len = (uint32_t)(time_s * 44100.0f);
     float wet, read_l, read_r, out;
@@ -64,7 +64,7 @@ static float fx_delay(fx_state_t *fx, const patch_t *p, float in)
 
 static float fx_reverb(fx_state_t *fx, const patch_t *p, float in)
 {
-    float mix = p->fx_k[3];
+    float mix = p->fx_mix;
     float l, r, wet;
     reverb_plate_set_decay(&fx->reverb, p->fx_k[0]);
     reverb_plate_set_damping(&fx->reverb, p->fx_k[1]);
@@ -150,7 +150,7 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
     float size_s = 0.02f + p->fx_k[1] * 0.38f;                                 /* 20..400 ms */
     float density_hz = 2.0f + p->fx_k[2] * 38.0f;                              /* 2..40 Hz: overlap amount */
     float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. a second ago */
-    float mix = p->fx_k[3];
+    float mix = p->fx_mix;
     float wet = fx_grain_common(fx, in, center_back, size_s, density_hz, 1.0f, 0.02f, size_s * 0.4f) * 0.4f;
     return in * (1.0f - mix) + wet * mix;
 }
@@ -166,7 +166,7 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
     float density_hz = 3.0f + p->fx_k[2] * 27.0f;        /* 3..30 Hz */
     float size_s = 0.4f / density_hz;                    /* denser -> shorter grains: the glitch/stutter range */
     float center_back = 20.0f + p->fx_k[0] * 35000.0f;   /* ~0.5 ms .. ~790 ms behind the write head */
-    float mix = p->fx_k[3];
+    float mix = p->fx_mix;
     const float feedback = 0.35f;
     float wet = fx_grain_common(fx, in + fx->grain_fb * feedback, center_back, size_s, density_hz, pitch,
                                  0.015f, size_s * 0.1f) * 0.45f;

@@ -134,13 +134,13 @@ int voice_any_active(const voice_t v[POLY])
     return 0;
 }
 
-static float voice_osc_sample(voice_t *vv, int algo)
+static float voice_osc_sample(voice_t *vv, int algo, float aux_mix)
 {
     if (algo == OSC_BASS) return osc_bass_process(&vv->bass);
     if (algo == OSC_HARM) return osc_harm_process(&vv->harm);
     if (algo == OSC_SAWX) return osc_sawx_process(&vv->sawx);
     if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK) {
-        plaits_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK);
+        plaits_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK, aux_mix);
         vv->plaits_block_pos = 0;
     }
     return vv->plaits_block[vv->plaits_block_pos++];
@@ -157,11 +157,18 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
         if (vv->note == NOTE_NONE)
             continue;
 
-        raw = voice_osc_sample(vv, p->osc_algo);
+        raw = voice_osc_sample(vv, p->osc_algo, p->osc_aux_mix); /* osc_aux_mix only does anything for the six
+            Plaits engines (plaits_voice_render blends it in); the three stand-ins ignore the extra argument */
 
         env_val = envelope_adsr_process(&vv->env);
         if (!vv->gate_on && !envelope_adsr_active(&vv->env))
             vv->note = NOTE_NONE; /* released and settled: free for the next steal */
+
+        if (p->filter_drive > 0.0f) { /* EDIT's K3: pre-filter overdrive, a real soft clip ahead of the filter
+            stage, not cosmetic -- gated so drive=0 (the default) is an exact passthrough */
+            float drive_amt = 1.0f + p->filter_drive * 11.0f; /* 1x (no drive) .. 12x pre-filter gain */
+            raw = fm_tanhf(raw * drive_amt);
+        }
 
         cutoff = p->filter_cutoff_hz + p->filter_env_amt * env_val * 8000.0f
                + lfo_cutoff_hz

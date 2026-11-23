@@ -185,16 +185,24 @@ typedef struct {
     uint32_t magic;
     uint8_t osc_algo;                 /* OSC_* */
     float osc_k[4];                   /* 0..1, meaning depends on osc_algo (see screen.c's OSC_LABELS) */
+    float osc_aux_mix;                /* 0..1, SEL's SELECT, Plaits engines only: how much of Engine::Render()'s
+                                        * second ("aux") output blends into the voice, 0 = out only. Inert for
+                                        * the three stand-in oscillators (Bass/Harm/SawX) -- deliberately left
+                                        * unwired there; see docs/ALPHA.md */
 
     float env_a, env_d, env_s, env_r; /* seconds, seconds, 0..1, seconds */
     uint8_t env_curve;                /* ENV_CURVE_* (lib/envelope_adsr.h): SELECT on ENV */
     float filter_cutoff_hz, filter_reso, filter_env_amt, filter_keytrack;
+    float filter_drive;               /* 0..1, EDIT's K3: pre-filter overdrive (tanh soft clip); 0 = exact
+                                        * passthrough, no DSP cost or behavior change for existing patches */
 
     uint8_t lfo_shape, lfo_dest;
     float lfo_rate_hz, lfo_depth;
 
     uint8_t fx_algo;
     float fx_k[4];
+    float fx_mix;                     /* 0..1, FX's SELECT: dry/wet, now uniform across all 5 algorithms
+                                        * (replaces each algorithm's own fx_k[3]) */
 
     float tempo_bpm;
     uint8_t clock_source;             /* CLOCK_* */

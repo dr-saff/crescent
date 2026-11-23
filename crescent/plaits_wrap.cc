@@ -134,7 +134,7 @@ extern "C" void plaits_voice_set_params(void *storage, float timbre01, float mor
     v->harmonics = harmonics01;
 }
 
-extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n)
+extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float aux_mix01)
 {
     Voice *v = static_cast<Voice *>(storage);
     float aux[PLAITS_RENDER_BLOCK];
@@ -157,6 +157,6 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n)
     {
         float gain = kEngineGain[v->active_type];
         for (uint32_t i = 0; i < n; i++)
-            out[i] = fm_tanhf(out[i] * gain);
+            out[i] = fm_tanhf((out[i] + aux[i] * aux_mix01) * gain); /* aux_mix01 = 0: identical to before */
     }
 }

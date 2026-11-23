@@ -20,6 +20,11 @@ wait 30
 shot sel.png
 expect osc_algo 0
 
+# SEL's SELECT (AUX mix) is deliberately inert on the three stand-in oscillators -- confirm it does nothing here
+turn SELECT 10
+wait 30
+expect osc_aux_mix_pct 0
+
 # SEL's waveform preview actually renders through the real osc_*_render calls: BASS's shape, then SAWX's (a
 # visibly different waveform), then its SHAPE knob turned (the same algorithm, a different waveform)
 turn ALGO 2
@@ -50,15 +55,46 @@ shot env_shape_linear.png
 tap EDIT
 wait 1600
 shot edit_response_default.png
+
+# EDIT's SELECT is now ENV AMOUNT (was K3); K3 is freed for a new, real pre-filter overdrive (not cosmetic)
+turn SELECT 20
+wait 30
+shot edit_env_amount.png
 turn K1 10
 wait 30
 turn K2 25
 wait 30
 shot edit_response_resonant.png
+turn K3 30
+wait 30
+shot edit_drive.png
+peakreset
+tap SEL
+wait 30
+key 7 down
+wait 300
+expect any_voice_active 1
+wav filter_drive.wav
+wait 250
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+tap EDIT
+wait 30
+turn K3 -50
+wait 30
+expect filter_drive_pct 0
 
 tap LFO
 wait 1600
 shot lfo.png
+
+# LFO's SELECT is now DEPTH (was K2); K2 is freed for the destination (was SELECT), now a plain K-knob choice
+turn SELECT 10
+wait 30
+shot lfo_depth.png
 turn K1 3
 wait 30
 shot lfo_rate_touched.png
@@ -67,10 +103,21 @@ shot lfo_rate_reverted.png
 turn ALGO 1
 wait 1550
 shot lfo_square.png
+turn K2 2
+wait 30
+shot lfo_dest.png
 
 tap FX
 wait 30
 shot fx.png
+
+# FX's SELECT is now MIX, uniform across all 5 algorithms (was K4); K4 is free on every algorithm now.
+# Defaults fully wet (1.0), so turn it down to actually show a change.
+turn SELECT -30
+wait 30
+shot fx_mix.png
+turn SELECT 30
+wait 30
 
 # FX: the two new granular algorithms (FX_GRAIN_CLOUD, FX_GRAIN_BEADS) -- cycle ALGO to each, screenshot their
 # per-algo knob labels, then play a sustained note through each and confirm the output is real and audible but
@@ -124,8 +171,9 @@ tap GLO
 wait 1600
 shot glo_tempo.png
 
-# GLO's value is edited by ALGORITHM, not a K knob: no dial drawn for it any more, an explicit "TURN ALGORITHM
-# TO EDIT" hint instead, so it can't be mistaken for a K4 control (docs/ALPHA.md)
+# GLO's SELECT keeps its existing job (picks the row) -- same top-left dial treatment every other screen's
+# SELECT now gets. Its value is still edited by ALGORITHM, not a K knob: an explicit "TURN ALGORITHM TO EDIT"
+# hint, so it can't be mistaken for a K4 control (docs/ALPHA.md)
 turn SELECT 1
 wait 1550
 shot glo_clock.png
@@ -158,6 +206,23 @@ expect osc_algo 2
 turn ALGO 1
 wait 30
 expect osc_algo 3
+
+# now on a Plaits engine (VIRT AN): SELECT (AUX mix) is live here, unlike the three stand-ins above
+turn SELECT 15
+wait 1550
+expect osc_aux_mix_pct 30
+shot sel_aux_mix.png
+peakreset
+key 7 down
+wait 300
+wav aux_mix.wav
+wait 250
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
 turn ALGO 1
 wait 30
 expect osc_algo 4
@@ -221,54 +286,36 @@ expect seq_running 0
 turn K4 1
 wait 50
 
-# ARP: cycle through DISABLED / ARP / TURING / RAINTREE. Option lists (mode, direction, topology, ...) are now
-# a transient fullscreen overlay, not a permanent side panel: shown only while the controlling knob is within
-# PARAM_POPUP_MS (1.5s) of being touched, then replaced by a small "current choice" label and the screen's own
-# content (knobs, visualizations) filling the freed space -- docs/ALPHA.md. Captured explicitly here: one shot
-# mid-turn (the fullscreen list), one past the timeout (collapsed, with the enlarged tree already showing).
+# ARP: ALGORITHM now exclusively picks the sub-mode (DISABLED/ARP/TURING/RAINTREE) -- previously SELECT's job.
+# Option lists are a transient fullscreen overlay, not a permanent side panel: shown only while the controlling
+# knob is within PARAM_POPUP_MS (1.5s) of being touched, then replaced by a small "current choice" label and
+# the screen's own content filling the freed space (docs/ALPHA.md). The transient-list bug fix (continuous
+# turning must keep the list up throughout, not flash once and drop) is verified here: three separate ALGO
+# touches, 300ms apart, each still showing the fullscreen list.
 tap ARP
 wait 30
-turn SELECT 1
-wait 30
-expect arp_mode 1
-
-# transient list bug fix: continuous turning must keep the list up throughout (each tick both moves the
-# selection and resets the idle timer), not just flash on the first touch -- it used to be masked almost
-# immediately by the old app_say toast firing on every touch, which list controls no longer do (docs/ALPHA.md)
 turn ALGO 1
 wait 300
 shot arp_list_continuous_1.png
+expect arp_mode 1
 turn ALGO 1
 wait 300
 shot arp_list_continuous_2.png
+expect arp_mode 2
 turn ALGO 1
 wait 300
 shot arp_list_continuous_3.png
-wait 1550
-shot arp_arpeggiate.png
-
-# K4 (HOLD) is a plain boolean toggle, not a list: turning it must behave like any other knob touch (a small
-# transient label) and must NOT blank the rest of the screen -- a real bug report, traced to this toggle (and
-# SEQ's identical chord-hold) calling app_say's fullscreen toast on top of touch_param (docs/ALPHA.md)
-turn K4 1
-wait 60
-shot arp_hold_toggle.png
-
-turn SELECT 1
-wait 30
-expect arp_mode 2
-
-# RAINTREE: screenshot the default tree (Broad Oak), cycle ALGORITHM through a couple more topologies with a
-# screenshot of each, crank Speed up (K1) for a fast test, hold a few notes, and confirm a branch actually
-# excites (visibly "vibrates") from a real note-fire -- docs/raintree_midi_arpeggiator_specification.md
-turn SELECT 1
-wait 1550
 expect arp_mode 3
+wait 1550
 shot raintree_broad_oak.png
-turn ALGO 1
+
+# RAINTREE: SELECT now picks+regrows the topology (was ALGORITHM); K1-4 (Speed/Centre/Spread/Bend) unchanged.
+# Screenshot a couple more topologies, crank Speed up (K1) for a fast test, hold a few notes, and confirm a
+# branch actually excites (visibly "vibrates") from a real note-fire.
+turn SELECT 1
 wait 1550
 shot raintree_tall_conifer.png
-turn ALGO 1
+turn SELECT 1
 wait 1550
 shot raintree_weeping_willow.png
 turn K1 10
@@ -285,24 +332,55 @@ key 0 up
 key 2 up
 key 4 up
 wait 30
+
+# ARPEGGIATE: SELECT is now HOLD (was K4); K4 is now DIRECTION (was ALGORITHM). HOLD must behave like any
+# other knob touch (a small transient label), not blank the screen -- the user's reported bug, traced here
+# (and to SEQ's identical chord-hold, fixed last round) rather than to SEL as first described.
+turn ALGO 2
+wait 1550
+expect arp_mode 1
+shot arp_arpeggiate.png
 turn SELECT 1
+wait 60
+expect arp_hold 1
+shot arp_hold_toggle.png
+turn K4 1
+wait 30
+expect arp_direction 1
+expect arp_mode 1
+
+# TURING: SELECT is now sequence length (was ALGORITHM); K1 (probability) unchanged.
+turn ALGO 1
+wait 1550
+expect arp_mode 2
+turn SELECT 3
+wait 30
+shot arp_turing.png
+
+turn ALGO 2
 wait 30
 expect arp_mode 0
 
-# SEQ STEP: set length, write a couple of steps, play, stop
+# SEQ STEP: SELECT and ALGORITHM swap roles here (docs/ALPHA.md) -- SELECT is now LENGTH (was ALGORITHM),
+# ALGORITHM is now the step-index select (was SELECT). The reported bug (changing STEP length blanked the
+# screen) is verified fixed here: a screenshot right after the length change still shows the step grid.
 tap SEQ
 wait 30
 tap SEQ
-wait 30
+wait 1600
 expect seq_mode 1
-turn ALGO 2
-wait 30
+shot seq_step.png
+turn SELECT 2
+wait 60
+expect seq_length 10
+shot seq_length_change.png
 key 0 down
 wait 30
 key 0 up
 wait 30
-turn SELECT 1
+turn ALGO 1
 wait 30
+expect seq_edit_step 1
 key 2 down
 wait 30
 key 2 up

@@ -22,16 +22,19 @@ static void patch_defaults(patch_t *p)
     p->magic = PATCH_MAGIC;
     p->osc_algo = OSC_BASS;
     for (i = 0; i < 4; i++) p->osc_k[i] = 0.3f;
+    p->osc_aux_mix = 0.0f; /* SEL's SELECT, Plaits engines only: 0 = aux fully discarded, matching the exact
+        prior behavior (the wrapper used to throw it away unconditionally) */
     p->env_a = 0.01f; p->env_d = 0.2f; p->env_s = 0.7f; p->env_r = 0.3f;
     p->env_curve = ENV_CURVE_EXP;
     p->filter_cutoff_hz = 2000.0f; p->filter_reso = 0.2f; p->filter_env_amt = 0.3f; p->filter_keytrack = 0.0f;
+    p->filter_drive = 0.0f; /* EDIT's new K3: off by default (an exact passthrough, see voice.c) */
     p->lfo_shape = LFO_TRIANGLE; p->lfo_dest = LFODEST_NONE;
     p->lfo_rate_hz = 2.0f; p->lfo_depth = 0.3f;
     p->fx_algo = FX_CLIP;
     for (i = 0; i < 4; i++) p->fx_k[i] = 0.3f;
     p->fx_k[1] = 1.0f; /* clip's K2 (output level) at unity by default */
-    p->fx_k[3] = 1.0f; /* clip's new K4 (mix, matching the other four FX algorithms) fully wet by default: keeps
-        CLIP's own prior always-100%-wet behavior rather than silently going quieter now that it has a mix */
+    p->fx_mix = 1.0f; /* FX's SELECT: fully wet by default across every algorithm, matching CLIP's own prior
+        always-100%-wet behavior rather than starting any algorithm inaudibly dry */
     p->tempo_bpm = 120.0f;
     p->clock_source = CLOCK_INTERNAL;
     p->midi_channel = 0;
@@ -68,8 +71,8 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
  * most recently touched one (the exact same last_param_at/PARAM_POPUP_MS window title()'s full-name popup
  * already uses -- see touch_list below). Once that window elapses, or any other control is touched, it
  * collapses back to a small "current choice" label and the screen's normal content (knobs, visualizations). */
-enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_ARPDIR, LIST_RTTOPO, LIST_OSC, LIST_ENVCURVE, LIST_LFOSHAPE,
-       LIST_LFODEST, LIST_FX, LIST_GLO };
+enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_ENVCURVE, LIST_LFOSHAPE, LIST_FX,
+       LIST_GLO };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
 static uint8_t sel_preview_dirty = 1; /* SEL's oscillator waveform preview needs a re-render (see draw_sel_screen) */
@@ -91,12 +94,14 @@ static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "RANDOM"};
 static const char *const LFODEST_NAMES[N_LFODEST] = {"NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4"};
 static const char *const FX_NAMES[N_FX] = {"CLIP", "DELAY", "REVERB", "CLOUD", "BEADS"};
+/* K4 is free on every algorithm now that MIX moved to SELECT (docs/ALPHA.md) -- left unused rather than
+ * speculatively inventing a 4th param; a candidate for a future round. */
 static const char *const FX_K_LABELS[N_FX][4] = {
-    {"DRIVE", "LEVEL", "", "MIX"},
-    {"TIME", "FEEDBACK", "TONE", "MIX"},
-    {"DECAY", "DAMPING", "", "MIX"},
-    {"POSITION", "SIZE", "DENSITY", "MIX"},
-    {"DELAY", "PITCH", "DENSITY", "MIX"},
+    {"DRIVE", "LEVEL", "", ""},
+    {"TIME", "FEEDBACK", "TONE", ""},
+    {"DECAY", "DAMPING", "", ""},
+    {"POSITION", "SIZE", "DENSITY", ""},
+    {"DELAY", "PITCH", "DENSITY", ""},
 };
 static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "CLOCK", "MIDI CH", "PANIC"};
 
@@ -192,15 +197,22 @@ static void midi_in(void)
 }
 
 /* per-screen encoder handling: each returns nonzero if it changed something worth a SAVE */
+/* STEP mode: SELECT and ALGORITHM simply swap roles (docs/ALPHA.md) -- SELECT becomes LENGTH (was ALGORITHM),
+ * ALGORITHM becomes the step-index select (was SELECT). KEYS mode's SELECT (mode switch) is unchanged. */
 static int input_seq(uint32_t k, int32_t e)
 {
-    if (k == EN_SELECT) {
-        if (e && seq.mode == SEQ_STEP) { seq_set_edit_step(&seq, (int)e); touch_param("EDIT STEP"); }
-        else if (e) { seq_set_mode(&seq, (uint8_t)(seq.mode + (e > 0 ? 1 : N_SEQMODE - 1))); touch_list("SEQ MODE", LIST_SEQMODE); }
+    if (k == EN_SELECT && e) {
+        if (seq.mode == SEQ_STEP) {
+            seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS));
+            touch_param("SEQ LENGTH"); /* no app_say: this exact call, paired with a value already shown on
+                screen, was the reported bug -- the toast took draw priority and blanked the step grid */
+        } else {
+            seq_set_mode(&seq, (uint8_t)(seq.mode + (e > 0 ? 1 : N_SEQMODE - 1)));
+            touch_list("SEQ MODE", LIST_SEQMODE);
+        }
     } else if (k == EN_ALGO && seq.mode == SEQ_STEP && e) {
-        seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS));
-        touch_param("SEQ LENGTH");
-        app_say("LENGTH", "");
+        seq_set_edit_step(&seq, (int)e);
+        touch_param("EDIT STEP");
     } else if (k == EN_K4 && e) {
         seq.chord_hold = (uint8_t)!seq.chord_hold;
         touch_param("CHORD HOLD"); /* a plain transient label, not app_say's fullscreen toast -- a boolean
@@ -209,28 +221,39 @@ static int input_seq(uint32_t k, int32_t e)
     return 0;
 }
 
+/* ALGORITHM now exclusively picks DISABLED/ARP/TURING/RAINTREE (was SELECT); SELECT's role is context-
+ * sensitive per sub-mode, taking over whatever each sub-mode used to put on ALGORITHM, since ALGORITHM is now
+ * taken (docs/ALPHA.md): ARPEGGIATE -> HOLD (was K4; K4 is freed for DIRECTION, was ALGORITHM); TURING ->
+ * sequence length (was ALGORITHM); RAINTREE -> topology select+regrow (was ALGORITHM); DISABLED -> inert. */
 static int input_arp(uint32_t k, int32_t e)
 {
-    if (k == EN_SELECT && e) {
+    if (k == EN_ALGO && e) {
         arp.mode = (uint8_t)step_enum(arp.mode, e, N_ARPMODE);
         touch_list("ARP MODE", LIST_ARPMODE);
-    } else if (k == EN_ALGO && e) {
-        if (arp.mode == ARP_ARPEGGIATE) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); touch_list("ARP DIRECTION", LIST_ARPDIR); }
-        else if (arp.mode == ARP_TURING) { arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16); touch_param("TURING LENGTH"); app_say("LENGTH", ""); }
-        else if (arp.mode == ARP_RAINTREE) {
-            /* ALGORITHM both picks and regrows the topology in one action, collapsing the doc's separate
+        return 0;
+    }
+    if (k == EN_SELECT && e) {
+        if (arp.mode == ARP_ARPEGGIATE) {
+            arp.hold = (uint8_t)!arp.hold;
+            touch_param("ARP HOLD"); /* a plain transient label, not app_say's fullscreen toast: found while
+                chasing a report that turning this hid the rest of the screen -- same fix as SEQ's chord-hold */
+        } else if (arp.mode == ARP_TURING) {
+            arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16);
+            touch_param("TURING LENGTH");
+        } else if (arp.mode == ARP_RAINTREE) {
+            /* SELECT both picks and regrows the topology in one action, collapsing the doc's separate
              * Preset Selector + Seed/Grow Trigger into one (per the user's own simplification, docs/ALPHA.md) */
             int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
             arp_raintree_grow(&arp, topo);
             touch_list("RAINTREE TOPOLOGY", LIST_RTTOPO);
         }
-    } else if (arp.mode == ARP_ARPEGGIATE) {
-        if (k == EN_K1) { arp.subdiv = (uint8_t)step_enum(arp.subdiv, e, N_ARPSUBDIV); touch_param("SUBDIVISION"); app_say("SUBDIV", ""); }
-        else if (k == EN_K2) { arp.octaves = (uint8_t)clampi(arp.octaves + e, 1, 4); touch_param("OCTAVES"); app_say("OCTAVES", ""); }
+        return 0;
+    }
+    if (arp.mode == ARP_ARPEGGIATE) {
+        if (k == EN_K1) { arp.subdiv = (uint8_t)step_enum(arp.subdiv, e, N_ARPSUBDIV); touch_param("SUBDIVISION"); }
+        else if (k == EN_K2) { arp.octaves = (uint8_t)clampi(arp.octaves + e, 1, 4); touch_param("OCTAVES"); }
         else if (k == EN_K3) { arp.gate_len = step01(arp.gate_len, e, 0.02f); touch_param("GATE LENGTH"); }
-        else if (k == EN_K4 && e) { arp.hold = (uint8_t)!arp.hold; touch_param("ARP HOLD"); } /* a plain
-            transient label, not app_say's fullscreen toast: found while chasing a report that turning this
-            hid the rest of the screen -- same fix as SEQ's chord-hold, docs/ALPHA.md */
+        else if (k == EN_K4 && e) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); touch_param("ARP DIRECTION"); }
     } else if (arp.mode == ARP_TURING && k == EN_K1) {
         tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f));
         touch_param("PROBABILITY");
@@ -267,6 +290,16 @@ static int input_sel(uint32_t k, int32_t e)
         sel_preview_dirty = 1;
         return 1;
     }
+    /* SELECT = AUX mix, Plaits engines only (docs/ALPHA.md): Engine::Render() always produces a second `aux`
+     * signal this wrapper used to discard entirely; blended back in now, additively, by plaits_voice_render.
+     * Deliberately unwired for the three stand-in oscillators, which have no aux signal -- the user wants to
+     * decide separately what SELECT does there later, so this stays inert rather than owning a placeholder. */
+    if (k == EN_SELECT && e && osc_is_plaits(patch.osc_algo)) {
+        patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
+        touch_param("AUX MIX");
+        sel_preview_dirty = 1;
+        return 1;
+    }
     if (k >= EN_K1 && k <= EN_K4) {
         patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, 0.02f);
         voice_apply_osc_k(voices, &patch);
@@ -294,29 +327,37 @@ static int input_env(uint32_t k, int32_t e)
     return changed;
 }
 
+/* SELECT = Env Amount (was K3); K3 is freed for a new, real pre-filter overdrive control (voice.c), not just
+ * cosmetic (docs/ALPHA.md). */
 static int input_edit(uint32_t k, int32_t e)
 {
+    if (k == EN_SELECT && e) { patch.filter_env_amt = step01(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
     if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 20.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
     if (k == EN_K2) { patch.filter_reso = step01(patch.filter_reso, e, 0.02f); touch_param("RESONANCE"); return 1; }
-    if (k == EN_K3) { patch.filter_env_amt = step01(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
+    if (k == EN_K3) { patch.filter_drive = step01(patch.filter_drive, e, 0.02f); touch_param("DRIVE"); return 1; }
     if (k == EN_K4) { patch.filter_keytrack = step01(patch.filter_keytrack, e, 0.02f); touch_param("KEY TRACK"); return 1; }
     return 0;
 }
 
+/* SELECT = DEPTH (was K2); K2 is freed for LFO's destination (was SELECT), now a plain K-knob choice rather
+ * than a fullscreen list, same convention as ARP's direction on K4 (docs/ALPHA.md). */
 static int input_lfo(uint32_t k, int32_t e)
 {
     if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
-    if (k == EN_SELECT && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_list("LFO DESTINATION", LIST_LFODEST); return 1; }
+    if (k == EN_SELECT && e) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("LFO DEPTH"); return 1; }
     if (k == EN_K1) { patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f); touch_param("LFO RATE"); return 1; }
-    if (k == EN_K2) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("LFO DEPTH"); return 1; }
+    if (k == EN_K2 && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_param("LFO DESTINATION"); return 1; }
     return 0;
 }
 
 
+/* SELECT = MIX, uniform across all 5 algorithms (was K4; fx.c now reads patch.fx_mix, not fx_k[3]). K4 is free
+ * on every algorithm -- left unused rather than speculatively inventing a 4th param (docs/ALPHA.md). */
 static int input_fx(uint32_t k, int32_t e)
 {
     if (k == EN_ALGO && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_list("FX ALGORITHM", LIST_FX); return 1; }
-    if (k >= EN_K1 && k <= EN_K4) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); touch_param(FX_K_LABELS[patch.fx_algo][k - EN_K1]); return 1; }
+    if (k == EN_SELECT && e) { patch.fx_mix = step01(patch.fx_mix, e, 0.02f); touch_param("MIX"); return 1; }
+    if (k >= EN_K1 && k <= EN_K3) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); touch_param(FX_K_LABELS[patch.fx_algo][k - EN_K1]); return 1; }
     return 0;
 }
 
@@ -497,27 +538,53 @@ static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
     }
 }
 
+/* Universal layout (docs/ALPHA.md): the screen title lives top-right; SELECT gets the same knob-style
+ * representation as K1-4 (dial + short name + current value), top-left, on every screen -- including ones
+ * where SELECT's role doesn't change (GLO) and HOME, which has no SELECT role and draws no dial at all.
+ * knob_at is the shared low-level drawing routine; knob()/knob_pct()/knob_num() resolve the K1-4 row's fixed
+ * column positions, select_knob()/select_pct()/select_num() resolve SELECT's fixed top-left position -- same
+ * three-way API, two different places on screen. */
 #define KNOB_R 18
 #define KNOB_CY 168
+#define SELECT_CX 26
+#define SELECT_CY 32
+#define SELECT_R 16
+/* Where a screen's own content (visualization, or GLO's value readout) starts: below SELECT's dial/label/
+ * value, above the K1-4 row (which starts at KNOB_CY - KNOB_R = 150). Shared so every screen's viz box lines
+ * up at the same height. */
+#define CONTENT_Y0 84
+#define CONTENT_Y1 148
+
+static void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, const char *valtext)
+{
+    dial(cx, cy, r, value01);
+    cv_text(cx - text_w(&FONT_XS, label) / 2, cy + r + 6, &FONT_XS, label, C_GRAY);
+    if (valtext) cv_text(cx - text_w(&FONT_XS, valtext) / 2, cy + r + 18, &FONT_XS, valtext, CR_WHITE);
+}
+
+static int32_t knob_col_cx(int32_t col) { return 30 + col * 58; }
+
 static void knob(int32_t col, const char *label, float value01, const char *valtext)
 {
-    int32_t cx = 30 + col * 58;
-    dial(cx, KNOB_CY, KNOB_R, value01);
-    cv_text(cx - text_w(&FONT_XS, label) / 2, KNOB_CY + KNOB_R + 6, &FONT_XS, label, C_GRAY);
-    if (valtext) cv_text(cx - text_w(&FONT_XS, valtext) / 2, KNOB_CY + KNOB_R + 18, &FONT_XS, valtext, CR_WHITE);
+    knob_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value01, valtext);
 }
 
 /* Every knob shows both its name and its current value (docs/ALPHA.md) -- for a generic 0..1 control with no
  * more meaningful unit (most of ARP/SEL/EDIT/LFO/FX's dials), that value is a plain percentage. */
-static void knob_pct(int32_t col, const char *label, float value01)
+static void knob_pct_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01)
 {
     char t[6];
     itoa_dec((int32_t)(value01 * 100.0f + 0.5f), t);
     strcat(t, "%");
-    knob(col, label, value01, t);
+    knob_at(cx, cy, r, label, value01, t);
+}
+static void knob_pct(int32_t col, const char *label, float value01)
+{
+    knob_pct_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value01);
 }
 
-static void knob_num(int32_t col, const char *label, float value01, float lo, float hi, const char *unit)
+static void knob_num_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, float lo, float hi,
+                         const char *unit)
 {
     char t[16];
     int32_t v = (int32_t)(lo + value01 * (hi - lo));
@@ -527,18 +594,40 @@ static void knob_num(int32_t col, const char *label, float value01, float lo, fl
     char buf[12];
     do { buf[n++] = DIG[u % 10u]; u /= 10u; } while (u && n < 10);
     { int32_t j = 0; if (neg) t[j++] = '-'; while (n) t[j++] = buf[--n]; t[j] = 0; if (unit) { int32_t k2 = j; while (*unit) t[k2++] = *unit++; t[k2] = 0; } }
-    knob(col, label, value01, t);
+    knob_at(cx, cy, r, label, value01, t);
+}
+static void knob_num(int32_t col, const char *label, float value01, float lo, float hi, const char *unit)
+{
+    knob_num_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value01, lo, hi, unit);
 }
 
+static void select_knob(const char *label, float value01, const char *valtext)
+{
+    knob_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, valtext);
+}
+static void select_pct(const char *label, float value01)
+{
+    knob_pct_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01);
+}
+static void select_num(const char *label, float value01, float lo, float hi, const char *unit)
+{
+    knob_num_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, lo, hi, unit);
+}
+
+/* Top-right now (was top-left): SELECT's new dial occupies the top-left corner on every screen instead. */
 static void title(const char *sub)
 {
     if (last_param_at && plat_ms() - last_param_at < PARAM_POPUP_MS) {
-        cv_text(8, 6, &FONT_B, last_param_name, CR_YELLOW);
+        cv_text(232 - text_w(&FONT_B, last_param_name), 6, &FONT_B, last_param_name, CR_YELLOW);
         return;
     }
-    {
-        int32_t x = cv_text(8, 6, &FONT_B, SCR_NAMES[screen], CR_WHITE);
-        if (sub) { cv_text(x + 6, 6, &FONT_XS, "/", C_DIM); cv_text(x + 14, 6, &FONT_B, sub, CR_YELLOW); }
+    if (sub) {
+        int32_t x = 232 - (text_w(&FONT_B, SCR_NAMES[screen]) + 14 + text_w(&FONT_B, sub));
+        x = cv_text(x, 6, &FONT_B, SCR_NAMES[screen], CR_WHITE);
+        cv_text(x + 6, 6, &FONT_XS, "/", C_DIM);
+        cv_text(x + 14, 6, &FONT_B, sub, CR_YELLOW);
+    } else {
+        cv_text(232 - text_w(&FONT_B, SCR_NAMES[screen]), 6, &FONT_B, SCR_NAMES[screen], CR_WHITE);
     }
 }
 
@@ -573,12 +662,10 @@ static void draw_hot_list(void)
     switch (hot_list) {
     case LIST_SEQMODE: list_options(8, 224, 36, SEQMODE_NAMES, N_SEQMODE, seq.mode); break;
     case LIST_ARPMODE: list_options(8, 224, 36, ARPMODE_NAMES, N_ARPMODE, arp.mode); break;
-    case LIST_ARPDIR: list_options(8, 224, 36, ARPDIR_NAMES, N_ARPDIR, arp.direction); break;
     case LIST_RTTOPO: list_options(8, 224, 36, RT_TOPOLOGY_NAMES, N_RT_TOPOLOGY, arp.rt_topology); break;
     case LIST_OSC: list_options(8, 224, 36, OSC_NAMES, N_OSC, patch.osc_algo); break;
     case LIST_ENVCURVE: list_options(8, 224, 36, ENVCURVE_NAMES, N_ENV_CURVE, patch.env_curve); break;
     case LIST_LFOSHAPE: list_options(8, 224, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape); break;
-    case LIST_LFODEST: list_options(8, 224, 36, LFODEST_NAMES, N_LFODEST, patch.lfo_dest); break;
     case LIST_FX: list_options(8, 224, 36, FX_NAMES, N_FX, patch.fx_algo); break;
     case LIST_GLO: list_options(8, 224, 36, GLO_NAMES, N_GLOITEM, glo_item); break;
     default: break;
@@ -589,17 +676,17 @@ static void draw_seq_screen(void)
 {
     int32_t i;
     title(0);
-    list_label(8, 36, SEQMODE_NAMES[seq.mode]);
     if (seq.mode == SEQ_KEYS) {
+        select_knob("MODE", (float)seq.mode / (float)(N_SEQMODE - 1), SEQMODE_NAMES[seq.mode]);
         knob(3, "HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
     } else {
+        select_num("LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
         for (i = 0; i < seq.length; i++) {
             uint16_t c = (uint8_t)i == seq.playhead && seq.running ? CR_GREEN /* actively playing: "alive" */
                         : (uint8_t)i == seq.edit_step ? CR_WHITE /* the edit cursor, distinct from "has a note" */
                         : seq.steps[i].note != NOTE_NONE ? CR_YELLOW : C_LINE;
-            cv_rect(120 + (i % 8) * 14, 36 + (i / 8) * 22, 12, 20, c);
+            cv_rect(120 + (i % 8) * 14, CONTENT_Y0 + (i / 8) * 22, 12, 20, c);
         }
-        knob_num(1, "LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     }
 }
 
@@ -615,9 +702,8 @@ static float tree_randf(void)
 
 static void draw_raintree(void)
 {
-    /* the full width now that the mode/topology lists are transient overlays rather than a permanent side
-     * panel (docs/ALPHA.md) -- below the small mode/topology labels (list_label, y=36) and above the dials */
-    const int32_t cx0 = 8, cy0 = 54, cx1 = 232, cy1 = 148;
+    /* the full width, between SELECT's dial (top-left) and the K1-4 row */
+    const int32_t cx0 = 8, cy0 = CONTENT_Y0, cx1 = 232, cy1 = CONTENT_Y1;
     float cw = (float)(cx1 - cx0), ch = (float)(cy1 - cy0);
     int i;
     cv_rect(cx0, cy0, cx1 - cx0, cy1 - cy0, C_LINE);
@@ -643,18 +729,18 @@ static void draw_raintree(void)
 static void draw_arp_screen(void)
 {
     title(0);
-    list_label(8, 36, ARPMODE_NAMES[arp.mode]);
+    list_label(124, 36, ARPMODE_NAMES[arp.mode]); /* ALGORITHM's collapsed state: it picks the sub-mode now */
     if (arp.mode == ARP_ARPEGGIATE) {
-        list_label(124, 36, ARPDIR_NAMES[arp.direction]);
+        select_knob("HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
         knob(0, "SUBDIV", (float)arp.subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[arp.subdiv]);
         knob_num(1, "OCTAVES", (float)(arp.octaves - 1) / 3.0f, 1, 4, "");
         knob_pct(2, "GATE", arp.gate_len);
-        knob(3, "HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
+        knob(3, "DIR", (float)arp.direction / (float)(N_ARPDIR - 1), ARPDIR_NAMES[arp.direction]);
     } else if (arp.mode == ARP_TURING) {
-        knob_num(0, "LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
+        select_num("LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
         knob_pct(1, "PROB", arp.tm.probability);
     } else if (arp.mode == ARP_RAINTREE) {
-        list_label(124, 36, RT_TOPOLOGY_NAMES[arp.rt_topology]);
+        select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         draw_raintree();
         knob_pct(0, "SPEED", arp.rt_speed);
         knob_pct(1, "CENTRE", arp.rt_centre);
@@ -690,7 +776,7 @@ static void sel_render_preview(void)
         while (done < SEL_PREVIEW_N) {
             uint32_t n = SEL_PREVIEW_N - done;
             if (n > PLAITS_RENDER_BLOCK) n = PLAITS_RENDER_BLOCK;
-            plaits_voice_render(sel_prev_plaits.bytes, sel_preview + done, n);
+            plaits_voice_render(sel_prev_plaits.bytes, sel_preview + done, n, patch.osc_aux_mix);
             done += n;
         }
     } else {
@@ -717,7 +803,7 @@ static void sel_render_preview(void)
 
 static void draw_sel_waveform(void)
 {
-    const int32_t x0 = 8, y0 = 54, x1 = 232, y1 = 148;
+    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy;
     float half_h = (float)(y1 - y0) * 0.5f;
     float lo, hi, mid, scale;
@@ -746,7 +832,10 @@ static void draw_sel_screen(void)
 {
     int32_t i;
     title(0);
-    list_label(8, 36, OSC_NAMES[patch.osc_algo]);
+    list_label(124, 36, OSC_NAMES[patch.osc_algo]); /* ALGORITHM's collapsed state */
+    /* SELECT = AUX mix, Plaits engines only; deliberately inert (no dial at all) for the three stand-ins,
+     * which have no aux signal -- the user wants to decide separately what goes there later (docs/ALPHA.md) */
+    if (osc_is_plaits(patch.osc_algo)) select_pct("AUX MIX", patch.osc_aux_mix);
     draw_sel_waveform();
     for (i = 0; i < 4; i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
@@ -797,7 +886,7 @@ static void draw_env_segment(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 
 static void draw_env_shape(void)
 {
-    const int32_t x0 = 8, y0 = 54, x1 = 232, y1 = 148;
+    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float w_min = 20.0f, w_max = 61.0f, w_sustain = 40.0f; /* sums to <= 232-8 at every A/D/R extreme */
     float wa = w_min + fm_clampf(patch.env_a / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
     float wd = w_min + fm_clampf(patch.env_d / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
@@ -814,7 +903,7 @@ static void draw_env_shape(void)
 static void draw_env_screen(void)
 {
     title(0);
-    list_label(8, 36, ENVCURVE_NAMES[patch.env_curve]);
+    select_knob("CURVE", (float)patch.env_curve / (float)(N_ENV_CURVE - 1), ENVCURVE_NAMES[patch.env_curve]);
     draw_env_shape();
     knob_num(0, "ATK", patch.env_a / 4.0f, 0, 4000, "ms");
     knob_num(1, "DCY", patch.env_d / 4.0f, 0, 4000, "ms");
@@ -860,7 +949,7 @@ static void edit_render_response(void)
 
 static void draw_edit_response(void)
 {
-    const int32_t x0 = 8, y0 = 54, x1 = 232, y1 = 148;
+    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
     int32_t i, px = x0, py = y1;
     if (edit_resp_cutoff != patch.filter_cutoff_hz || edit_resp_reso != patch.filter_reso) edit_render_response();
@@ -881,7 +970,7 @@ static void draw_edit_response(void)
  * of its own, just whatever sel_preview and the cutoff/resonance knobs currently are. */
 static void draw_edit_filtered_wave(void)
 {
-    const int32_t x0 = 8, y0 = 54, x1 = 232, y1 = 148;
+    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy;
     float amp = (float)(y1 - y0) / 2.4f;
     filter_lp12_t f;
@@ -902,13 +991,14 @@ static void draw_edit_screen(void)
     char t[16];
     float cutoff01 = (fm_log2f(patch.filter_cutoff_hz) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f));
     title(0);
+    select_pct("AMT", patch.filter_env_amt);
     draw_edit_filtered_wave();
     draw_edit_response();
     itoa_dec((int32_t)patch.filter_cutoff_hz, t);
     strcat(t, "Hz"); /* t is 16 bytes; filter_cutoff_hz is clamped under 18000, so this always fits */
     knob(0, "CUT", cutoff01, t);
     knob_pct(1, "RES", patch.filter_reso);
-    knob_pct(2, "AMT", patch.filter_env_amt);
+    knob_pct(2, "DRIVE", patch.filter_drive);
     knob_pct(3, "KEY", patch.filter_keytrack);
 }
 
@@ -932,7 +1022,7 @@ static float lfo_shape_value(float frac)
 
 static void draw_lfo_waveform(void)
 {
-    const int32_t x0 = 8, y0 = 54, x1 = 232, y1 = 148;
+    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const int32_t n = 120;
     int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy, cursor_x, cursor_y;
     float amp = (float)(y1 - y0) / 2.4f;
@@ -954,22 +1044,24 @@ static void draw_lfo_screen(void)
     char t[16];
     float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
     title(0);
-    list_label(8, 36, LFOSHAPE_NAMES[patch.lfo_shape]);
-    list_label(124, 36, LFODEST_NAMES[patch.lfo_dest]);
+    select_pct("DEPTH", patch.lfo_depth);
+    list_label(124, 36, LFOSHAPE_NAMES[patch.lfo_shape]); /* ALGORITHM's collapsed state */
     draw_lfo_waveform();
     itoa_dec((int32_t)(patch.lfo_rate_hz * 100.0f), t);
     strcat(t, "cHz");
     knob(0, "RATE", rate01, t);
-    knob_pct(1, "DEPTH", patch.lfo_depth);
+    knob(1, "DEST", (float)patch.lfo_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[patch.lfo_dest]);
 }
 
 static void draw_fx_screen(void)
 {
     int32_t i;
     title(0);
-    list_label(8, 36, FX_NAMES[patch.fx_algo]);
-    for (i = 0; i < 4; i++)
+    select_pct("MIX", patch.fx_mix);
+    list_label(124, 36, FX_NAMES[patch.fx_algo]); /* ALGORITHM's collapsed state */
+    for (i = 0; i < 3; i++)
         if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
+    /* K4 is free on every algorithm now (docs/ALPHA.md) -- no dial drawn there */
 }
 
 /* GLO is the one screen allowed to be menu-like (docs/ALPHA.md): SELECT picks the row, ALGORITHM (not a K
@@ -980,20 +1072,22 @@ static void draw_glo_screen(void)
 {
     char t[20];
     title(0);
-    list_label(8, 36, GLO_NAMES[glo_item]);
-    cv_text(8, 58, &FONT_XS, "TURN ALGORITHM TO EDIT", C_GRAY);
+    /* SELECT keeps its existing job (picks the row) -- just the same top-left dial treatment every other
+     * screen's SELECT now gets, in place of the old list_label (docs/ALPHA.md). */
+    select_knob("ROW", (float)glo_item / (float)(N_GLOITEM - 1), GLO_NAMES[glo_item]);
+    cv_text(8, CONTENT_Y0, &FONT_XS, "TURN ALGORITHM TO EDIT", C_GRAY);
     if (glo_item == GLO_TEMPO) {
         itoa_dec((int32_t)patch.tempo_bpm, t);
         strcat(t, " BPM");
-        cv_text(8, 76, &FONT_M, t, CR_YELLOW);
+        cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_CLOCK) {
-        cv_text(8, 76, &FONT_M, patch.clock_source == CLOCK_INTERNAL ? "INTERNAL" : "EXTERNAL", CR_YELLOW);
+        cv_text(8, CONTENT_Y0 + 18, &FONT_M, patch.clock_source == CLOCK_INTERNAL ? "INTERNAL" : "EXTERNAL", CR_YELLOW);
     } else if (glo_item == GLO_MIDICH) {
         t[0] = 'C'; t[1] = 'H'; t[2] = ' ';
         itoa_dec(patch.midi_channel + 1, t + 3);
-        cv_text(8, 76, &FONT_M, t, CR_YELLOW);
+        cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_PANIC) {
-        cv_text(8, 76, &FONT_S, "PRESS ALGORITHM", CR_YELLOW);
+        cv_text(8, CONTENT_Y0 + 18, &FONT_S, "PRESS ALGORITHM", CR_YELLOW);
     }
 }
 
@@ -1126,6 +1220,12 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "dirty")) *got = patch_dirty;
     else if (!strcmp(what, "osc_algo")) *got = patch.osc_algo;
     else if (!strcmp(what, "fx_algo")) *got = patch.fx_algo;
+    else if (!strcmp(what, "osc_aux_mix_pct")) *got = (int)(patch.osc_aux_mix * 100.0f + 0.5f);
+    else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
+    else if (!strcmp(what, "arp_hold")) *got = arp.hold;
+    else if (!strcmp(what, "arp_direction")) *got = arp.direction;
+    else if (!strcmp(what, "seq_length")) *got = seq.length;
+    else if (!strcmp(what, "seq_edit_step")) *got = seq.edit_step;
     else if (!strcmp(what, "arp_mode")) *got = arp.mode;
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;
     else if (!strcmp(what, "seq_running")) *got = seq.running;

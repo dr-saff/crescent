@@ -57,8 +57,13 @@ void plaits_voice_note_off(void *storage);
  * interprets in its own way -- the real Plaits "three main knobs". */
 void plaits_voice_set_params(void *storage, float timbre01, float morph01, float harmonics01);
 
-/* Renders n (<= PLAITS_RENDER_BLOCK) mono samples into out, roughly -1..1. */
-void plaits_voice_render(void *storage, float *out, uint32_t n);
+/* Renders n (<= PLAITS_RENDER_BLOCK) mono samples into out, roughly -1..1. Every engine's Render() actually
+ * produces two signals, `out` and a second `aux` one (e.g. Virtual Analog's two oscillators pre-crossfade,
+ * FM's two operators separately); this wrapper used to throw `aux` away entirely. aux_mix01 (0..1) blends it
+ * back in, additively, before the per-engine makeup gain and safety limiter: 0 reproduces the old out-only
+ * behavior exactly. SEL's SELECT drives this for the six Plaits engines (docs/ALPHA.md); the three stand-in
+ * oscillators have no aux signal and don't call this. */
+void plaits_voice_render(void *storage, float *out, uint32_t n, float aux_mix01);
 
 #ifdef __cplusplus
 }

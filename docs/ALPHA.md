@@ -28,15 +28,19 @@ wires into the `--host` and `--web` paths; extending it to the firmware path is 
 
 | Button | Screen | SELECT | ALGORITHM | K1 | K2 | K3 | K4 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HOME | status | -- | -- | -- | -- | -- | -- |
-| SEQ | sequencer | KEYS / STEP (see below) | STEP: length 2-16 | -- | -- | -- | KEYS: chord-hold |
-| ARP | arp/Turing/Raintree | DISABLED/ARP/TURING/RAINTREE | ARP: direction; TURING: length; RAINTREE: topology (regrows) | ARP: subdiv; TURING: probability; RAINTREE: Speed | ARP: octaves; RAINTREE: Centre | ARP: gate length; RAINTREE: Spread | ARP: hold; RAINTREE: Bend |
-| SEL | oscillator | (unused) | which of 9 (3 stand-ins + 6 Plaits) | per-algorithm | per-algorithm | per-algorithm | per-algorithm |
-| ENV | ADSR | (unused) | -- | attack | decay | sustain | release |
-| EDIT | filter | (unused) | -- | cutoff | resonance | env amount | key track |
-| LFO | LFO | destination | shape | rate | depth | -- | -- |
-| FX | master FX | (unused) | clip/delay/reverb/cloud/beads | per-algorithm | per-algorithm | per-algorithm | per-algorithm |
-| GLO | settings | row | edit row | -- | -- | -- | -- |
+| HOME | status | -- (no SELECT role) | -- | -- | -- | -- | -- |
+| SEQ | sequencer | KEYS: mode switch; STEP: length 2-16 | STEP: step-index select | -- | -- | -- | chord-hold |
+| ARP | arp/Turing/Raintree | ARP: hold; TURING: length; RAINTREE: topology (picks+regrows); DISABLED: inert | DISABLED/ARP/TURING/RAINTREE | ARP: subdiv; TURING: probability; RAINTREE: Speed | ARP: octaves; RAINTREE: Centre | ARP: gate length; RAINTREE: Spread | ARP: direction; RAINTREE: Bend |
+| SEL | oscillator | Plaits engines: AUX mix; stand-ins: inert (unwired) | which of 9 (3 stand-ins + 6 Plaits) | per-algorithm | per-algorithm | per-algorithm | per-algorithm |
+| ENV | ADSR | curve (LINEAR/EXPONENTIAL) | -- | attack | decay | sustain | release |
+| EDIT | filter | env amount | -- | cutoff | resonance | drive (new) | key track |
+| LFO | LFO | depth | shape | rate | destination | -- | -- |
+| FX | master FX | mix (uniform across all 5) | clip/delay/reverb/cloud/beads | per-algorithm | per-algorithm | per-algorithm | free (unused) |
+| GLO | settings | row (unchanged) | edit row | -- | -- | -- | -- |
+
+SELECT is now universally a knob-style control (dial + short name + current value, top-left on every screen,
+same as K1-4); the screen title moved to top-right to make room. See "SELECT becomes a real, consistent
+control" below for the full reassignment and why each thing landed where it did.
 
 PLAY and REC are global transport controls (SEQ's STEP play/stop and record), not tied to whichever screen is
 showing. Pressing SEQ again while already on it cycles KEYS/STEP (see the SELECT note below).
@@ -408,3 +412,70 @@ a screenshot of the HOLD toggle immediately after turning it (confirming the scr
 LINEAR curve next to its existing EXPONENTIAL shot, EDIT's dim filtered-waveform layer, SEL's SawX waveform now
 filling its height, LFO's dot, all three GLO rows' new readout, and FX's CLIP screen showing MIX. Full test
 suite and `--web` build still pass clean.
+
+## SELECT becomes a real, consistent control everywhere
+
+A universal layout change plus a full per-screen reassignment of SELECT's role, worked out by the coordinator
+(the table above has the result; this section has the reasoning and what moved where).
+
+**Layout**: SELECT now gets the same knob-style representation as K1-4 -- a dial, a short name, the current
+value -- positioned top-left on every screen (`select_knob`/`select_pct`/`select_num`, thin wrappers over a new
+`knob_at`/`knob_pct_at`/`knob_num_at` that K1-4's own `knob`/`knob_pct`/`knob_num` now also resolve through, so
+there's one drawing routine, not two). The screen title moved top-right to make room (`title()`'s text is now
+right-aligned to x=232, same margin as the left edge's x=8). `CONTENT_Y0`/`CONTENT_Y1` (84..148, was 54..148)
+is the new shared top of every screen's visualization/content area, below SELECT's dial/label/value and above
+the K1-4 row -- every visualization (Raintree's tree, SEL's waveform, ENV's shape, EDIT's response curve and
+filtered-wave layer, LFO's waveform) lost a little vertical room (94px tall, now 64px) to make space. A screen
+whose ALGORITHM still drives its own list (ARP's mode, SEL's/LFO's/FX's algorithm) shows that list's collapsed-
+state label at (124, 36) instead of competing with SELECT's dial for the old (8, 36) spot. HOME has no SELECT
+role and draws no dial at all, per the brief -- just its title moving, same as everywhere else.
+
+**Per-screen reassignment** (follows the coordinator's table exactly; two small corrections arrived mid-round,
+folded in below):
+
+- **FX: SELECT = MIX**, uniform across all 5 algorithms (`patch.fx_mix`, a new field -- was each algorithm's
+  own `fx_k[3]`; `fx.c` reads the new field directly). K4 is free on every algorithm now; left unused rather
+  than inventing a speculative 4th param, per the brief -- a candidate for a later round.
+- **SEL: SELECT = AUX mix, Plaits engines only** (a mid-round correction: the original brief's "output level"
+  idea was replaced with this instead). Every Plaits `Engine::Render()` call actually produces two signals,
+  `out` and a second `aux` one, that this wrapper used to throw away entirely -- `plaits_voice_render()` gained
+  an `aux_mix01` parameter and now blends `aux` in additively before the per-engine makeup gain and safety
+  limiter (`out + aux*aux_mix01`, then the existing `fm_tanhf`); at `aux_mix01 = 0` this is byte-for-byte the
+  old out-only behavior. SELECT is **deliberately inert** (no dial drawn at all) on the three stand-in
+  oscillators, which have no aux signal -- the user wants to decide separately what goes there later, so this
+  stays unwired rather than owning a placeholder that would just be thrown away.
+- **LFO: SELECT = DEPTH** (was K2); K2 is freed for the destination (was SELECT), now a plain K-knob discrete
+  choice (dial position = index, valtext = name) rather than a fullscreen list -- the same convention ARP's
+  SUBDIV/direction already established for a modest-sized enum on a K-knob, reused rather than invented fresh.
+- **EDIT: SELECT = Env Amount** (was K3); K3 is freed for a **new, real pre-filter overdrive** (`patch.filter_
+  drive`, 0..1): a gated tanh soft clip in `voice.c`, applied to the raw oscillator signal before it reaches
+  `filter_lp12_process` -- `if (drive > 0) raw = fm_tanhf(raw * (1 + drive*11))`, so `drive = 0` (the default)
+  is an exact passthrough, not just a very-low-gain version of the effect. A real DSP addition, not cosmetic,
+  per the brief.
+- **ARP: ALGORITHM now exclusively picks the sub-mode** (DISABLED/ARP/TURING/RAINTREE -- was SELECT); **SELECT
+  is context-sensitive per sub-mode**, taking over whatever that sub-mode used to put on ALGORITHM, since
+  ALGORITHM is now taken: ARPEGGIATE -> HOLD (was K4; K4 freed for DIRECTION, was ALGORITHM); TURING ->
+  sequence length (was ALGORITHM); RAINTREE -> topology select+regrow (was ALGORITHM, same one-action-does-both
+  design as before); DISABLED -> inert (nothing meaningful, matching SEL's inert treatment for the stand-ins).
+- **SEQ (STEP mode): SELECT and ALGORITHM simply swap roles.** SELECT becomes length (was ALGORITHM);
+  ALGORITHM becomes the step-index select (was SELECT). KEYS mode's SELECT (switch to STEP) is unchanged.
+
+**The reported bug** ("changing SEQ's step length hides/blanks the screen") was exactly the same root cause
+fixed last round for ARP's hold and SEQ's chord-hold: `input_seq`'s STEP-length branch (now on SELECT) was
+still calling `app_say("LENGTH", "")` alongside `touch_param`, whose 900ms fullscreen toast blanked the step
+grid it had just redrawn. Fixed by dropping that call, same as the hold toggles. Swept the rest of `input_arp`
+while in there for the identical pattern and found two more: SUBDIVISION and OCTAVES (both plain K-knobs
+already showing their value via the dial itself) also called `app_say` redundantly -- removed both. TURING's
+own length `app_say` moved along with the control to SELECT, still redundant with the dial there, so it was
+dropped too. The five remaining `app_say` call sites (octave up/down, PLAY/STOP, REC, SAVE/SAVE FAILED, PANIC)
+stay as they are: each is a global action with no persistent on-screen readout of its own, so the toast is the
+only feedback, not a redundant second display of something already visible.
+
+Verified in host-sim: every screen's SELECT dial and the top-right title are in `tests/alpha.txt`'s
+screenshots throughout (every `shot` from this point on in the file shows the new layout); SEL's AUX mix is
+confirmed both inert on a stand-in (`osc_aux_mix_pct` stays 0 after turning SELECT on BASS) and live on a
+Plaits engine (30% after turning SELECT on Virtual Analog, with an audio capture confirming it's actually
+audible and non-clipping); EDIT's new DRIVE is confirmed with its own audio capture; ARP's HOLD-on-SELECT and
+DIRECTION-on-K4 are confirmed with hard `arp_hold`/`arp_direction` expectations, not just screenshots; the
+SEQ length bug fix is confirmed with a screenshot of the step grid immediately after the length change (still
+visible, not blanked) plus a hard `seq_length` expectation.
