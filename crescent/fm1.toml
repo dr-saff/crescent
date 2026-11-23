@@ -33,6 +33,7 @@ cxx = [
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/noise_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/particle_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/bass_drum_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/snare_drum_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/chords/chord_bank.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/modal_voice.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/string_voice.cc",

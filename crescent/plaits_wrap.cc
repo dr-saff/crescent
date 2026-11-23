@@ -24,6 +24,7 @@
 #include "plaits/dsp/engine/noise_engine.h"
 #include "plaits/dsp/engine/particle_engine.h"
 #include "plaits/dsp/engine/bass_drum_engine.h"
+#include "plaits/dsp/engine/snare_drum_engine.h"
 
 using namespace plaits;
 using namespace stmlib;
@@ -59,6 +60,7 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     0.65f,  // PLAITS_NOISE (clocked multimode filtered noise; aux: dual bandpass)
     1.20f,  // PLAITS_PARTICLE (sparse resonant dust + diffuser; tanh soft-limits impulse spikes like voice.cc)
     1.50f,  // PLAITS_BASS_DRUM (analog 808 kick; aux: synthetic kick; already-enveloped)
+    1.00f,  // PLAITS_SNARE_DRUM (analog 808 snare; aux: synthetic snare; already-enveloped)
 };
 
 // The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
@@ -76,6 +78,7 @@ union EngineUnion {
     NoiseEngine noise;
     ParticleEngine particle;
     BassDrumEngine bass_drum;
+    SnareDrumEngine snare_drum;
     EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
     ~EngineUnion() {}
 };
@@ -108,6 +111,7 @@ Engine *construct_engine(Voice *v, int engine)
     case PLAITS_NOISE: return new (&v->engines.noise) NoiseEngine();
     case PLAITS_PARTICLE: return new (&v->engines.particle) ParticleEngine();
     case PLAITS_BASS_DRUM: return new (&v->engines.bass_drum) BassDrumEngine();
+    case PLAITS_SNARE_DRUM: return new (&v->engines.snare_drum) SnareDrumEngine();
     default: return new (&v->engines.va) VirtualAnalogEngine();
     }
 }

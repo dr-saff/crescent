@@ -32,6 +32,7 @@ enum {
     PLAITS_NOISE,          /* clocked noise processed by a multimode filter */
     PLAITS_PARTICLE,       /* resonant filtered dust particles with all-pass diffuser */
     PLAITS_BASS_DRUM,      /* analog 808 bass drum (aux: synthetic bass drum) */
+    PLAITS_SNARE_DRUM,     /* analog 808 snare drum (aux: synthetic snare drum) */
     N_PLAITS_ENGINE
 };
 
