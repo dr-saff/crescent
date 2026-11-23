@@ -18,7 +18,7 @@ void voice_set_algo(voice_t v[POLY], int algo);
  * affects them changes, and once at init/load). sample_rate: 44100.0f. */
 void voice_apply_osc_k(voice_t v[POLY], const patch_t *p);
 void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate);
-void voice_apply_env_curve(voice_t v[POLY], const patch_t *p);
+void voice_apply_env_shape(voice_t v[POLY], const patch_t *p);
 
 /* note: MIDI note number. velocity01: 0..1. Steals the oldest active voice past POLY simultaneous notes.
  * Returns the voice index used. */

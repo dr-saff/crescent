@@ -479,3 +479,68 @@ audible and non-clipping); EDIT's new DRIVE is confirmed with its own audio capt
 DIRECTION-on-K4 are confirmed with hard `arp_hold`/`arp_direction` expectations, not just screenshots; the
 SEQ length bug fix is confirmed with a screenshot of the step grid immediately after the length change (still
 visible, not blanked) plus a hard `seq_length` expectation.
+
+## Real bug: PLAY/STOP silently broke every note after the first press
+
+**The report**: PLAY/STOP didn't seem to drive the STEP sequencer or ARP/TURING's clocking "anymore." Traced,
+not guessed: `seq_tick_sample`/`arp_tick_sample` and the note-trigger chain underneath them (`arp_note_in` ->
+`voice_note_on_bend`) were all genuinely firing on schedule -- confirmed by direct state checks (`seq.playhead`
+advancing, `voices[0].note`/`gate_on` set correctly) -- yet captured audio was total silence (-180 dBFS) for
+*any* note triggered after the first PLAY or STOP press of a session, regardless of trigger path (STEP, ARP,
+even a plain physical key). The flag-level checks this alpha's tests had been using (`any_voice_active`,
+`rt_excited`) don't look at actual sample output, so this had been invisible to every test run before now.
+
+**Root cause**: `voice_all_off()` (called by PLAY/STOP's panic behavior, `b6e9c43`, a few rounds before this
+one -- not from this round's SELECT remap) called `envelope_adsr_init()` per voice. That's correct the first
+time, at `voice_init_all()` before anything has ever set real coefficients -- but as a repeatable panic path it
+zeroes `attack_coef`/`decay_coef`/`release_coef` (now `attack_inc`/etc., see below) with nothing to ever
+recompute them, since `voice_apply_env_times()` only runs from `settings_load()` or an actual ENV knob turn.
+Every voice's envelope was stuck with a zero attack rate after the first panic: gate_on correctly, stage
+correctly enters `ENV_ATTACK`, value never leaves 0, forever. Fixed with a new `envelope_adsr_silence()` that
+drops only the running state (stage, `t`, value), leaving the coefficients alone -- `voice_all_off` uses that
+instead of `envelope_adsr_init()` now.
+
+**Verified with real scripted audio captures** (not just screenshots or the `running`/`active` flags that
+missed this the first time): `tests/alpha.txt` now has a `wav` capture of STEP mode actually playing back (1.8s,
+confirmed non-silent and non-clipping) and another of RAINTREE firing a held chord, both placed *after* the
+suite's first PLAY press, specifically to catch a regression of this exact bug.
+
+## SEQ: the "press SEQ again to cycle KEYS/STEP" gesture is gone
+
+Removed per the user's own request -- it didn't match how every other screen picks its sub-mode (ARP uses
+ALGORITHM; SEQ's own STEP sub-screen now uses SELECT for length, same pattern). Mode-switching lives entirely
+on SELECT now: KEYS -> turning SELECT switches to STEP (unchanged from the previous round); STEP -> SELECT is
+length, per the existing remap, so there's no SELECT-driven way back to KEYS from STEP. Judgment call to avoid
+a dead end: SEQ stays a plain navigation button everywhere else, but pressing it while already on STEP mode
+resets to KEYS -- a one-way "home," not the removed toggle/cycle.
+
+## ENV's SELECT is now continuous, not a 2-way toggle
+
+A correction mid-round: the LINEAR/EXPONENTIAL 2-way toggle added a couple of rounds back wasn't what the user
+wanted. SELECT is now a single continuous knob, `patch.env_shape` (0..1, replacing the old `env_curve` enum):
+0 is snappy/exponential-feeling, 0.5 is linear, 1 is slow-starting/logarithmic-feeling. `lib/envelope_adsr.h`
+no longer has a linear-rate/exponential-recurrence branch at all -- every stage now runs on a normalized
+progress `t` (a fixed per-sample increment set by the stage's duration) reshaped by one function,
+`envelope_adsr_shape(t, shape01) = t^p`, `p = 2^((shape01-0.5)*4)` (the exponent 4 is tuned by feel, not
+derived). Release now starts from `release_start`, the value actually captured at gate-off, rather than always
+assuming a full 1.0 -- correct behavior for a release let go mid-attack/decay, which the previous two
+implementations both got right for LINEAR but not for the EXPONENTIAL recurrence.
+
+The ADSR visualization reuses `envelope_adsr_shape()` directly so the picture always matches the real curve.
+First attempt at this had a real bug, caught by screenshot before committing: scaling *both* the x (time) and
+y (value) pixel coordinates by `shape(t)` parametrizes the straight line between a segment's endpoints for
+*any* function of `t` -- every sub-step just landed back on the same line, unevenly spaced, no visible curve at
+all. Fixed by keeping x linear in `t` and shaping only y, which is what actually bows the line.
+
+## Boot logo, bigger
+
+`tools/gen_logo.py`'s default size went from 96 to 144 (`crescent/logo_data.h` regenerated at 144x144) --
+noticeably bigger relative to the 240x240 screen, per the user's own feel; the "CRESCENT" text underneath is
+unchanged, `draw_boot_splash()` already centers both from `CRESCENT_LOGO_W`/`H` so no layout code needed to
+change.
+
+## The transient list/popup window is shorter
+
+`PARAM_POPUP_MS` (the hot-list fullscreen window and the knob full-name popup both use this one constant, by
+design -- see the transient-list round) went from 1.5s to 950ms, per the user's feel that picking a mode via
+ALGORITHM felt a bit slow to collapse.

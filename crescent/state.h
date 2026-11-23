@@ -191,7 +191,9 @@ typedef struct {
                                         * unwired there; see docs/ALPHA.md */
 
     float env_a, env_d, env_s, env_r; /* seconds, seconds, 0..1, seconds */
-    uint8_t env_curve;                /* ENV_CURVE_* (lib/envelope_adsr.h): SELECT on ENV */
+    float env_shape;                  /* 0..1, SELECT on ENV: continuous exponential<->linear<->logarithmic
+                                        * shaping (lib/envelope_adsr.h's envelope_adsr_shape), not a discrete
+                                        * choice; 0.5 = linear */
     float filter_cutoff_hz, filter_reso, filter_env_amt, filter_keytrack;
     float filter_drive;               /* 0..1, EDIT's K3: pre-filter overdrive (tanh soft clip); 0 = exact
                                         * passthrough, no DSP cost or behavior change for existing patches */

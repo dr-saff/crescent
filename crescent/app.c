@@ -25,7 +25,7 @@ static void patch_defaults(patch_t *p)
     p->osc_aux_mix = 0.0f; /* SEL's SELECT, Plaits engines only: 0 = aux fully discarded, matching the exact
         prior behavior (the wrapper used to throw it away unconditionally) */
     p->env_a = 0.01f; p->env_d = 0.2f; p->env_s = 0.7f; p->env_r = 0.3f;
-    p->env_curve = ENV_CURVE_EXP;
+    p->env_shape = 0.5f; /* linear by default */
     p->filter_cutoff_hz = 2000.0f; p->filter_reso = 0.2f; p->filter_env_amt = 0.3f; p->filter_keytrack = 0.0f;
     p->filter_drive = 0.0f; /* EDIT's new K3: off by default (an exact passthrough, see voice.c) */
     p->lfo_shape = LFO_TRIANGLE; p->lfo_dest = LFODEST_NONE;
@@ -64,14 +64,15 @@ static char msg[2][24];
 static uint32_t msg_until;
 static char last_param_name[20];     /* the full name of whichever knob was last turned */
 static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
-#define PARAM_POPUP_MS 1500u          /* how long the full name shows at the top before the screen title returns */
+#define PARAM_POPUP_MS 950u            /* how long the full name (and a hot list) shows before the screen title
+                                        * returns -- shortened from 1.5s per the user's own feel */
 
 /* A discrete-choice list (SEQ mode, ARP mode/direction/topology, SEL's 9 algorithms, LFO shape/destination, FX
  * algorithm, GLO's rows) shows fullscreen, taking over the whole draw, only while its controlling knob is the
  * most recently touched one (the exact same last_param_at/PARAM_POPUP_MS window title()'s full-name popup
  * already uses -- see touch_list below). Once that window elapses, or any other control is touched, it
  * collapses back to a small "current choice" label and the screen's normal content (knobs, visualizations). */
-enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_ENVCURVE, LIST_LFOSHAPE, LIST_FX,
+enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_LFOSHAPE, LIST_FX,
        LIST_GLO };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
@@ -89,7 +90,6 @@ static const char *const OSC_NAMES[N_OSC] = {
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
-static const char *const ENVCURVE_NAMES[N_ENV_CURVE] = {"LINEAR", "EXPONENTIAL"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "RANDOM"};
 static const char *const LFODEST_NAMES[N_LFODEST] = {"NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4"};
@@ -115,7 +115,7 @@ static void settings_load(void)
         patch_defaults(&patch);
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
-    voice_apply_env_curve(voices, &patch);
+    voice_apply_env_shape(voices, &patch);
     voice_set_algo(voices, patch.osc_algo);
 }
 
@@ -314,9 +314,9 @@ static int input_env(uint32_t k, int32_t e)
 {
     int changed = 0;
     if (k == EN_SELECT && e) {
-        patch.env_curve = (uint8_t)step_enum(patch.env_curve, e, N_ENV_CURVE);
-        touch_list("ENV CURVE", LIST_ENVCURVE);
-        voice_apply_env_curve(voices, &patch);
+        patch.env_shape = step01(patch.env_shape, e, 0.02f);
+        touch_param("SHAPE");
+        voice_apply_env_shape(voices, &patch);
         return 1;
     }
     if (k == EN_K1) { patch.env_a = fm_clampf(patch.env_a + (float)e * 0.01f, 0.001f, 4.0f); touch_param("ATTACK"); changed = 1; }
@@ -411,9 +411,13 @@ static void input(void)
         else if (k == B_HOME) screen = SCR_HOME;
         else if (k == B_ARP) screen = SCR_ARP;
         else if (k == B_SEQ) {
-            /* pressing SEQ again while already there cycles KEYS/STEP: once in STEP, SELECT is repurposed to
-             * choose a step (see input_seq), so it can move forward into STEP but not back out of it. */
-            if (screen == SCR_SEQ) { seq_set_mode(&seq, (uint8_t)(seq.mode + 1)); touch_list("SEQ MODE", LIST_SEQMODE); }
+            /* mode switching lives on SELECT now (input_seq: KEYS -> STEP mode-switch, STEP -> length, the
+             * same context-sensitive-SELECT pattern ARP's sub-modes use) -- removed the "press SEQ again
+             * cycles KEYS/STEP" gesture, which didn't match how every other screen picks its sub-mode. That
+             * leaves no way back from STEP to KEYS, though (STEP's SELECT is taken by length, not mode) --
+             * judgment call: SEQ is still a plain navigation button everywhere else, but pressing it while
+             * already on STEP resets to KEYS, a one-way "home" rather than the removed toggle/cycle. */
+            if (screen == SCR_SEQ && seq.mode == SEQ_STEP) seq_set_mode(&seq, SEQ_KEYS);
             screen = SCR_SEQ;
         }
         ui_redraw = 1;
@@ -664,7 +668,6 @@ static void draw_hot_list(void)
     case LIST_ARPMODE: list_options(8, 224, 36, ARPMODE_NAMES, N_ARPMODE, arp.mode); break;
     case LIST_RTTOPO: list_options(8, 224, 36, RT_TOPOLOGY_NAMES, N_RT_TOPOLOGY, arp.rt_topology); break;
     case LIST_OSC: list_options(8, 224, 36, OSC_NAMES, N_OSC, patch.osc_algo); break;
-    case LIST_ENVCURVE: list_options(8, 224, 36, ENVCURVE_NAMES, N_ENV_CURVE, patch.env_curve); break;
     case LIST_LFOSHAPE: list_options(8, 224, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape); break;
     case LIST_FX: list_options(8, 224, 36, FX_NAMES, N_FX, patch.fx_algo); break;
     case LIST_GLO: list_options(8, 224, 36, GLO_NAMES, N_GLOITEM, glo_item); break;
@@ -685,7 +688,15 @@ static void draw_seq_screen(void)
             uint16_t c = (uint8_t)i == seq.playhead && seq.running ? CR_GREEN /* actively playing: "alive" */
                         : (uint8_t)i == seq.edit_step ? CR_WHITE /* the edit cursor, distinct from "has a note" */
                         : seq.steps[i].note != NOTE_NONE ? CR_YELLOW : C_LINE;
-            cv_rect(120 + (i % 8) * 14, CONTENT_Y0 + (i / 8) * 22, 12, 20, c);
+            int32_t bx = 120 + (i % 8) * 14, by = CONTENT_Y0 + (i / 8) * 22;
+            cv_rect(bx, by, 12, 20, c);
+            /* a pitch mark within the box, collapsed to 2 octaves (24 semitones) so it stays legible at this
+             * size -- a dark notch against whichever bright fill color the box above already has, not a
+             * replacement for the existing note/cursor/playhead coloring, alongside it */
+            if (seq.steps[i].note != NOTE_NONE) {
+                int32_t mark_y = by + 1 + (int32_t)((1.0f - (float)(seq.steps[i].note % 24) / 23.0f) * 16.0f);
+                cv_rect(bx + 4, mark_y, 4, 2, C_BLACK);
+            }
         }
     }
 }
@@ -726,18 +737,77 @@ static void draw_raintree(void)
     }
 }
 
+/* TURING's 16-bit shift register as a 4x4 grid: bit i at row i/4, col i%4. Cells at or past the current
+ * `length` are dimmed regardless of their bit (outside the active loop, per lib/turing_machine.h); bit 0 --
+ * the bit tm_gate() actually reads, the classic module's "pulse" output -- is always CR_GREEN, the "head".
+ * Redrawn every clock tick: app_frame force-redraws this screen continuously while it's showing (same
+ * treatment as Raintree/LFO) so the grid is never stale between unrelated inputs. */
+static void draw_turing_grid(void)
+{
+    const int32_t cell = 14, gap = 3, cols = 4, rows = 4;
+    const int32_t gw = cols * cell + (cols - 1) * gap, gh = rows * cell + (rows - 1) * gap;
+    const int32_t x0 = 8 + (224 - gw) / 2, y0 = CONTENT_Y0 + (CONTENT_Y1 - CONTENT_Y0 - gh) / 2;
+    int i;
+    for (i = 0; i < 16; i++) {
+        int32_t x = x0 + (i % cols) * (cell + gap), y = y0 + (i / cols) * (cell + gap);
+        int bit = (arp.tm.shift_register >> i) & 1;
+        uint16_t c;
+        if (i == 0) c = CR_GREEN;
+        else if (i >= arp.tm.length) c = C_DIM;
+        else c = bit ? CR_YELLOW : C_LINE;
+        cv_rect(x, y, cell, cell, c);
+    }
+}
+
+/* ARPEGGIATE's own small "score": a short rolling window of recently-fired notes (OP-1 Field-style), newest on
+ * the right, positioned vertically by pitch. Doesn't scroll through full history, just the last ARP_SCORE_N --
+ * detected by watching arp.sounding_note change, not a separate note-event feed (nothing else needs one). */
+#define ARP_SCORE_N 8
+static int8_t arp_score_hist[ARP_SCORE_N]; /* zero-initialized; 0 is never a real fired note here (handle_key's
+                                             * key 0 = F3 = note 53, and the lowest reachable with -3 octaves is
+                                             * 53-36=17), so a slot still reading 0 just means "never written" */
+static uint8_t arp_score_write;
+static int8_t arp_score_last_note;
+static void draw_arp_score(void)
+{
+    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
+    int i;
+    if (arp.sounding_note != arp_score_last_note) {
+        arp_score_last_note = arp.sounding_note;
+        if (arp.sounding_note != NOTE_NONE) {
+            arp_score_hist[arp_score_write] = arp.sounding_note;
+            arp_score_write = (uint8_t)((arp_score_write + 1) % ARP_SCORE_N);
+        }
+    }
+    cv_line(x0, (y0 + y1) / 2, x1, (y0 + y1) / 2, C_LINE);
+    for (i = 0; i < ARP_SCORE_N; i++) {
+        int idx = (int)((arp_score_write + i) % ARP_SCORE_N); /* oldest..newest, left to right */
+        int8_t note = arp_score_hist[idx];
+        float frac;
+        int32_t x, y;
+        if (note == 0) continue; /* never written yet */
+        frac = fm_clampf((float)(note - 36) / 48.0f, 0.0f, 1.0f); /* a 4-octave window, roughly this engine's
+            playable range (handle_key's key 0 = F3 = note 53, +-3 octaves) */
+        x = x0 + (i * (x1 - x0)) / (ARP_SCORE_N - 1);
+        y = y1 - (int32_t)(frac * (float)(y1 - y0));
+        cv_rect(x - 2, y - 2, 4, 4, i == ARP_SCORE_N - 1 ? CR_GREEN : CR_YELLOW);
+    }
+}
+
 static void draw_arp_screen(void)
 {
     title(0);
     list_label(124, 36, ARPMODE_NAMES[arp.mode]); /* ALGORITHM's collapsed state: it picks the sub-mode now */
     if (arp.mode == ARP_ARPEGGIATE) {
         select_knob("HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
+        draw_arp_score();
         knob(0, "SUBDIV", (float)arp.subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[arp.subdiv]);
         knob_num(1, "OCTAVES", (float)(arp.octaves - 1) / 3.0f, 1, 4, "");
         knob_pct(2, "GATE", arp.gate_len);
         knob(3, "DIR", (float)arp.direction / (float)(N_ARPDIR - 1), ARPDIR_NAMES[arp.direction]);
     } else if (arp.mode == ARP_TURING) {
         select_num("LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
+        draw_turing_grid();
         knob_pct(1, "PROB", arp.tm.probability);
     } else if (arp.mode == ARP_RAINTREE) {
         select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
@@ -846,41 +916,25 @@ static void draw_sel_screen(void)
  * falls to zero over Release. A/D/R each get a width between a floor and a ceiling scaled by their own 0..1
  * knob value (not literal milliseconds: at the low end every stage would otherwise collapse to an
  * indistinguishable sliver), so the shape visibly redraws as each knob turns. */
-/* A representative shape for EXPONENTIAL's asymptotic-approach segments (shape only, not tied to any real
- * duration -- a segment's pixel width already encodes its time): the same per-sample recurrence
- * envelope_adsr_process uses for EXP, at a fixed internal resolution, read back as "fraction of distance
- * covered by sub-step i of N". Always concave/decelerating, same as the real envelope approaching any target
- * from either direction, so it's reused unscaled for attack, decay and release alike. */
+/* One segment of the ADSR shape, (x0,y0)-(x1,y1), traced in ENV_CURVE_STEPS short segments using
+ * envelope_adsr_shape() -- the exact same function envelope_adsr_process() shapes attack/decay/release with,
+ * so the picture always matches the real continuous exponential<->linear<->logarithmic control, not a
+ * separate approximation of it. x (time) advances linearly with t; y (value) is shaped -- using shape(t) for
+ * BOTH axes was tried first and was a bug: x=x0+(x1-x0)*frac, y=y0+(y1-y0)*frac parametrizes the straight
+ * line between the endpoints for *any* frac(t), so every sub-step landed back on the same line regardless of
+ * p, just unevenly spaced along it -- no visible curve at all. Scaling only y by shape(t) (1 - shape(t)*(1-
+ * sustain) and release_start*(1-shape(t)) for decay/release, algebraically, same as the real engine) is what
+ * actually bows the line. */
 #define ENV_CURVE_STEPS 8
-static float env_exp_progress(int i)
-{
-    static float table[ENV_CURVE_STEPS + 1];
-    static int built;
-    if (!built) {
-        float v = 0.0f, coef = envelope_adsr__coef(1.0f, (float)ENV_CURVE_STEPS);
-        int j;
-        table[0] = 0.0f;
-        for (j = 1; j <= ENV_CURVE_STEPS; j++) { v += (1.0f - v) * coef; table[j] = v; }
-        built = 1;
-    }
-    return table[i];
-}
-
-/* One segment of the ADSR shape, (x0,y0)-(x1,y1): a straight line for LINEAR, or ENV_CURVE_STEPS short
- * segments tracing env_exp_progress for EXPONENTIAL -- so the picture actually shows which curve is active,
- * not just the duration-driven width every curve already shares. */
 static void draw_env_segment(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
-    if (patch.env_curve == ENV_CURVE_LINEAR) {
-        cv_line(x0, y0, x1, y1, CR_YELLOW);
-    } else {
-        int32_t px = x0, py = y0, i;
-        for (i = 1; i <= ENV_CURVE_STEPS; i++) {
-            float t = env_exp_progress(i);
-            int32_t x = x0 + (int32_t)((float)(x1 - x0) * t), y = y0 + (int32_t)((float)(y1 - y0) * t);
-            cv_line(px, py, x, y, CR_YELLOW);
-            px = x; py = y;
-        }
+    int32_t px = x0, py = y0, i;
+    for (i = 1; i <= ENV_CURVE_STEPS; i++) {
+        float t = (float)i / (float)ENV_CURVE_STEPS;
+        float frac = envelope_adsr_shape(t, patch.env_shape);
+        int32_t x = x0 + (int32_t)((float)(x1 - x0) * t), y = y0 + (int32_t)((float)(y1 - y0) * frac);
+        cv_line(px, py, x, y, CR_YELLOW);
+        px = x; py = y;
     }
 }
 
@@ -900,10 +954,23 @@ static void draw_env_shape(void)
     draw_env_segment(x_s, (int32_t)sustain_y, x_r, y1);
 }
 
+/* SELECT's value text: EXP/LINEAR/LOG called out near the three landmarks a continuous shaper actually has,
+ * a plain percentage everywhere else in between -- reads sensibly as a continuous control, not a disguised
+ * discrete choice. */
+static void env_shape_text(float shape01, char *out)
+{
+    if (shape01 < 0.12f) { out[0] = 'E'; out[1] = 'X'; out[2] = 'P'; out[3] = 0; }
+    else if (shape01 > 0.88f) { out[0] = 'L'; out[1] = 'O'; out[2] = 'G'; out[3] = 0; }
+    else if (fm_fabsf(shape01 - 0.5f) < 0.04f) { strcpy(out, "LINEAR"); }
+    else { itoa_dec((int32_t)(shape01 * 100.0f + 0.5f), out); strcat(out, "%"); }
+}
+
 static void draw_env_screen(void)
 {
+    char t[8];
     title(0);
-    select_knob("CURVE", (float)patch.env_curve / (float)(N_ENV_CURVE - 1), ENVCURVE_NAMES[patch.env_curve]);
+    env_shape_text(patch.env_shape, t);
+    select_knob("SHAPE", patch.env_shape, t);
     draw_env_shape();
     knob_num(0, "ATK", patch.env_a / 4.0f, 0, 4000, "ms");
     knob_num(1, "DCY", patch.env_d / 4.0f, 0, 4000, "ms");
@@ -1172,12 +1239,14 @@ void app_frame(void)
     now = plat_ms();
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
     splash_done = boot_splash_until && now >= boot_splash_until;
-    /* Two screens keep redrawing on their own while shown, the deliberate exceptions to this alpha's general
-     * no-animation rule (docs/ALPHA.md): Raintree's branch-vibrate feedback, and LFO's live phase cursor
-     * sweeping its waveform. Also covers a hot list's own countdown: param_popup_expired below fires the one
-     * redraw that collapses it back to the small label once PARAM_POPUP_MS elapses, same as the title popup. */
+    /* A handful of screens keep redrawing on their own while shown, the deliberate exceptions to this alpha's
+     * general no-animation rule (docs/ALPHA.md): Raintree's branch-vibrate feedback; ARPEGGIATE's score view
+     * and TURING's register grid, both of which change on their own clock, not just on a knob turn; and LFO's
+     * live phase cursor sweeping its waveform. Also covers a hot list's own countdown: param_popup_expired
+     * below fires the one redraw that collapses it back to the small label once PARAM_POPUP_MS elapses, same
+     * as the title popup. */
     screen_animating = !(boot_splash_until && now < boot_splash_until) &&
-        ((screen == SCR_ARP && arp.mode == ARP_RAINTREE) || screen == SCR_LFO);
+        ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO);
     if (ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done || screen_animating) {
         if (now >= msg_until) msg_until = 0;
         if (param_popup_expired) { last_param_at = 0; touch_is_list = 0; } /* one redraw back to the screen
@@ -1226,6 +1295,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "arp_direction")) *got = arp.direction;
     else if (!strcmp(what, "seq_length")) *got = seq.length;
     else if (!strcmp(what, "seq_edit_step")) *got = seq.edit_step;
+    else if (!strcmp(what, "seq_playhead")) *got = seq.playhead;
     else if (!strcmp(what, "arp_mode")) *got = arp.mode;
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;
     else if (!strcmp(what, "seq_running")) *got = seq.running;

@@ -46,11 +46,16 @@ turn K3 15
 wait 30
 shot env_shape_slow_attack.png
 
-# ENV's SELECT (previously unused) cycles LINEAR/EXPONENTIAL: a real change to envelope_adsr.h's segment
-# generation, with the visualization's curve following (straight segments vs. the asymptotic-approach shape)
-turn SELECT 1
-wait 1550
-shot env_shape_linear.png
+# ENV's SELECT is a continuous exponential<->linear<->logarithmic shaper (not a discrete toggle): env_shape
+# defaults to 0.5 (linear, already shown in env_shape_default.png above) -- confirm both other landmarks
+turn SELECT -25
+wait 950
+shot env_shape_exp.png
+turn SELECT 50
+wait 950
+shot env_shape_log.png
+turn SELECT -25
+wait 30
 
 tap EDIT
 wait 1600
@@ -328,6 +333,17 @@ key 4 down
 wait 400
 expect rt_excited 1
 shot raintree_excited.png
+
+# real audio, not just the excitation flag (this is after this test run's first PLAY press, in the earlier
+# PLAY/STOP-as-panic section -- exactly where the transport regression actually bit: every note after that
+# first panic went on being "excited"/"active" by their own bookkeeping but produced genuine silence)
+peakreset
+wav raintree_audio.wav
+wait 600
+wavstop
+expect peak_db_max -0.3
+expect peak_db_min -40
+
 key 0 up
 key 2 up
 key 4 up
@@ -349,12 +365,29 @@ wait 30
 expect arp_direction 1
 expect arp_mode 1
 
-# TURING: SELECT is now sequence length (was ALGORITHM); K1 (probability) unchanged.
+# ARPEGGIATE's score view (Batch 2): hold a few notes long enough for the arp to cycle through them several
+# times at the default 1/16 subdivision, populating the rolling window -- OP-1 Field-style, pitch on the
+# vertical axis, newest mark in CR_GREEN.
+key 0 down
+wait 30
+key 4 down
+wait 30
+key 7 down
+wait 1200
+shot arp_score.png
+key 0 up
+key 4 up
+key 7 up
+wait 200
+
+# TURING: SELECT is now sequence length (was ALGORITHM); K1 (probability) unchanged. Its 4x4 register grid
+# (Batch 2) clocks on its own -- bit 0 (tm_gate's read bit) always CR_GREEN, cells past `length` dimmed -- so
+# a short wait is enough to show a real, live pattern, not a static placeholder.
 turn ALGO 1
 wait 1550
 expect arp_mode 2
 turn SELECT 3
-wait 30
+wait 630
 shot arp_turing.png
 
 turn ALGO 2
@@ -366,7 +399,7 @@ expect arp_mode 0
 # screen) is verified fixed here: a screenshot right after the length change still shows the step grid.
 tap SEQ
 wait 30
-tap SEQ
+turn SELECT 1
 wait 1600
 expect seq_mode 1
 shot seq_step.png
@@ -381,21 +414,46 @@ wait 30
 turn ALGO 1
 wait 30
 expect seq_edit_step 1
-key 2 down
+key 11 down
 wait 30
-key 2 up
+key 11 up
 wait 30
+
+# SEQ's pitch marks (Batch 2): each programmed step shows a dark notch inside its box, positioned by pitch
+# (collapsed to 2 octaves so it stays legible) -- alongside the existing note/cursor/playhead coloring, not
+# replacing it. Two steps written here at a low and a high key, so the notch visibly differs between them.
+shot seq_pitch_marks.png
+
 press PLAY
 wait 30
 release PLAY
 wait 30
 expect seq_running 1
-wait 400
+
+# real transport regression test (not just the seq_running flag): confirm the STEP sequencer actually produces
+# audible output while playing, not just that it reports itself as running -- this is exactly what was broken
+# (PLAY/STOP's panic behavior, voice_all_off, was zeroing every voice's envelope coefficients on every press,
+# not just its running state, so the very next note -- from STEP, ARP, or a physical key -- stayed silently
+# stuck at the start of its attack forever; fixed in lib/envelope_adsr.h, see docs/ALPHA.md)
+peakreset
+wav step_playback.wav
+wait 1800
+wavstop
+expect peak_db_max -0.3
+expect peak_db_min -40
+
 press PLAY
 wait 30
 release PLAY
 wait 30
 expect seq_running 0
+
+# the removed "press SEQ again to cycle KEYS/STEP" gesture: SEQ is still a plain navigation button, but
+# pressing it while already on STEP now resets to KEYS (the one-way "home" judgment call, docs/ALPHA.md) --
+# otherwise STEP would be a dead end, since its own SELECT is taken by length, not mode
+tap SEQ
+wait 30
+expect seq_mode 0
 
 # SAVE, reboot, confirm the patch (osc algorithm) persisted
 tap SEL

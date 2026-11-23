@@ -58,10 +58,10 @@ void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
     }
 }
 
-void voice_apply_env_curve(voice_t v[POLY], const patch_t *p)
+void voice_apply_env_shape(voice_t v[POLY], const patch_t *p)
 {
     int i;
-    for (i = 0; i < POLY; i++) envelope_adsr_set_curve(&v[i].env, p->env_curve);
+    for (i = 0; i < POLY; i++) envelope_adsr_set_shape(&v[i].env, p->env_shape);
 }
 
 static void voice_freq(voice_t *vv, float note_f, float sample_rate)
@@ -121,7 +121,9 @@ void voice_all_off(voice_t v[POLY])
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
         plaits_voice_note_off(v[i].plaits_storage.bytes);
-        envelope_adsr_init(&v[i].env);
+        envelope_adsr_silence(&v[i].env); /* not envelope_adsr_init: that also zeroes the coefficients this
+            voice's envelope needs for every future note, not just this one's running state -- see the comment
+            on envelope_adsr_silence */
     }
 }
 

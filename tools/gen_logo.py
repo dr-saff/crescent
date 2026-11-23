@@ -7,13 +7,13 @@ other draw call) rather than lcd_blit directly, so no raw byte-order handling is
 
 Run once, by hand, whenever assets/crescent.jpeg changes (not part of tools/build.py's own build graph, unlike
 the fonts/words -- a boot logo doesn't change often enough to earn that):
-    .venv/bin/python tools/gen_logo.py assets/crescent.jpeg crescent/logo_data.h 96
+    .venv/bin/python tools/gen_logo.py assets/crescent.jpeg crescent/logo_data.h 144
 """
 import sys
 from PIL import Image
 
 
-def main(src, out_header, size=96):
+def main(src, out_header, size=144):
     img = Image.open(src).convert("RGB")
     w, h = img.size
     m = min(w, h)
@@ -33,4 +33,4 @@ def main(src, out_header, size=96):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 96)
+    main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 144)
