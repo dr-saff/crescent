@@ -25,6 +25,7 @@
 #include "plaits/dsp/engine/particle_engine.h"
 #include "plaits/dsp/engine/bass_drum_engine.h"
 #include "plaits/dsp/engine/snare_drum_engine.h"
+#include "plaits/dsp/engine/hi_hat_engine.h"
 
 using namespace plaits;
 using namespace stmlib;
@@ -61,6 +62,7 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     1.20f,  // PLAITS_PARTICLE (sparse resonant dust + diffuser; tanh soft-limits impulse spikes like voice.cc)
     1.50f,  // PLAITS_BASS_DRUM (analog 808 kick; aux: synthetic kick; already-enveloped)
     1.00f,  // PLAITS_SNARE_DRUM (analog 808 snare; aux: synthetic snare; already-enveloped)
+    1.00f,  // PLAITS_HI_HAT (808 metallic hi-hat; aux: ring-mod metallic hi-hat; already-enveloped)
 };
 
 // The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
@@ -79,6 +81,7 @@ union EngineUnion {
     ParticleEngine particle;
     BassDrumEngine bass_drum;
     SnareDrumEngine snare_drum;
+    HiHatEngine hi_hat;
     EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
     ~EngineUnion() {}
 };
@@ -112,6 +115,7 @@ Engine *construct_engine(Voice *v, int engine)
     case PLAITS_PARTICLE: return new (&v->engines.particle) ParticleEngine();
     case PLAITS_BASS_DRUM: return new (&v->engines.bass_drum) BassDrumEngine();
     case PLAITS_SNARE_DRUM: return new (&v->engines.snare_drum) SnareDrumEngine();
+    case PLAITS_HI_HAT: return new (&v->engines.hi_hat) HiHatEngine();
     default: return new (&v->engines.va) VirtualAnalogEngine();
     }
 }

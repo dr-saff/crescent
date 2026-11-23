@@ -33,7 +33,7 @@ shot sel_wave_sawx.png
 turn K3 30
 wait 30
 shot sel_wave_sawx_noisy.png
-turn ALGO 15
+turn ALGO 16
 wait 1550
 expect osc_algo 0
 
@@ -487,6 +487,21 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
+turn ALGO 1
+wait 1550
+expect osc_algo 17
+peakreset
+key 7 down
+wait 50
+expect any_voice_active 1
+wav hi_hat_engine.wav
+wait 250
+wavstop
+key 7 up
+wait 1000
+expect peak_db_max -0.3
+expect peak_db_min -40
+
 # PLAY/STOP as panic: KEYS mode, chord-hold latches a chord after every key is released (expected to still be
 # sounding); PLAY/STOP must silence it regardless of transport direction, per the UI fixes in docs/ALPHA.md
 tap SEQ
@@ -694,4 +709,4 @@ wait 30
 expect dirty 0
 reboot
 wait 300
-expect osc_algo 16
+expect osc_algo 17

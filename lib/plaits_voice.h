@@ -33,6 +33,7 @@ enum {
     PLAITS_PARTICLE,       /* resonant filtered dust particles with all-pass diffuser */
     PLAITS_BASS_DRUM,      /* analog 808 bass drum (aux: synthetic bass drum) */
     PLAITS_SNARE_DRUM,     /* analog 808 snare drum (aux: synthetic snare drum) */
+    PLAITS_HI_HAT,         /* 808-style metallic hi-hat (aux: ring-mod metallic hi-hat) */
     N_PLAITS_ENGINE
 };
 
