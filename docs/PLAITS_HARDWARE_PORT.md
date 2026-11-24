@@ -92,10 +92,11 @@ are now wired into `lib/plaits_voice.h`, `crescent/plaits_wrap.cc`, `crescent/fm
 `crescent/state.h`, `crescent/app.c`, and `crescent/tests/alpha.txt`: Virtual Analog, Waveshaping,
 FM, Grain, Wavetable, String, Swarm, Modal, Additive, Chord, Noise, Particle, Bass Drum, Snare
 Drum, Hi-Hat, and Speech. All 16 fit within the existing 24 KiB arena / 32 KiB `PLAITS_VOICE_BYTES`
-(zero RAM growth in `voices`; ~60 KiB additional `.text`/`.rodata` flash for the 10 added engines
-and LPC speech word banks). Note: the 18 newly-added `.cc` files have been verified on `--host`
-only so far and still need one `tools/build.py crescent` device-target compile/link check alongside
-the original 14.
+(zero RAM growth — SRAM stays at 464,680 B / 475,136 B with 10,456 B free; flash image grew from
+216,472 B to 268,548 B, +52 KiB). Verified on both `--host` and the real JieLi `pi32v2` device
+build (`tools/build.py crescent`, all 32 `cxx` files, passing all safety checks after linking SDK
+`libm.a` for `NoiseEngine`'s `sqrtf` and adding `-D_LIBCPP_DISABLE_EXTERN_TEMPLATE` for
+`ChordBank`'s `std::sort<float*>`).
 
 **Deferred for later — Plaits v1.2 ("orange bank") engines:** The vendored Mutable Instruments
 submodule (`third_party/vendor/mutable-instruments`) also ships the newer Plaits 1.2 firmware's

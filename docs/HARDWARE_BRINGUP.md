@@ -206,12 +206,18 @@ pitch-ratio/atan lookup tables (~20 KiB total). Flash has its own `XIP` budget (
       0.9 s, ~17.6 KiB) -- user's decision, confirmed by relinking: overflow 7,184 -> **fits**,
       with 10,456 bytes of SRAM free (`.data+.bss` 30,784 B + `.pool` 428,792 B = 464,680 B of
       475,136 B available; 8,192 of the free bytes are the build's own mandatory kept-spare).
-- [x] **A real device build now links and produces a flashable package.** `tools/build.py crescent`
-      (no `--host`/`--web`) completes in full: `crescent/build/crescent.bin` (216,472 B),
+- [x] **A real device build now links and produces a flashable package (re-verified with all 16
+      classic Plaits engines).** `tools/build.py crescent` (no `--host`/`--web`) completes in full:
+      `crescent/build/crescent.bin` (268,548 B with all 16 Plaits engines; was 216,472 B with 6),
       `crescent/build/loader/ota.bin` (12,943 B), and the installable
-      `crescent/build/crescent.fwsc` (616,099 B, identity `FM-1_9000`). The build's own safety
-      checks all passed too (`.ram_text` instruction count, no inlined 64-bit multiply, no
-      soft-double routines, register-access scope). Phase 4's packaging step is done as a direct
+      `crescent/build/crescent.fwsc` (616,099 B, identity `FM-1_9000`). SRAM stayed byte-for-byte
+      identical at 464,680 B of 475,136 B (10,456 B free). Adding the 10 extra Plaits engines
+      (18 more `.cc` files, 32 total) hit two small link gaps on `pi32v2`, both fixed in
+      `tools/build.py`: `NoiseEngine` needed single-precision `sqrtf` (linked SDK `libm.a`
+      alongside `libcompiler_rt.a` + `libc.a`) and `ChordBank` needed `std::sort<float*>`
+      (added `-D_LIBCPP_DISABLE_EXTERN_TEMPLATE` so it instantiates inline without pulling in
+      `libc++.a`). All safety checks passed (`.ram_text` 1580 insns, no inlined 64-bit multiply,
+      no soft-double routines, register-access scope). Phase 4's packaging step is done as a direct
       result -- see Phase 4 below.
 
 ---
@@ -226,7 +232,7 @@ and tell us nothing about the embedded target.
 - [ ] Once there's a real device build (Phase 1) and it fits in RAM (Phase 2), the only honest way
       to check this is on actual hardware: flash a build, watch for audio dropouts/xruns
       (`plat.h`'s stats — `plat_cpu_pct`, `plat_xruns` — are exactly for this) under worst-case
-      load (4 voices, a CPU-heavy Plaits engine like String or Grain, Raintree running, a granular
+      load (3 voices, a CPU-heavy Plaits engine like String or Grain, Raintree running, a granular
       FX active).
 - [ ] If it's too hot: KARMA's own build profiles individual engines and selectively promotes the
       expensive ones to `-O2` (see `CXX_FAST` in its `tools/build.py`) rather than optimizing
@@ -240,8 +246,8 @@ and tell us nothing about the embedded target.
 
 **Package produced.** `tools/build.py crescent` (with `JIELI_TOOLCHAIN`/`AC79_SDK` set, no
 `--host`/`--web`) builds the package as a normal side effect of a successful link -- no separate
-`--package` step was needed. Current artifacts:
-- `crescent/build/crescent.bin` (216,472 B) — the app image
+`--package` step was needed. Current artifacts (all 16 classic Plaits engines):
+- `crescent/build/crescent.bin` (268,548 B) — the app image
 - `crescent/build/loader/ota.bin` (12,943 B) — the update loader, built fresh each time, same as
   every other fm1-base firmware; nothing here touches it
 - `crescent/build/crescent.fwsc` (616,099 B, identity `FM-1_9000`) — **the installable package**

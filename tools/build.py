@@ -1399,11 +1399,11 @@ def cxx_sdk_dir():
     import shutil
     sdk = Path(os.environ.get("AC79_SDK", Path.home() / "fw-AC79_AIoT_SDK"))
     dst = OUT / "cxx_sdk"
-    if not (dst / ".copied").exists():
+    if not (dst / ".copied").exists() or not (dst / "lib" / "libm.a").exists():
         for d in ("include_lib/c++/include", "include_lib/newlib/include"):
             shutil.copytree(sdk / d, dst / d, dirs_exist_ok=True)
         (dst / "lib").mkdir(parents=True, exist_ok=True)
-        for f in ("libcompiler_rt.a", "libc.a"):
+        for f in ("libcompiler_rt.a", "libc.a", "libm.a"):
             shutil.copy(sdk / "include_lib/newlib/pi32v2-lib" / f, dst / "lib" / f)
         (dst / ".copied").write_text("")
     return dst
@@ -1419,7 +1419,7 @@ def cxx_dev_objects():
     pointed at. -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit (same as build_host, and
     the same vendored Plaits/stmlib sources needing no exceptions/RTTI/heap/threads) turned out to also drop
     every actual *link-time* need for libc++/libc++abi's runtime (confirmed by linking the object files alone
-    against only libcompiler_rt.a + libc.a: zero undefined symbols) -- so only those two are linked in, not
+    against only libcompiler_rt.a + libc.a + libm.a: zero undefined symbols) -- so only those are linked in, not
     libc++.a itself. Two small compile-time snags, both solved with -D flags, no shims needed:
       - newlib gates sched_yield()/nanosleep() (which libc++'s <atomic> header -- pulled in transitively by
         <algorithm>'s <memory>, needed for std::min/max/sort even though nothing here uses shared_ptr -- calls
@@ -1448,7 +1448,8 @@ def cxx_dev_objects():
              # TEST: see build_host's cxx_objects call for why (stmlib/dsp/dsp.h's portable-C vs. ARM inline asm
              # choice; pi32v2 isn't ARM either). _LIBCPP_NO_NATIVE_SEMAPHORES/_POSIX_TIMERS/_POSIX_THREADS/
              # _UNIX98_THREAD_MUTEX_ATTRIBUTES/_XOPEN_SOURCE: see this function's own docstring.
-             "-DTEST", "-D_LIBCPP_NO_NATIVE_SEMAPHORES", "-D_POSIX_TIMERS=1", "-D_POSIX_THREADS=1",
+             "-DTEST", "-D_LIBCPP_NO_NATIVE_SEMAPHORES", "-D_LIBCPP_DISABLE_EXTERN_TEMPLATE",
+             "-D_POSIX_TIMERS=1", "-D_POSIX_THREADS=1",
              "-D_UNIX98_THREAD_MUTEX_ATTRIBUTES=1", "-D_XOPEN_SOURCE=600",
              # device/cxx_shim and this app's own dirs come before the SDK's: newlib ships its own unrelated
              # fastmath.h (FP rounding-mode stuff), which must lose to this app's include/fastmath.h (fm_tanhf
@@ -1463,7 +1464,7 @@ def cxx_dev_objects():
         o = out / ("cxx_" + "_".join(f.relative_to(ROOT).with_suffix("").parts) + ".o")
         units.append(("cxx", *flags, "-c", f, "-o", o))
         objs.append(o)
-    libs = [dst / "lib" / "libcompiler_rt.a", dst / "lib" / "libc.a"]
+    libs = [dst / "lib" / "libcompiler_rt.a", dst / "lib" / "libc.a", dst / "lib" / "libm.a"]
     return units, objs, libs
 
 
