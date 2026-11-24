@@ -206,19 +206,20 @@ pitch-ratio/atan lookup tables (~20 KiB total). Flash has its own `XIP` budget (
       0.9 s, ~17.6 KiB) -- user's decision, confirmed by relinking: overflow 7,184 -> **fits**,
       with 10,456 bytes of SRAM free (`.data+.bss` 30,784 B + `.pool` 428,792 B = 464,680 B of
       475,136 B available; 8,192 of the free bytes are the build's own mandatory kept-spare).
-- [x] **A real device build now links and produces a flashable package (re-verified with all 16
-      classic Plaits engines).** `tools/build.py crescent` (no `--host`/`--web`) completes in full:
-      `crescent/build/crescent.bin` (268,548 B with all 16 Plaits engines; was 216,472 B with 6),
-      `crescent/build/loader/ota.bin` (12,943 B), and the installable
+- [x] **A real device build now links and produces a flashable package (re-verified with all 24
+      Plaits v1.2 engine slots).** `tools/build.py crescent` (no `--host`/`--web`) completes in
+      full: `crescent/build/crescent.bin` (309,216 B with all 24 Plaits engines; was 216,472 B with
+      6), `crescent/build/loader/ota.bin` (12,943 B), and the installable
       `crescent/build/crescent.fwsc` (616,099 B, identity `FM-1_9000`). SRAM stayed byte-for-byte
-      identical at 464,680 B of 475,136 B (10,456 B free). Adding the 10 extra Plaits engines
-      (18 more `.cc` files, 32 total) hit two small link gaps on `pi32v2`, both fixed in
-      `tools/build.py`: `NoiseEngine` needed single-precision `sqrtf` (linked SDK `libm.a`
-      alongside `libcompiler_rt.a` + `libc.a`) and `ChordBank` needed `std::sort<float*>`
-      (added `-D_LIBCPP_DISABLE_EXTERN_TEMPLATE` so it instantiates inline without pulling in
-      `libc++.a`). All safety checks passed (`.ram_text` 1580 insns, no inlined 64-bit multiply,
-      no soft-double routines, register-access scope). Phase 4's packaging step is done as a direct
-      result -- see Phase 4 below.
+      identical at 464,680 B of 475,136 B (10,456 B free). Adding the extra 18 Plaits slots
+      (40 `cxx` files total) hit three small link gaps on `pi32v2`, all fixed: `NoiseEngine` needed
+      single-precision `sqrtf` (linked SDK `libm.a` in `tools/build.py`), `ChordBank` needed
+      `std::sort<float*>` (`-D_LIBCPP_DISABLE_EXTERN_TEMPLATE` in `tools/build.py`), and
+      `SixOpEngine`'s `std::copy` called `memmove` (SDK `libc.a` bundles `memcpy`+`memmove` in one
+      `lib_a-memcpy.o`, colliding with `bsp/chip/libc.c`'s `memcpy`; resolved with a freestanding
+      `#ifndef PLAT_HOST` `memmove` in `crescent/plaits_wrap.cc`). All safety checks passed
+      (`.ram_text` 1580 insns, no inlined 64-bit multiply, no soft-double routines, register-access
+      scope). Phase 4's packaging step is done as a direct result -- see Phase 4 below.
 
 ---
 
@@ -246,8 +247,8 @@ and tell us nothing about the embedded target.
 
 **Package produced.** `tools/build.py crescent` (with `JIELI_TOOLCHAIN`/`AC79_SDK` set, no
 `--host`/`--web`) builds the package as a normal side effect of a successful link -- no separate
-`--package` step was needed. Current artifacts (all 16 classic Plaits engines):
-- `crescent/build/crescent.bin` (268,548 B) — the app image
+`--package` step was needed. Current artifacts (all 24 Plaits v1.2 engine slots):
+- `crescent/build/crescent.bin` (309,216 B) — the app image
 - `crescent/build/loader/ota.bin` (12,943 B) — the update loader, built fresh each time, same as
   every other fm1-base firmware; nothing here touches it
 - `crescent/build/crescent.fwsc` (616,099 B, identity `FM-1_9000`) — **the installable package**
