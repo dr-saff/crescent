@@ -11,9 +11,13 @@ licence = "MPL-2.0"
 # mechanism), not folded into app.c's unity build like the template does, since there are several of them.
 o2 = ["voice.c", "seq.c", "arp.c", "fx.c"]
 
+# One SRAM budget instead of fixed 32/96/336 KiB regions -- see docs/HARDWARE_BRINGUP.md Phase 2: needed to
+# fit the vendored Plaits engines' voice arenas and the FX grain buffer in POOL on real hardware.
+ram_layout = "packed"
+
 # Real Mutable Instruments Plaits engines (MIT), vendored unmodified under third_party/vendor/mutable-instruments,
-# plus our own extern-"C" wrapper (plaits_wrap.cc): host and web only this alpha (tools/build.py's cxx support).
-# See lib/plaits_voice.h and docs/ALPHA.md.
+# plus our own extern-"C" wrapper (plaits_wrap.cc), compiled for host, web, and the real device (tools/build.py's
+# cxx support, docs/HARDWARE_BRINGUP.md Phase 1). See lib/plaits_voice.h and docs/ALPHA.md.
 cxx = [
     "crescent/plaits_wrap.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/virtual_analog_engine.cc",

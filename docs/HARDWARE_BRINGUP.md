@@ -8,9 +8,10 @@ something worth knowing, and leave the next unchecked step clearly actionable fo
 whatever agent) picks this up next.
 
 **Status at a glance:** Phase 0 and Phase 1 done. Phase 2 (RAM budget) in progress: dropping
-`FX_DELAY` and merging the two reverb instances took the real, measured `POOL` overflow from
-576,420 bytes down to 168,244 bytes. `ram_layout = "packed"` alone would close the rest -- see
-Phase 2 below for the remaining options and the decision still needed before it actually fits.
+`FX_DELAY`, merging the two reverb instances, and switching to `ram_layout = "packed"` took the
+real, measured overflow from 576,420 bytes down to **73,076 bytes** -- see Phase 2 below for the
+remaining options (reusing the SEL preview's arena alone would more than close it) and the
+decision still needed before it actually fits.
 
 ---
 
@@ -133,29 +134,37 @@ What's left in `POOL`:
 | `voices[POLY]` Plaits arenas | 129 KiB (4 × `PLAITS_VOICE_BYTES`) | `crescent/app.c`; `lib/plaits_voice.h` |
 | `sel_prev_plaits` (SEL-screen preview) | 32 KiB (1 × `PLAITS_VOICE_BYTES`) | `crescent/app.c` |
 
-Switching `ram_layout = "packed"` (a single 464 KiB `SRAM` budget instead of the 96 + 336 KiB
-split) would comfortably close the remaining 164.3 KiB on its own, if that trade-off (see
-`tools/build.py`'s own docs on what `"packed"` changes) is acceptable instead of trimming anything
-further. Otherwise, remaining levers, roughly in order of how little they cost the instrument:
+**Tried `ram_layout = "packed"` directly (`crescent/fm1.toml`) and relinked: helps a lot, doesn't
+close it alone.** One 464 KiB `SRAM` budget instead of the 96 + 336 KiB split took the overflow
+from 168,244 down to **73,076 bytes (~71.4 KiB)** -- real numbers from a real link, not the
+"should comfortably close it" guess an earlier version of this doc made before actually trying it.
+Kept (`ram_layout = "packed"` is in `fm1.toml` now; it's a no-op on host/web, confirmed) since it's
+a straightforward win either way. Remaining levers, roughly in order of how little they cost the
+instrument -- now only ~71 KiB is needed, which the first one below covers with room to spare:
 - `sel_prev_plaits` (32 KiB, zero audible cost if done carefully) could reuse one of the real
   `voices[]` arenas for its preview render instead of carrying a dedicated fifth one — needs a
   check that the SEL-screen preview never renders concurrently with that voice actually playing a
-  note, which it may well do today (not yet verified either way). Alone, not quite enough
-  (168.2 KiB short by itself).
-- Shortening `grain_buf`'s max time (currently 1.0 s) directly sets the longest granular
-  freeze/delay window the instrument can produce; 164.3 KiB of its 172.3 KiB total would close
-  the rest on its own (down to a ~47 ms buffer) — more realistically, some combination with the
-  `sel_prev_plaits` reuse above needs less drastic shortening.
-- Dropping `POLY` from 4 to fewer voices saves 32 KiB per voice removed but directly sets maximum
-  polyphony — likely the most user-visible of all these levers.
+  note, which it may well do today (not yet verified either way). Not quite enough alone
+  (73,076 bytes needed, 32 KiB = 32,768 bytes found), but close, and free of audible cost.
+- Shortening `grain_buf`'s max time (currently 1.0 s) by even a small amount closes the rest: only
+  ~40 KiB off the current 172.3 KiB (down to roughly a 0.77 s buffer) combined with the
+  `sel_prev_plaits` reuse above would clear the remaining 73,076 bytes with margin, a much smaller
+  cut than trimming the buffer on its own would need.
+- Dropping `POLY` from 4 to fewer voices saves 32 KiB (32,768 bytes) per voice removed but directly
+  sets maximum polyphony — likely the most user-visible of all these levers; one voice fewer
+  alone would almost exactly close the remaining gap too, if that trade-off is preferred over
+  shortening the grain buffer.
 
 - [x] Got the actual `.bss`/`.pool` usage from a real link (not estimated).
 - [x] Dropped `FX_DELAY` and merged the two `reverb_plate_t` instances into one (user's decision,
       confirmed by relinking): overflow 576,420 -> 168,244 bytes.
-- [ ] **Decide the remaining lever(s)** to close the last 168,244 bytes: `ram_layout = "packed"`
-      alone would do it; otherwise some mix of the `sel_prev_plaits` reuse, shortening
-      `grain_buf`, and/or reducing `POLY`.
-- [ ] Apply the chosen trim(s), relink, confirm `POOL` (and `RAM`) fit with reasonable headroom.
+- [x] Switched `ram_layout = "packed"` in `crescent/fm1.toml` (confirmed a no-op on host/web,
+      confirmed by relinking on device): overflow 168,244 -> **73,076 bytes**.
+- [ ] **Decide the remaining lever(s)** to close the last 73,076 bytes: the `sel_prev_plaits`
+      arena-reuse (32,768 bytes, no audible cost) plus a modest `grain_buf` trim (~40 KiB off its
+      1.0 s) would clear it with margin; alternatively dropping `POLY` by one voice (32,768 bytes)
+      gets most of the way there too. Needs the user's call, not a mechanical default.
+- [ ] Apply the chosen trim(s), relink, confirm it fits with reasonable headroom.
 - [ ] Record the final numbers here once resolved, so nobody re-litigates buffer sizes from
       scratch later.
 
