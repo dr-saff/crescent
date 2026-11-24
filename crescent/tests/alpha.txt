@@ -184,7 +184,9 @@ wait 30
 # the selected algorithm does (docs/ALPHA.md). Confirm it's really doing something, not just passed through: a
 # short, fast-released note should leave genuine reverb tail energy behind once the dry envelope has fully
 # finished, with the send maxed -- and show nothing audible in that same window with the send off, on CLIP
-# (the default algorithm) and then on DELAY (a different one, as asked).
+# (the default algorithm) and then on CLOUD (a different one, as asked -- DELAY was dropped for RAM,
+# docs/HARDWARE_BRINGUP.md Phase 2, and REVERB itself is a bad choice here since its own DECAY knob would
+# confound "send off" with "algorithm's own reverb off").
 turn K4 50
 wait 30
 shot fx_reverb_send.png
@@ -209,9 +211,9 @@ wait 500
 wavstop
 expect peak_db_max -60
 
-turn ALGO 1
+turn ALGO 2
 wait 1550
-expect fx_algo 1
+expect fx_algo 2
 turn K4 50
 wait 30
 key 7 down
@@ -219,22 +221,22 @@ wait 50
 key 7 up
 wait 400
 peakreset
-wav reverb_tail_delay.wav
+wav reverb_tail_cloud.wav
 wait 500
 wavstop
 expect peak_db_min -40
 turn K4 -50
 wait 30
-turn ALGO -1
+turn ALGO -2
 wait 1550
 expect fx_algo 0
 
 # FX: the two new granular algorithms (FX_GRAIN_CLOUD, FX_GRAIN_BEADS) -- cycle ALGO to each, screenshot their
 # per-algo knob labels, then play a sustained note through each and confirm the output is real and audible but
 # not clipping (docs/ALPHA.md's granular FX task; technique read from clouds/beads dsp/grain.h, not copied)
-turn ALGO 3
+turn ALGO 2
 wait 1550
-expect fx_algo 3
+expect fx_algo 2
 shot fx_grain_cloud.png
 turn K3 15
 wait 30
@@ -256,7 +258,7 @@ tap FX
 wait 30
 turn ALGO 1
 wait 1550
-expect fx_algo 4
+expect fx_algo 3
 shot fx_grain_beads.png
 peakreset
 tap SEL

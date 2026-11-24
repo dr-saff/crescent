@@ -7,10 +7,10 @@ done versus assumed.** Update it as you go: check off what you finish, add notes
 something worth knowing, and leave the next unchecked step clearly actionable for whoever (or
 whatever agent) picks this up next.
 
-**Status at a glance:** Phase 0 and Phase 1 done. Phase 2 (RAM budget) in progress: the device
-build now compiles and links a real `.elf` against the real toolchain, and the linker has told us
-the exact, real overflow -- see Phase 2 below for the numbers and the decision still needed before
-it fits.
+**Status at a glance:** Phase 0 and Phase 1 done. Phase 2 (RAM budget) in progress: dropping
+`FX_DELAY` and merging the two reverb instances took the real, measured `POOL` overflow from
+576,420 bytes down to 168,244 bytes. `ram_layout = "packed"` alone would close the rest -- see
+Phase 2 below for the remaining options and the decision still needed before it actually fits.
 
 ---
 
@@ -104,48 +104,57 @@ which is a RAM budget question, not a toolchain one).
 
 ## Phase 2 — RAM budget
 
-**In progress — real numbers now in hand, one product decision away from fitting.** The Phase-1
-build reaches a real link and the linker reports the *exact* overflow, not an estimate.
+**In progress — the gap is down to 168,244 bytes (~164.3 KiB), confirmed by a real link.** The
+Phase-1 build reaches a real link and the linker reports the *exact* overflow, not an estimate.
 
 fm1-base's default (`ram_layout` unset / `"fixed"`) split: `RAM` (`.data`/`.bss`) 96 KiB,
 `POOL` (big buffers, `PLAT_POOL`) 336 KiB. The app's own big static buffers were plain `static`
 (landing in the 96 KiB `RAM` region) rather than tagged `PLAT_POOL`; fixed first (`crescent/app.c`:
 `voices`, `fx`, `sel_prev_plaits` all gained `PLAT_POOL`, a no-op on the host, so this cost nothing
 on host/web and is correct regardless of what happens below). That alone fixed the `RAM` region
-(no longer overflowing) and moved the whole problem into `POOL`, where the *real* numbers are:
+(no longer overflowing) and moved the whole problem into `POOL`.
+
+**First two trims applied and confirmed** (the user's call, not a mechanical default): `FX_DELAY`
+dropped entirely (its 1.0 s stereo buffer was the single largest item, 344.5 KiB), and the two
+`reverb_plate_t` instances (`fx->reverb` for `FX_REVERB`, `fx->send_reverb` for K4's always-on
+send) merged into one shared instance — `fx_process` now skips the separate send pass when
+`FX_REVERB` is already running and folds K4 into that one pass's decay instead, since the two were
+never actually needed simultaneously (`crescent/fx.c`'s `fx_reverb`/`fx_reverb_send`,
+`crescent/state.h`'s `fx_state_t`). Saved 344.5 + ~54 = ~398.5 KiB. Before: overflow 576,420 bytes.
+After (relinked and confirmed): **overflow 168,244 bytes.** FX_DELAY can come back once there's
+RAM to spare, as a `cxx`-independent, purely-mechanical re-add.
+
+What's left in `POOL`:
 
 | Buffer | Real size | Where |
 | --- | --- | --- |
-| `delay_buf[2][44100]` | 344.5 KiB (1.0 s stereo) | `crescent/state.h` `fx_state_t` |
 | `grain_buf[44100]` | 172.3 KiB (1.0 s mono) | `crescent/state.h` `fx_state_t`, `FX_GRAIN_BUF_LEN` |
-| `reverb` + `send_reverb` (2 × `reverb_plate_t`) | ~108 KiB (~54 KiB each) | `crescent/state.h` `fx_state_t`; `lib/reverb_plate.h` |
+| `reverb` (1 × `reverb_plate_t`, shared) | ~54 KiB | `crescent/state.h` `fx_state_t`; `lib/reverb_plate.h` |
 | `voices[POLY]` Plaits arenas | 129 KiB (4 × `PLAITS_VOICE_BYTES`) | `crescent/app.c`; `lib/plaits_voice.h` |
 | `sel_prev_plaits` (SEL-screen preview) | 32 KiB (1 × `PLAITS_VOICE_BYTES`) | `crescent/app.c` |
 
-Total ≈ 786 KiB against a 336 KiB `POOL` — **the real linker overflow is 576,420 bytes (~563 KiB)**
-on top of the 336 KiB region (confirmed by actually linking, not estimated). Switching
-`ram_layout = "packed"` (a single 464 KiB `SRAM` budget instead of the 96 + 336 KiB split) would
-not be enough on its own — the gap is bigger than the extra room that buys.
-
-**This needs a product decision, not just an engineering one**, since every real lever changes
-audible/playable behavior: delay max time, granular capture window, and polyphony are all user-
-facing. Options, roughly in order of how little they cost the instrument:
+Switching `ram_layout = "packed"` (a single 464 KiB `SRAM` budget instead of the 96 + 336 KiB
+split) would comfortably close the remaining 164.3 KiB on its own, if that trade-off (see
+`tools/build.py`'s own docs on what `"packed"` changes) is acceptable instead of trimming anything
+further. Otherwise, remaining levers, roughly in order of how little they cost the instrument:
 - `sel_prev_plaits` (32 KiB, zero audible cost if done carefully) could reuse one of the real
   `voices[]` arenas for its preview render instead of carrying a dedicated fifth one — needs a
   check that the SEL-screen preview never renders concurrently with that voice actually playing a
-  note, which it may well do today (not yet verified either way).
-- Shortening `delay_buf`'s and/or `grain_buf`'s max time (currently 1.0 s each) is the single
-  biggest lever (344.5 + 172.3 = 517 KiB together) but directly sets the longest delay/granular
-  effect the instrument can produce.
+  note, which it may well do today (not yet verified either way). Alone, not quite enough
+  (168.2 KiB short by itself).
+- Shortening `grain_buf`'s max time (currently 1.0 s) directly sets the longest granular
+  freeze/delay window the instrument can produce; 164.3 KiB of its 172.3 KiB total would close
+  the rest on its own (down to a ~47 ms buffer) — more realistically, some combination with the
+  `sel_prev_plaits` reuse above needs less drastic shortening.
 - Dropping `POLY` from 4 to fewer voices saves 32 KiB per voice removed but directly sets maximum
   polyphony — likely the most user-visible of all these levers.
-- The dual `reverb_plate_t` (108 KiB for two instances) was a deliberate earlier design choice (see
-  docs/ALPHA.md's FX K4 write-up) allowing `FX_REVERB` and the always-on K4 send to stack
-  independently; collapsing to one shared instance would reverse that, not just trim a number.
 
-- [x] Got the actual `.bss`/`.pool` usage from a real link (not estimated): see the table above.
-- [ ] **Decide which lever(s) to pull** (or some mix) to close the ~563 KiB gap, or confirm 4-voice
-      polyphony and 1 s delay/grain windows are negotiable at all before trimming them.
+- [x] Got the actual `.bss`/`.pool` usage from a real link (not estimated).
+- [x] Dropped `FX_DELAY` and merged the two `reverb_plate_t` instances into one (user's decision,
+      confirmed by relinking): overflow 576,420 -> 168,244 bytes.
+- [ ] **Decide the remaining lever(s)** to close the last 168,244 bytes: `ram_layout = "packed"`
+      alone would do it; otherwise some mix of the `sel_prev_plaits` reuse, shortening
+      `grain_buf`, and/or reducing `POLY`.
 - [ ] Apply the chosen trim(s), relink, confirm `POOL` (and `RAM`) fit with reasonable headroom.
 - [ ] Record the final numbers here once resolved, so nobody re-litigates buffer sizes from
       scratch later.

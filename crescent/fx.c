@@ -6,14 +6,7 @@
 void fx_init(fx_state_t *fx)
 {
     int i, j;
-    for (i = 0; i < 2; i++) {
-        for (j = 0; j < 44100; j++) fx->delay_buf[i][j] = 0.0f;
-        fx->delay_lp[i] = 0.0f;
-    }
-    fx->delay_pos = 0;
-    fx->delay_len = 22050; /* 500 ms default */
     reverb_plate_init(&fx->reverb);
-    reverb_plate_init(&fx->send_reverb);
 
     for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0.0f;
     fx->grain_write = 0;
@@ -32,42 +25,17 @@ static float fx_clip(const patch_t *p, float in)
     return in * (1.0f - mix) + wet * mix; /* K4 = mix, same as every other FX algorithm */
 }
 
-static float fx_delay(fx_state_t *fx, const patch_t *p, float in)
-{
-    float time_s = 0.01f + p->fx_k[0] * 0.99f; /* 10..1000 ms */
-    float feedback = p->fx_k[1] * 0.95f;
-    float tone_cutoff = 500.0f + p->fx_k[2] * 7500.0f;
-    float mix = p->fx_mix;
-    float lp_coef = fm_clampf(tone_cutoff / 8000.0f, 0.02f, 1.0f);
-    uint32_t len = (uint32_t)(time_s * 44100.0f);
-    float wet, read_l, read_r, out;
-    uint32_t read_pos;
-
-    if (len < 1) len = 1;
-    if (len > 44099) len = 44099;
-    fx->delay_len = len;
-
-    read_pos = (fx->delay_pos + 44100 - fx->delay_len) % 44100;
-    read_l = fx->delay_buf[0][read_pos];
-    read_r = fx->delay_buf[1][read_pos];
-
-    fx->delay_lp[0] += (read_l - fx->delay_lp[0]) * lp_coef;
-    fx->delay_lp[1] += (read_r - fx->delay_lp[1]) * lp_coef;
-
-    wet = fx->delay_lp[0];
-    fx->delay_buf[0][fx->delay_pos] = in + fx->delay_lp[0] * feedback;
-    fx->delay_buf[1][fx->delay_pos] = in + fx->delay_lp[1] * feedback;
-    fx->delay_pos = (fx->delay_pos + 1) % 44100;
-
-    out = in * (1.0f - mix) + wet * mix;
-    return out;
-}
-
-static float fx_reverb(fx_state_t *fx, const patch_t *p, float in)
+/* FX_REVERB's own algorithm. send01 is K4's always-on reverb send (fx_reverb_send below): rather than running
+ * a second reverb_plate_t pass on top of this one when FX_REVERB is already the active algorithm (reverb into
+ * reverb, through two separate instances), fold it into this single pass's decay instead -- one shared
+ * instance (fx->reverb) ever does the job, whichever role is needed (see state.h). */
+static float fx_reverb(fx_state_t *fx, const patch_t *p, float in, float send01)
 {
     float mix = p->fx_mix;
-    float l, r, wet;
-    reverb_plate_set_decay(&fx->reverb, p->fx_k[0]);
+    float l, r, wet, decay;
+    decay = fm_clampf(p->fx_k[0] + send01 * 0.3f, 0.0f, 0.97f); /* K4 still audibly adds more space/tail here,
+        same single instance, instead of a second physical pass */
+    reverb_plate_set_decay(&fx->reverb, decay);
     reverb_plate_set_damping(&fx->reverb, p->fx_k[1]);
     reverb_plate_process(&fx->reverb, in, &l, &r);
     wet = (l + r) * 0.5f * 6.0f; /* reverb_plate.h's own headroom: see its process() note on output level */
@@ -179,7 +147,8 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
  * whichever algorithm just ran, as the final stage before the bus output (docs/ALPHA.md). "One-knob" means a
  * single 0..1 control jointly sweeping both wet mix and decay/room size together as it's turned up -- the
  * classic simple/foolproof one-knob-reverb pattern, not two separate parameters. Built on lib/reverb_plate.h
- * (its own instance, fx->send_reverb, independent of FX_REVERB's own) rather than a fresh port of Clouds'
+ * -- the same shared instance fx_reverb (above) uses, never both in the same tick (fx_process below skips
+ * this pass entirely when FX_REVERB is already running) -- rather than a fresh port of Clouds'
  * clouds/dsp/fx/reverb.h: read it first -- it's the same Griesinger/Dattorro topology (4 allpass diffusers on
  * the input, then a loop of two cross-coupled allpass+delay tanks) reverb_plate.h already implements, the
  * difference being LFO-modulated delay-line interpolation for a slow shimmer/chorus smear. Not worth a second,
@@ -191,9 +160,9 @@ static float fx_reverb_send(fx_state_t *fx, float send01, float in)
     if (send01 <= 0.001f) return in; /* bypassed: no DSP cost when the send is fully off */
     decay = 0.3f + send01 * 0.65f;   /* room grows with the same knob that raises the mix */
     damping = 0.35f;
-    reverb_plate_set_decay(&fx->send_reverb, decay);
-    reverb_plate_set_damping(&fx->send_reverb, damping);
-    reverb_plate_process(&fx->send_reverb, in, &l, &r);
+    reverb_plate_set_decay(&fx->reverb, decay);
+    reverb_plate_set_damping(&fx->reverb, damping);
+    reverb_plate_process(&fx->reverb, in, &l, &r);
     wet = (l + r) * 0.5f * 6.0f; /* reverb_plate.h's own headroom: see its process() note on output level */
     return in * (1.0f - send01) + wet * send01;
 }
@@ -203,8 +172,7 @@ float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)
     float out;
     (void)sample_rate;
     switch (p->fx_algo) {
-    case FX_DELAY: out = fx_delay(fx, p, in); break;
-    case FX_REVERB: out = fx_reverb(fx, p, in); break;
+    case FX_REVERB: return fx_reverb(fx, p, in, p->fx_k[3]); /* K4 folded into this one pass, not a second */
     case FX_GRAIN_CLOUD: out = fx_grain_cloud(fx, p, in); break;
     case FX_GRAIN_BEADS: out = fx_grain_beads(fx, p, in); break;
     default: out = fx_clip(p, in); break;

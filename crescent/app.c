@@ -100,12 +100,12 @@ static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "RANDOM"
 static const char *const LFODEST_NAMES[N_LFODEST] = {
     "NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4", "FX K1", "FX K2", "FX K3", "FX K4"
 };
-static const char *const FX_NAMES[N_FX] = {"CLIP", "DELAY", "REVERB", "CLOUD", "BEADS"};
+static const char *const FX_NAMES[N_FX] = {"CLIP", "REVERB", "CLOUD", "BEADS"}; /* DELAY dropped for RAM,
+    docs/HARDWARE_BRINGUP.md Phase 2 -- revisit once there's RAM to spare */
 /* K4 is free on every algorithm now that MIX moved to SELECT (docs/ALPHA.md) -- left unused rather than
  * speculatively inventing a 4th param; a candidate for a future round. */
 static const char *const FX_K_LABELS[N_FX][4] = {
     {"DRIVE", "LEVEL", "", ""},
-    {"TIME", "FEEDBACK", "TONE", ""},
     {"DECAY", "DAMPING", "", ""},
     {"POSITION", "SIZE", "DENSITY", ""},
     {"DELAY", "PITCH", "DENSITY", ""},
