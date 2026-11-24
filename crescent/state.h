@@ -159,10 +159,12 @@ typedef struct {
  * third_party/vendor/mutable-instruments/{clouds,beads}/dsp/grain.h, not copied: an original, much simpler
  * plain-C implementation (no LUT envelopes, no interpolated buffer class). One buffer and one grain pool is
  * shared between both FX modes (they differ only in how fx.c maps K1-4 to grain position/pitch/density) rather
- * than doubling the memory footprint for two near-identical engines. FX_GRAIN_BUF_LEN (1 s mono at 44.1 kHz,
- * ~172 KB) is deliberately shorter than Clouds' typical buffer: this is a bounded alpha on embedded RAM, and
- * one second is enough for both a visible "freeze" texture and a felt delay time. */
-#define FX_GRAIN_BUF_LEN 44100
+ * than doubling the memory footprint for two near-identical engines. FX_GRAIN_BUF_LEN (0.9 s mono at 44.1
+ * kHz, ~155 KB) is deliberately shorter than Clouds' typical buffer: this is a bounded alpha on embedded RAM,
+ * and 0.9 s is still enough for both a visible "freeze" texture and a felt delay time. Trimmed from an even
+ * 1.0 s (was 44100) to close the last 7,184 bytes of a real device link's SRAM overflow -- the user's call,
+ * not a mechanical default; see docs/HARDWARE_BRINGUP.md Phase 2. */
+#define FX_GRAIN_BUF_LEN 39690
 #define FX_N_GRAINS 8
 typedef struct {
     float pos;      /* fractional read position into grain_buf, in samples */

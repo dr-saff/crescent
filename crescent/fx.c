@@ -118,7 +118,7 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
 {
     float size_s = 0.02f + p->fx_k[1] * 0.38f;                                 /* 20..400 ms */
     float density_hz = 2.0f + p->fx_k[2] * 38.0f;                              /* 2..40 Hz: overlap amount */
-    float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. a second ago */
+    float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~0.9 s ago */
     float mix = p->fx_mix;
     float wet = fx_grain_common(fx, in, center_back, size_s, density_hz, 1.0f, 0.02f, size_s * 0.4f) * 0.4f;
     return in * (1.0f - mix) + wet * mix;

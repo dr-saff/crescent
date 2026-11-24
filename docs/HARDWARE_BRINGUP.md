@@ -7,11 +7,13 @@ done versus assumed.** Update it as you go: check off what you finish, add notes
 something worth knowing, and leave the next unchecked step clearly actionable for whoever (or
 whatever agent) picks this up next.
 
-**Status at a glance:** Phase 0 and Phase 1 done. Phase 2 (RAM budget) nearly done: four real,
-measured trims (`FX_DELAY` dropped, the two reverb instances merged, `ram_layout = "packed"`, the
-SEL preview reusing a voice arena + `POLY` 4 -> 3) took the overflow from 576,420 bytes down to
-**7,184 bytes** -- see Phase 2 below for the full memory breakdown and the one small remaining
-decision before it actually fits.
+**Status at a glance:** Phase 0, Phase 1 and Phase 2 done. **A real device build links and
+produces a flashable `.fwsc` package** (`crescent/build/crescent.fwsc`) for the first time --
+confirmed by actually running the build, not estimated. Phase 4 (packaging) effectively fell out
+of that for free. What's left: Phase 3 (CPU/real-time budget) and Phase 5 (hardware verification)
+both genuinely need the user's physical FM-1 connected over USB -- no agent can do either
+remotely. See Phase 2 below for the full trim history and memory breakdown, and Phase 4 for the
+exact flash command.
 
 ---
 
@@ -156,36 +158,32 @@ and confirmed by relinking:
 
 Result: overflow 73,076 -> **7,184 bytes (~7.0 KiB)**. Extremely close.
 
-**Full top-20+ memory breakdown**, pulled directly from the compiled object files via the real
-toolchain's `nm --print-size --size-sort` (not estimated) -- useful context for whatever closes
-the last 7 KiB, and for anyone wondering what's actually in there beyond the headline buffers:
+**Full memory breakdown, corrected** (the first version of this table conflated flash with RAM --
+see the logo entry in the checklist above for how that was caught): pulled directly from the
+compiled object files via the real toolchain's `nm --print-size --size-sort`, split by the actual
+linker-script region each symbol's type lands in (`b`/`d` = RAM `.bss`/`.data`; `r`/`R` = flash
+`.rodata`, `device/app_packed.ld`'s `.text` -> `XIP`, never counts against the SRAM budget):
+
+**Real RAM** (~482 KiB total measured across every symbol, not just the top ones -- matches the
+packed SRAM budget almost exactly):
 
 | Size | Symbol | What |
 | --- | --- | --- |
-| 231,904 B (226.5 KiB) | `fx` | `fx_state_t`: `grain_buf` (176,400 B) + the shared `reverb_plate_t` (~55 KiB) + the grain pool and small state |
-| 115,200 B (112.5 KiB) | `cv_px` | The screen framebuffer: 240x240 RGB565 (240*240*2 = 115,200 exactly). Platform-owned (`device/gfx.c`), not something this app sized -- hadn't been itemized here before; it's the second-largest thing in RAM after `fx` |
+| 231,904 B (226.5 KiB) | `fx` | `fx_state_t`: `grain_buf` (now 158,760 B at 0.9 s) + the shared `reverb_plate_t` (~55 KiB) + the grain pool and small state |
+| 115,200 B (112.5 KiB) | `cv_px` | The screen framebuffer: 240x240 RGB565. Platform-owned (`device/gfx.c`) -- the real target if more RAM is ever needed badly enough to justify an indexed-palette framebuffer + blit-time expansion (a much bigger, riskier change than anything else in this doc; not attempted) |
 | 99,324 B (97.0 KiB) | `voices` | `voice_t[POLY]`, POLY=3: each voice's 32 KiB Plaits arena plus its oscillators/filter/envelope/block cache |
-| 50,688 B (49.5 KiB) | `plaits::wav_integrated_waves` | Plaits' own wavetable data (the Wavetable engine's resource table, vendored, fixed cost) |
-| 41,472 B (40.5 KiB) | `crescent_logo` | The boot splash, 144x144 RGB565 (enlarged from 96x96 per an earlier round's "make it bigger" request) |
-| 19,776 B | `FONT_L_DATA` | Barlow, largest size, rasterized at build time |
-| 11,832 B | `FONT_M_DATA` | Barlow, medium |
-| 8,752 B | `FONT_B_DATA` | Barlow, bold |
-| 8,576 B | `FONT_S_DATA` | Barlow, small |
 | 8,192 B | `uo_ring` | Platform USB-out ring buffer (felucca-bsp) |
-| 7,005 B | `FONT_XS_DATA` | Barlow, extra-small |
 | 4,096 B | `abuf` | Platform audio buffer |
-| 4,096 B x3 | `plaits::syx_bank_0/1/2` | Plaits' DX7-compatible SysEx voice banks (vendored resource data) |
 | 3,840 B | `st_buf` | Platform buffer |
-| 2,564 B | `plaits::lut_sine` | Plaits' own sine lookup table |
 | 2,396 B | `arp` | This app's `arp_t`: Raintree's tree data, arp/Turing state |
-| 2,064 B x2 | `plaits::lut_fold`, `lut_fold_2` | Plaits' wavefolder lookup tables |
 | 2,048 B | `ua_ring` | Platform USB-audio ring buffer |
-| ~1,028 B each | `stmlib::lut_pitch_ratio_high/low`, `plaits::lut_svf_shift`, `stmlib::atan_lut` | Small vendored DSP lookup tables |
+| rest | — | Small platform buffers and this app's own small state (`seq`, `patch`), each well under 1 KiB |
 
-Everything below this is sub-1 KiB (more Plaits/stmlib lookup tables, small per-module state).
-The app's own data (`fx`, `voices`, `arp`, and `seq`/`patch`, not shown above but similarly small)
-is a small fraction of the total next to the platform's own framebuffer and fonts and Plaits'
-vendored resource tables -- worth knowing if "where did all the RAM go" comes up again later.
+**Flash (`.rodata`/XIP) -- does not affect the SRAM overflow this phase was chasing at all:**
+Plaits' `wav_integrated_waves` (49.5 KiB), all five Barlow font sizes (~56 KiB total), the boot
+logo (2,592 B now, was 41,472 B as RGB565), Plaits' DX7 SysEx banks and its sine/wavefold/
+pitch-ratio/atan lookup tables (~20 KiB total). Flash has its own `XIP` budget (`LENGTH = 0x9DFBC`,
+~630 KiB) but nothing here came close to it.
 
 - [x] Got the actual `.bss`/`.pool` usage from a real link (not estimated).
 - [x] Dropped `FX_DELAY` and merged the two `reverb_plate_t` instances into one (user's decision,
@@ -194,14 +192,27 @@ vendored resource tables -- worth knowing if "where did all the RAM go" comes up
       confirmed by relinking on device): overflow 168,244 -> 73,076 bytes.
 - [x] Reused the SEL preview's arena and dropped `POLY` 4 -> 3 (user's decision, confirmed by
       relinking): overflow 73,076 -> **7,184 bytes**.
-- [ ] **Decide the last lever** to close the remaining 7,184 bytes: a small `grain_buf` trim (well
-      under 5% off its current 1.0 s) would do it alone, or `POLY` 3 -> 2 (32,768 bytes, more than
-      enough but a bigger polyphony cut than needed), or something smaller not yet considered --
-      this is now a small enough gap that several minor options could close it.
-      gets most of the way there too. Needs the user's call, not a mechanical default.
-- [ ] Apply the chosen trim(s), relink, confirm it fits with reasonable headroom.
-- [ ] Record the final numbers here once resolved, so nobody re-litigates buffer sizes from
-      scratch later.
+- [x] **Tried converting the boot logo to a packed 1-bit bitmap (16x smaller, 41,472 -> 2,592
+      bytes) on the theory that it was eating into the same budget -- confirmed by relinking that
+      it wasn't.** `crescent_logo`/`crescent_logo_bits` is `static const`, which this platform's
+      linker script places in `.rodata` -> flash (XIP), not SRAM (confirmed with the real
+      toolchain's `nm`: type `r`/`R`, not `b`/`d`). Overflow stayed at exactly 7,184 bytes. Kept
+      the smaller logo anyway (real flash-size win, just not a RAM one) and corrected the memory
+      table above, which had conflated flash (rodata: fonts, Plaits' LUTs/wavetables/SysEx banks,
+      the logo) with real RAM (bss/data: `fx`, `cv_px`, `voices`, and the small platform buffers)
+      -- only ~482 KiB total is real RAM, matching the packed SRAM budget almost exactly; the rest
+      of what looked alarming in that table never mattered to Phase 2 at all.
+- [x] **Trimmed `FX_GRAIN_BUF_LEN`** (`crescent/state.h`) from 44100 to 39690 samples (1.0 s ->
+      0.9 s, ~17.6 KiB) -- user's decision, confirmed by relinking: overflow 7,184 -> **fits**,
+      with 10,456 bytes of SRAM free (`.data+.bss` 30,784 B + `.pool` 428,792 B = 464,680 B of
+      475,136 B available; 8,192 of the free bytes are the build's own mandatory kept-spare).
+- [x] **A real device build now links and produces a flashable package.** `tools/build.py crescent`
+      (no `--host`/`--web`) completes in full: `crescent/build/crescent.bin` (216,472 B),
+      `crescent/build/loader/ota.bin` (12,943 B), and the installable
+      `crescent/build/crescent.fwsc` (616,099 B, identity `FM-1_9000`). The build's own safety
+      checks all passed too (`.ram_text` instruction count, no inlined 64-bit multiply, no
+      soft-double routines, register-access scope). Phase 4's packaging step is done as a direct
+      result -- see Phase 4 below.
 
 ---
 
@@ -227,17 +238,28 @@ and tell us nothing about the embedded target.
 
 ## Phase 4 — Package and flash safety
 
-**Not started** (depends on Phases 1-3).
+**Package produced.** `tools/build.py crescent` (with `JIELI_TOOLCHAIN`/`AC79_SDK` set, no
+`--host`/`--web`) builds the package as a normal side effect of a successful link -- no separate
+`--package` step was needed. Current artifacts:
+- `crescent/build/crescent.bin` (216,472 B) — the app image
+- `crescent/build/loader/ota.bin` (12,943 B) — the update loader, built fresh each time, same as
+  every other fm1-base firmware; nothing here touches it
+- `crescent/build/crescent.fwsc` (616,099 B, identity `FM-1_9000`) — **the installable package**
 
-- [ ] Produce a real `.fwsc` package (`tools/build.py`'s packaging step — check `--package` or
-      equivalent, same as every other fm1-base-derived firmware in this ecosystem).
-- [ ] Sanity-check the update loader / rescue path is untouched by any of this work (app-level
-      changes shouldn't affect it, but confirm rather than assume) — the rescue mechanism (hold
+- [x] Produce a real `.fwsc` package: done, see above.
+- [ ] Sanity-check the update loader / rescue path is untouched (app-level changes shouldn't
+      affect it, and the loader rebuilds from felucca-bsp's own unchanged source, but this hasn't
+      been verified *on real hardware* — only that it builds). The rescue mechanism (hold
       **OCT-** at power-on for update-only mode; automatic fallback there after two boot crashes)
-      is the actual safety net for everything above, so it's worth being sure it's intact before
-      the first real flash.
-- [ ] Document the exact flash command here (`tools/fm1_install.py build/crescent.fwsc` or
-      whatever the real invocation turns out to be) once there's something to flash.
+      is the actual safety net for the first real flash attempt.
+- [x] **The flash command**, once the user has a real FM-1 connected over USB:
+      ```sh
+      python3 tools/fm1_install.py crescent/build/crescent.fwsc
+      ```
+      `--info` alone (no package argument) reports the identity of whatever FM-1 is connected,
+      useful to confirm the connection works before attempting the real install. See
+      `tools/fm1_install.py --help` for `--classic`/`--force`/`--yes` and what they change — the
+      plain invocation above is the one to use first.
 
 ---
 
