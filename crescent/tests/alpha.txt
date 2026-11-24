@@ -112,6 +112,62 @@ turn K2 2
 wait 30
 shot lfo_dest.png
 
+# LFO destinations now include FX's K1-4 too, alongside cutoff/osc: turn further to reach FX K1, confirm real
+# audio still comes out fine with that destination active and some depth, then put the destination back to
+# NONE before leaving (FX's own tests run right after this and shouldn't have a stray modulation active)
+turn K2 4
+wait 30
+shot lfo_dest_fxk1.png
+turn SELECT 20
+wait 30
+peakreset
+key 7 down
+wait 300
+wav lfo_fxk1_dest.wav
+wait 250
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn SELECT -20
+wait 30
+turn K2 -5
+wait 30
+
+# ASR: a free-running, self-looping envelope as a 5th LFO shape. SELECT stays DEPTH/Amount (unchanged); K1-4
+# take over Attack/Sustain/Release/Slope while it's selected. Destination (CUTOFF, set here on K2 while still
+# a reachable shape -- ASR's own K2 is Sustain, not destination) stays live in the background throughout, so
+# the real audio check below actually has something to modulate. Two shots at different A/S/R/Slope settings
+# show the shape responding.
+turn ALGO 2
+wait 1550
+shot lfo_asr_default.png
+turn K1 50
+wait 30
+turn K3 -20
+wait 30
+turn K4 -40
+wait 30
+shot lfo_asr_shaped.png
+turn SELECT 20
+wait 30
+peakreset
+key 7 down
+wait 600
+wav lfo_asr_mod.wav
+wait 400
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn SELECT -20
+wait 30
+turn ALGO -3
+wait 1550
+expect screen 6
+
 tap FX
 wait 30
 shot fx.png

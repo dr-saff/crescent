@@ -44,11 +44,14 @@ enum { OSC_BASS, OSC_HARM, OSC_SAWX,
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG; }
 static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRTUAL_ANALOG; }
 
-enum { LFO_TRIANGLE, LFO_SQUARE, LFO_RANDOM, N_LFOSHAPE };
+/* LFO_ASR: a free-running, self-looping ASR envelope used as an LFO shape (K1-4 remap to Attack/Sustain/
+ * Release/Slope while it's selected; see docs/ALPHA.md). */
+enum { LFO_TRIANGLE, LFO_SQUARE, LFO_RANDOM, LFO_ASR, N_LFOSHAPE };
 /* LFODEST_ALGO (the spec's "ALGORITHM" destination) is reinterpreted as filter cutoff: modulating which
  * oscillator algorithm is selected isn't a continuous, modulatable thing. LFODEST_SELECT (the spec's "SELECT")
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
-enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4, N_LFODEST };
+enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4,
+       LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4, N_LFODEST };
 enum { FX_CLIP, FX_DELAY, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, N_FX };
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, N_CLOCKSRC };
 
@@ -202,6 +205,8 @@ typedef struct {
 
     uint8_t lfo_shape, lfo_dest;
     float lfo_rate_hz, lfo_depth;
+    float lfo_asr_attack, lfo_asr_sustain, lfo_asr_release; /* seconds, 0..1, seconds: LFO_ASR's K1-3 */
+    float lfo_asr_slope;                                    /* 0..1: LFO_ASR's K4, envelope_adsr_shape's shape01 */
 
     uint8_t fx_algo;
     float fx_k[4];

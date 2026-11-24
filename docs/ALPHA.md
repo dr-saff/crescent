@@ -570,3 +570,35 @@ afterward. With K4 maxed: -3.0 dBFS (clearly audible reverb tail). With K4 at 0,
 dBFS (true digital silence -- proves the tail in the first capture is genuinely the reverb, not some other
 leftover signal). Repeated on DELAY (a second, different `fx_algo`) with K4 maxed: -17.0 dBFS, confirming the
 send layers on top of a different algorithm's own processing as designed.
+
+## LFO: FX destinations, and a looping ASR shape
+
+**Destinations**: LFODEST gained `LFODEST_FXK1`..`LFODEST_FXK4`, alongside the existing CUTOFF/OSC K1-4.
+Applied in `app_render`, not `voice.c`: a destination in that range builds a local `patch_t` copy with just
+that one `fx_k[]` slot modulated (`fx_k[slot] + lfo_value*depth`, clamped) and passes *that* to `fx_process`
+instead of the real `patch`, the same never-modulate-the-saved-patch pattern `voice_render_sample` already
+uses for OSC K1-4. (A full `patch_t` struct copy every sample is more than strictly necessary -- fine for
+host/web, worth revisiting once real device CPU budget is being measured.)
+
+**LFO_ASR**: a free-running, self-looping ASR envelope as a 5th shape. Reuses `lib/envelope_adsr.h`'s engine
+directly (a dedicated `lfo_asr_env` instance) rather than a second implementation: attack rises to 1.0, an
+intentionally tiny fixed decay (5ms) snaps it to the Sustain level, then `lfo_process` calls
+`envelope_adsr_gate_off` the instant it sees `ENV_SUSTAIN` -- no dwell, straight into release -- and
+`envelope_adsr_gate_on` again the instant it goes idle, so it loops forever. K4 (Slope) is
+`envelope_adsr_set_shape`, the exact continuous exponential<->linear<->logarithmic control ENV's SELECT uses.
+
+**While ASR is selected, K1-4 become Attack/Sustain/Release/Slope** (K1/K3 the usual 0-4s mapping, K2/K4 0..1),
+per the user's exact spec. SELECT stays DEPTH/Amount, unchanged -- it already meant the same thing the user
+asked for. **Judgment call** on the one thing the spec left open: with K1-4 fully spoken for, there's no slot
+left for DESTINATION while ASR is selected. Rather than inventing a new control, DESTINATION simply keeps
+whatever it was last set to from another shape -- still fully live in the background, just not reachable (or
+shown) from the LFO screen while ASR owns K1-4. The waveform visualization's static preview and live cursor
+both needed their own ASR-specific handling (`lfo_asr_shape_value`/`lfo_asr_frac`, mapping onto the same
+0..1 display space as every other shape, weighted by Attack/Release's actual relative durations) since ASR
+has no `lfo_phase` of its own to read -- it runs entirely on `lfo_asr_env`'s stage/t instead.
+
+Verified in host-sim: a destination reaching FX K1, with a real audio capture confirming it doesn't break
+anything audibly; two ASR screenshots at different Attack/Release/Slope settings showing the shape visibly
+respond (a fast, narrow, plateaued rise at Slope=0% vs. a slow, wide attack and a quick release at the other
+settings); a real audio capture with ASR modulating CUTOFF confirming it's actually driving something, not
+just a UI-only shape.
