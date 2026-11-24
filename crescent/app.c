@@ -93,7 +93,7 @@ static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "EN
 static const char *const OSC_NAMES[N_OSC] = {
     "BASS", "HARM", "SAWX", "VIRT AN", "WAVSHP", "FM", "GRAIN", "WAVTBL", "STRING", "SWARM", "MODAL",
     "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH", "VA VCF",
-    "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE"
+    "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE", "SIX-OP 1", "SIX-OP 2", "SIX-OP 3"
 };
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
@@ -303,6 +303,9 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"TIMBRE", "MORPH", "HARM", ""}, /* TERRAIN */
     {"TIMBRE", "MORPH", "HARM", ""}, /* STR MCH */
     {"TIMBRE", "MORPH", "HARM", ""}, /* CHIPTUNE */
+    {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 1 */
+    {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 2 */
+    {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 3 */
 };
 
 static int input_sel(uint32_t k, int32_t e)
