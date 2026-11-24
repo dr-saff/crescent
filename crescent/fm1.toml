@@ -37,6 +37,7 @@ cxx = [
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/hi_hat_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/speech_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine2/virtual_analog_vcf_engine.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine2/phase_distortion_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/speech/lpc_speech_synth.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/speech/lpc_speech_synth_controller.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/speech/lpc_speech_synth_phonemes.cc",

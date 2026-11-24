@@ -36,6 +36,7 @@ enum {
     PLAITS_HI_HAT,         /* 808-style metallic hi-hat (aux: ring-mod metallic hi-hat) */
     PLAITS_SPEECH,              /* formant, SAM, and LPC speech synthesis */
     PLAITS_VIRTUAL_ANALOG_VCF,  /* Plaits 1.2: classic VA oscillator + resonant VCF */
+    PLAITS_PHASE_DISTORTION,    /* Plaits 1.2: phase distortion and asymmetric modulation */
     N_PLAITS_ENGINE
 };
 

@@ -8,6 +8,7 @@ WAVSHP	waveshaping
 WAVTBL	wavetable
 BASS DR	bass drum
 VA VCF	virtual analog filter
+PH DIST	phase distortion
 ASPLAYED	as played
 SUBDIV	subdivision
 ENVAMT	envelope amount

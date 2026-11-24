@@ -28,6 +28,7 @@
 #include "plaits/dsp/engine/hi_hat_engine.h"
 #include "plaits/dsp/engine/speech_engine.h"
 #include "plaits/dsp/engine2/virtual_analog_vcf_engine.h"
+#include "plaits/dsp/engine2/phase_distortion_engine.h"
 
 using namespace plaits;
 using namespace stmlib;
@@ -67,6 +68,7 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     1.00f,  // PLAITS_HI_HAT (808 metallic hi-hat; aux: ring-mod metallic hi-hat; already-enveloped)
     0.80f,  // PLAITS_SPEECH (formant, SAM, and LPC word-bank speech synthesis)
     0.90f,  // PLAITS_VIRTUAL_ANALOG_VCF (Plaits 1.2: VA + resonant VCF; matches VA's -10 dBFS RMS)
+    0.75f,  // PLAITS_PHASE_DISTORTION (Plaits 1.2: phase distortion and asymmetric modulation)
 };
 
 // The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
@@ -88,6 +90,7 @@ union EngineUnion {
     HiHatEngine hi_hat;
     SpeechEngine speech;
     VirtualAnalogVCFEngine va_vcf;
+    PhaseDistortionEngine pd;
     EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
     ~EngineUnion() {}
 };
@@ -124,6 +127,7 @@ Engine *construct_engine(Voice *v, int engine)
     case PLAITS_HI_HAT: return new (&v->engines.hi_hat) HiHatEngine();
     case PLAITS_SPEECH: return new (&v->engines.speech) SpeechEngine();
     case PLAITS_VIRTUAL_ANALOG_VCF: return new (&v->engines.va_vcf) VirtualAnalogVCFEngine();
+    case PLAITS_PHASE_DISTORTION: return new (&v->engines.pd) PhaseDistortionEngine();
     default: return new (&v->engines.va) VirtualAnalogEngine();
     }
 }
