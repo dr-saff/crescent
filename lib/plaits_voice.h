@@ -39,6 +39,7 @@ enum {
     PLAITS_PHASE_DISTORTION,    /* Plaits 1.2: phase distortion and asymmetric modulation */
     PLAITS_WAVE_TERRAIN,        /* Plaits 1.2: 2D wave terrain synthesis */
     PLAITS_STRING_MACHINE,      /* Plaits 1.2: divide-down ensemble string machine */
+    PLAITS_CHIPTUNE,            /* Plaits 1.2: chiptune arpeggiator/chord + NES triangle bass */
     N_PLAITS_ENGINE
 };
 
