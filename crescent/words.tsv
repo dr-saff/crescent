@@ -9,6 +9,7 @@ WAVTBL	wavetable
 BASS DR	bass drum
 VA VCF	virtual analog filter
 PH DIST	phase distortion
+STR MCH	string machine
 ASPLAYED	as played
 SUBDIV	subdivision
 ENVAMT	envelope amount

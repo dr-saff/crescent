@@ -30,6 +30,7 @@
 #include "plaits/dsp/engine2/virtual_analog_vcf_engine.h"
 #include "plaits/dsp/engine2/phase_distortion_engine.h"
 #include "plaits/dsp/engine2/wave_terrain_engine.h"
+#include "plaits/dsp/engine2/string_machine_engine.h"
 
 using namespace plaits;
 using namespace stmlib;
@@ -71,6 +72,7 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     0.90f,  // PLAITS_VIRTUAL_ANALOG_VCF (Plaits 1.2: VA + resonant VCF; matches VA's -10 dBFS RMS)
     0.75f,  // PLAITS_PHASE_DISTORTION (Plaits 1.2: phase distortion and asymmetric modulation)
     0.75f,  // PLAITS_WAVE_TERRAIN (Plaits 1.2: 2D wave terrain synthesis)
+    1.35f,  // PLAITS_STRING_MACHINE (Plaits 1.2: divide-down ensemble string machine)
 };
 
 // The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
@@ -94,6 +96,7 @@ union EngineUnion {
     VirtualAnalogVCFEngine va_vcf;
     PhaseDistortionEngine pd;
     WaveTerrainEngine wave_terrain;
+    StringMachineEngine string_machine;
     EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
     ~EngineUnion() {}
 };
@@ -132,6 +135,7 @@ Engine *construct_engine(Voice *v, int engine)
     case PLAITS_VIRTUAL_ANALOG_VCF: return new (&v->engines.va_vcf) VirtualAnalogVCFEngine();
     case PLAITS_PHASE_DISTORTION: return new (&v->engines.pd) PhaseDistortionEngine();
     case PLAITS_WAVE_TERRAIN: return new (&v->engines.wave_terrain) WaveTerrainEngine();
+    case PLAITS_STRING_MACHINE: return new (&v->engines.string_machine) StringMachineEngine();
     default: return new (&v->engines.va) VirtualAnalogEngine();
     }
 }
