@@ -33,13 +33,24 @@ above.
 
 ## What isn't done — the actual device bring-up work
 
-### 1. `tools/build.py` has no C++ support for the firmware/device target
+**Update: items 1 and 2 below are now done** — see `docs/HARDWARE_BRINGUP.md` (the authoritative,
+kept-current checklist for this whole bring-up path) for the full story and the real numbers.
+Short version, since the plan originally written here turned out to be wrong in one way:
 
-C++ compilation (`fm1.toml`'s `cxx = [...]`) was only wired into the `--host` (system `clang++`)
-and `--web` (emscripten `em++`) build paths — confirmed in the script's own docstring ("C++
-sources to compile and link alongside the app's C (host and web so far..."). There is no
-`clang++` invocation anywhere in the firmware-build function. Extending it is real, scoped work:
-mirror KARMA's proven recipe —
+### 1. `tools/build.py` has no C++ support for the firmware/device target — DONE
+
+KARMA's plan below (hand-written shim headers) turned out to be unnecessary: the AC79 SDK bundled
+alongside the toolchain (`~/fw-AC79_AIoT_SDK`) ships a complete, real LLVM libc++ and a complete
+real newlib — full STL headers, prebuilt `libc++.a`/`libc++abi.a`, and real
+`libc.a`/`libm.a`/`libcompiler_rt.a`. Pointing the real `clang++` at the SDK's real headers (found
+by attempting the compile and reading the actual errors, exactly as the "don't guess, compile and
+see" instruction below said to) needed only two `-D` flags and one small shim (for a libc++
+internal config quirk unrelated to STL content) to compile clean, and only `libcompiler_rt.a` +
+`libc.a` to link — not the C++ runtime libraries at all, since `-fno-exceptions -fno-rtti
+-fno-threadsafe-statics -fno-use-cxa-atexit` drop the need for those too. See
+`docs/HARDWARE_BRINGUP.md` Phase 1 for the exact flags, the shim's contents and why, and what the
+app's own plain-C side needed separately (`strcat`/`strcpy`, unrelated to Plaits/stmlib). The
+original plan (for context on what was tried and superseded):
 
 ```
 -target pi32v2 -Os -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit
@@ -52,14 +63,12 @@ plus a handful of hand-written shim headers (`algorithm`, `cmath`, `cstdio`, `cs
 `firmware/cxx/` is the reference for what's actually needed; don't guess the header contents
 upfront, compile and see what's missing.
 
-### 2. None of this has ever been compiled against the real JieLi pi32v2 toolchain
+### 2. None of this has ever been compiled against the real JieLi pi32v2 toolchain — DONE
 
-Not once, in this whole project. Host and web are both full, unconstrained C++ environments
-(real STL, real heap, exceptions available even if unused) — something that happens to lean on a
-feature outside the minimal shim scope above will compile fine there and silently fail only once
-someone tries the real toolchain. There has also never been a Docker/JieLi toolchain set up in
-this project's development environment at all, so this is a from-scratch verification step, not
-a quick check.
+It now has: all 14 `fm1.toml` `cxx = [...]` files compile clean, and a full device build of the
+`crescent` app links a real `.elf` (the only remaining failure is a RAM-region overflow — a real,
+specific, now-measured product-and-budget question, not a toolchain gap; see
+`docs/HARDWARE_BRINGUP.md` Phase 2).
 
 ### 3. The 32 KiB arena was sized by testing on host, not against real device RAM
 
@@ -69,9 +78,12 @@ pointers into a `wave_map_` it only allocates `kNumWavesPerBank` (64) slots for 
 Plaits hardware's much bigger shared pool; not on a tightly-sized arena), and `StringEngine`'s
 three physically-modelled strings need roughly 16 KiB total, not the ~1 KiB its own two
 `Allocate` calls suggest. `PLAITS_VOICE_BYTES` was raised to 32 KiB to give enough headroom that
-this stopped mattering — on host. Real FM-1 RAM budget (how much is actually free for this,
-alongside four voices, the rest of the app, and whatever else fm1.toml turns on) has never been
-established anywhere in this project. Check it before assuming 32 KiB × however many voices fits.
+this stopped mattering — on host. **Update: the real budget is now measured** (not estimated) —
+`docs/HARDWARE_BRINGUP.md` Phase 2 has the real link's numbers: four voices' worth of 32 KiB
+arenas (129 KiB) is itself a real, counted cost, but it's not the dominant one — the FX buffers
+(delay + granular + two reverb instances, ~625 KiB) are. 32 KiB × 4 does fit a real device's RAM in
+principle; the whole picture together currently doesn't, and needs a buffer-size decision before
+it will.
 
 ### 4. Only 6 of Plaits' 16 engines are wired
 
@@ -84,8 +96,8 @@ branches.
 
 ## Summary for whoever's planning the work
 
-The interface is a safe, ready target to build app code against today. Getting it onto real
-hardware is a separate, genuine bring-up task: extend the build script's C++ support to the
-device target, discover the real toolchain's STL gaps empirically (budget real time for this),
-and verify the RAM budget on an actual unit — on top of whatever screen/UI work the port is
+The interface is a safe, ready target to build app code against today. The build-script and
+toolchain bring-up (items 1 and 2 above) is done; what's left is a RAM-budget decision
+(`docs/HARDWARE_BRINGUP.md` Phase 2) and, eventually, real hardware verification — on top of
+whatever screen/UI work the port is
 otherwise scoped to.

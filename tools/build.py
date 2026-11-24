@@ -418,6 +418,8 @@ def tc(tool, *args):
     rel = [str(Path(a).resolve().relative_to(ROOT)) if isinstance(a, Path) else a for a in args]
     if tool == "cc":                # the toolchain's cc wrapper needs python3; call clang directly
         tool, rel = "pi32v2/bin/clang", ["-target", "pi32v2", *rel]
+    elif tool == "cxx":              # same idea, for the app's own C++ units (fm1.toml cxx = [...])
+        tool, rel = "pi32v2/bin/clang++", ["-target", "pi32v2", *rel]
     if use_docker():
         cmd = ["docker", "exec", "-w", "/work", builder(), f"/opt/jieli/{tool}", *rel]
     else:
@@ -941,7 +943,9 @@ def build_app():
             o2_units.append((f, o))
     jieli = (BLE and not OWN) or WIFI             # JieLi's libraries linked (the shim, LTO)
     b_units, b_objs, b_libs = radio_units() if jieli else ([], [], [])
-    tc_all(*units, *b_units)
+    cxx_units, cxx_objs, cxx_libs = cxx_dev_objects()
+    objs += cxx_objs
+    tc_all(*units, *b_units, *cxx_units)
     if ir:                                        # the pass, then each unit's code from its IR at its own level
         def ir_pass(src, dst, unit=None):
             r = subprocess.run([sys.executable, str(APP / ir), str(src), str(dst), *([unit] if unit else [])],
@@ -973,7 +977,7 @@ def build_app():
         ld = stack_script(ld)
     LAYOUT = memory_regions(ld.read_text())
     tc("pi32v2/bin/ld", *lto, "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
-       *b_libs, "-o", elf)
+       *b_libs, *cxx_libs, "-o", elf)
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)
     *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
@@ -1344,11 +1348,12 @@ def web_objects(base_flags, out):
 
 
 def cxx_files():
-    """fm1.toml cxx = [...]: C++ sources to compile and link alongside the app's C (host and web so far; see
-    crescent/fm1.toml for the pattern -- real Mutable Instruments Plaits engines, vendored unmodified under
-    third_party/vendor/, plus the app's own extern-\"C\" wrapper). Paths are relative to ROOT (the repository
-    root), not APP, since vendored sources usually live outside the app's own directory; no globs (an explicit
-    list keeps exactly what's compiled visible in fm1.toml)."""
+    """fm1.toml cxx = [...]: C++ sources to compile and link alongside the app's C -- host, web and the real
+    device all build these (see cxx_objects for host/web, cxx_dev_objects for the device; crescent/fm1.toml
+    for the pattern -- real Mutable Instruments Plaits engines, vendored unmodified under third_party/vendor/,
+    plus the app's own extern-\"C\" wrapper). Paths are relative to ROOT (the repository root), not APP, since
+    vendored sources usually live outside the app's own directory; no globs (an explicit list keeps exactly
+    what's compiled visible in fm1.toml)."""
     return [ROOT / u for u in CONF.get("cxx", [])]
 
 
@@ -1382,6 +1387,84 @@ def cxx_objects(cxx, base_flags, out, extra_inc):
         sys.stderr.write(errs[0])
         raise SystemExit("build: a cxx unit failed")
     return [str(o) for _, o in jobs]
+
+
+def cxx_sdk_dir():
+    """copies the AC79 SDK's real newlib + libc++ headers and libs into build/cxx_sdk (the container sees only
+    ROOT, same reason radio_units() copies its own BLE/WiFi SDK subset into build/ble/sdk rather than mounting
+    the SDK itself), and returns that directory. Only cxx_dev_objects uses it, for the device build's C++
+    step; the app's plain C stays off newlib's string.h on purpose (see app.c's str_append/str_set) since its
+    memset/memcpy/memcmp prototypes conflict with bsp/chip/libc.c's deliberately freestanding ones (unsigned
+    vs. size_t) -- a real libc and this BSP's own tiny one don't mix, even just for headers."""
+    import shutil
+    sdk = Path(os.environ.get("AC79_SDK", Path.home() / "fw-AC79_AIoT_SDK"))
+    dst = OUT / "cxx_sdk"
+    if not (dst / ".copied").exists():
+        for d in ("include_lib/c++/include", "include_lib/newlib/include"):
+            shutil.copytree(sdk / d, dst / d, dirs_exist_ok=True)
+        (dst / "lib").mkdir(parents=True, exist_ok=True)
+        for f in ("libcompiler_rt.a", "libc.a"):
+            shutil.copy(sdk / "include_lib/newlib/pi32v2-lib" / f, dst / "lib" / f)
+        (dst / ".copied").write_text("")
+    return dst
+
+
+def cxx_dev_objects():
+    """fm1.toml cxx = [...] for the real device build, through the real JieLi pi32v2 clang++ (tc()'s "cxx").
+    Unlike build_host/build_web (a real system C++ library already at hand), the bare toolchain ships no
+    libc/libm/STL at all -- but the AC79 SDK it's paired with does: include_lib/c++ is a complete, real LLVM
+    libc++ (full STL headers plus prebuilt libc++.a/libc++abi.a/libemutls.a) and include_lib/newlib is a real
+    newlib (headers plus libc.a/libm.a/libcompiler_rt.a). That turned out to make KARMA's plan (hand-written
+    shim headers for algorithm/cmath/cstdio/...) unnecessary: the real headers compile as themselves once
+    pointed at. -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit (same as build_host, and
+    the same vendored Plaits/stmlib sources needing no exceptions/RTTI/heap/threads) turned out to also drop
+    every actual *link-time* need for libc++/libc++abi's runtime (confirmed by linking the object files alone
+    against only libcompiler_rt.a + libc.a: zero undefined symbols) -- so only those two are linked in, not
+    libc++.a itself. Two small compile-time snags, both solved with -D flags, no shims needed:
+      - newlib gates sched_yield()/nanosleep() (which libc++'s <atomic> header -- pulled in transitively by
+        <algorithm>'s <memory>, needed for std::min/max/sort even though nothing here uses shared_ptr -- calls
+        directly, for its pthread-backed mutex/condvar path) behind _POSIX_THREADS/_POSIX_TIMERS, and
+        PTHREAD_MUTEX_RECURSIVE behind _UNIX98_THREAD_MUTEX_ATTRIBUTES; none are defined by default outside
+        __rtems__. Must be command-line defines, not #defines inside a header: <chrono> (included before this
+        app's own headers get a turn) pulls these newlib headers in first, and their include guards make a
+        later #define-then-reinclude a no-op.
+      - math.h's M_PI etc. are gated behind _XOPEN_SOURCE>=500 or !__STRICT_ANSI__; -std=c++11 (not gnu++11)
+        sets the latter, so _XOPEN_SOURCE=600 unlocks them instead of loosening -std.
+    One real shim remains, device/cxx_shim/pthread.h: libc++'s own __config bakes in
+    _LIBCPP_HAS_THREAD_API_PTHREAD unconditionally (an #ifndef-free #define, not overridable from the command
+    line), and the SDK's own pthread.h (include_lib/c++/simple_pthread/) is a real FreeRTOS-backed
+    implementation -- a dependency this single-threaded, no-RTOS app has no reason to take on for types and
+    functions that <atomic>'s header needs to see only to type-check, never actually calls, and that --gc-
+    sections confirmed drop from the link either way. It supplies trivial, single-thread-correct bodies for
+    exactly that surface, reusing newlib's own pthread_mutex_t/pthread_cond_t/pthread_once_t/pthread_t/
+    pthread_key_t/pthread_mutexattr_t types (also gated behind _POSIX_THREADS, which is why it must come
+    after those defines) rather than redeclaring them."""
+    files = cxx_files()
+    if not files:
+        return [], [], []
+    dst = cxx_sdk_dir()
+    flags = ["-Os", "-ffunction-sections", "-fdata-sections", "-fno-exceptions", "-fno-rtti",
+             "-fno-threadsafe-statics", "-fno-use-cxa-atexit", "-std=c++11", "-w",
+             # TEST: see build_host's cxx_objects call for why (stmlib/dsp/dsp.h's portable-C vs. ARM inline asm
+             # choice; pi32v2 isn't ARM either). _LIBCPP_NO_NATIVE_SEMAPHORES/_POSIX_TIMERS/_POSIX_THREADS/
+             # _UNIX98_THREAD_MUTEX_ATTRIBUTES/_XOPEN_SOURCE: see this function's own docstring.
+             "-DTEST", "-D_LIBCPP_NO_NATIVE_SEMAPHORES", "-D_POSIX_TIMERS=1", "-D_POSIX_THREADS=1",
+             "-D_UNIX98_THREAD_MUTEX_ATTRIBUTES=1", "-D_XOPEN_SOURCE=600",
+             # device/cxx_shim and this app's own dirs come before the SDK's: newlib ships its own unrelated
+             # fastmath.h (FP rounding-mode stuff), which must lose to this app's include/fastmath.h (fm_tanhf
+             # etc.) for plaits_wrap.cc's quoted #include "fastmath.h" -- found by hitting exactly that.
+             *inc(SRC / "device" / "cxx_shim", ROOT / "third_party" / "vendor" / "mutable-instruments",
+                  SRC / "include", SRC / "lib", APP, GEN,
+                  dst / "include_lib" / "c++" / "include", dst / "include_lib" / "newlib" / "include")]
+    out = OUT / "cxx"
+    out.mkdir(parents=True, exist_ok=True)
+    units, objs = [], []
+    for f in files:
+        o = out / ("cxx_" + "_".join(f.relative_to(ROOT).with_suffix("").parts) + ".o")
+        units.append(("cxx", *flags, "-c", f, "-o", o))
+        objs.append(o)
+    libs = [dst / "lib" / "libcompiler_rt.a", dst / "lib" / "libc.a"]
+    return units, objs, libs
 
 
 @functools.cache
