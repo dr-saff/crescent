@@ -37,6 +37,7 @@ enum {
     PLAITS_SPEECH,              /* formant, SAM, and LPC speech synthesis */
     PLAITS_VIRTUAL_ANALOG_VCF,  /* Plaits 1.2: classic VA oscillator + resonant VCF */
     PLAITS_PHASE_DISTORTION,    /* Plaits 1.2: phase distortion and asymmetric modulation */
+    PLAITS_WAVE_TERRAIN,        /* Plaits 1.2: 2D wave terrain synthesis */
     N_PLAITS_ENGINE
 };
 
