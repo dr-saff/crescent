@@ -14,7 +14,8 @@
 #include "reverb_plate.h"
 #include "plaits_voice.h"
 
-#define POLY 4
+#define POLY 3 /* was 4; dropped one voice (32 KiB) for RAM, alongside reusing the SEL preview's own arena
+    instead of a dedicated one -- docs/HARDWARE_BRINGUP.md Phase 2, the user's call */
 #define NOTE_NONE (-1)
 #define NSTEPS 16
 
@@ -29,7 +30,7 @@ enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, N_ARPMODE };
 enum { RT_BROAD_OAK, RT_TALL_CONIFER, RT_WEEPING_WILLOW, RT_DESERT_SCRUB, RT_LIGHTNING_CORAL, RT_ASYMMETRIC_BONSAI,
        N_RT_TOPOLOGY };
 #define RT_MAX_BRANCHES 64   /* the doc's K_max */
-#define RT_MAX_ACTIVE 4      /* this engine's real polyphony (POLY); at most this many Raintree notes at once */
+#define RT_MAX_ACTIVE POLY    /* this engine's real polyphony; at most this many Raintree notes at once */
 enum { ARPDIR_UP, ARPDIR_DOWN, ARPDIR_ASPLAYED, ARPDIR_RANDOM, N_ARPDIR };
 #define N_ARPSUBDIV 4                      /* 1/4, 1/8, 1/16, 1/8T: arp.c's SUBDIV_TICKS */
 

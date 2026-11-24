@@ -897,25 +897,44 @@ static float sel_preview[SEL_PREVIEW_N];
 static osc_bass_t sel_prev_bass;
 static osc_harm_t sel_prev_harm;
 static osc_sawx_t sel_prev_sawx;
-static union { uint8_t bytes[PLAITS_VOICE_BYTES]; double align_d; int64_t align_i; void (*align_fn)(void); }
-    sel_prev_plaits PLAT_POOL;
-static uint8_t sel_prev_plaits_inited;
-
+/* No dedicated Plaits arena: borrows voices[POLY - 1]'s own (32 KiB freed, docs/HARDWARE_BRINGUP.md Phase 2),
+ * only while that voice is actually idle (note == NOTE_NONE), checked and claimed under plat_lock so the
+ * audio ISR's own voice_note_on_bend can't steal it mid-render -- it would otherwise see an ordinary idle
+ * voice and hand it a real note while this is mid-synthesis into the same memory. If it's busy, this call
+ * just leaves the preview showing its last contents rather than interrupting a real note for a screen update. */
 static void sel_render_preview(void)
 {
     float hz = 2.0f * 44100.0f / (float)SEL_PREVIEW_N; /* exactly 2 cycles across the buffer, at any pitch */
     if (osc_is_plaits(patch.osc_algo)) {
-        uint32_t done = 0;
-        if (!sel_prev_plaits_inited) { plaits_voice_init(sel_prev_plaits.bytes); sel_prev_plaits_inited = 1; }
-        plaits_voice_set_engine(sel_prev_plaits.bytes, osc_to_plaits_engine(patch.osc_algo));
-        plaits_voice_set_params(sel_prev_plaits.bytes, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
-        plaits_voice_note_on(sel_prev_plaits.bytes, 60.0f);
+        voice_t *pv = &voices[POLY - 1];
+        uint32_t done = 0, saved_age;
+        uint32_t f = plat_lock();
+        int busy = pv->note != NOTE_NONE;
+        saved_age = pv->age;
+        if (!busy) {
+            /* claimed: a non-NOTE_NONE note keeps voice_note_on_bend's free-slot search off it; the maximum
+             * age keeps its oldest-steals-first fallback off it too (that path ignores note entirely and
+             * would otherwise still grab this slot mid-render, since an idle voice's age is usually small) */
+            pv->note = NOTE_NONE - 1;
+            pv->age = 0xFFFFFFFFu;
+        }
+        plat_unlock(f);
+        if (busy) return;
+
+        plaits_voice_set_engine(pv->plaits_storage.bytes, osc_to_plaits_engine(patch.osc_algo));
+        plaits_voice_set_params(pv->plaits_storage.bytes, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
+        plaits_voice_note_on(pv->plaits_storage.bytes, 60.0f);
         while (done < SEL_PREVIEW_N) {
             uint32_t n = SEL_PREVIEW_N - done;
             if (n > PLAITS_RENDER_BLOCK) n = PLAITS_RENDER_BLOCK;
-            plaits_voice_render(sel_prev_plaits.bytes, sel_preview + done, n, patch.osc_aux_mix);
+            plaits_voice_render(pv->plaits_storage.bytes, sel_preview + done, n, patch.osc_aux_mix);
             done += n;
         }
+        plaits_voice_note_off(pv->plaits_storage.bytes);
+        f = plat_lock();
+        pv->note = NOTE_NONE;
+        pv->age = saved_age;
+        plat_unlock(f);
     } else {
         osc_bass_init(&sel_prev_bass, 1234u);
         osc_harm_init(&sel_prev_harm);

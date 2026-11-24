@@ -7,11 +7,11 @@ done versus assumed.** Update it as you go: check off what you finish, add notes
 something worth knowing, and leave the next unchecked step clearly actionable for whoever (or
 whatever agent) picks this up next.
 
-**Status at a glance:** Phase 0 and Phase 1 done. Phase 2 (RAM budget) in progress: dropping
-`FX_DELAY`, merging the two reverb instances, and switching to `ram_layout = "packed"` took the
-real, measured overflow from 576,420 bytes down to **73,076 bytes** -- see Phase 2 below for the
-remaining options (reusing the SEL preview's arena alone would more than close it) and the
-decision still needed before it actually fits.
+**Status at a glance:** Phase 0 and Phase 1 done. Phase 2 (RAM budget) nearly done: four real,
+measured trims (`FX_DELAY` dropped, the two reverb instances merged, `ram_layout = "packed"`, the
+SEL preview reusing a voice arena + `POLY` 4 -> 3) took the overflow from 576,420 bytes down to
+**7,184 bytes** -- see Phase 2 below for the full memory breakdown and the one small remaining
+decision before it actually fits.
 
 ---
 
@@ -136,33 +136,68 @@ What's left in `POOL`:
 
 **Tried `ram_layout = "packed"` directly (`crescent/fm1.toml`) and relinked: helps a lot, doesn't
 close it alone.** One 464 KiB `SRAM` budget instead of the 96 + 336 KiB split took the overflow
-from 168,244 down to **73,076 bytes (~71.4 KiB)** -- real numbers from a real link, not the
-"should comfortably close it" guess an earlier version of this doc made before actually trying it.
-Kept (`ram_layout = "packed"` is in `fm1.toml` now; it's a no-op on host/web, confirmed) since it's
-a straightforward win either way. Remaining levers, roughly in order of how little they cost the
-instrument -- now only ~71 KiB is needed, which the first one below covers with room to spare:
-- `sel_prev_plaits` (32 KiB, zero audible cost if done carefully) could reuse one of the real
-  `voices[]` arenas for its preview render instead of carrying a dedicated fifth one — needs a
-  check that the SEL-screen preview never renders concurrently with that voice actually playing a
-  note, which it may well do today (not yet verified either way). Not quite enough alone
-  (73,076 bytes needed, 32 KiB = 32,768 bytes found), but close, and free of audible cost.
-- Shortening `grain_buf`'s max time (currently 1.0 s) by even a small amount closes the rest: only
-  ~40 KiB off the current 172.3 KiB (down to roughly a 0.77 s buffer) combined with the
-  `sel_prev_plaits` reuse above would clear the remaining 73,076 bytes with margin, a much smaller
-  cut than trimming the buffer on its own would need.
-- Dropping `POLY` from 4 to fewer voices saves 32 KiB (32,768 bytes) per voice removed but directly
-  sets maximum polyphony — likely the most user-visible of all these levers; one voice fewer
-  alone would almost exactly close the remaining gap too, if that trade-off is preferred over
-  shortening the grain buffer.
+from 168,244 down to 73,076 bytes (~71.4 KiB) -- real numbers from a real link, not the "should
+comfortably close it" guess an earlier version of this doc made before actually trying it. Kept
+(`ram_layout = "packed"` is in `fm1.toml` now; it's a no-op on host/web, confirmed) since it's a
+straightforward win either way.
+
+**Then, the user's call: reused the SEL preview buffer and dropped `POLY` 4 -> 3.** Both applied
+and confirmed by relinking:
+- `sel_prev_plaits`'s dedicated 32 KiB union is gone; `sel_render_preview()` (`crescent/app.c`) now
+  borrows `voices[POLY - 1]`'s own Plaits arena instead, but only when that voice is actually idle.
+  Claimed and released under `plat_lock`/`plat_unlock`: while claimed, the voice's `note` is set to
+  a non-`NOTE_NONE` sentinel (keeps `voice_note_on_bend`'s free-slot search off it) *and* its `age`
+  is set to `0xFFFFFFFF` (keeps its oldest-steals-first fallback off it too -- that path ignores
+  `note` entirely and would otherwise still grab an idle-looking slot mid-render). If the voice
+  turns out to be busy, the preview call just leaves the on-screen waveform showing its last
+  contents rather than interrupting a real note for a screen update.
+- `POLY` 4 -> 3 (`crescent/state.h`; `RT_MAX_ACTIVE` now reads `POLY` directly instead of its own
+  hardcoded `4`, so it can't drift out of sync again).
+
+Result: overflow 73,076 -> **7,184 bytes (~7.0 KiB)**. Extremely close.
+
+**Full top-20+ memory breakdown**, pulled directly from the compiled object files via the real
+toolchain's `nm --print-size --size-sort` (not estimated) -- useful context for whatever closes
+the last 7 KiB, and for anyone wondering what's actually in there beyond the headline buffers:
+
+| Size | Symbol | What |
+| --- | --- | --- |
+| 231,904 B (226.5 KiB) | `fx` | `fx_state_t`: `grain_buf` (176,400 B) + the shared `reverb_plate_t` (~55 KiB) + the grain pool and small state |
+| 115,200 B (112.5 KiB) | `cv_px` | The screen framebuffer: 240x240 RGB565 (240*240*2 = 115,200 exactly). Platform-owned (`device/gfx.c`), not something this app sized -- hadn't been itemized here before; it's the second-largest thing in RAM after `fx` |
+| 99,324 B (97.0 KiB) | `voices` | `voice_t[POLY]`, POLY=3: each voice's 32 KiB Plaits arena plus its oscillators/filter/envelope/block cache |
+| 50,688 B (49.5 KiB) | `plaits::wav_integrated_waves` | Plaits' own wavetable data (the Wavetable engine's resource table, vendored, fixed cost) |
+| 41,472 B (40.5 KiB) | `crescent_logo` | The boot splash, 144x144 RGB565 (enlarged from 96x96 per an earlier round's "make it bigger" request) |
+| 19,776 B | `FONT_L_DATA` | Barlow, largest size, rasterized at build time |
+| 11,832 B | `FONT_M_DATA` | Barlow, medium |
+| 8,752 B | `FONT_B_DATA` | Barlow, bold |
+| 8,576 B | `FONT_S_DATA` | Barlow, small |
+| 8,192 B | `uo_ring` | Platform USB-out ring buffer (felucca-bsp) |
+| 7,005 B | `FONT_XS_DATA` | Barlow, extra-small |
+| 4,096 B | `abuf` | Platform audio buffer |
+| 4,096 B x3 | `plaits::syx_bank_0/1/2` | Plaits' DX7-compatible SysEx voice banks (vendored resource data) |
+| 3,840 B | `st_buf` | Platform buffer |
+| 2,564 B | `plaits::lut_sine` | Plaits' own sine lookup table |
+| 2,396 B | `arp` | This app's `arp_t`: Raintree's tree data, arp/Turing state |
+| 2,064 B x2 | `plaits::lut_fold`, `lut_fold_2` | Plaits' wavefolder lookup tables |
+| 2,048 B | `ua_ring` | Platform USB-audio ring buffer |
+| ~1,028 B each | `stmlib::lut_pitch_ratio_high/low`, `plaits::lut_svf_shift`, `stmlib::atan_lut` | Small vendored DSP lookup tables |
+
+Everything below this is sub-1 KiB (more Plaits/stmlib lookup tables, small per-module state).
+The app's own data (`fx`, `voices`, `arp`, and `seq`/`patch`, not shown above but similarly small)
+is a small fraction of the total next to the platform's own framebuffer and fonts and Plaits'
+vendored resource tables -- worth knowing if "where did all the RAM go" comes up again later.
 
 - [x] Got the actual `.bss`/`.pool` usage from a real link (not estimated).
 - [x] Dropped `FX_DELAY` and merged the two `reverb_plate_t` instances into one (user's decision,
       confirmed by relinking): overflow 576,420 -> 168,244 bytes.
 - [x] Switched `ram_layout = "packed"` in `crescent/fm1.toml` (confirmed a no-op on host/web,
-      confirmed by relinking on device): overflow 168,244 -> **73,076 bytes**.
-- [ ] **Decide the remaining lever(s)** to close the last 73,076 bytes: the `sel_prev_plaits`
-      arena-reuse (32,768 bytes, no audible cost) plus a modest `grain_buf` trim (~40 KiB off its
-      1.0 s) would clear it with margin; alternatively dropping `POLY` by one voice (32,768 bytes)
+      confirmed by relinking on device): overflow 168,244 -> 73,076 bytes.
+- [x] Reused the SEL preview's arena and dropped `POLY` 4 -> 3 (user's decision, confirmed by
+      relinking): overflow 73,076 -> **7,184 bytes**.
+- [ ] **Decide the last lever** to close the remaining 7,184 bytes: a small `grain_buf` trim (well
+      under 5% off its current 1.0 s) would do it alone, or `POLY` 3 -> 2 (32,768 bytes, more than
+      enough but a bigger polyphony cut than needed), or something smaller not yet considered --
+      this is now a small enough gap that several minor options could close it.
       gets most of the way there too. Needs the user's call, not a mechanical default.
 - [ ] Apply the chosen trim(s), relink, confirm it fits with reasonable headroom.
 - [ ] Record the final numbers here once resolved, so nobody re-litigates buffer sizes from
