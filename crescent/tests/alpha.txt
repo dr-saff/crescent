@@ -116,13 +116,62 @@ tap FX
 wait 30
 shot fx.png
 
-# FX's SELECT is now MIX, uniform across all 5 algorithms (was K4); K4 is free on every algorithm now.
-# Defaults fully wet (1.0), so turn it down to actually show a change.
+# FX's SELECT is now MIX, uniform across all 5 algorithms (was K4). Defaults fully wet (1.0), so turn it down
+# to actually show a change.
 turn SELECT -30
 wait 30
 shot fx_mix.png
 turn SELECT 30
 wait 30
+
+# K4 is now a one-knob Clouds-style reverb send, always present regardless of fx_algo, applied after whatever
+# the selected algorithm does (docs/ALPHA.md). Confirm it's really doing something, not just passed through: a
+# short, fast-released note should leave genuine reverb tail energy behind once the dry envelope has fully
+# finished, with the send maxed -- and show nothing audible in that same window with the send off, on CLIP
+# (the default algorithm) and then on DELAY (a different one, as asked).
+turn K4 50
+wait 30
+shot fx_reverb_send.png
+key 7 down
+wait 50
+key 7 up
+wait 400
+peakreset
+wav reverb_tail_on.wav
+wait 500
+wavstop
+expect peak_db_min -40
+turn K4 -50
+wait 30
+key 7 down
+wait 50
+key 7 up
+wait 400
+peakreset
+wav reverb_tail_off.wav
+wait 500
+wavstop
+expect peak_db_max -60
+
+turn ALGO 1
+wait 1550
+expect fx_algo 1
+turn K4 50
+wait 30
+key 7 down
+wait 50
+key 7 up
+wait 400
+peakreset
+wav reverb_tail_delay.wav
+wait 500
+wavstop
+expect peak_db_min -40
+turn K4 -50
+wait 30
+turn ALGO -1
+wait 1550
+expect fx_algo 0
 
 # FX: the two new granular algorithms (FX_GRAIN_CLOUD, FX_GRAIN_BEADS) -- cycle ALGO to each, screenshot their
 # per-algo knob labels, then play a sustained note through each and confirm the output is real and audible but

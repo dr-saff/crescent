@@ -358,6 +358,8 @@ static int input_fx(uint32_t k, int32_t e)
     if (k == EN_ALGO && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_list("FX ALGORITHM", LIST_FX); return 1; }
     if (k == EN_SELECT && e) { patch.fx_mix = step01(patch.fx_mix, e, 0.02f); touch_param("MIX"); return 1; }
     if (k >= EN_K1 && k <= EN_K3) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); touch_param(FX_K_LABELS[patch.fx_algo][k - EN_K1]); return 1; }
+    if (k == EN_K4) { patch.fx_k[3] = step01(patch.fx_k[3], e, 0.02f); touch_param("REVERB SEND"); return 1; } /*
+        a one-knob reverb send, always present regardless of fx_algo -- see fx.c's fx_reverb_send */
     return 0;
 }
 
@@ -1128,7 +1130,7 @@ static void draw_fx_screen(void)
     list_label(124, 36, FX_NAMES[patch.fx_algo]); /* ALGORITHM's collapsed state */
     for (i = 0; i < 3; i++)
         if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
-    /* K4 is free on every algorithm now (docs/ALPHA.md) -- no dial drawn there */
+    knob_pct(3, "VERB", patch.fx_k[3]); /* always present, independent of fx_algo: see fx.c's fx_reverb_send */
 }
 
 /* GLO is the one screen allowed to be menu-like (docs/ALPHA.md): SELECT picks the row, ALGORITHM (not a K

@@ -169,7 +169,9 @@ typedef struct {
     float delay_buf[2][44100]; /* 1 s max at 44.1 kHz, stereo */
     uint32_t delay_pos, delay_len;
     float delay_lp[2];
-    reverb_plate_t reverb;
+    reverb_plate_t reverb;      /* FX_REVERB's own algorithm */
+    reverb_plate_t send_reverb; /* K4's always-on send, independent of fx_algo -- its own instance so it still
+                                  * works (reverb-on-reverb, deliberately) even when FX_REVERB is also active */
 
     float grain_buf[FX_GRAIN_BUF_LEN]; /* mono capture ring, shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS */
     uint32_t grain_write;

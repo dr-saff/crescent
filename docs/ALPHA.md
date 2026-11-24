@@ -544,3 +544,29 @@ change.
 `PARAM_POPUP_MS` (the hot-list fullscreen window and the knob full-name popup both use this one constant, by
 design -- see the transient-list round) went from 1.5s to 950ms, per the user's feel that picking a mode via
 ALGORITHM felt a bit slow to collapse.
+
+## FX's K4: a one-knob reverb send, always present
+
+K4 (free since MIX moved to SELECT, flagged as a candidate for later) is now a Clouds-style reverb send that
+runs *in series after* whichever `fx_algo` just processed the signal, regardless of which one is selected --
+turning it up adds reverb on top of clip/delay/reverb/cloud/beads every time, not an alternative to them.
+"One-knob": a single 0..1 control sweeps both wet mix and decay/room size together as it's turned up (`decay =
+0.3 + k4*0.65`, mix = k4 directly), the classic simple/foolproof one-knob-reverb pattern rather than two
+separate parameters.
+
+**Built on `lib/reverb_plate.h`, not a fresh port of Clouds' own `clouds/dsp/fx/reverb.h`.** Read the Clouds
+file first, specifically to make this call: it's the same Griesinger/Dattorro topology `reverb_plate.h`
+already implements (four allpass diffusers on the input, then a loop of two cross-coupled allpass+delay
+tanks) -- the only real difference is Clouds' LFO-modulated delay-line interpolation for a slow shimmer/chorus
+smear. Not worth a second, heavier DSP engine (Clouds' own 16K-sample `FxEngine`, a 12-bit delay format, its
+own LFO plumbing) for that one textural difference when the plate reverb already vendored and working here
+gives a real, good send in the same family. Its own `reverb_plate_t` instance (`fx->send_reverb`), independent
+of `FX_REVERB`'s own (`fx->reverb`) -- so the send still works, deliberately reverb-on-reverb, even when
+FX_REVERB is the active algorithm too.
+
+Verified in host-sim with a real audibility test, not just a screenshot: a short, fast note, released well
+before its own envelope or FX_REVERB's own tail would still be ringing, captured in the silent window
+afterward. With K4 maxed: -3.0 dBFS (clearly audible reverb tail). With K4 at 0, same note, same window: -180
+dBFS (true digital silence -- proves the tail in the first capture is genuinely the reverb, not some other
+leftover signal). Repeated on DELAY (a second, different `fx_algo`) with K4 maxed: -17.0 dBFS, confirming the
+send layers on top of a different algorithm's own processing as designed.

@@ -13,6 +13,7 @@ void fx_init(fx_state_t *fx)
     fx->delay_pos = 0;
     fx->delay_len = 22050; /* 500 ms default */
     reverb_plate_init(&fx->reverb);
+    reverb_plate_init(&fx->send_reverb);
 
     for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0.0f;
     fx->grain_write = 0;
@@ -174,14 +175,39 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
     return in * (1.0f - mix) + wet * mix;
 }
 
+/* K4, always present regardless of FX_ALGORITHM: a one-knob Clouds-style reverb send, applied in series after
+ * whichever algorithm just ran, as the final stage before the bus output (docs/ALPHA.md). "One-knob" means a
+ * single 0..1 control jointly sweeping both wet mix and decay/room size together as it's turned up -- the
+ * classic simple/foolproof one-knob-reverb pattern, not two separate parameters. Built on lib/reverb_plate.h
+ * (its own instance, fx->send_reverb, independent of FX_REVERB's own) rather than a fresh port of Clouds'
+ * clouds/dsp/fx/reverb.h: read it first -- it's the same Griesinger/Dattorro topology (4 allpass diffusers on
+ * the input, then a loop of two cross-coupled allpass+delay tanks) reverb_plate.h already implements, the
+ * difference being LFO-modulated delay-line interpolation for a slow shimmer/chorus smear. Not worth a second,
+ * heavier DSP engine (a 16K-sample FxEngine, 12-bit delay format, its own LFO plumbing) for that one textural
+ * difference when the existing plate reverb already gives a real, good-sounding send in the same family. */
+static float fx_reverb_send(fx_state_t *fx, float send01, float in)
+{
+    float decay, damping, l, r, wet;
+    if (send01 <= 0.001f) return in; /* bypassed: no DSP cost when the send is fully off */
+    decay = 0.3f + send01 * 0.65f;   /* room grows with the same knob that raises the mix */
+    damping = 0.35f;
+    reverb_plate_set_decay(&fx->send_reverb, decay);
+    reverb_plate_set_damping(&fx->send_reverb, damping);
+    reverb_plate_process(&fx->send_reverb, in, &l, &r);
+    wet = (l + r) * 0.5f * 6.0f; /* reverb_plate.h's own headroom: see its process() note on output level */
+    return in * (1.0f - send01) + wet * send01;
+}
+
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)
 {
+    float out;
     (void)sample_rate;
     switch (p->fx_algo) {
-    case FX_DELAY: return fx_delay(fx, p, in);
-    case FX_REVERB: return fx_reverb(fx, p, in);
-    case FX_GRAIN_CLOUD: return fx_grain_cloud(fx, p, in);
-    case FX_GRAIN_BEADS: return fx_grain_beads(fx, p, in);
-    default: return fx_clip(p, in);
+    case FX_DELAY: out = fx_delay(fx, p, in); break;
+    case FX_REVERB: out = fx_reverb(fx, p, in); break;
+    case FX_GRAIN_CLOUD: out = fx_grain_cloud(fx, p, in); break;
+    case FX_GRAIN_BEADS: out = fx_grain_beads(fx, p, in); break;
+    default: out = fx_clip(p, in); break;
     }
+    return fx_reverb_send(fx, p->fx_k[3], out);
 }
