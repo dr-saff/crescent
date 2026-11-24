@@ -85,14 +85,37 @@ arenas (129 KiB) is itself a real, counted cost, but it's not the dominant one �
 principle; the whole picture together currently doesn't, and needs a buffer-size decision before
 it will.
 
-### 4. Only 6 of Plaits' 16 engines are wired
+### 4. Only 6 of Plaits' 16 engines are wired — DONE (all 16 classic engines wired; Plaits 1.2 deferred)
 
-Virtual Analog, Waveshaping, FM, Grain, Wavetable, String — chosen for spread across character
-(analog, waveshaping/folding, FM, granular/formant, wavetable, physical modelling), not
-completeness. The other ten (Additive, Chord, Speech, Swarm, Noise, Particle, Modal, the three
-percussion engines) are a straightforward addition via the identical pattern in
-`crescent/plaits_wrap.cc` once the above is sorted — same wrapper technique, just more `case`
-branches.
+**Update: all 16 classic Plaits engines** (`third_party/vendor/mutable-instruments/plaits/dsp/engine/`)
+are now wired into `lib/plaits_voice.h`, `crescent/plaits_wrap.cc`, `crescent/fm1.toml`,
+`crescent/state.h`, `crescent/app.c`, and `crescent/tests/alpha.txt`: Virtual Analog, Waveshaping,
+FM, Grain, Wavetable, String, Swarm, Modal, Additive, Chord, Noise, Particle, Bass Drum, Snare
+Drum, Hi-Hat, and Speech. All 16 fit within the existing 24 KiB arena / 32 KiB `PLAITS_VOICE_BYTES`
+(zero RAM growth in `voices`; ~60 KiB additional `.text`/`.rodata` flash for the 10 added engines
+and LPC speech word banks). Note: the 18 newly-added `.cc` files have been verified on `--host`
+only so far and still need one `tools/build.py crescent` device-target compile/link check alongside
+the original 14.
+
+**Deferred for later — Plaits v1.2 ("orange bank") engines:** The vendored Mutable Instruments
+submodule (`third_party/vendor/mutable-instruments`) also ships the newer Plaits 1.2 firmware's
+six additional engines (8 orange-LED slots in stock Plaits, since `SixOpEngine` covers 3 DX7
+preset banks). They live at:
+
+- **Engine sources:** `third_party/vendor/mutable-instruments/plaits/dsp/engine2/`
+  - `virtual_analog_vcf_engine.{h,cc}` — Classic VA with built-in VCF
+  - `phase_distortion_engine.{h,cc}` — Phase distortion & asymmetric modulation
+  - `six_op_engine.{h,cc}` — 6-operator DX7 FM synth (3 built-in SysEx banks; also needs
+    `third_party/vendor/mutable-instruments/plaits/dsp/fm/{algorithms,dx_units}.cc` and headers in
+    `plaits/dsp/fm/`)
+  - `wave_terrain_engine.{h,cc}` — 2D wave-terrain synthesis
+  - `string_machine_engine.{h,cc}` — Ensemble divide-down string machine + chorus
+  - `chiptune_engine.{h,cc}` — Chiptune chord/arpeggio voice (uses `engine2/arpeggiator.h` and
+    `plaits/dsp/chords/chord_bank.cc`, already compiled)
+- **Reference wiring & gains:** `third_party/vendor/mutable-instruments/plaits/dsp/voice.cc`
+  (lines 40–47 register all six engines, their `already_enveloped` flags, and stock `out_gain` /
+  `aux_gain`). Note that `SixOpEngine::LoadUserData()` expects a SysEx bank pointer (e.g.
+  `fm_patches_table[bank]` from `plaits/resources.h`) rather than `0`.
 
 ## Summary for whoever's planning the work
 
