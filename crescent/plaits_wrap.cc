@@ -27,6 +27,7 @@
 #include "plaits/dsp/engine/snare_drum_engine.h"
 #include "plaits/dsp/engine/hi_hat_engine.h"
 #include "plaits/dsp/engine/speech_engine.h"
+#include "plaits/dsp/engine2/virtual_analog_vcf_engine.h"
 
 using namespace plaits;
 using namespace stmlib;
@@ -65,6 +66,7 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     1.00f,  // PLAITS_SNARE_DRUM (analog 808 snare; aux: synthetic snare; already-enveloped)
     1.00f,  // PLAITS_HI_HAT (808 metallic hi-hat; aux: ring-mod metallic hi-hat; already-enveloped)
     0.80f,  // PLAITS_SPEECH (formant, SAM, and LPC word-bank speech synthesis)
+    0.90f,  // PLAITS_VIRTUAL_ANALOG_VCF (Plaits 1.2: VA + resonant VCF; matches VA's -10 dBFS RMS)
 };
 
 // The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
@@ -85,6 +87,7 @@ union EngineUnion {
     SnareDrumEngine snare_drum;
     HiHatEngine hi_hat;
     SpeechEngine speech;
+    VirtualAnalogVCFEngine va_vcf;
     EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
     ~EngineUnion() {}
 };
@@ -120,6 +123,7 @@ Engine *construct_engine(Voice *v, int engine)
     case PLAITS_SNARE_DRUM: return new (&v->engines.snare_drum) SnareDrumEngine();
     case PLAITS_HI_HAT: return new (&v->engines.hi_hat) HiHatEngine();
     case PLAITS_SPEECH: return new (&v->engines.speech) SpeechEngine();
+    case PLAITS_VIRTUAL_ANALOG_VCF: return new (&v->engines.va_vcf) VirtualAnalogVCFEngine();
     default: return new (&v->engines.va) VirtualAnalogEngine();
     }
 }

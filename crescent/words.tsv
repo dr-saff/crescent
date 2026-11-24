@@ -7,6 +7,7 @@ VIRT AN	virtual analog
 WAVSHP	waveshaping
 WAVTBL	wavetable
 BASS DR	bass drum
+VA VCF	virtual analog filter
 ASPLAYED	as played
 SUBDIV	subdivision
 ENVAMT	envelope amount

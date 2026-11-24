@@ -92,7 +92,7 @@ static uint32_t midi_last, midi_count;
 static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "ENV", "EDIT", "LFO", "FX", "GLO"};
 static const char *const OSC_NAMES[N_OSC] = {
     "BASS", "HARM", "SAWX", "VIRT AN", "WAVSHP", "FM", "GRAIN", "WAVTBL", "STRING", "SWARM", "MODAL",
-    "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH"
+    "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH", "VA VCF"
 };
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
@@ -297,6 +297,7 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"TIMBRE", "MORPH", "HARM", ""}, /* SNARE */
     {"TIMBRE", "MORPH", "HARM", ""}, /* HI-HAT */
     {"TIMBRE", "MORPH", "HARM", ""}, /* SPEECH */
+    {"TIMBRE", "MORPH", "HARM", ""}, /* VA VCF */
 };
 
 static int input_sel(uint32_t k, int32_t e)

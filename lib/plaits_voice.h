@@ -34,7 +34,8 @@ enum {
     PLAITS_BASS_DRUM,      /* analog 808 bass drum (aux: synthetic bass drum) */
     PLAITS_SNARE_DRUM,     /* analog 808 snare drum (aux: synthetic snare drum) */
     PLAITS_HI_HAT,         /* 808-style metallic hi-hat (aux: ring-mod metallic hi-hat) */
-    PLAITS_SPEECH,         /* formant, SAM, and LPC speech synthesis */
+    PLAITS_SPEECH,              /* formant, SAM, and LPC speech synthesis */
+    PLAITS_VIRTUAL_ANALOG_VCF,  /* Plaits 1.2: classic VA oscillator + resonant VCF */
     N_PLAITS_ENGINE
 };
 
