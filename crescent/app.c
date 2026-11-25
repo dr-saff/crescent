@@ -24,7 +24,7 @@ static void patch_defaults(patch_t *p)
     for (i = 0; i < 4; i++) p->osc_k[i] = 0.3f;
     p->osc_aux_mix = 0.0f; /* SEL's SELECT, Plaits engines only: 0 = aux fully discarded, matching the exact
         prior behavior (the wrapper used to throw it away unconditionally) */
-    p->env_a = 0.01f; p->env_d = 0.2f; p->env_s = 0.7f; p->env_r = 0.3f;
+    p->env_a = 0.01f; p->env_d = 0.2f; p->env_s = 0.0f; p->env_r = 0.3f; /* sustain 0: a pluck */
     p->env_shape = 0.5f; /* linear by default */
     p->filter_cutoff_hz = 2000.0f; p->filter_reso = 0.2f; p->filter_env_amt = 0.3f; p->filter_keytrack = 0.0f;
     p->filter_drive = 0.0f; /* EDIT's new K3: off by default (an exact passthrough, see voice.c) */
@@ -34,8 +34,7 @@ static void patch_defaults(patch_t *p)
     p->fx_algo = FX_CLIP;
     for (i = 0; i < 4; i++) p->fx_k[i] = 0.3f;
     p->fx_k[1] = 1.0f; /* clip's K2 (output level) at unity by default */
-    p->fx_mix = 1.0f; /* FX's SELECT: fully wet by default across every algorithm, matching CLIP's own prior
-        always-100%-wet behavior rather than starting any algorithm inaudibly dry */
+    p->fx_mix = 0.0f; /* FX's SELECT: fully dry by default (the user's call, after the first real device) */
     p->tempo_bpm = 120.0f;
     p->clock_source = CLOCK_INTERNAL;
     p->midi_channel = 0;
@@ -129,6 +128,16 @@ static void settings_load(void)
 }
 
 /* ----------------------------------------------------------------- helpers --- */
+/* a 1-pixel outline: what used to be a grey filled box (empty steps, list rows, the tree's panel) -- no grey
+ * backgrounds anywhere, the user's call */
+static void outline(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
+{
+    cv_line(x, y, x + w - 1, y, c);
+    cv_line(x, y + h - 1, x + w - 1, y + h - 1, c);
+    cv_line(x, y, x, y + h - 1, c);
+    cv_line(x + w - 1, y, x + w - 1, y + h - 1, c);
+}
+
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static float step01(float cur, int32_t delta, float step)
@@ -180,10 +189,7 @@ static int8_t octave = 0;
 static void handle_key(uint32_t k, int on, uint32_t now_ms)
 {
     int8_t note = (int8_t)(53 + (int32_t)k + 12 * octave); /* key 0 = F3, as the panel's PLAT_WHITE/BLACK_KEYS */
-    if (seq.mode == SEQ_KEYS)
-        seq_key_event(&seq, &arp, voices, note, on, ui_keys, now_ms);
-    else if (on)
-        seq_key_event(&seq, &arp, voices, note, on, ui_keys, now_ms);
+    seq_key_event(&seq, &arp, voices, note, on, ui_keys, now_ms); /* both edges, every mode: STEP sounds keys too */
 }
 
 static void midi_in(void)
@@ -206,26 +212,20 @@ static void midi_in(void)
 }
 
 /* per-screen encoder handling: each returns nonzero if it changed something worth a SAVE */
-/* STEP mode: SELECT and ALGORITHM simply swap roles (docs/ALPHA.md) -- SELECT becomes LENGTH (was ALGORITHM),
- * ALGORITHM becomes the step-index select (was SELECT). KEYS mode's SELECT (mode switch) is unchanged. */
+/* ALGORITHM picks the sequencer (KEYS/STEP), as it picks the sub-mode on every screen. KEYS: K4 chord hold. STEP:
+ * SELECT moves the step cursor, K1 sets the length. */
 static int input_seq(uint32_t k, int32_t e)
 {
-    if (k == EN_SELECT && e) {
-        if (seq.mode == SEQ_STEP) {
-            seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS));
-            touch_param("SEQ LENGTH"); /* no app_say: this exact call, paired with a value already shown on
-                screen, was the reported bug -- the toast took draw priority and blanked the step grid */
-        } else {
-            seq_set_mode(&seq, (uint8_t)(seq.mode + (e > 0 ? 1 : N_SEQMODE - 1)));
-            touch_list("SEQ MODE", LIST_SEQMODE);
-        }
-    } else if (k == EN_ALGO && seq.mode == SEQ_STEP && e) {
-        seq_set_edit_step(&seq, (int)e);
-        touch_param("EDIT STEP");
-    } else if (k == EN_K4 && e) {
+    if (!e) return 0;
+    if (k == EN_ALGO) {
+        seq_set_mode(&seq, (uint8_t)step_enum(seq.mode, e, N_SEQMODE));
+        touch_list("SEQUENCER", LIST_SEQMODE);
+    } else if (seq.mode == SEQ_STEP) {
+        if (k == EN_SELECT) { seq_set_edit_step(&seq, (int)e); touch_param("STEP"); }
+        else if (k == EN_K1) { seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS)); touch_param("LENGTH"); }
+    } else if (k == EN_K4) {
         seq.chord_hold = (uint8_t)!seq.chord_hold;
-        touch_param("CHORD HOLD"); /* a plain transient label, not app_say's fullscreen toast -- a boolean
-            toggle shouldn't blank the rest of the screen to announce itself (docs/ALPHA.md) */
+        touch_param("CHORD HOLD");
     }
     return 0;
 }
@@ -254,7 +254,7 @@ static int input_arp(uint32_t k, int32_t e)
              * Preset Selector + Seed/Grow Trigger into one (per the user's own simplification, docs/ALPHA.md) */
             int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
             arp_raintree_grow(&arp, topo);
-            touch_list("RAINTREE TOPOLOGY", LIST_RTTOPO);
+            touch_param("TREE"); /* a dial, not a menu: menus are ALGORITHM's, and ALGORITHM picks the arp mode */
         }
         return 0;
     }
@@ -266,6 +266,9 @@ static int input_arp(uint32_t k, int32_t e)
     } else if (arp.mode == ARP_TURING && k == EN_K1) {
         tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f));
         touch_param("PROBABILITY");
+    } else if (arp.mode == ARP_TURING && k == EN_K4 && e) {
+        arp.hold = (uint8_t)!arp.hold; /* the played notes latch after release, as ARP's own HOLD */
+        touch_param("HOLD");
     } else if (arp.mode == ARP_RAINTREE) {
         if (k == EN_K1) { arp.rt_speed = step01(arp.rt_speed, e, 0.02f); touch_param("SPEED"); }
         else if (k == EN_K2) { arp.rt_centre = step01(arp.rt_centre, e, 0.02f); touch_param("CENTRE"); }
@@ -396,8 +399,8 @@ static int input_fx(uint32_t k, int32_t e)
 
 static int input_glo(uint32_t k, int32_t e)
 {
-    if (k == EN_SELECT && e) { glo_item = (int8_t)step_enum(glo_item, e, N_GLOITEM); touch_list("SETTING", LIST_GLO); return 0; }
-    if (k != EN_ALGO || !e) return 0;
+    if (k == EN_ALGO && e) { glo_item = (int8_t)step_enum(glo_item, e, N_GLOITEM); touch_list("SETTING", LIST_GLO); return 0; }
+    if (k != EN_SELECT || !e) return 0;
     switch (glo_item) {
     case GLO_TEMPO: patch.tempo_bpm = fm_clampf(patch.tempo_bpm + (float)e, 20.0f, 300.0f); touch_param("TEMPO"); return 1;
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
@@ -443,16 +446,7 @@ static void input(void)
         else if (k == B_GLO) screen = SCR_GLO;
         else if (k == B_HOME) screen = SCR_HOME;
         else if (k == B_ARP) screen = SCR_ARP;
-        else if (k == B_SEQ) {
-            /* mode switching lives on SELECT now (input_seq: KEYS -> STEP mode-switch, STEP -> length, the
-             * same context-sensitive-SELECT pattern ARP's sub-modes use) -- removed the "press SEQ again
-             * cycles KEYS/STEP" gesture, which didn't match how every other screen picks its sub-mode. That
-             * leaves no way back from STEP to KEYS, though (STEP's SELECT is taken by length, not mode) --
-             * judgment call: SEQ is still a plain navigation button everywhere else, but pressing it while
-             * already on STEP resets to KEYS, a one-way "home" rather than the removed toggle/cycle. */
-            if (screen == SCR_SEQ && seq.mode == SEQ_STEP) seq_set_mode(&seq, SEQ_KEYS);
-            screen = SCR_SEQ;
-        }
+        else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: ALGORITHM picks KEYS/STEP */
         ui_redraw = 1;
     }
     for (k = 0; k < NE; k++) {
@@ -640,9 +634,10 @@ static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
 
 static void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, const char *valtext)
 {
+    int32_t lx = cx - text_w(&FONT_XS, label) / 2, vx = valtext ? cx - text_w(&FONT_XS, valtext) / 2 : 0;
     dial(cx, cy, r, value01);
-    cv_text(cx - text_w(&FONT_XS, label) / 2, cy + r + 6, &FONT_XS, label, C_GRAY);
-    if (valtext) cv_text(cx - text_w(&FONT_XS, valtext) / 2, cy + r + 18, &FONT_XS, valtext, CR_WHITE);
+    cv_text(lx < 2 ? 2 : lx, cy + r + 6, &FONT_XS, label, C_GRAY); /* a long name next to the edge: kept on screen */
+    if (valtext) cv_text(vx < 2 ? 2 : vx, cy + r + 18, &FONT_XS, valtext, CR_WHITE);
 }
 
 static int32_t knob_col_cx(int32_t col) { return 30 + col * 58; }
@@ -718,7 +713,7 @@ static void title(const char *sub)
  * inverted text); scrolled/centred so the current choice is always visible when the list is longer than fits.
  * Only ever drawn fullscreen, while its control is the most recently touched one (draw_hot_list, below) -- not
  * a permanent part of any screen's layout, so it can take the whole width without crowding anything else. */
-#define LIST_VISIBLE 5
+#define LIST_VISIBLE 11 /* rows from y 36 down to the bottom of the screen */
 #define LIST_ROW_H 18
 static void list_options(int32_t x, int32_t w, int32_t y, const char *const *names, int n, int current)
 {
@@ -729,8 +724,8 @@ static void list_options(int32_t x, int32_t w, int32_t y, const char *const *nam
     for (i = 0; i < visible; i++) {
         int32_t idx = top + i, ry = y + i * LIST_ROW_H;
         int on = idx == current;
-        cv_rect(x, ry, w, LIST_ROW_H - 2, on ? CR_YELLOW : C_LINE);
-        cv_text(x + 4, ry + 2, &FONT_S, names[idx], on ? C_BLACK : C_GRAY);
+        if (on) cv_rect(x, ry, w, LIST_ROW_H - 2, CR_YELLOW);
+        cv_text(x + 4, ry + 2, &FONT_S, names[idx], on ? C_BLACK : CR_YELLOW_DIM);
     }
 }
 
@@ -754,29 +749,40 @@ static void draw_hot_list(void)
     }
 }
 
+/* STEP: the pattern as one row of NSTEPS cells across the whole width (16 fill it; a shorter LENGTH leaves the
+ * cells past it out). A step with a note is filled yellow with a dark pitch notch (2 octaves folded); an empty one
+ * is an outline. The cursor (SELECT) is a white frame around its cell, the playhead green. */
+#define SEQ_CELL_W 14
+#define SEQ_CELL_X0 8
 static void draw_seq_screen(void)
 {
     int32_t i;
     title(0);
+    list_label(124, 36, SEQMODE_NAMES[seq.mode]); /* ALGORITHM's collapsed state */
     if (seq.mode == SEQ_KEYS) {
-        select_knob("MODE", (float)seq.mode / (float)(N_SEQMODE - 1), SEQMODE_NAMES[seq.mode]);
         knob(3, "HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
-    } else {
-        select_num("LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
-        for (i = 0; i < seq.length; i++) {
-            uint16_t c = (uint8_t)i == seq.playhead && seq.running ? CR_GREEN /* actively playing: "alive" */
-                        : (uint8_t)i == seq.edit_step ? CR_WHITE /* the edit cursor, distinct from "has a note" */
-                        : seq.steps[i].note != NOTE_NONE ? CR_YELLOW : C_LINE;
-            int32_t bx = 120 + (i % 8) * 14, by = CONTENT_Y0 + (i / 8) * 22;
-            cv_rect(bx, by, 12, 20, c);
-            /* a pitch mark within the box, collapsed to 2 octaves (24 semitones) so it stays legible at this
-             * size -- a dark notch against whichever bright fill color the box above already has, not a
-             * replacement for the existing note/cursor/playhead coloring, alongside it */
-            if (seq.steps[i].note != NOTE_NONE) {
-                int32_t mark_y = by + 1 + (int32_t)((1.0f - (float)(seq.steps[i].note % 24) / 23.0f) * 16.0f);
-                cv_rect(bx + 4, mark_y, 4, 2, C_BLACK);
-            }
+        return;
+    }
+    {
+        char t[4];
+        itoa_dec(seq.edit_step + 1, t);
+        select_knob("STEP", (float)seq.edit_step / (float)(NSTEPS - 1), t);
+    }
+    knob_num(0, "LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
+    if (seq.recording) cv_text(124, 56, &FONT_XS, "REC", CR_GREEN);
+    for (i = 0; i < seq.length; i++) {
+        int32_t bx = SEQ_CELL_X0 + i * SEQ_CELL_W, by = CONTENT_Y0 + 6, bw = SEQ_CELL_W - 2, bh = 48;
+        int play = (uint8_t)i == seq.playhead && seq.running;
+        int8_t note = seq.steps[i].note;
+        if (note != NOTE_NONE) {
+            int32_t mark_y = by + 2 + (int32_t)((1.0f - (float)(note % 24) / 23.0f) * (float)(bh - 6));
+            cv_rect(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW);
+            cv_rect(bx + 2, mark_y, bw - 4, 2, C_BLACK);
+        } else {
+            outline(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW_DIM);
         }
+        if ((uint8_t)i == seq.edit_step && !seq.running) outline(bx - 1, by - 1, bw + 2, bh + 2, CR_WHITE);
+        if ((i & 3) == 0) cv_rect(bx, by + bh + 3, 2, 2, CR_YELLOW_DIM); /* beat marks */
     }
 }
 
@@ -790,51 +796,63 @@ static float tree_randf(void)
     return (float)(tree_rng & 0xFFFFFFu) * (1.0f / 16777216.0f);
 }
 
+/* The tree fills the screen: its root at the bottom edge, its trunk rising between the 2nd and 3rd knobs, its
+ * crown up to just under the title; drawn first so the knobs sit over it. Thick branches bright yellow (2 px), the
+ * fine ones dim; a branch a note just fired on turns green and shakes. No panel behind it. */
 static void draw_raintree(void)
 {
-    /* the full width, between SELECT's dial (top-left) and the K1-4 row */
-    const int32_t cx0 = 8, cy0 = CONTENT_Y0, cx1 = 232, cy1 = CONTENT_Y1;
-    float cw = (float)(cx1 - cx0), ch = (float)(cy1 - cy0);
+    const float root_x = 117.0f, root_y = 239.0f, room_x = 110.0f, room_y = 180.0f;
+    float max_y = 0.05f, max_x = 0.05f, scale;
     int i;
-    cv_rect(cx0, cy0, cx1 - cx0, cy1 - cy0, C_LINE);
+    /* growth stops at RT_MAX_BRANCHES, usually well before the crown reaches its topology's full extent: scale the
+     * tree as grown (one scale for both axes, its shape kept) so it always fills the room it has */
+    for (i = 0; i < arp.rt_n_branches; i++) {
+        const rt_branch_t *b = &arp.rt_branches[i];
+        if (b->y1 > max_y) max_y = b->y1;
+        if (b->y0 > max_y) max_y = b->y0;
+        if (fm_fabsf(b->x1) > max_x) max_x = fm_fabsf(b->x1);
+        if (fm_fabsf(b->x0) > max_x) max_x = fm_fabsf(b->x0);
+    }
+    scale = room_y / max_y < room_x / max_x ? room_y / max_y : room_x / max_x;
     for (i = 0; i < arp.rt_n_branches; i++) {
         rt_branch_t *b = &arp.rt_branches[i];
-        float sx0 = (float)cx0 + (b->x0 * 0.5f + 0.5f) * cw, sy0 = (float)cy1 - b->y0 * ch;
-        float sx1 = (float)cx0 + (b->x1 * 0.5f + 0.5f) * cw, sy1 = (float)cy1 - b->y1 * ch;
-        uint16_t color = b->excitation > 0.05f ? CR_GREEN : (b->thickness > 0.55f ? CR_YELLOW : C_GRAY);
-        if (b->excitation > 0.05f) { /* jitter the tip, perpendicular to the branch, scaled by excitation */
+        float sx0 = root_x + b->x0 * scale, sy0 = root_y - b->y0 * scale;
+        float sx1 = root_x + b->x1 * scale, sy1 = root_y - b->y1 * scale;
+        int lit = b->excitation > 0.05f;
+        uint16_t color = lit ? CR_GREEN : (b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM);
+        if (lit) { /* jitter the tip, perpendicular to the branch, scaled by excitation */
             float dx = sx1 - sx0, dy = sy1 - sy0, len = fm_sqrtf(dx * dx + dy * dy);
             float px, py, off;
             if (len < 1e-3f) len = 1.0f;
             px = -dy / len; py = dx / len;
-            off = (tree_randf() * 2.0f - 1.0f) * b->excitation * 3.0f;
+            off = (tree_randf() * 2.0f - 1.0f) * b->excitation * 4.0f;
             sx1 += px * off; sy1 += py * off;
         }
         cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
-        if (b->thickness > 0.5f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
+        if (b->thickness > 0.35f || lit) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
+        if (b->thickness > 0.7f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
         b->excitation *= 0.85f; /* decays every redraw of this screen; cosmetic only */
     }
 }
 
-/* TURING's 16-bit shift register as a 4x4 grid: bit i at row i/4, col i%4. Cells at or past the current
- * `length` are dimmed regardless of their bit (outside the active loop, per lib/turing_machine.h); bit 0 --
- * the bit tm_gate() actually reads, the classic module's "pulse" output -- is always CR_GREEN, the "head".
- * Redrawn every clock tick: app_frame force-redraws this screen continuously while it's showing (same
- * treatment as Raintree/LFO) so the grid is never stale between unrelated inputs. */
+/* TURING's loop as a 4x4 grid that stays put: each bit keeps its cell while the register turns under it (cell j
+ * shows register bit (tm_pos - j) mod length -- a bit moves up one place per clock, tm_pos counts the clocks), so
+ * only the green read head moves, cell by cell, and a bit the PROB roll flips changes in place. A 1 is a filled
+ * cell, a 0 an outline; cells past LENGTH are left out. Redrawn continuously while showing (app_frame). */
 static void draw_turing_grid(void)
 {
-    const int32_t cell = 14, gap = 3, cols = 4, rows = 4;
-    const int32_t gw = cols * cell + (cols - 1) * gap, gh = rows * cell + (rows - 1) * gap;
-    const int32_t x0 = 8 + (224 - gw) / 2, y0 = CONTENT_Y0 + (CONTENT_Y1 - CONTENT_Y0 - gh) / 2;
-    int i;
-    for (i = 0; i < 16; i++) {
-        int32_t x = x0 + (i % cols) * (cell + gap), y = y0 + (i / cols) * (cell + gap);
-        int bit = (arp.tm.shift_register >> i) & 1;
-        uint16_t c;
-        if (i == 0) c = CR_GREEN;
-        else if (i >= arp.tm.length) c = C_DIM;
-        else c = bit ? CR_YELLOW : C_LINE;
-        cv_rect(x, y, cell, cell, c);
+    const int32_t cell = 20, gap = 4, cols = 4;
+    const int32_t gw = cols * cell + (cols - 1) * gap;
+    const int32_t x0 = 120 - gw / 2 + 10, y0 = 56; /* under the mode's label, above the knob row */
+    int L = arp.tm.length ? arp.tm.length : 1, j;
+    int head = arp.tm_pos % L;
+    for (j = 0; j < L; j++) {
+        int32_t x = x0 + (j % cols) * (cell + gap), y = y0 + (j / cols) * (cell + gap);
+        int k = ((arp.tm_pos - j) % L + L) % L;
+        int bit = (arp.tm.shift_register >> k) & 1;
+        if (bit) cv_rect(x, y, cell, cell, j == head ? CR_GREEN : CR_YELLOW);
+        else outline(x, y, cell, cell, j == head ? CR_GREEN : CR_YELLOW_DIM);
+        if (j == head && !bit) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
     }
 }
 
@@ -887,10 +905,11 @@ static void draw_arp_screen(void)
     } else if (arp.mode == ARP_TURING) {
         select_num("LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
         draw_turing_grid();
-        knob_pct(1, "PROB", arp.tm.probability);
+        knob_pct(0, "PROB", arp.tm.probability);
+        knob(3, "HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
     } else if (arp.mode == ARP_RAINTREE) {
+        draw_raintree(); /* first: the knobs and labels sit over the tree */
         select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
-        draw_raintree();
         knob_pct(0, "SPEED", arp.rt_speed);
         knob_pct(1, "CENTRE", arp.rt_centre);
         knob_pct(2, "SPREAD", arp.rt_spread);
@@ -1128,27 +1147,59 @@ static void draw_edit_response(void)
     }
 }
 
-/* SEL's own oscillator preview buffer (sel_preview, computed/kept fresh by draw_sel_screen regardless of
- * which screen is actually showing -- patch.osc_algo/osc_k only ever change via input_sel), run through a
- * filter_lp12_t with EDIT's current cutoff/resonance, drawn dim behind the frequency-response curve. Not
- * cached: 120 filter_lp12_process calls is nothing to redo every draw, and that way it needs no dirty-tracking
- * of its own, just whatever sel_preview and the cutoff/resonance knobs currently are. */
-static void draw_edit_filtered_wave(void)
+/* The filter's envelope as it acts right now: the loudest sounding voice's envelope value (the one ENV drives both
+ * amplitude and cutoff, voice.c), or 1.0 -- the attack's peak, the note at its brightest -- when nothing sounds.
+ * Read without the lock: one float per voice, a frame's worth stale at most, for a picture only. */
+static float edit_env_now(int *live)
+{
+    float mx = 0.0f;
+    int i;
+    *live = 0;
+    for (i = 0; i < POLY; i++)
+        if (voices[i].note >= 0) { *live = 1; if (voices[i].env.value > mx) mx = voices[i].env.value; }
+    return *live ? mx : 1.0f;
+}
+
+/* The cutoff voice.c computes for a note at env value env01 (keytrack left out: the preview has no pitch). */
+static float edit_cutoff_at(float env01)
+{
+    return fm_clampf(patch.filter_cutoff_hz + patch.filter_env_amt * env01 * 8000.0f, 20.0f, 18000.0f);
+}
+
+/* SEL's own oscillator preview buffer (sel_preview, kept fresh by draw_sel_screen's own dirty flag), through EDIT's
+ * drive and a filter_lp12_t at the envelope-moved cutoff (edit_env_now), drawn dim behind the frequency-response
+ * curve -- the curve itself stays at the knob's own CUTOFF; a green mark on it shows where the envelope has moved
+ * the cutoff. Run three times over (only the last pass drawn) so the filter has settled into the waveform's
+ * steady state. Not cached: 360 filter samples is nothing to redo every draw. */
+static void draw_edit_filtered_wave(float cutoff_hz)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
-    int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy;
-    float amp = (float)(y1 - y0) / 2.4f;
+    int32_t cy = (y0 + y1) / 2, i, pass, px = x0, py = cy;
+    float amp = (float)(y1 - y0) / 2.4f, drive = 1.0f + patch.filter_drive * 11.0f;
     filter_lp12_t f;
     if (sel_preview_dirty) sel_render_preview();
     filter_lp12_init(&f);
-    filter_lp12_set(&f, patch.filter_cutoff_hz, patch.filter_reso, 44100.0f);
-    for (i = 0; i < SEL_PREVIEW_N; i++) {
-        float s = filter_lp12_process(&f, sel_preview[i]);
-        int32_t x = x0 + (i * (x1 - x0)) / (SEL_PREVIEW_N - 1);
-        int32_t y = cy - (int32_t)(fm_clampf(s, -1.5f, 1.5f) * amp);
-        if (i > 0) cv_line(px, py, x, y, CR_YELLOW_DIM);
-        px = x; py = y;
-    }
+    filter_lp12_set(&f, cutoff_hz, patch.filter_reso, 44100.0f);
+    for (pass = 0; pass < 3; pass++)
+        for (i = 0; i < SEL_PREVIEW_N; i++) {
+            float in = patch.filter_drive > 0.0f ? fm_tanhf(sel_preview[i] * drive) : sel_preview[i];
+            float s = filter_lp12_process(&f, in);
+            int32_t x = x0 + (i * (x1 - x0)) / (SEL_PREVIEW_N - 1);
+            int32_t y = cy - (int32_t)(fm_clampf(s, -1.5f, 1.5f) * amp);
+            if (pass < 2) continue;
+            if (i > 0) cv_line(px, py, x, y, CR_YELLOW_DIM);
+            px = x; py = y;
+        }
+}
+
+/* where cutoff_hz falls on the response curve's log axis (20 Hz .. 18 kHz): a short green tick from the floor */
+static void draw_edit_env_mark(float cutoff_hz)
+{
+    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
+    float f01 = (fm_log2f(cutoff_hz) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f));
+    int32_t x = x0 + (int32_t)(fm_clampf(f01, 0.0f, 1.0f) * (float)(x1 - x0));
+    cv_line(x, y1, x, y1 - (y1 - y0) / 3, CR_GREEN);
+    cv_line(x + 1, y1, x + 1, y1 - (y1 - y0) / 3, CR_GREEN);
 }
 
 static void draw_edit_screen(void)
@@ -1157,8 +1208,13 @@ static void draw_edit_screen(void)
     float cutoff01 = (fm_log2f(patch.filter_cutoff_hz) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f));
     title(0);
     select_pct("AMT", patch.filter_env_amt);
-    draw_edit_filtered_wave();
-    draw_edit_response();
+    {
+        int live;
+        float cut = edit_cutoff_at(edit_env_now(&live));
+        draw_edit_filtered_wave(cut);
+        draw_edit_response();
+        if (patch.filter_env_amt > 0.0f) draw_edit_env_mark(cut);
+    }
     itoa_dec((int32_t)patch.filter_cutoff_hz, t);
     str_append(t, "Hz"); /* t is 16 bytes; filter_cutoff_hz is clamped under 18000, so this always fits */
     knob(0, "CUT", cutoff01, t);
@@ -1279,8 +1335,8 @@ static void draw_glo_screen(void)
     title(0);
     /* SELECT keeps its existing job (picks the row) -- just the same top-left dial treatment every other
      * screen's SELECT now gets, in place of the old list_label (docs/ALPHA.md). */
-    select_knob("ROW", (float)glo_item / (float)(N_GLOITEM - 1), GLO_NAMES[glo_item]);
-    cv_text(8, CONTENT_Y0, &FONT_XS, "TURN ALGORITHM TO EDIT", C_GRAY);
+    list_label(124, 36, GLO_NAMES[glo_item]); /* ALGORITHM's collapsed state: it picks the setting */
+    cv_text(8, CONTENT_Y0, &FONT_XS, "TURN SELECT TO EDIT", C_GRAY);
     if (glo_item == GLO_TEMPO) {
         itoa_dec((int32_t)patch.tempo_bpm, t);
         str_append(t, " BPM");
@@ -1292,7 +1348,7 @@ static void draw_glo_screen(void)
         itoa_dec(patch.midi_channel + 1, t + 3);
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_PANIC) {
-        cv_text(8, CONTENT_Y0 + 18, &FONT_S, "PRESS ALGORITHM", CR_YELLOW);
+        cv_text(8, CONTENT_Y0 + 18, &FONT_S, "TURN SELECT", CR_YELLOW);
     }
 }
 
@@ -1388,7 +1444,14 @@ void app_frame(void)
      * below fires the one redraw that collapses it back to the small label once PARAM_POPUP_MS elapses, same
      * as the title popup. */
     screen_animating = !(boot_splash_until && now < boot_splash_until) &&
-        ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO);
+        ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
+         (screen == SCR_EDIT && voice_any_active(voices))); /* EDIT: the envelope moving the filtered wave */
+    {   /* ...and one redraw more once the last note has gone quiet: back to the idle (attack-peak) picture */
+        static uint8_t edit_was_live;
+        uint8_t live = screen == SCR_EDIT && voice_any_active(voices);
+        if (edit_was_live && !live) ui_redraw = 1;
+        edit_was_live = live;
+    }
     if (ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done || screen_animating) {
         if (now >= msg_until) msg_until = 0;
         if (param_popup_expired) { last_param_at = 0; touch_is_list = 0; } /* one redraw back to the screen
@@ -1439,6 +1502,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "arp_direction")) *got = arp.direction;
     else if (!strcmp(what, "seq_length")) *got = seq.length;
     else if (!strcmp(what, "seq_edit_step")) *got = seq.edit_step;
+    else if (!strcmp(what, "seq_cursor_note")) *got = seq.steps[seq.edit_step].note;
     else if (!strcmp(what, "seq_playhead")) *got = seq.playhead;
     else if (!strcmp(what, "arp_mode")) *got = arp.mode;
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;

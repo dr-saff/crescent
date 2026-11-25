@@ -11,7 +11,7 @@
 #include "filter_lp12.h"
 #include "envelope_adsr.h"
 #include "turing_machine.h"
-#include "reverb_plate.h"
+#include "clouds_reverb.h"
 #include "plaits_voice.h"
 
 #define POLY 3 /* was 4; dropped one voice (32 KiB) for RAM, alongside reusing the SEL preview's own arena
@@ -137,6 +137,8 @@ typedef struct {
     uint8_t hold;              /* K4: latch the held set after release */
 
     uint8_t tm_length;         /* TURING: 1..16 */
+    uint8_t tm_pos;            /* TURING: clocks so far, mod length: draws the register's bits where they stay put
+                                * and the read head moving through them (app.c draw_turing_grid) */
     tm_t tm;
 
     uint8_t rt_topology;       /* RAINTREE: RT_*; also regrows the tree when ALGORITHM changes it */
@@ -178,10 +180,10 @@ typedef struct {
 } fx_grain_t;
 
 typedef struct {
-    reverb_plate_t reverb; /* shared by FX_REVERB and K4's always-on send: never needed as two simultaneous
-        passes (fx_process skips the separate send pass when FX_REVERB is already running, folding K4 into
-        that one pass's decay instead -- see fx.c's fx_reverb), so one instance does both jobs. Was two
-        separate reverb_plate_t (~54 KiB each); merging saves ~54 KiB (see docs/HARDWARE_BRINGUP.md Phase 2). */
+    clouds_reverb_t reverb; /* Mutable Instruments Clouds' own reverb (lib/clouds_reverb.h), shared by FX_REVERB
+        and K4's always-on send: never two passes at once (fx_process skips the send when FX_REVERB runs, folding
+        K4 into that pass's time instead -- fx.c's fx_reverb). 32 KiB; replaced reverb_plate_t (~54 KiB), which
+        sounded sparse and metallic on the first real device. */
 
     float grain_buf[FX_GRAIN_BUF_LEN]; /* mono capture ring, shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS */
     uint32_t grain_write;

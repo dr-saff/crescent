@@ -1211,6 +1211,10 @@ def check(img, syms, dis, rt):
         errors.append(f"soft-double routines linked: {soft[:6]} (a double in the code)")
     else:
         notes.append("no soft-double routines (single-precision FPU only)")
+    # soft-single: a unit compiled without FPU's flags (it happened to the app's C++: Plaits was ~soft-float, too slow)
+    soft_sf = sorted(set(re.findall(r"\s(__(?:add|sub|mul|div)sf3)$", syms, re.M)))
+    if soft_sf and not jieli:
+        errors.append(f"soft-float routines linked: {soft_sf} (a unit built without the FPU flags)")
 
     def sym(name):
         mm = re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M)
@@ -1443,7 +1447,10 @@ def cxx_dev_objects():
     if not files:
         return [], [], []
     dst = cxx_sdk_dir()
-    flags = ["-Os", "-ffunction-sections", "-fdata-sections", "-fno-exceptions", "-fno-rtti",
+    # *FPU: the AC79's hardware single-precision FPU, the same as the C units get. Without it clang++ defaults to
+    # soft-float and every Plaits multiply/add became an __mulsf3/__addsf3 call: renders overran their half and the
+    # DMA replayed stale audio (heard on the first real device as detuned, aliased Plaits). -O2: DSP, like o2 units.
+    flags = [*FPU, "-O2", "-ffunction-sections", "-fdata-sections", "-fno-exceptions", "-fno-rtti",
              "-fno-threadsafe-statics", "-fno-use-cxa-atexit", "-std=c++11", "-w",
              # TEST: see build_host's cxx_objects call for why (stmlib/dsp/dsp.h's portable-C vs. ARM inline asm
              # choice; pi32v2 isn't ARM either). _LIBCPP_NO_NATIVE_SEMAPHORES/_POSIX_TIMERS/_POSIX_THREADS/

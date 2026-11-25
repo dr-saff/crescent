@@ -1,0 +1,40 @@
+# The STEP sequencer as played: keys sound while entering steps, the same note again clears its step, PLAY starts
+# on step 1 at once, REC writes the nearest step:  crescent/build/host/crescent_host crescent/tests/step.txt OUTDIR
+wait 2200
+tap SEQ
+wait 30
+turn ALGO 1
+wait 1600
+expect seq_mode 1
+key 0 down
+wait 50
+expect any_voice_active 1
+key 0 up
+wait 30
+expect seq_cursor_note 53
+tapkey 0
+wait 30
+expect seq_cursor_note -1
+tapkey 0
+wait 30
+expect seq_cursor_note 53
+tap PLAY
+wait 20
+expect seq_running 1
+expect seq_playhead 0
+expect any_voice_active 1
+tap REC
+expect seq_recording 1
+wait 640
+expect seq_playhead 6
+tapkey 9
+wait 30
+tap PLAY
+tap REC
+# pressed in step 7's (index 6) second half: quantized forward to index 7
+turn SELECT 7
+wait 30
+expect seq_cursor_note 62
+turn SELECT -1
+wait 30
+expect seq_cursor_note -1

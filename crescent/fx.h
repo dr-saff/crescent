@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 the Crescent project */
-/* FX: one shared master-bus effect (not per-voice), picked by ALGORITHM: hard clip, delay, or reverb_plate.h's
- * plate reverb (a stand-in for Clouds' reverb -- see docs/ALPHA.md). */
+/* FX: one shared master-bus effect (not per-voice), picked by ALGORITHM: clip, Mutable Instruments Clouds' reverb
+ * (lib/clouds_reverb.h), or the Clouds/Beads-style granular modes; K4 is a one-knob Clouds reverb send on all. */
 #pragma once
 #include "state.h"
 

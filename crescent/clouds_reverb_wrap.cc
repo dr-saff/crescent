@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 the Crescent project
+// Implements lib/clouds_reverb.h around the vendored, unmodified Clouds reverb (Emilie Gillet, MIT).
+#include "clouds_reverb.h"
+
+#include <new>
+#include <cstring>
+
+#include "clouds/dsp/frame.h"
+#include "clouds/dsp/fx/reverb.h"
+
+static_assert(sizeof(clouds::Reverb) <= CLOUDS_REVERB_OBJ_BYTES, "CLOUDS_REVERB_OBJ_BYTES: too small");
+
+static inline clouds::Reverb *rv(clouds_reverb_t *r) { return reinterpret_cast<clouds::Reverb *>(r->obj.bytes); }
+
+extern "C" void clouds_reverb_init(clouds_reverb_t *r)
+{
+    // zeroed first: Reverb::Init leaves its two in-loop low-pass states (lp_decay_1_/2_) to static zero-init on
+    // Clouds. Its LFO rates are per sample for 32 kHz: at 44.1 kHz the shimmer runs ~1.4x faster, left as is.
+    std::memset(r->obj.bytes, 0, sizeof r->obj.bytes);
+    clouds::Reverb *v = new (r->obj.bytes) clouds::Reverb();
+    v->Init(r->buf);
+    clouds_reverb_set(r, 0.0f, 0.5f, 0.7f, 0.7f, 0.2f);
+}
+
+extern "C" void clouds_reverb_set(clouds_reverb_t *r, float amount, float time, float diffusion, float lp,
+                                  float input_gain)
+{
+    clouds::Reverb *v = rv(r);
+    v->set_amount(amount);
+    v->set_time(time);
+    v->set_diffusion(diffusion);
+    v->set_lp(lp);
+    v->set_input_gain(input_gain);
+}
+
+extern "C" void clouds_reverb_process(clouds_reverb_t *r, float *l, float *rr)
+{
+    clouds::FloatFrame f = {*l, *rr};
+    rv(r)->Process(&f, 1);
+    *l = f.l;
+    *rr = f.r;
+}

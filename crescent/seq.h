@@ -9,10 +9,10 @@
 
 void seq_init(seq_t *s);
 
-/* A physical or MIDI key edge. KEYS mode: played live (through a, straight through or chord-held per
- * s->chord_hold). STEP mode, not running: writes/clears the note at s->edit_step. STEP mode, running + REC:
- * writes the note at the current playhead step (quantized -- no micro-timing) and sounds it immediately too, so
- * recording feels responsive. phys_keys: plat_keys() right now, for the chord-hold release rule. */
+/* A physical or MIDI key edge, press and release. KEYS mode: played live (through a, straight through or
+ * chord-held per s->chord_hold). STEP mode: always sounds while held; stopped, a press writes the note at
+ * s->edit_step (or clears it, pressing the note it already has); running + REC, a press writes the nearest step
+ * (quantized -- no micro-timing). phys_keys: plat_keys() right now, for the chord-hold release rule. */
 void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, uint32_t now_ms);
 
 void seq_set_mode(seq_t *s, uint8_t mode);

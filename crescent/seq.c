@@ -63,20 +63,34 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
         return;
     }
 
-    /* STEP mode */
+    /* STEP mode. Every key sounds while held (through the arp, as KEYS mode would), so entering and recording
+     * steps is heard, and playing along over a running pattern works. Then, on the press:
+     *   stopped:        the step under the cursor (SELECT) gets this note -- or is cleared, if it already had it
+     *   running + REC:  the nearest step gets it: this one in its first half, the next one in its second half
+     *                   (quantized, no micro-timing); a note written to the step now sounding is the one heard
+     *   running only:   just played along, nothing written */
+    arp_note_in(a, v, note, on, now_ms);
     if (!on)
-        return; /* only key-down writes a step; releases do nothing here */
-    if (s->running && s->recording) {
-        s->steps[s->playhead].note = note;
-    } else if (!s->running) {
-        s->steps[s->edit_step].note = note;
+        return;
+    if (!s->running) {
+        step_t *st = &s->steps[s->edit_step];
+        st->note = st->note == note ? NOTE_NONE : note;
+    } else if (s->recording) {
+        uint8_t q = s->clock_phase < 0.5f ? s->playhead : (uint8_t)((s->playhead + 1) % s->length);
+        s->steps[q].note = note;
+        if (q == s->playhead) s->playing_note = NOTE_NONE; /* the held key is this step's sound: the step's own
+            note-off must not cut it, the key's release does */
     }
 }
 
 void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 {
     s->running = on ? 1 : 0;
-    if (!on) {
+    if (on) {
+        /* the first sample's tick lands on step 1 at once (it used to wait a whole step, then start on step 2) */
+        s->playhead = (uint8_t)(s->length - 1);
+        s->clock_phase = 1.0f;
+    } else {
         if (s->playing_note != NOTE_NONE) { arp_note_in(a, v, s->playing_note, 0, 0); s->playing_note = NOTE_NONE; }
         s->clock_phase = 0.0f;
         s->playhead = 0;

@@ -6,7 +6,7 @@
 void fx_init(fx_state_t *fx)
 {
     int i, j;
-    reverb_plate_init(&fx->reverb);
+    clouds_reverb_init(&fx->reverb);
 
     for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0.0f;
     fx->grain_write = 0;
@@ -25,21 +25,25 @@ static float fx_clip(const patch_t *p, float in)
     return in * (1.0f - mix) + wet * mix; /* K4 = mix, same as every other FX algorithm */
 }
 
-/* FX_REVERB's own algorithm. send01 is K4's always-on reverb send (fx_reverb_send below): rather than running
- * a second reverb_plate_t pass on top of this one when FX_REVERB is already the active algorithm (reverb into
- * reverb, through two separate instances), fold it into this single pass's decay instead -- one shared
- * instance (fx->reverb) ever does the job, whichever role is needed (see state.h). */
+/* One mono sample through the shared Clouds reverb (stereo inside; its two tank outputs averaged back to mono,
+ * as this chain is mono after the voices). Clouds crossfades dry to wet itself by `amount`. */
+static float fx_clouds(fx_state_t *fx, float in)
+{
+    float l = in, r = in;
+    clouds_reverb_process(&fx->reverb, &l, &r);
+    return (l + r) * 0.5f;
+}
+
+/* FX_REVERB, Clouds' reverb with its controls laid out on the knobs: K1 DECAY -> time (Clouds' own one-knob range,
+ * 0.35..0.98), K2 DAMPING -> its in-loop low-pass (Clouds' feedback-driven 0.6..0.97, reversed: more damping is
+ * darker), SELECT's MIX -> amount. send01 is K4's always-on send (fx_reverb_send below), folded into this one
+ * pass's time rather than a second pass of the same instance. */
 static float fx_reverb(fx_state_t *fx, const patch_t *p, float in, float send01)
 {
-    float mix = p->fx_mix;
-    float l, r, wet, decay;
-    decay = fm_clampf(p->fx_k[0] + send01 * 0.3f, 0.0f, 0.97f); /* K4 still audibly adds more space/tail here,
-        same single instance, instead of a second physical pass */
-    reverb_plate_set_decay(&fx->reverb, decay);
-    reverb_plate_set_damping(&fx->reverb, p->fx_k[1]);
-    reverb_plate_process(&fx->reverb, in, &l, &r);
-    wet = (l + r) * 0.5f * 6.0f; /* reverb_plate.h's own headroom: see its process() note on output level */
-    return in * (1.0f - mix) + wet * mix;
+    float time = fm_clampf(0.35f + 0.63f * p->fx_k[0] + send01 * 0.2f, 0.0f, 0.98f);
+    float lp = 0.97f - 0.37f * p->fx_k[1];
+    clouds_reverb_set(&fx->reverb, p->fx_mix, time, 0.7f, lp, 0.4f); /* 2x Clouds' 0.2: fully wet matches dry's level */
+    return fx_clouds(fx, in);
 }
 
 /* ------------------------------------------------------------- granular (Clouds/Beads in spirit) --- */
@@ -143,28 +147,15 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
     return in * (1.0f - mix) + wet * mix;
 }
 
-/* K4, always present regardless of FX_ALGORITHM: a one-knob Clouds-style reverb send, applied in series after
- * whichever algorithm just ran, as the final stage before the bus output (docs/ALPHA.md). "One-knob" means a
- * single 0..1 control jointly sweeping both wet mix and decay/room size together as it's turned up -- the
- * classic simple/foolproof one-knob-reverb pattern, not two separate parameters. Built on lib/reverb_plate.h
- * -- the same shared instance fx_reverb (above) uses, never both in the same tick (fx_process below skips
- * this pass entirely when FX_REVERB is already running) -- rather than a fresh port of Clouds'
- * clouds/dsp/fx/reverb.h: read it first -- it's the same Griesinger/Dattorro topology (4 allpass diffusers on
- * the input, then a loop of two cross-coupled allpass+delay tanks) reverb_plate.h already implements, the
- * difference being LFO-modulated delay-line interpolation for a slow shimmer/chorus smear. Not worth a second,
- * heavier DSP engine (a 16K-sample FxEngine, 12-bit delay format, its own LFO plumbing) for that one textural
- * difference when the existing plate reverb already gives a real, good-sounding send in the same family. */
+/* K4, always present regardless of FX_ALGORITHM: the one-knob reverb send of Mutable Instruments Clouds, applied
+ * in series after whichever algorithm just ran. The knob maps exactly as Clouds' own REVERB knob does
+ * (clouds/dsp/granular_processor.cc: amount = r * 0.54, time = 0.35 + 0.63 * r, diffusion 0.7, input gain 0.2),
+ * the lp at Clouds' value for a mid FEEDBACK (0.6 + 0.37 * 0.5): the mapping VCV Rack's Clouds also plays. */
 static float fx_reverb_send(fx_state_t *fx, float send01, float in)
 {
-    float decay, damping, l, r, wet;
     if (send01 <= 0.001f) return in; /* bypassed: no DSP cost when the send is fully off */
-    decay = 0.3f + send01 * 0.65f;   /* room grows with the same knob that raises the mix */
-    damping = 0.35f;
-    reverb_plate_set_decay(&fx->reverb, decay);
-    reverb_plate_set_damping(&fx->reverb, damping);
-    reverb_plate_process(&fx->reverb, in, &l, &r);
-    wet = (l + r) * 0.5f * 6.0f; /* reverb_plate.h's own headroom: see its process() note on output level */
-    return in * (1.0f - send01) + wet * send01;
+    clouds_reverb_set(&fx->reverb, send01 * 0.54f, 0.35f + 0.63f * send01, 0.7f, 0.785f, 0.2f);
+    return fx_clouds(fx, in);
 }
 
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)

@@ -17,7 +17,8 @@ void arp_init(arp_t *a)
     a->hold = 0;
     a->tm_length = 8;
     tm_init(&a->tm, 1);
-    a->rt_speed = 0.3f; a->rt_centre = 0.5f; a->rt_spread = 0.3f; a->rt_bend = 0.2f;
+    a->rt_speed = 0.3f; /* ~1 drop a second with the exponential SPEED */
+    a->rt_centre = 0.5f; a->rt_spread = 0.3f; a->rt_bend = 0.2f;
     a->rt_next_event_s = 0.2f;
     a->rt_rng = 0x52545245u; /* "RTRE", any nonzero seed */
     for (i = 0; i < RT_MAX_ACTIVE; i++) a->rt_active[i].note = NOTE_NONE;
@@ -268,7 +269,8 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
         }
 
     n = held_sorted(a, sorted);
-    speed_hz = 0.1f + a->rt_speed * 29.9f; /* the doc's 0.1-30 Hz */
+    speed_hz = 0.25f * fm_exp2f(a->rt_speed * 6.9f); /* exponential 0.25 Hz (a drop every ~4 s) .. 30 Hz: the
+        doc's linear 0.1-30 Hz put nearly the whole knob above several drops a second (the user's report) */
     if (n == 0 || a->rt_n_branches == 0) { a->rt_next_event_s = 0.2f; return; } /* M=0: pause (section 5) */
 
     a->rt_next_event_s -= 1.0f / 44100.0f;
@@ -370,6 +372,7 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
             int n = held_sorted(a, sorted);
             tm_set_length(&a->tm, a->tm_length);
             tm_clock(&a->tm);
+            a->tm_pos = (uint8_t)((a->tm_pos + 1) % a->tm.length); /* for the drawing only (app.c) */
             if (n > 0 && tm_gate(&a->tm)) {
                 uint8_t degree = tm_degree(&a->tm, (uint8_t)n);
                 voice_note_on(v, sorted[degree], 1.0f, now_ms);

@@ -20,6 +20,7 @@ ram_layout = "packed"
 # cxx support, docs/HARDWARE_BRINGUP.md Phase 1). See lib/plaits_voice.h and docs/ALPHA.md.
 cxx = [
     "crescent/plaits_wrap.cc",
+    "crescent/clouds_reverb_wrap.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/virtual_analog_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/waveshaping_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/fm_engine.cc",

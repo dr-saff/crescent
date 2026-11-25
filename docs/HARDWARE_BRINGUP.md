@@ -271,8 +271,37 @@ and tell us nothing about the embedded target.
 
 ## Phase 5 — Real hardware verification
 
-**Not started; requires the user's physical FM-1 connected via USB** — no agent can do this step
-remotely. Once Phase 4 produces a package:
+**In progress (2026-11-25).** The user flashed the package; it boots and runs (identity `FM-1_9000`). macOS may
+list the MIDI port under an older firmware's cached name ("Mutable Dreams FM-1"): `fm1_install.py --info` is the
+check of what really runs.
+
+Found on hardware, not on host/web:
+
+- **Plaits sounded detuned and aliased: the C++ was soft-float.** `cxx_dev_objects` compiled the app's C++ without
+  the FPU flags the C gets (`-mcpu=r3 -mfprev1`), so every Plaits float op was an `__mulsf3`/`__addsf3` call; renders
+  overran their half and the DMA replayed stale audio. Fixed: the C++ gets `*FPU` and `-O2`, and the build now fails
+  if any soft-single routine is linked. Installed; not yet confirmed by ear.
+- **The plate reverb sounded bad**: replaced by Mutable Instruments Clouds' own reverb (`lib/clouds_reverb.h`), with
+  Clouds' one-knob mapping on K4; 22 KiB of SRAM back (32,856 B free).
+- **USB-MIDI debugging, for the next agent:** `.venv/bin/python tools/fm1_remote.py log` works on this build, but its
+  `late` is TIMER5's late ticks, not late audio halves; `crashes`/`stats` need `crash_history = true` /
+  `debug_stats = true` in `fm1.toml` (off), and `screen` needs the app to feed the screen reader (it doesn't).
+  The FM-1's output can be recorded over USB audio (`ffmpeg -f avfoundation -i ":CRESCENT FM-1"`): it is taken
+  after MASTER, so MASTER must be up.
+- **Analog clock, looked into and parked (2026-11-26):**
+  - *Out of the TRS jack: not possible.* The FM-1's jack is a Type-A TRS MIDI **in** (M-VAVE's specs, reviews;
+    ChoralRoot's manual: "the TRS jack is a MIDI input"); felucca-bsp maps PH8 to UART1 RX only and the platform
+    has no TRS out (`TO_USB`/`TO_BLE` only). Behind a usual MIDI-in optocoupler the chip cannot drive the jack. No
+    FM-1 firmware found sending anything out of it (ChoralRoot's clock out is USB/Bluetooth).
+  - *Clock out instead:* USB MIDI clock (24 ppqn + start/stop, a GLO option), and/or a Pocket-Operator-style sync
+    pulse on one channel of the audio out (that channel lost to the synth while on). Not built; the user's call.
+  - *Analog clock IN through the TRS jack: maybe.* A pulse lighting the input's optocoupler LED would read as a long
+    low on PH8 (a UART break), countable from TIMER5's 10 kHz tick or the UART. Caveats: Type-A wants current ring
+    -> tip, so a plain mono (TS) sync cable (tip hot, ring grounded) drives it backwards and a ring-hot adapter is
+    needed; PO pulses (a few volts, short) may be too weak, a 5 V Volca/modular clock likelier. Next step if
+    resumed: a debug build counting PH8 low pulses / UART breaks in `fm1_remote.py log`, then try a real source.
+
+Still to check:
 
 - [ ] User flashes it (with the exact command Phase 4 documented).
 - [ ] Confirm boot, confirm audio across a few SEL algorithms (including at least one Plaits
