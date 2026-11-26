@@ -212,6 +212,11 @@ extern "C" void plaits_voice_note_on(void *storage, float note)
     v->trigger_pending = 1;
 }
 
+extern "C" void plaits_voice_set_note(void *storage, float note)
+{
+    static_cast<Voice *>(storage)->note = note + kTuneOffset;
+}
+
 extern "C" void plaits_voice_note_off(void *storage)
 {
     Voice *v = static_cast<Voice *>(storage);

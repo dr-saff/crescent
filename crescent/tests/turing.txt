@@ -1,0 +1,42 @@
+# TURING: hold always on; K2 RANGE (octaves), K3 ACCENT (depth), K4 LEGATO (tied notes glide, no new attack).
+wait 2500
+tap ARP
+turn ALGO 2
+wait 1200
+expect arp_mode 2
+expect tm_range 2
+
+# A chord, released: it stays latched (hold is always on in TURING) and plays.
+key 0 down
+key 4 down
+key 7 down
+wait 100
+key 0 up
+key 4 up
+key 7 up
+wait 300
+expect arp_held_n 3
+expect latched_keys 145
+peakreset
+wait 2000
+expect peak_db_min -40
+
+# K2: 1..4 octaves, clamped.
+turn K2 5
+expect tm_range 4
+turn K2 -1
+expect tm_range 3
+
+# LEGATO 0%: every played step is an attack. Count over 4 s at 120 BPM (32 sixteenths).
+expect attacks_mark 0
+wait 4000
+expect attacks_since >5
+# LEGATO 100%: every note ties into the next: no new attack at all after the first.
+turn K4 50
+expect tm_legato_pct 100
+wait 600
+expect attacks_mark 0
+wait 4000
+expect attacks_since <2
+expect any_voice_active 1
+expect peak_db_min -60

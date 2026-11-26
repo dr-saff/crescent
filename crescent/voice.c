@@ -3,6 +3,8 @@
 #include "voice.h"
 #include "fastmath.h"
 
+uint32_t voice_attacks;
+
 void voice_init_all(voice_t v[POLY])
 {
     int i;
@@ -10,6 +12,7 @@ void voice_init_all(voice_t v[POLY])
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
         v[i].age = 0;
+        v[i].vel = 1.0f;
         osc_bass_init(&v[i].bass, (uint32_t)(i + 1));
         osc_harm_init(&v[i].harm);
         osc_sawx_init(&v[i].sawx, (uint32_t)(i + 101));
@@ -87,7 +90,6 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     int i, free_i = -1, oldest_i = 0;
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
-    (void)velocity01; /* velocity shaping is a natural follow-up (envelope peak / osc noise scale); not in this alpha */
     for (i = 0; i < POLY; i++) {
         if (v[i].note == NOTE_NONE && free_i < 0)
             free_i = i;
@@ -97,6 +99,8 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     v[i].note = note;
     v[i].gate_on = 1;
     v[i].age = now_ms;
+    v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
+    voice_attacks++;
     voice_freq(&v[i], note_f, 44100.0f);
     plaits_voice_note_on(v[i].plaits_storage.bytes, note_f);
     envelope_adsr_gate_on(&v[i].env);
@@ -112,6 +116,20 @@ void voice_note_off(voice_t v[POLY], int8_t note)
             plaits_voice_note_off(v[i].plaits_storage.bytes);
             envelope_adsr_gate_off(&v[i].env);
         }
+}
+
+int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01)
+{
+    int i;
+    for (i = 0; i < POLY; i++)
+        if (v[i].note == from && v[i].gate_on) {
+            v[i].note = to;
+            v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
+            voice_freq(&v[i], (float)to, 44100.0f);
+            plaits_voice_set_note(v[i].plaits_storage.bytes, (float)to);
+            return 1;
+        }
+    return 0;
 }
 
 void voice_all_off(voice_t v[POLY])
@@ -177,7 +195,7 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
                + p->filter_cutoff_hz * (fm_exp2f(p->filter_keytrack * (float)(vv->note - 60) / 12.0f) - 1.0f);
         filter_lp12_set(&vv->filter, cutoff, p->filter_reso, sample_rate);
         filtered = filter_lp12_process(&vv->filter, raw);
-        sum += filtered * env_val;
+        sum += filtered * env_val * vv->vel;
     }
 
     if (!osc_is_plaits(p->osc_algo) && p->lfo_dest >= LFODEST_OSCK1 && p->lfo_dest <= LFODEST_OSCK4) {

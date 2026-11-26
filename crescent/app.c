@@ -278,14 +278,11 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K2) { arp.octaves = (uint8_t)clampi(arp.octaves + e, 1, 4); touch_param("OCTAVES"); }
         else if (k == EN_K3) { arp.gate_len = step01(arp.gate_len, e, 0.02f); touch_param("GATE LENGTH"); }
         else if (k == EN_K4 && e) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); touch_param("ARP DIRECTION"); }
-    } else if (arp.mode == ARP_TURING && k == EN_K1) {
-        tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f));
-        touch_param("PROBABILITY");
-    } else if (arp.mode == ARP_TURING && k == EN_K4 && e) {
-        uint32_t f = plat_lock();
-        arp_hold_set(&arp, (uint8_t)!arp.hold); /* the played notes latch after release, as ARP's own HOLD */
-        plat_unlock(f);
-        touch_param("HOLD");
+    } else if (arp.mode == ARP_TURING) { /* hold is always on here (arp.c arp_is_holding) */
+        if (k == EN_K1) { tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f)); touch_param("PROBABILITY"); }
+        else if (k == EN_K2) { arp.tm_range = (uint8_t)clampi(arp.tm_range + e, 1, 4); touch_param("RANGE"); }
+        else if (k == EN_K3) { arp.tm_accent = step01(arp.tm_accent, e, 0.02f); touch_param("ACCENT"); }
+        else if (k == EN_K4) { arp.tm_legato = step01(arp.tm_legato, e, 0.02f); touch_param("LEGATO"); }
     } else if (arp.mode == ARP_RAINTREE) {
         if (k == EN_K1) { arp.rt_speed = step01(arp.rt_speed, e, 0.02f); touch_param("SPEED"); }
         else if (k == EN_K2) { arp.rt_centre = step01(arp.rt_centre, e, 0.02f); touch_param("CENTRE"); }
@@ -447,6 +444,8 @@ static int input_glo(uint32_t k, int32_t e)
     default: return 0;
     }
 }
+
+static uint32_t static_attacks_mark; /* test hook: app_expect's attacks_mark / attacks_since */
 
 /* The keys whose notes are latched, so they stay lit after release: the arp's pitch pool (ARP, TURING,
  * MARBLES, RAINTREE) or, with the arp off, KEYS' chord hold. Notes off the panel at the current octave stay dark. */
@@ -1013,8 +1012,15 @@ static void draw_arp_screen(void)
     } else if (arp.mode == ARP_TURING) {
         select_num("LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
         draw_turing_grid();
-        knob_pct(0, "PROB", arp.tm.probability);
-        knob(3, "HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
+        {
+            static const char *const RANGE_TXT[4] = {"1 OCT", "2 OCT", "3 OCT", "4 OCT"};
+            if (arp.tm.probability <= 0.0f) knob(0, "PROB", 0.0f, "LOCK");
+            else if (arp.tm.probability >= 1.0f) knob(0, "PROB", 1.0f, "x2 LOCK"); /* every bit flips: 2x length */
+            else knob_pct(0, "PROB", arp.tm.probability);
+            knob(1, "RANGE", (float)(arp.tm_range - 1) / 3.0f, RANGE_TXT[(arp.tm_range - 1) & 3]);
+            knob_pct(2, "ACCENT", arp.tm_accent);
+            knob_pct(3, "LEGATO", arp.tm_legato);
+        }
     } else if (arp.mode == ARP_RAINTREE) {
         draw_raintree(); /* first: the knobs and labels sit over the tree */
         select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
@@ -1615,7 +1621,11 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "arp_phys_n")) *got = arp.phys_n;
     else if (!strcmp(what, "arp_direction")) *got = arp.direction;
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
-    else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys(); /* bit k: key k lit for a latched note */
+    else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
+    else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
+    else if (!strcmp(what, "tm_legato_pct")) *got = (int)(arp.tm_legato * 100.0f + 0.5f);
+    else if (!strcmp(what, "attacks_mark")) { static_attacks_mark = voice_attacks; *got = 0; } /* "expect attacks_mark 0" starts a count */
+    else if (!strcmp(what, "attacks_since")) *got = (int)(voice_attacks - static_attacks_mark); /* note-ons since the mark (legato: fewer) */ /* bit k: key k lit for a latched note */
     else if (!strcmp(what, "active_gate_voices")) {
         int i; *got = 0;
         for (i = 0; i < POLY; i++) if (voices[i].gate_on) (*got)++;

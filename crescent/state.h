@@ -71,6 +71,7 @@ typedef struct {
     int8_t note;              /* NOTE_NONE if free */
     uint8_t gate_on;           /* held (osc/filter run; envelope may still be releasing after this clears) */
     uint32_t age;              /* plat_ms() at note-on, for oldest-steal */
+    float vel;                 /* 0..1: scales the voice's output (TURING's ACCENT, RAINTREE's branch thickness) */
     osc_bass_t bass;
     osc_harm_t harm;
     osc_sawx_t sawx;
@@ -143,6 +144,10 @@ typedef struct {
     uint8_t tm_length;         /* TURING: 1..16 */
     uint8_t tm_pos;            /* TURING: clocks so far, mod length: draws the register's bits where they stay put
                                 * and the read head moving through them (app.c draw_turing_grid) */
+    uint8_t tm_range;          /* TURING K2: the held notes over 1..4 octaves (the module's SCALE) */
+    float tm_accent;           /* TURING K3: accent depth; which notes are accented comes from the register */
+    float tm_legato;           /* TURING K4: share of notes tied into the next (glide, no retrigger) */
+    uint8_t tm_tie;            /* TURING: the sounding note is tied: it holds until the next note glides from it */
     tm_t tm;
 
     marbles_t mb;              /* MARBLES: mono generative Cluster-gate + Beta-pitch sequencer */

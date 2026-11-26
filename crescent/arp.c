@@ -17,6 +17,10 @@ void arp_init(arp_t *a)
     a->hold = 1;   /* smart hold ON by default */
     a->tm_length = 8;
     a->tm_pos = 0;
+    a->tm_range = 2;
+    a->tm_accent = 0.5f;
+    a->tm_legato = 0.0f;
+    a->tm_tie = 0;
     tm_init(&a->tm, 1);
     marbles_init(&a->mb, 0x4D52424Cu);
     a->rt_speed = 0.3f; /* ~1 drop a second with the exponential SPEED */
@@ -36,8 +40,8 @@ void arp_init(arp_t *a)
 
 static int arp_is_holding(const arp_t *a)
 {
-    if (a->mode == ARP_MARBLES) return 1;
-    if (a->mode == ARP_ARPEGGIATE || a->mode == ARP_TURING) return a->hold != 0;
+    if (a->mode == ARP_MARBLES || a->mode == ARP_TURING) return 1; /* always: a fresh press replaces the set */
+    if (a->mode == ARP_ARPEGGIATE) return a->hold != 0;
     return 0;
 }
 
@@ -113,6 +117,7 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
     a->gate_open = 0;
+    a->tm_tie = 0;
     a->clock_phase = 0.0f;
     a->mb.cur_subdiv = 0;
     a->mb.cur_sub_idx = 0;
@@ -164,6 +169,7 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     a->held_n = 0;
     a->phys_n = 0;
     a->gate_open = 0;
+    a->tm_tie = 0;
     a->clock_phase = 0.0f;
     a->mb.cur_subdiv = 0;
     a->mb.cur_sub_idx = 0;
@@ -495,6 +501,77 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
     }
 }
 
+/* --------------------------------------------------------------- turing --- */
+/* The register rotated right by `by` within its `len` bits: another read of the same loop, as the module's
+ * expanders take theirs (Volts weights bits into a second CV; Pulses gates from single bits). */
+static uint16_t tm_rot(uint16_t reg, uint8_t len, uint8_t by)
+{
+    uint16_t mask = (uint16_t)((1u << len) - 1u);
+    by = (uint8_t)(by % len);
+    reg &= mask;
+    return by ? (uint16_t)(((reg >> by) | (reg << (len - by))) & mask) : reg;
+}
+
+/* One clock of the TURING arp. Bit 0 gates (the module's pulse output); the whole register picks the pitch over
+ * RANGE octaves of the held notes (its CV output and SCALE knob); two other reads of the same register, locked
+ * and evolving with it, give each note an accent (one bit, ACCENT = depth) and a tie (three bits against LEGATO:
+ * a tied note holds, through rests, until the next note glides from it without a new attack). */
+static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
+{
+    int8_t sorted[ARP_MAX_HELD];
+    int n = held_sorted(a, sorted);
+    uint8_t L, oct, octs;
+    uint16_t reg;
+    int pool, deg;
+    int8_t note;
+    float vel, tie_v;
+    int accent;
+
+    tm_set_length(&a->tm, a->tm_length);
+    reg = tm_clock(&a->tm);
+    L = a->tm.length;
+    a->tm_pos = (uint8_t)((a->tm_pos + 1) % L); /* for the drawing only (app.c) */
+
+    if (n <= 0 || !(reg & 1u)) {           /* a rest: an untied note ends here, a tied one holds through it */
+        if (!a->tm_tie && a->sounding_note != NOTE_NONE) {
+            voice_note_off(v, a->sounding_note);
+            a->sounding_note = NOTE_NONE;
+            a->gate_open = 0;
+        }
+        if (n <= 0 && a->sounding_note != NOTE_NONE) { /* nothing held any more: let go of a tie too */
+            voice_note_off(v, a->sounding_note);
+            a->sounding_note = NOTE_NONE;
+            a->gate_open = 0;
+            a->tm_tie = 0;
+        }
+        return;
+    }
+
+    octs = a->tm_range < 1 ? 1 : a->tm_range > 4 ? 4 : a->tm_range;
+    pool = n * octs;
+    deg = (int)tm_degree(&a->tm, (uint8_t)pool);
+    oct = (uint8_t)(deg / n);
+    note = (int8_t)fm_clampf((float)(sorted[deg % n] + 12 * ((int)oct - (int)(octs - 1) / 2)), 0.0f, 127.0f);
+
+    accent = (int)(tm_rot(reg, L, (uint8_t)(L / 2)) & 1u);
+    vel = accent ? 1.0f : 1.0f - 0.75f * a->tm_accent;
+    {
+        uint8_t bits = L < 3 ? L : 3;
+        uint16_t t = tm_rot(reg, L, (uint8_t)((3u * L) / 4u)) & (uint16_t)((1u << bits) - 1u);
+        tie_v = ((float)t + 0.5f) / (float)(1u << bits);
+    }
+
+    if (a->tm_tie && a->sounding_note != NOTE_NONE && voice_glide(v, a->sounding_note, note, vel)) {
+        /* the previous note was tied: this one takes its voice over, no new attack */
+    } else {
+        if (a->sounding_note != NOTE_NONE) voice_note_off(v, a->sounding_note);
+        voice_note_on(v, note, vel, now_ms);
+    }
+    a->sounding_note = note;
+    a->gate_open = 1;
+    a->tm_tie = (uint8_t)(tie_v < a->tm_legato);
+}
+
 static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n)
 {
     int idx;
@@ -517,10 +594,11 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
         return;
     if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms); return; }
     if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms); return; }
-    samples_per_tick = SUBDIV_QN[a->subdiv] * 60.0f / p->tempo_bpm * 44100.0f;
+    /* TURING: fixed 1/16 and half-step gates, not ARP's SUBDIV/GATE (set on another sub-mode's screen) */
+    samples_per_tick = SUBDIV_QN[a->mode == ARP_TURING ? 2 : a->subdiv] * 60.0f / p->tempo_bpm * 44100.0f;
     if (samples_per_tick < 1.0f) samples_per_tick = 1.0f;
 
-    if (a->gate_open && a->clock_phase >= a->gate_len) {
+    if (a->gate_open && !a->tm_tie && a->clock_phase >= (a->mode == ARP_TURING ? 0.5f : a->gate_len)) {
         if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
         a->gate_open = 0;
     }
@@ -528,6 +606,7 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
     a->clock_phase += 1.0f / samples_per_tick;
     if (a->clock_phase >= 1.0f) {
         a->clock_phase -= 1.0f;
+        if (a->mode == ARP_TURING) { arp_turing_tick(a, v, now_ms); return; }
         if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; a->gate_open = 0; }
 
         if (a->mode == ARP_ARPEGGIATE) {
@@ -537,18 +616,6 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
             if (note != NOTE_NONE) {
                 voice_note_on(v, note, 1.0f, now_ms);
                 a->sounding_note = note;
-                a->gate_open = 1;
-            }
-        } else if (a->mode == ARP_TURING) {
-            int8_t sorted[ARP_MAX_HELD];
-            int n = held_sorted(a, sorted);
-            tm_set_length(&a->tm, a->tm_length);
-            tm_clock(&a->tm);
-            a->tm_pos = (uint8_t)((a->tm_pos + 1) % a->tm.length); /* for the drawing only (app.c) */
-            if (n > 0 && tm_gate(&a->tm)) {
-                uint8_t degree = tm_degree(&a->tm, (uint8_t)n);
-                voice_note_on(v, sorted[degree], 1.0f, now_ms);
-                a->sounding_note = sorted[degree];
                 a->gate_open = 1;
             }
         }

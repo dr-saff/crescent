@@ -70,6 +70,8 @@ void plaits_voice_set_engine(void *storage, int engine);
 
 void plaits_voice_note_on(void *storage, float note);
 void plaits_voice_note_off(void *storage);
+/* a new pitch for the sounding note, without a trigger: a legato glide (the engine's envelope/LPG carries on) */
+void plaits_voice_set_note(void *storage, float note);
 
 /* 0..1 each; mapped to Plaits' own timbre/morph/harmonics (EngineParameters), the three controls every engine
  * interprets in its own way -- the real Plaits "three main knobs". */

@@ -3,8 +3,9 @@
 /* A Turing-Machine-style generative sequencer: a circular shift register clocked one step at a time. The bit
  * about to shift out is, with `probability` chance, flipped before it re-enters at the other end, so the
  * register is a loop of `length` bits that mutates over time rather than a fixed pattern or pure noise.
- * probability=0 locks whatever loop is already in the register; probability=1 is free-running noise; values in
- * between slowly evolve a loop (Music Thing Modular's "Turing Machine", 2011). Original implementation, not a
+ * probability=0 locks whatever loop is already in the register; probability=0.5 is the most random; probability=1
+ * flips every bit on its way round, which locks too, into a loop of twice the length whose second half is the
+ * first inverted (the module's big knob fully clockwise); values in between slowly evolve a loop (Music Thing Modular's "Turing Machine", 2011). Original implementation, not a
  * port; the shift/flip-and-feedback structure is the same well-known idea behind Jason Justian's "ShiftGate"
  * applet for Ornament & Crime's Hemisphere Suite (https://github.com/Chysn/O_C-HemisphereSuite, MIT), a useful
  * second reference, and was independently reimplemented once before in an earlier, since-abandoned attempt at

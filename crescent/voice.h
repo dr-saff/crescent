@@ -10,6 +10,8 @@
 
 void voice_init_all(voice_t v[POLY]);
 
+extern uint32_t voice_attacks; /* note-ons so far (a legato glide is not one): for the host tests */
+
 /* Call whenever the SEL screen's ALGORITHM changes: (re)selects the active Plaits engine on every voice
  * (harmless/cheap for the three non-Plaits stand-ins). Follow with voice_apply_osc_k to push the current K1-4. */
 void voice_set_algo(voice_t v[POLY], int algo);
@@ -25,6 +27,9 @@ void voice_apply_env_shape(voice_t v[POLY], const patch_t *p);
 int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms);
 int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms);
 void voice_note_off(voice_t v[POLY], int8_t note);
+/* Legato: the gated voice playing `from` moves to `to` (and velocity01) without retriggering its envelope.
+ * Returns 0, doing nothing, when no gated voice plays `from`. */
+int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01);
 void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no release tail */
 
 /* 1: at least one voice is sounding (for the HOME screen / tests). */
