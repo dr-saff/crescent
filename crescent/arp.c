@@ -382,7 +382,10 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
         int idx = k % n; if (idx < 0) idx += n;
         int oct = (k - idx) / n;
         int8_t note = (int8_t)(sorted[idx] + 12 * oct);
-        float bend_cents = a->rt_bend * (1.0f - b->thickness) * b->x_pos * 50.0f; /* MaxBendCents = 50, section 5 */
+        /* MaxBendCents 200 (the spec's section 5 says e.g. 50): x_pos is within about +-0.5, so the thinnest outer
+         * twigs reach +-100 cents at BEND 100%, thick branches stay near 12-TET. At 50 the most was ~12 cents:
+         * not heard on the hardware */
+        float bend_cents = a->rt_bend * (1.0f - b->thickness) * b->x_pos * 200.0f;
         float vel01 = (45.0f + b->thickness * 75.0f) / 127.0f;
         float gate_ms = (80.0f + b->length * 900.0f) * (6.0f / (1.0f + speed_hz)); /* longer branches sustain
             longer; faster Speed shortens gates, both per section 3.4 */

@@ -650,9 +650,13 @@ static float lfo_process(void)
     return v * patch.lfo_depth;
 }
 
+/* Where the render's time goes, as % of a block's budget, smoothed over ~16 blocks: HOME shows them beside the
+ * platform's total (plat_cpu_pct). Two tick reads around each part, per sample: a register read each on the device. */
+static uint32_t prof_voice_q8, prof_fx_q8; /* % x 256 */
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t i;
+    uint32_t i, tv = 0, tf = 0, t;
     float gain = (float)master_q12 / 4096.0f;
     midi_in();
     for (i = 0; i < n; i++) {
@@ -663,7 +667,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         patch_t fx_mod;
         seq_tick_sample(&seq, &arp, voices, &patch, plat_ms());
         arp_tick_sample(&arp, voices, &patch, plat_ms());
+        t = plat_ticks24();
         s = voice_render_sample(voices, &patch, 44100.0f, lfo_v);
+        tv += plat_ticks24() - t;
         if (patch.lfo_dest >= LFODEST_FXK1 && patch.lfo_dest <= LFODEST_FXK4) {
             /* same pattern voice_render_sample already uses for OSC K1-4: modulate a local copy, never the
              * saved patch itself -- fx_process takes a plain patch_t, so the copy is passed in its place */
@@ -672,10 +678,19 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             fx_mod.fx_k[slot] = fm_clampf(patch.fx_k[slot] + lfo_v, 0.0f, 1.0f); /* lfo_v has the depth in */
             fx_patch = &fx_mod;
         }
+        t = plat_ticks24();
         s = fx_process(&fx, fx_patch, s, 44100.0f);
+        tf += plat_ticks24() - t;
         s = fm_clampf(s * gain, -1.0f, 1.0f);
         lr[2 * i] = (int32_t)(s * 8000000.0f);
         lr[2 * i + 1] = (int32_t)(s * 8000000.0f);
+    }
+    {   /* budget: n samples at 44.1 kHz, in ticks */
+        uint32_t budget = (uint32_t)((float)n * (float)PLAT_TICKS_PER_US * (1000000.0f / 44100.0f));
+        if (budget) {
+            prof_voice_q8 = (prof_voice_q8 * 15u + (uint32_t)((float)tv * 25600.0f / (float)budget)) / 16u;
+            prof_fx_q8 = (prof_fx_q8 * 15u + (uint32_t)((float)tf * 25600.0f / (float)budget)) / 16u;
+        }
     }
 }
 
@@ -1605,6 +1620,13 @@ static void draw_home_screen(void)
         cv_text(140, 90, &FONT_XS, "LATE", C_GRAY);
         itoa_dec((int32_t)x, t);
         cv_text(140, 104, &FONT_S, t, x ? CR_RED : C_DIM);
+        /* the split: the voices (oscillators, filters, envelopes) and the FX (incl. the K4 reverb send) */
+        cv_text(8, 130, &FONT_XS, "VOICES", C_GRAY);
+        itoa_dec((int32_t)(prof_voice_q8 >> 8), t); str_append(t, "%");
+        cv_text(8, 144, &FONT_S, t, CR_YELLOW);
+        cv_text(70, 130, &FONT_XS, "FX", C_GRAY);
+        itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
+        cv_text(70, 144, &FONT_S, t, CR_YELLOW);
     }
 }
 

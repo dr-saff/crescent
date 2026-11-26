@@ -61,10 +61,13 @@ static float fx_grain_read(const fx_state_t *fx, float back)
     float read_pos = (float)fx->grain_write - back;
     int32_t i0, i1;
     float frac;
-    while (read_pos < 0.0f) read_pos += (float)FX_GRAIN_BUF_LEN;
+    if (read_pos < 0.0f) read_pos += (float)FX_GRAIN_BUF_LEN; /* back < FX_GRAIN_BUF_LEN: one wrap at most */
     i0 = (int32_t)read_pos;
+    if (i0 >= FX_GRAIN_BUF_LEN) i0 -= FX_GRAIN_BUF_LEN;
     frac = read_pos - (float)i0;
-    i1 = (i0 + 1) % FX_GRAIN_BUF_LEN;
+    if (frac < 0.0f || frac >= 1.0f) frac = 0.0f; /* (only after the wrap just above, at the very edge) */
+    i1 = i0 + 1;
+    if (i1 == FX_GRAIN_BUF_LEN) i1 = 0; /* not %: an integer division per read, 8 grains a sample */
     return fx->grain_buf[i0] * (1.0f - frac) + fx->grain_buf[i1] * frac;
 }
 
@@ -79,7 +82,7 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
     int i;
 
     fx->grain_buf[fx->grain_write] = in;
-    fx->grain_write = (fx->grain_write + 1) % FX_GRAIN_BUF_LEN;
+    if (++fx->grain_write >= FX_GRAIN_BUF_LEN) fx->grain_write = 0;
 
     fx->grain_next_spawn -= 1.0f;
     if (fx->grain_next_spawn <= 0.0f && rate_hz > 0.01f) {
@@ -94,6 +97,8 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
                 g->pitch = pitch + (fx_randf(fx) * 2.0f - 1.0f) * pitch_spread;
                 g->len = (size_s * (0.85f + fx_randf(fx) * 0.3f)) * 44100.0f; /* +-15% random size */
                 g->age = 0.0f;
+                g->wc = 1.0f; g->ws = 0.0f;
+                g->rc = fm_cosf(FM_TWO_PI / g->len); g->rs = fm_sinf(FM_TWO_PI / g->len);
             }
             break;
         }
@@ -104,7 +109,12 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
         fx_grain_t *g = &fx->grains[i];
         float window, s;
         if (g->len <= 0.0f || g->age >= g->len) continue;
-        window = 0.5f - 0.5f * fm_cosf(FM_TWO_PI * g->age / g->len); /* Hann: crossfades every grain in and out */
+        window = 0.5f - 0.5f * g->wc; /* Hann: crossfades every grain in and out */
+        {   /* the phasor one step on: 4 multiplies instead of a cosine and a division */
+            float c = g->wc * g->rc - g->ws * g->rs;
+            g->ws = g->ws * g->rc + g->wc * g->rs;
+            g->wc = c;
+        }
         s = fx_grain_read(fx, g->pos);
         out += s * window;
         g->pos -= g->pitch; /* recedes into the past at the grain's own pitch-scaled rate */

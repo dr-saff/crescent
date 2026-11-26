@@ -196,6 +196,8 @@ typedef struct {
     float pitch;    /* playback rate (1.0 = unison) */
     float age;      /* samples rendered so far, 0..len */
     float len;      /* grain length in samples */
+    float wc, ws;   /* the Hann window's phasor (cos, sin of 2 pi age/len), rotated a step a sample: no cosine call */
+    float rc, rs;   /* that step's rotation, cos and sin of 2 pi / len, set once at the spawn */
 } fx_grain_t;
 
 typedef struct {
