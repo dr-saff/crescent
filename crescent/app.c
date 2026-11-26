@@ -1126,6 +1126,7 @@ static void draw_arp_screen(void)
  * ALGORITHM/K1-4 change (sel_preview_dirty), not every frame -- a non-Plaits render is nearly free, but a
  * Plaits engine's is real synthesis, not worth repeating when nothing asked it to change. */
 #define SEL_PREVIEW_N 120
+#define SEL_PREVIEW_WARMUP 1008u /* 42 Plaits blocks */
 static float sel_preview[SEL_PREVIEW_N];
 static osc_bass_t sel_prev_bass;
 static osc_harm_t sel_prev_harm;
@@ -1139,11 +1140,17 @@ static void sel_render_preview(void)
 {
     float hz = 2.0f * 44100.0f / (float)SEL_PREVIEW_N; /* exactly 2 cycles across the buffer, at any pitch */
     if (osc_is_plaits(patch.osc_algo)) {
-        voice_t *pv = &voices[POLY - 1];
-        uint32_t done = 0, saved_age;
+        voice_t *pv = 0;
+        uint32_t done = 0, saved_age = 0;
         uint32_t f = plat_lock();
-        int busy = pv->note != NOTE_NONE;
-        saved_age = pv->age;
+        int busy, vi;
+        /* any idle voice, the last first (POLY fills from the first): busy only if every voice is sounding.
+         * Still busy, the preview stays dirty and app_frame keeps the screen redrawing, so it retries every
+         * frame until a voice frees up (it used to wait for the next knob turn: a stale picture) */
+        for (vi = POLY - 1; vi >= 0 && !pv; vi--)
+            if (voices[vi].note == NOTE_NONE) pv = &voices[vi];
+        busy = pv == 0;
+        if (pv) saved_age = pv->age;
         if (!busy) {
             /* claimed: a non-NOTE_NONE note keeps voice_note_on_bend's free-slot search off it; the maximum
              * age keeps its oldest-steals-first fallback off it too (that path ignores note entirely and
@@ -1156,7 +1163,15 @@ static void sel_render_preview(void)
 
         plaits_voice_set_engine(pv->plaits_storage.bytes, osc_to_plaits_engine(patch.osc_algo));
         plaits_voice_set_params(pv->plaits_storage.bytes, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
-        plaits_voice_note_on(pv->plaits_storage.bytes, 60.0f);
+        /* the pitch that puts exactly 2 cycles across the buffer (it was middle C: under one cycle) */
+        plaits_voice_note_on(pv->plaits_storage.bytes, 69.0f + 12.0f * fm_log2f(hz / 440.0f));
+        /* ~23 ms run first, thrown away: what the engine sounds like once it speaks, not its first 2.7 ms (a
+         * SIX-OP's envelopes have barely opened then, so its picture barely changed with the patch) */
+        while (done < SEL_PREVIEW_WARMUP) {
+            plaits_voice_render(pv->plaits_storage.bytes, sel_preview, PLAITS_RENDER_BLOCK, patch.osc_aux_mix);
+            done += PLAITS_RENDER_BLOCK;
+        }
+        done = 0;
         while (done < SEL_PREVIEW_N) {
             uint32_t n = SEL_PREVIEW_N - done;
             if (n > PLAITS_RENDER_BLOCK) n = PLAITS_RENDER_BLOCK;
@@ -1651,6 +1666,7 @@ void app_frame(void)
      * as the title popup. */
     screen_animating = !(boot_splash_until && now < boot_splash_until) &&
         ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
+         (screen == SCR_SEL && sel_preview_dirty) || /* a preview that found every voice busy retries */
          (screen == SCR_EDIT && voice_any_active(voices))); /* EDIT: the envelope moving the filtered wave */
     {   /* ...and one redraw more once the last note has gone quiet: back to the idle (attack-peak) picture */
         static uint8_t edit_was_live;
