@@ -191,7 +191,7 @@ typedef struct {
  * and 0.9 s is still enough for both a visible "freeze" texture and a felt delay time. Trimmed from an even
  * 1.0 s (was 44100) to close the last 7,184 bytes of a real device link's SRAM overflow -- the user's call,
  * not a mechanical default; see docs/HARDWARE_BRINGUP.md Phase 2. */
-#define FX_GRAIN_BUF_LEN 39690
+#define FX_GRAIN_BUF_LEN 79380 /* 1.8 s since the ring went 16-bit (was 0.9 s of floats): the same 155 KB */
 #define FX_N_GRAINS 8
 typedef struct {
     float pos;      /* fractional read position into grain_buf, in samples */
@@ -208,12 +208,13 @@ typedef struct {
         K4 into that pass's time instead -- fx.c's fx_reverb). 32 KiB; replaced reverb_plate_t (~54 KiB), which
         sounded sparse and metallic on the first real device. */
 
-    float grain_buf[FX_GRAIN_BUF_LEN]; /* mono capture ring, shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS */
+    int16_t grain_buf[FX_GRAIN_BUF_LEN]; /* mono capture ring, shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS; 16-bit */
     uint32_t grain_write;
     fx_grain_t grains[FX_N_GRAINS];
     float grain_next_spawn;            /* samples until the next grain is spawned */
     uint32_t grain_rng;
     float grain_fb;                    /* FX_GRAIN_BEADS only: last wet sample, fed back into the capture ring */
+    float bd_back;                     /* FX_GRAIN_BEADS' delay mode: the tap's distance, slewed toward TIME */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */
@@ -243,8 +244,9 @@ typedef struct {
     uint8_t lfo_tm_length;            /* TURING SELECT: 1..16 */
     uint8_t lfo_mb_length;            /* MARBLES SELECT: 1..16 */
     float lfo_tm_prob;                /* TURING K1 (its K2 SCALE is lfo_depth) */
-    float lfo_mb_dejavu, lfo_mb_spread; /* MARBLES K2; lfo_mb_spread unused now (K4 DEPTH is its spread), kept so
-                                          * saved patches still load */
+    float lfo_mb_dejavu;               /* MARBLES K2 */
+    float reverb_send;                 /* GLO REVERB: the Clouds reverb after every FX (was FX K4). In the slot of the
+                                        * old lfo_mb_spread, so saved patches still load */
 
     uint8_t fx_algo;
     float fx_k[4];

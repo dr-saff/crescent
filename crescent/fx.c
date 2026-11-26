@@ -8,12 +8,13 @@ void fx_init(fx_state_t *fx)
     int i, j;
     clouds_reverb_init(&fx->reverb);
 
-    for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0.0f;
+    for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0;
     fx->grain_write = 0;
     for (i = 0; i < FX_N_GRAINS; i++) fx->grains[i].len = 0.0f;
     fx->grain_next_spawn = 0.0f;
     fx->grain_rng = 0x6752414Eu; /* "GRAN", any nonzero seed */
     fx->grain_fb = 0.0f;
+    fx->bd_back = 44100.0f;
 }
 
 static float fx_clip(const patch_t *p, float in)
@@ -68,7 +69,16 @@ static float fx_grain_read(const fx_state_t *fx, float back)
     if (frac < 0.0f || frac >= 1.0f) frac = 0.0f; /* (only after the wrap just above, at the very edge) */
     i1 = i0 + 1;
     if (i1 == FX_GRAIN_BUF_LEN) i1 = 0; /* not %: an integer division per read, 8 grains a sample */
-    return fx->grain_buf[i0] * (1.0f - frac) + fx->grain_buf[i1] * frac;
+    return ((float)fx->grain_buf[i0] * (1.0f - frac) + (float)fx->grain_buf[i1] * frac) * (1.0f / 32767.0f);
+}
+
+/* One sample into the 16-bit ring, soft-limited (feedback can push past full scale) */
+static void fx_grain_write(fx_state_t *fx, float in)
+{
+    float x = fm_clampf(in, -3.0f, 3.0f);
+    x = x * (27.0f + x * x) / (27.0f + 9.0f * x * x); /* tanh, near enough, to +-1 at +-3 */
+    fx->grain_buf[fx->grain_write] = (int16_t)(x * 32767.0f);
+    if (++fx->grain_write >= FX_GRAIN_BUF_LEN) fx->grain_write = 0;
 }
 
 /* The grain engine shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS: writes `in` into the capture ring, spawns a new
@@ -76,13 +86,12 @@ static float fx_grain_read(const fx_state_t *fx, float back)
  * past with a little randomized jitter on its position/size/pitch (the brief's "randomized position/size/
  * pitch"), and overlap-adds every currently active grain through a plain raised-cosine window (no LUT). */
 static float fx_grain_common(fx_state_t *fx, float in, float center_back, float size_s, float rate_hz,
-                              float pitch, float pitch_spread, float pos_spread_s)
+                              float pitch, float pitch_spread, float pos_spread_s, int random_rate)
 {
     float out = 0.0f;
     int i;
 
-    fx->grain_buf[fx->grain_write] = in;
-    if (++fx->grain_write >= FX_GRAIN_BUF_LEN) fx->grain_write = 0;
+    fx_grain_write(fx, in);
 
     fx->grain_next_spawn -= 1.0f;
     if (fx->grain_next_spawn <= 0.0f && rate_hz > 0.01f) {
@@ -103,6 +112,7 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
             break;
         }
         fx->grain_next_spawn = 44100.0f / rate_hz;
+        if (random_rate) fx->grain_next_spawn *= 2.0f * fx_randf(fx); /* the same mean rate, at random times */
     }
 
     for (i = 0; i < FX_N_GRAINS; i++) {
@@ -117,9 +127,12 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
         }
         s = fx_grain_read(fx, g->pos);
         out += s * window;
-        g->pos -= g->pitch; /* recedes into the past at the grain's own pitch-scaled rate */
+        /* pos is the distance behind the write head, which moves on a sample: the read moves on `pitch` samples.
+         * (Was pos -= pitch: the read moved 1 + pitch, every grain an octave up.) */
+        g->pos += 1.0f - g->pitch;
         if (g->pos < 1.0f) g->pos += (float)(FX_GRAIN_BUF_LEN - 2); /* ran off the live edge: wrap to stale
             material rather than read undefined samples -- only reachable at small POSITION + large SIZE */
+        else if (g->pos > (float)(FX_GRAIN_BUF_LEN - 2)) g->pos -= (float)(FX_GRAIN_BUF_LEN - 2);
         g->age += 1.0f;
     }
     return out;
@@ -134,26 +147,40 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
     float density_hz = 2.0f + p->fx_k[2] * 38.0f;                              /* 2..40 Hz: overlap amount */
     float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~0.9 s ago */
     float mix = p->fx_mix;
-    float wet = fx_grain_common(fx, in, center_back, size_s, density_hz, 1.0f, 0.02f, size_s * 0.4f) * 0.4f;
+    float wet = fx_grain_common(fx, in, center_back, size_s, density_hz, 1.0f, 0.02f, size_s * 0.4f, 0) * 0.4f;
     return in * (1.0f - mix) + wet * mix;
 }
 
-/* Beads-in-spirit: a pitched granular delay, read continuously close behind the write head rather than frozen.
- * DELAY sets how far behind; PITCH transposes each grain (Beads' signature move Clouds' texture mode doesn't
- * make); DENSITY trades grain rate for grain size, from a stuttery/glitchy feel at high density down to a
- * sparser, more percussive one at low density. Feedback (echoes re-entering the capture ring) is fixed rather
- * than a 5th knob -- a deliberate, bounded simplification, not a 4th control this alpha has room for. */
+/* Beads-in-spirit (the module's manual's controls, PITCH left out for now): K1 TIME how far back the grains read
+ * (10 ms .. 1.75 s), K2 SIZE each grain's length (30 ms .. 1.7 s, independent of the rate: they were tied, 13..130
+ * ms), K3 DENSITY bipolar as on Beads: noon none, clockwise at random times, counterclockwise at a steady rate,
+ * faster outward (0.5 .. 128 Hz), K4 FEEDBACK (to endless repeats, held by the ring's soft limit). SIZE fully
+ * clockwise is Beads' delay mode: one tap reading the tape forever at TIME (slewed: moving it bends the pitch, as
+ * a tape would); DENSITY rests. */
+float fx_beads_time_s(float k1) { return 0.01f * fm_exp2f(k1 * 7.45f); }        /* 10 ms .. ~1.75 s; noon ~130 ms */
+float fx_beads_size_s(float k2) { return 0.03f * fm_exp2f(k2 / FX_BEADS_DELAY_K * 5.8f); } /* 30 ms .. ~1.67 s */
+float fx_beads_rate_hz(float k3)
+{
+    float d = fm_fabsf(k3 - 0.5f) * 2.0f;
+    if (d < 0.04f) return 0.0f;
+    return 0.5f * fm_exp2f((d - 0.04f) / 0.96f * 8.0f);
+}
+
 static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
 {
-    float pitch = fm_exp2f((p->fx_k[1] - 0.5f) * 2.0f);  /* 0.5x .. 2x (+-1 octave) */
-    float density_hz = 3.0f + p->fx_k[2] * 27.0f;        /* 3..30 Hz */
-    float size_s = 0.4f / density_hz;                    /* denser -> shorter grains: the glitch/stutter range */
-    float center_back = 20.0f + p->fx_k[0] * 35000.0f;   /* ~0.5 ms .. ~790 ms behind the write head */
-    float mix = p->fx_mix;
-    const float feedback = 0.35f;
-    float wet = fx_grain_common(fx, in + fx->grain_fb * feedback, center_back, size_s, density_hz, pitch,
-                                 0.015f, size_s * 0.1f) * 0.45f;
-    fx->grain_fb = wet;
+    float back = fx_beads_time_s(p->fx_k[0]) * 44100.0f, mix = p->fx_mix, wet;
+    if (back > (float)(FX_GRAIN_BUF_LEN - 4)) back = (float)(FX_GRAIN_BUF_LEN - 4);
+    if (p->fx_k[1] >= FX_BEADS_DELAY_K) { /* delay mode */
+        fx->bd_back += (back - fx->bd_back) * 0.0002f;
+        wet = fx_grain_read(fx, fx->bd_back);
+        fx_grain_write(fx, in + wet * p->fx_k[3]);
+        /* the grains a switch to delay mode left playing simply stop: the tap takes over */
+    } else {
+        fx->bd_back = back;
+        wet = fx_grain_common(fx, in + fx->grain_fb * p->fx_k[3], back, fx_beads_size_s(p->fx_k[1]),
+                              fx_beads_rate_hz(p->fx_k[2]), 1.0f, 0.0f, 0.0f, p->fx_k[2] > 0.5f) * 0.45f;
+        fx->grain_fb = wet;
+    }
     return in * (1.0f - mix) + wet * mix;
 }
 
@@ -173,10 +200,10 @@ float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)
     float out;
     (void)sample_rate;
     switch (p->fx_algo) {
-    case FX_REVERB: return fx_reverb(fx, p, in, p->fx_k[3]); /* K4 folded into this one pass, not a second */
+    case FX_REVERB: return fx_reverb(fx, p, in, p->reverb_send); /* GLO REVERB folded into this one pass */
     case FX_GRAIN_CLOUD: out = fx_grain_cloud(fx, p, in); break;
     case FX_GRAIN_BEADS: out = fx_grain_beads(fx, p, in); break;
     default: out = fx_clip(p, in); break;
     }
-    return fx_reverb_send(fx, p->fx_k[3], out);
+    return fx_reverb_send(fx, p->reverb_send, out); /* GLO REVERB, after every algorithm */
 }

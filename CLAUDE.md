@@ -10,7 +10,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
 - A single-part synth with an OP-1-style modal UI: one screen per button. SEQ (KEYS/STEP), ARP
   (off/ARP/TURING/RAINTREE/MARBLES; `docs/MARBLES.md`), SEL (oscillator: 3 own + 24 Plaits engines), ENV, EDIT (filter), LFO (TRI/SQUARE/TURING/MARBLES/ASR;
   K4 = DEST; TURING/MARBLES are tempo-locked stepped versions of the arps),
-  FX (clip, Clouds reverb, Clouds/Beads-style granular; K4 = one-knob Clouds reverb send everywhere), GLO (VOICES:
+  FX (clip, Clouds reverb, Clouds/Beads-style granular; the Clouds reverb send is GLO REVERB), GLO (REVERB, VOICES:
   POLY x3 / MONO / UNISON x2 / UNISON x3).
 - UI rules the user set:
   - **ALGORITHM always picks from a menu** (a full-height list while turning, then a label).

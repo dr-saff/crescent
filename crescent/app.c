@@ -32,7 +32,7 @@ static void patch_defaults(patch_t *p)
     p->lfo_rate_hz = 2.0f; p->lfo_depth = 0.3f;
     p->lfo_asr_attack = 0.1f; p->lfo_asr_sustain = 0.2f; p->lfo_asr_release = 0.3f; p->lfo_asr_slope = 0.5f;
     p->lfo_div = LFODIV_4TH; p->lfo_tm_length = 8; p->lfo_mb_length = 8;
-    p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->lfo_mb_spread = 0.5f;
+    p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->reverb_send = 0.3f;
     p->fx_algo = FX_CLIP;
     for (i = 0; i < 4; i++) p->fx_k[i] = 0.3f;
     p->fx_k[1] = 1.0f; /* clip's K2 (output level) at unity by default */
@@ -72,7 +72,7 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
                                           * same one-shot idiom as msg_until below */
 #define BOOT_SPLASH_MS 2000u
 static int8_t glo_item;    /* GLO: SELECT's current row */
-enum { GLO_TEMPO, GLO_VOICES, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, N_GLOITEM };
+enum { GLO_TEMPO, GLO_VOICES, GLO_REVERB, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, N_GLOITEM };
 
 static char msg[2][24];
 static uint32_t msg_until;
@@ -122,9 +122,9 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"DRIVE", "LEVEL", "", ""},
     {"DECAY", "DAMPING", "", ""},
     {"POSITION", "SIZE", "DENSITY", ""},
-    {"DELAY", "PITCH", "DENSITY", ""},
+    {"TIME", "SIZE", "DENSITY", "FEEDBACK"}, /* BEADS (in its delay mode, SIZE fully up, DENSITY rests) */
 };
-static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "VOICES", "CLOCK", "MIDI CH", "PANIC"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "VOICES", "REVERB", "CLOCK", "MIDI CH", "PANIC"};
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY x3", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
@@ -455,9 +455,12 @@ static int input_fx(uint32_t k, int32_t e)
 {
     if (k == EN_ALGO && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_list("FX ALGORITHM", LIST_FX); return 1; }
     if (k == EN_SELECT && e) { patch.fx_mix = step01(patch.fx_mix, e, 0.02f); touch_param("MIX"); return 1; }
-    if (k >= EN_K1 && k <= EN_K3) { patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.02f); touch_param(FX_K_LABELS[patch.fx_algo][k - EN_K1]); return 1; }
-    if (k == EN_K4) { patch.fx_k[3] = step01(patch.fx_k[3], e, 0.02f); touch_param("REVERB SEND"); return 1; } /*
-        a one-knob reverb send, always present regardless of fx_algo -- see fx.c's fx_reverb_send */
+    /* K1-K4 the algorithm's own (the reverb send moved to GLO REVERB, freeing K4) */
+    if (k >= EN_K1 && k <= EN_K4 && FX_K_LABELS[patch.fx_algo][k - EN_K1][0]) {
+        patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.01f);
+        touch_param(FX_K_LABELS[patch.fx_algo][k - EN_K1]);
+        return 1;
+    }
     return 0;
 }
 
@@ -478,6 +481,7 @@ static int input_glo(uint32_t k, int32_t e)
         touch_param("VOICES");
         return 1;
     }
+    case GLO_REVERB: patch.reverb_send = step01(patch.reverb_send, e, 0.02f); touch_param("REVERB"); return 1;
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
     case GLO_PANIC: {
@@ -1619,16 +1623,54 @@ static void draw_lfo_screen(void)
     knob_pct(3, "DEPTH", patch.lfo_depth);
 }
 
+/* a time in ms, or in s with one decimal past a second: "350ms", "1.4s" */
+static void fmt_time(char *t, float sec)
+{
+    if (sec < 0.995f) { itoa_dec((int32_t)(sec * 1000.0f + 0.5f), t); str_append(t, "ms"); return; }
+    {
+        int32_t d = (int32_t)(sec * 10.0f + 0.5f);
+        char f[4];
+        itoa_dec(d / 10, t); str_append(t, ".");
+        itoa_dec(d % 10, f); str_append(t, f); str_append(t, "s");
+    }
+}
+/* BEADS' knobs in their units (fx.c): TIME, SIZE (or DELAY), DENSITY (OFF / RND / REG and a rate) or FEEDBACK */
+static void draw_beads_knobs(void)
+{
+    char t[16];
+    float hz;
+    fmt_time(t, fx_beads_time_s(patch.fx_k[0]));
+    knob(0, "TIME", patch.fx_k[0], t);
+    knob_pct(3, "FEEDBACK", patch.fx_k[3]);
+    if (patch.fx_k[1] >= FX_BEADS_DELAY_K) { /* delay mode: one tap at TIME, no grains */
+        knob(1, "SIZE", 1.0f, "DELAY");
+        knob(2, "DENSITY", patch.fx_k[2], "--");
+        return;
+    }
+    fmt_time(t, fx_beads_size_s(patch.fx_k[1]));
+    knob(1, "SIZE", patch.fx_k[1], t);
+    hz = fx_beads_rate_hz(patch.fx_k[2]);
+    if (hz <= 0.0f) { knob(2, "DENSITY", patch.fx_k[2], "OFF"); return; }
+    if (hz < 10.0f) { /* one decimal under 10 Hz */
+        int32_t d = (int32_t)(hz * 10.0f + 0.5f);
+        char f[4];
+        itoa_dec(d / 10, t); str_append(t, "."); itoa_dec(d % 10, f); str_append(t, f);
+    } else itoa_dec((int32_t)(hz + 0.5f), t);
+    str_append(t, patch.fx_k[2] > 0.5f ? "Hz RND" : "Hz REG");
+    knob(2, "DENSITY", patch.fx_k[2], t);
+}
+
 static void draw_fx_screen(void)
 {
     int32_t i;
     title(FX_NAMES[patch.fx_algo]);
     select_pct("MIX", patch.fx_mix);
-    for (i = 0; i < 3; i++)
-        if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
-    knob_pct(3, "VERB", patch.fx_k[3]); /* always present, independent of fx_algo: see fx.c's fx_reverb_send */
+    if (patch.fx_algo == FX_GRAIN_BEADS) draw_beads_knobs();
+    else
+        for (i = 0; i < 4; i++)
+            if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
     for (i = 0; i < 4; i++)
-        if ((i == 3 || FX_K_LABELS[patch.fx_algo][i][0]) && lfo_mods((uint8_t)(LFODEST_FXK1 + i)))
+        if (FX_K_LABELS[patch.fx_algo][i][0] && lfo_mods((uint8_t)(LFODEST_FXK1 + i)))
             mod_dot((int32_t)i, patch.fx_k[i] + lfo_last);
 }
 
@@ -1647,6 +1689,10 @@ static void draw_glo_screen(void)
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_VOICES) {
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, VMODE_NAMES[patch.voice_mode % N_VMODE], CR_YELLOW);
+    } else if (glo_item == GLO_REVERB) { /* the Clouds reverb after every FX (fx.c's fx_reverb_send) */
+        itoa_dec((int32_t)(patch.reverb_send * 100.0f + 0.5f), t);
+        str_append(t, "%");
+        cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_CLOCK) {
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, patch.clock_source == CLOCK_INTERNAL ? "INTERNAL" : "EXTERNAL", CR_YELLOW);
     } else if (glo_item == GLO_MIDICH) {
@@ -1859,6 +1905,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
     else if (!strcmp(what, "voice_mode")) *got = patch.voice_mode;
+    else if (!strcmp(what, "glo_item")) *got = glo_item;
+    else if (!strcmp(what, "reverb_pct")) *got = (int)(patch.reverb_send * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_shape")) *got = patch.lfo_shape;
     else if (!strcmp(what, "rt_range_reset")) { arp.rt_note_lo = 127; arp.rt_note_hi = 0; *got = 0; }
     else if (!strcmp(what, "rt_note_lo")) *got = arp.rt_note_lo;

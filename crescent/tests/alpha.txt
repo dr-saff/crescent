@@ -179,16 +179,21 @@ shot fx_mix.png
 turn SELECT 30
 wait 30
 
-# K4 is now a one-knob Clouds-style reverb send, always present regardless of fx_algo, applied after whatever
-# the selected algorithm does (docs/ALPHA.md). Confirm it's really doing something, not just passed through: a
+# GLO REVERB (was FX K4): a one-knob Clouds-style reverb send after whichever algorithm runs. Confirm it's really doing something, not just passed through: a
 # short, fast-released note should leave genuine reverb tail energy behind once the dry envelope has fully
 # finished, with the send maxed -- and show nothing audible in that same window with the send off, on CLIP
 # (the default algorithm) and then on CLOUD (a different one, as asked -- DELAY was dropped for RAM,
 # docs/HARDWARE_BRINGUP.md Phase 2, and REVERB itself is a bad choice here since its own DECAY knob would
 # confound "send off" with "algorithm's own reverb off").
-turn K4 50
+tap GLO
+turn ALGO 2
+wait 1550
+expect glo_item 2
+turn SELECT 50
+expect reverb_pct 100
+shot glo_reverb.png
+tap FX
 wait 30
-shot fx_reverb_send.png
 key 7 down
 wait 50
 key 7 up
@@ -198,7 +203,10 @@ wav reverb_tail_on.wav
 wait 500
 wavstop
 expect peak_db_min -40
-turn K4 -50
+tap GLO
+turn SELECT -50
+expect reverb_pct 0
+tap FX
 wait 30
 key 7 down
 wait 50
@@ -213,7 +221,9 @@ expect peak_db_max -60
 turn ALGO 2
 wait 1550
 expect fx_algo 2
-turn K4 50
+tap GLO
+turn SELECT 50
+tap FX
 wait 30
 key 7 down
 wait 50
@@ -224,7 +234,9 @@ wav reverb_tail_cloud.wav
 wait 500
 wavstop
 expect peak_db_min -50
-turn K4 -50
+tap GLO
+turn SELECT -50
+tap FX
 wait 30
 turn ALGO -2
 wait 1550
