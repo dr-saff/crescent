@@ -14,4 +14,5 @@ float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate);
 #define FX_BEADS_DELAY_K 0.97f
 float fx_beads_time_s(float k1);
 float fx_beads_size_s(float k2);
-float fx_beads_rate_hz(float k3);
+float fx_density_hz(float k3);   /* BEADS' and CLOUD's bipolar DENSITY: 0 at noon */
+float fx_cloud_size_s(float k2);

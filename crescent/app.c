@@ -121,7 +121,7 @@ static const char *const FX_NAMES[N_FX] = {"CLIP", "REVERB", "CLOUD", "BEADS"}; 
 static const char *const FX_K_LABELS[N_FX][4] = {
     {"DRIVE", "LEVEL", "", ""},
     {"DECAY", "DAMPING", "", ""},
-    {"POSITION", "SIZE", "DENSITY", ""},
+    {"POSITION", "SIZE", "DENSITY", "TEXTURE"},
     {"TIME", "SIZE", "DENSITY", "FEEDBACK"}, /* BEADS (in its delay mode, SIZE fully up, DENSITY rests) */
 };
 static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "VOICES", "REVERB", "CLOCK", "MIDI CH", "PANIC"};
@@ -1634,11 +1634,24 @@ static void fmt_time(char *t, float sec)
         itoa_dec(d % 10, f); str_append(t, f); str_append(t, "s");
     }
 }
+/* K3 DENSITY, bipolar (BEADS, CLOUD): OFF at noon, a rate and RND (clockwise) or REG (counterclockwise) */
+static void density_knob(void)
+{
+    char t[16];
+    float hz = fx_density_hz(patch.fx_k[2]);
+    if (hz <= 0.0f) { knob(2, "DENSITY", patch.fx_k[2], "OFF"); return; }
+    if (hz < 10.0f) { /* one decimal under 10 Hz */
+        int32_t d = (int32_t)(hz * 10.0f + 0.5f);
+        char f[4];
+        itoa_dec(d / 10, t); str_append(t, "."); itoa_dec(d % 10, f); str_append(t, f);
+    } else itoa_dec((int32_t)(hz + 0.5f), t);
+    str_append(t, patch.fx_k[2] > 0.5f ? "Hz RND" : "Hz REG");
+    knob(2, "DENSITY", patch.fx_k[2], t);
+}
 /* BEADS' knobs in their units (fx.c): TIME, SIZE (or DELAY), DENSITY (OFF / RND / REG and a rate) or FEEDBACK */
 static void draw_beads_knobs(void)
 {
     char t[16];
-    float hz;
     fmt_time(t, fx_beads_time_s(patch.fx_k[0]));
     knob(0, "TIME", patch.fx_k[0], t);
     knob_pct(3, "FEEDBACK", patch.fx_k[3]);
@@ -1649,15 +1662,20 @@ static void draw_beads_knobs(void)
     }
     fmt_time(t, fx_beads_size_s(patch.fx_k[1]));
     knob(1, "SIZE", patch.fx_k[1], t);
-    hz = fx_beads_rate_hz(patch.fx_k[2]);
-    if (hz <= 0.0f) { knob(2, "DENSITY", patch.fx_k[2], "OFF"); return; }
-    if (hz < 10.0f) { /* one decimal under 10 Hz */
-        int32_t d = (int32_t)(hz * 10.0f + 0.5f);
-        char f[4];
-        itoa_dec(d / 10, t); str_append(t, "."); itoa_dec(d % 10, f); str_append(t, f);
-    } else itoa_dec((int32_t)(hz + 0.5f), t);
-    str_append(t, patch.fx_k[2] > 0.5f ? "Hz RND" : "Hz REG");
-    knob(2, "DENSITY", patch.fx_k[2], t);
+    density_knob();
+}
+/* CLOUD's knobs in their units: POSITION (how far back), SIZE, DENSITY, TEXTURE (DIFF past 75 %: the diffuser) */
+static void draw_cloud_knobs(void)
+{
+    char t[16];
+    fmt_time(t, (100.0f + patch.fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000)) / 44100.0f);
+    knob(0, "POSITION", patch.fx_k[0], t);
+    fmt_time(t, fx_cloud_size_s(patch.fx_k[1]));
+    knob(1, "SIZE", patch.fx_k[1], t);
+    density_knob();
+    itoa_dec((int32_t)(patch.fx_k[3] * 100.0f + 0.5f), t);
+    str_append(t, patch.fx_k[3] > 0.75f ? "% DIFF" : "%");
+    knob(3, "TEXTURE", patch.fx_k[3], t);
 }
 
 static void draw_fx_screen(void)
@@ -1666,6 +1684,7 @@ static void draw_fx_screen(void)
     title(FX_NAMES[patch.fx_algo]);
     select_pct("MIX", patch.fx_mix);
     if (patch.fx_algo == FX_GRAIN_BEADS) draw_beads_knobs();
+    else if (patch.fx_algo == FX_GRAIN_CLOUD) draw_cloud_knobs();
     else
         for (i = 0; i < 4; i++)
             if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);

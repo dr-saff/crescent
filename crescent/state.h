@@ -193,6 +193,7 @@ typedef struct {
  * not a mechanical default; see docs/HARDWARE_BRINGUP.md Phase 2. */
 #define FX_GRAIN_BUF_LEN 79380 /* 1.8 s since the ring went 16-bit (was 0.9 s of floats): the same 155 KB */
 #define FX_N_GRAINS 8
+#define FX_DIFF_LEN (113 + 162 + 241 + 399) /* CLOUD TEXTURE's diffuser, its four allpasses (fx.c) */
 typedef struct {
     float pos;      /* fractional read position into grain_buf, in samples */
     float pitch;    /* playback rate (1.0 = unison) */
@@ -215,6 +216,9 @@ typedef struct {
     uint32_t grain_rng;
     float grain_fb;                    /* FX_GRAIN_BEADS only: last wet sample, fed back into the capture ring */
     float bd_back;                     /* FX_GRAIN_BEADS' delay mode: the tap's distance, slewed toward TIME */
+    float grain_gain;                  /* the grains' output level, eased toward 1/sqrt(their overlap) */
+    int16_t diff_buf[FX_DIFF_LEN];     /* CLOUD TEXTURE's diffuser: four allpasses end to end, 16-bit */
+    uint16_t diff_pos[4];
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */

@@ -15,6 +15,9 @@ void fx_init(fx_state_t *fx)
     fx->grain_rng = 0x6752414Eu; /* "GRAN", any nonzero seed */
     fx->grain_fb = 0.0f;
     fx->bd_back = 44100.0f;
+    fx->grain_gain = 1.0f;
+    for (j = 0; j < FX_DIFF_LEN; j++) fx->diff_buf[j] = 0;
+    for (i = 0; i < 4; i++) fx->diff_pos[i] = 0;
 }
 
 static float fx_clip(const patch_t *p, float in)
@@ -86,9 +89,9 @@ static void fx_grain_write(fx_state_t *fx, float in)
  * past with a little randomized jitter on its position/size/pitch (the brief's "randomized position/size/
  * pitch"), and overlap-adds every currently active grain through a plain raised-cosine window (no LUT). */
 static float fx_grain_common(fx_state_t *fx, float in, float center_back, float size_s, float rate_hz,
-                              float pitch, float pitch_spread, float pos_spread_s, int random_rate)
+                              float pitch, float pitch_spread, float pos_spread_s, int random_rate, float edge)
 {
-    float out = 0.0f;
+    float out = 0.0f, wsum = 0.0f;
     int i;
 
     fx_grain_write(fx, in);
@@ -120,6 +123,8 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
         float window, s;
         if (g->len <= 0.0f || g->age >= g->len) continue;
         window = 0.5f - 0.5f * g->wc; /* Hann: crossfades every grain in and out */
+        if (edge > 1.0f) { window *= edge; if (window > 1.0f) window = 1.0f; } /* CLOUD TEXTURE: steeper, flat-topped */
+        wsum += window;
         {   /* the phasor one step on: 4 multiplies instead of a cosine and a division */
             float c = g->wc * g->rc - g->ws * g->rs;
             g->ws = g->ws * g->rc + g->wc * g->rs;
@@ -135,19 +140,58 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
         else if (g->pos > (float)(FX_GRAIN_BUF_LEN - 2)) g->pos -= (float)(FX_GRAIN_BUF_LEN - 2);
         g->age += 1.0f;
     }
-    return out;
+    {   /* overlapping grains add up: level them by 1/sqrt(the windows' sum), eased (no zipper as grains come and go) */
+        float target = wsum > 1.0f ? 1.0f / fm_sqrtf(wsum) : 1.0f;
+        fx->grain_gain += (target - fx->grain_gain) * 0.001f;
+    }
+    return out * fx->grain_gain;
 }
 
-/* Clouds-in-spirit: a frozen-buffer texture. POSITION/SIZE/DENSITY pick where in the last second of captured
- * audio grains are centered, how long each one is, and how many overlap -- a smeared, droning texture rather
- * than individual audible grains. */
+/* Clouds' diffuser (its TEXTURE's top quarter smears the grains into a wash): four allpasses end to end, the
+ * lengths Clouds' own (126, 180, 269, 444 at its 32 kHz), scaled to 44.1 kHz and made coprime-ish; 16-bit. */
+static const uint16_t DIFF_LEN[4] = {113, 162, 241, 399};
+static float fx_diffuse(fx_state_t *fx, float x)
+{
+    int16_t *buf = fx->diff_buf;
+    int k;
+    for (k = 0; k < 4; k++) {
+        uint32_t pos = fx->diff_pos[k];
+        float d = (float)buf[pos] * (1.0f / 32767.0f), w = x + 0.625f * d;
+        w = fm_clampf(w, -1.0f, 1.0f);
+        buf[pos] = (int16_t)(w * 32767.0f);
+        x = d - 0.625f * w;
+        if (++pos >= DIFF_LEN[k]) pos = 0;
+        fx->diff_pos[k] = (uint16_t)pos;
+        buf += DIFF_LEN[k];
+    }
+    return x;
+}
+
+/* Clouds-in-spirit, its controls: K1 POSITION where in the last 1.7 s the grains are centred, K2 SIZE each grain's
+ * length (20 ms .. the whole buffer, 1.7 s), K3 DENSITY bipolar as on Clouds (noon none, clockwise at random times,
+ * counterclockwise steady, faster outward), K4 TEXTURE the grains' envelope from near-square (0) to a smooth bell
+ * (75 %), and past 75 % the diffuser blended in. The grains' levels are evened out by their overlap. */
+float fx_cloud_size_s(float k2) { return 0.02f * fm_exp2f(k2 * 6.4f); }         /* 20 ms .. ~1.7 s */
+float fx_density_hz(float k3)
+{
+    float d = fm_fabsf(k3 - 0.5f) * 2.0f;
+    if (d < 0.04f) return 0.0f;
+    return 0.5f * fm_exp2f((d - 0.04f) / 0.96f * 8.0f);                       /* 0.5 .. 128 Hz */
+}
+
 static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
 {
-    float size_s = 0.02f + p->fx_k[1] * 0.38f;                                 /* 20..400 ms */
-    float density_hz = 2.0f + p->fx_k[2] * 38.0f;                              /* 2..40 Hz: overlap amount */
-    float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~0.9 s ago */
-    float mix = p->fx_mix;
-    float wet = fx_grain_common(fx, in, center_back, size_s, density_hz, 1.0f, 0.02f, size_s * 0.4f, 0) * 0.4f;
+    float size_s = fx_cloud_size_s(p->fx_k[1]);
+    float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~1.7 s ago */
+    float tex = p->fx_k[3], mix = p->fx_mix, wet;
+    float edge = tex < 0.75f ? 1.0f + (1.0f - tex / 0.75f) * 15.0f : 1.0f;
+    if (center_back > (float)(FX_GRAIN_BUF_LEN - 4)) center_back = (float)(FX_GRAIN_BUF_LEN - 4);
+    wet = fx_grain_common(fx, in, center_back, size_s, fx_density_hz(p->fx_k[2]), 1.0f, 0.02f,
+                          size_s * 0.4f, p->fx_k[2] > 0.5f, edge) * 0.7f;
+    if (tex > 0.75f) {
+        float dmix = (tex - 0.75f) * 4.0f;
+        wet += (fx_diffuse(fx, wet) - wet) * dmix;
+    }
     return in * (1.0f - mix) + wet * mix;
 }
 
@@ -159,12 +203,6 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
  * a tape would); DENSITY rests. */
 float fx_beads_time_s(float k1) { return 0.01f * fm_exp2f(k1 * 7.45f); }        /* 10 ms .. ~1.75 s; noon ~130 ms */
 float fx_beads_size_s(float k2) { return 0.03f * fm_exp2f(k2 / FX_BEADS_DELAY_K * 5.8f); } /* 30 ms .. ~1.67 s */
-float fx_beads_rate_hz(float k3)
-{
-    float d = fm_fabsf(k3 - 0.5f) * 2.0f;
-    if (d < 0.04f) return 0.0f;
-    return 0.5f * fm_exp2f((d - 0.04f) / 0.96f * 8.0f);
-}
 
 static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
 {
@@ -178,7 +216,7 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
     } else {
         fx->bd_back = back;
         wet = fx_grain_common(fx, in + fx->grain_fb * p->fx_k[3], back, fx_beads_size_s(p->fx_k[1]),
-                              fx_beads_rate_hz(p->fx_k[2]), 1.0f, 0.0f, 0.0f, p->fx_k[2] > 0.5f) * 0.45f;
+                              fx_density_hz(p->fx_k[2]), 1.0f, 0.0f, 0.0f, p->fx_k[2] > 0.5f, 1.0f) * 0.7f;
         fx->grain_fb = wet;
     }
     return in * (1.0f - mix) + wet * mix;
