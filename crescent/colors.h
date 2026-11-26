@@ -18,3 +18,4 @@
 #define CR_YELLOW_DIM RGB(95, 69, 0)  /* CR_YELLOW at ~37% brightness: a secondary layer behind a screen's main
                                        * curve -- EDIT's filtered-waveform preview behind the frequency response */
 #define CR_GREEN_DIM  RGB(56, 95, 68) /* CR_GREEN at ~37% brightness: 3D shadow rim on the active green marble */
+#define CR_RED        RGB(255, 90, 70)  /* alarms only: HOME's audio CPU past 90 % and late audio blocks */

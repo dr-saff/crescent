@@ -40,7 +40,8 @@ void arp_init(arp_t *a)
 
 static int arp_is_holding(const arp_t *a)
 {
-    if (a->mode == ARP_MARBLES || a->mode == ARP_TURING) return 1; /* always: a fresh press replaces the set */
+    if (a->mode == ARP_MARBLES || a->mode == ARP_TURING || a->mode == ARP_RAINTREE)
+        return 1; /* always: a fresh press replaces the set (RAINTREE too: it rains on after release, keys lit) */
     if (a->mode == ARP_ARPEGGIATE) return a->hold != 0;
     return 0;
 }

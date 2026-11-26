@@ -1590,6 +1590,22 @@ static void draw_home_screen(void)
     cv_text(70, 54, &FONT_S, octave < 0 ? "-" : "+", CR_YELLOW); /* a rough sign; the exact count is secondary on HOME */
     cv_text(140, 40, &FONT_XS, "DIRTY", C_GRAY);
     cv_text(140, 54, &FONT_S, patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
+    /* the audio render's load (plat_cpu_pct: its share of each block's time, smoothed over ~16 blocks) and the
+     * blocks it finished too late to play (plat_xruns: each one an audible glitch); red past 90 % / any late */
+    {
+        uint32_t c = plat_cpu_pct(), x = plat_xruns();
+        static uint32_t cmax;
+        if (c > cmax) cmax = c;
+        cv_text(8, 90, &FONT_XS, "AUDIO CPU", C_GRAY);
+        itoa_dec((int32_t)c, t); str_append(t, "%");
+        cv_text(8, 104, &FONT_S, t, c > 90u ? CR_RED : CR_YELLOW);
+        cv_text(70, 90, &FONT_XS, "PEAK", C_GRAY);
+        itoa_dec((int32_t)cmax, t); str_append(t, "%");
+        cv_text(70, 104, &FONT_S, t, cmax > 90u ? CR_RED : CR_YELLOW);
+        cv_text(140, 90, &FONT_XS, "LATE", C_GRAY);
+        itoa_dec((int32_t)x, t);
+        cv_text(140, 104, &FONT_S, t, x ? CR_RED : C_DIM);
+    }
 }
 
 /* The host simulator has no device/main_fm1.c (APP_SPLASH's app_splash() is device-only, never called here),
@@ -1667,6 +1683,7 @@ void app_frame(void)
     screen_animating = !(boot_splash_until && now < boot_splash_until) &&
         ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
          (screen == SCR_SEL && sel_preview_dirty) || /* a preview that found every voice busy retries */
+         screen == SCR_HOME ||                        /* the live CPU / late readout */
          (screen == SCR_EDIT && voice_any_active(voices))); /* EDIT: the envelope moving the filtered wave */
     {   /* ...and one redraw more once the last note has gone quiet: back to the idle (attack-peak) picture */
         static uint8_t edit_was_live;

@@ -42,3 +42,16 @@ expect peak_db_min -40
 turn ALGO -4
 wait 1200
 expect latched_keys 0
+
+# RAINTREE latches too: released keys stay lit and it keeps raining.
+turn ALGO 3
+wait 1200
+expect arp_mode 3
+key 0 down
+key 4 down
+wait 100
+key 0 up
+key 4 up
+wait 300
+expect latched_keys 17
+expect arp_held_n 2
