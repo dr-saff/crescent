@@ -20,7 +20,7 @@ wait 30
 shot sel.png
 expect osc_algo 0
 
-# SEL's SELECT (AUX mix) is deliberately inert on the three stand-in oscillators -- confirm it does nothing here
+# SEL's SELECT is deliberately inert (AUX mix is K4, Plaits only) -- confirm it does nothing here
 turn SELECT 10
 wait 30
 expect osc_aux_mix_pct 0
@@ -317,8 +317,8 @@ turn ALGO 1
 wait 30
 expect osc_algo 3
 
-# now on a Plaits engine (VIRT AN): SELECT (AUX mix) is live here, unlike the three stand-ins above
-turn SELECT 15
+# now on a Plaits engine (VIRT AN): K4 (AUX mix) is live here, unlike the three stand-ins above
+turn K4 15
 wait 1550
 expect osc_aux_mix_pct 30
 shot sel_aux_mix.png

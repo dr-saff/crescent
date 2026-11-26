@@ -355,11 +355,9 @@ static int input_sel(uint32_t k, int32_t e)
         sel_preview_dirty = 1;
         return 1;
     }
-    /* SELECT = AUX mix, Plaits engines only (docs/ALPHA.md): Engine::Render() always produces a second `aux`
-     * signal this wrapper used to discard entirely; blended back in now, additively, by plaits_voice_render.
-     * Deliberately unwired for the three stand-in oscillators, which have no aux signal -- the user wants to
-     * decide separately what SELECT does there later, so this stays inert rather than owning a placeholder. */
-    if (k == EN_SELECT && e && osc_is_plaits(patch.osc_algo)) {
+    /* K4 = AUX mix, Plaits engines only (docs/ALPHA.md; was SELECT, moved on the user's request): Engine::Render()
+     * always produces a second `aux` signal, blended in additively by plaits_voice_render. SELECT stays inert. */
+    if (k == EN_K4 && e && osc_is_plaits(patch.osc_algo)) {
         patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
         touch_param("AUX MIX");
         sel_preview_dirty = 1;
@@ -1317,16 +1315,17 @@ static void draw_sel_screen(void)
     title(OSC_NAMES[patch.osc_algo]);
     /* SELECT = AUX mix, Plaits engines only; deliberately inert (no dial at all) for the three stand-ins,
      * which have no aux signal -- the user wants to decide separately what goes there later (docs/ALPHA.md) */
-    if (osc_is_plaits(patch.osc_algo)) select_pct("AUX MIX", patch.osc_aux_mix);
     draw_sel_waveform();
     for (i = 0; i < 4; i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
             knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
             if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, patch.osc_k[i] + lfo_last);
         }
-    /* Plaits: OSC K4 is its AUX MIX, on SELECT (voice.c) */
-    if (osc_is_plaits(patch.osc_algo) && lfo_mods(LFODEST_OSCK4))
-        mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, patch.osc_aux_mix + lfo_last);
+    /* Plaits: K4 is its AUX MIX (osc_aux_mix; the LFO's OSC K4 too, voice.c) */
+    if (osc_is_plaits(patch.osc_algo)) {
+        knob_pct(3, "AUX", patch.osc_aux_mix);
+        if (lfo_mods(LFODEST_OSCK4)) mod_dot(3, patch.osc_aux_mix + lfo_last);
+    }
 }
 
 /* The classic ADSR shape: rises to peak over Attack, falls to the Sustain level over Decay, a plateau at
