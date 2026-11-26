@@ -15,6 +15,12 @@ o2 = ["voice.c", "seq.c", "arp.c", "fx.c"]
 # fit the vendored Plaits engines' voice arenas and the FX grain buffer in POOL on real hardware.
 ram_layout = "packed"
 
+# The FX (CLOUD, the Clouds reverb) run on the second core, one block behind (app.c's fx_job): CLOUD plus the LFO
+# on its knobs overran one core. cpu2_fallback: a failing second core leaves one core running, not a restart.
+cpu2 = true
+cpu2_fallback = true
+cpu2_stack = 4096
+
 # Real Mutable Instruments Plaits engines (MIT), vendored unmodified under third_party/vendor/mutable-instruments,
 # plus our own extern-"C" wrapper (plaits_wrap.cc), compiled for host, web, and the real device (tools/build.py's
 # cxx support, docs/HARDWARE_BRINGUP.md Phase 1). See lib/plaits_voice.h and docs/ALPHA.md.

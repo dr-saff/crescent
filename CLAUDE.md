@@ -55,9 +55,9 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 ## Next
 
-1. CLOUD load fixed by the cheaper grains (97335ae, on the device): with CLOUD on, AUDIO CPU 30-90 %, PEAK 92 %,
-   LATE 0, VOICES 20-50 %, FX 24 %. Headroom is thin: if a heavy Plaits engine x3 plus CLOUD overruns, the second
-   core (`plat_cpu2_run`, `include/plat.h`) can take the FX (one block behind, +5.8 ms) or a voice.
+1. The FX run on the second core (`cpu2 = true`, `cpu2_fallback`; app.c's `fx_job`), one block behind (+5.8 ms):
+   CLOUD with the LFO on its knobs, or RAINTREE keeping all voices busy, overran one core (PEAK 97 %, late
+   blocks). HOME shows "FX (CORE 2)" or "FX (1 CORE)". To check on the device: PEAK/LATE with CLOUD + RAINTREE.
 2. User to try on hardware: TURING (RANGE/ACCENT/LEGATO), MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, the Clouds
    reverb, the STEP sequencer, RAINTREE (latching; CENTRE/SPREAD over +-2 octaves; a new tree from a fresh seed on every pick, grown on screen).
 3. ASR: K4 is DEST now; SLOPE left the panel (straight ramps).

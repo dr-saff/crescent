@@ -237,12 +237,14 @@ int voice_any_active(const voice_t v[POLY])
     return 0;
 }
 
-static float voice_osc_sample(voice_t *vv, int algo, float aux_mix)
+static float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float *mk)
 {
     if (algo == OSC_BASS) return osc_bass_process(&vv->bass);
     if (algo == OSC_HARM) return osc_harm_process(&vv->harm);
     if (algo == OSC_SAWX) return osc_sawx_process(&vv->sawx);
     if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK) {
+        if (mk) plaits_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2]); /* the LFO on OSC K1-3,
+            once a Plaits block (24 samples); voice_apply_osc_k puts the knobs back when it leaves */
         plaits_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK, aux_mix);
         vv->plaits_block_pos = 0;
     }
@@ -254,13 +256,24 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
     int i;
     float sum = 0.0f;
     float lfo_cutoff_hz = p->lfo_dest == LFODEST_CUTOFF ? lfo_value * 6000.0f /* lfo_value has the depth in (app.c lfo_process) */ : 0.0f;
+    float mk[4], aux_mix = p->osc_aux_mix;
+    const float *pmk = 0;
+    int plaits = osc_is_plaits(p->osc_algo);
+    if (plaits && p->lfo_dest >= LFODEST_OSCK1 && p->lfo_dest <= LFODEST_OSCK4) {
+        /* Plaits: K1-3 TIMBRE/MORPH/HARMONICS, K4 its AUX mix. Was left out: the LFO on OSC did nothing to them */
+        int slot = p->lfo_dest - LFODEST_OSCK1;
+        mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2]; mk[3] = p->osc_aux_mix;
+        mk[slot] = fm_clampf(mk[slot] + lfo_value, 0.0f, 1.0f);
+        aux_mix = mk[3];
+        pmk = mk;
+    }
     for (i = 0; i < POLY; i++) {
         voice_t *vv = &v[i];
         float raw, env_val, cutoff, filtered;
         if (vv->note == NOTE_NONE)
             continue;
 
-        raw = voice_osc_sample(vv, p->osc_algo, p->osc_aux_mix); /* osc_aux_mix only does anything for the six
+        raw = voice_osc_sample(vv, p->osc_algo, aux_mix, pmk); /* osc_aux_mix only does anything for the six
             Plaits engines (plaits_voice_render blends it in); the three stand-ins ignore the extra argument */
 
         env_val = envelope_adsr_process(&vv->env);

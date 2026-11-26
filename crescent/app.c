@@ -418,7 +418,14 @@ static int input_lfo(uint32_t k, int32_t e)
     uint8_t sh = patch.lfo_shape;
     if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
     /* K4 is the destination on every shape (ASR's SLOPE gave it up: on the hardware it couldn't be targeted) */
-    if (k == EN_K4 && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_param("LFO DESTINATION"); return 1; }
+    if (k == EN_K4 && e) {
+        uint32_t f = plat_lock();
+        patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST);
+        voice_apply_osc_k(voices, &patch); /* the knobs' own values back, wherever the LFO pointed before */
+        plat_unlock(f);
+        touch_param("LFO DESTINATION");
+        return 1;
+    }
     if (sh == LFO_TURING) { /* as the TURING arp: SELECT LENGTH, K1 PROB, K2 SCALE (the module's; = depth), K3 RATE */
         if (k == EN_SELECT) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, 16); touch_param("LENGTH"); return 1; }
         if (k == EN_K1) { patch.lfo_tm_prob = step01(patch.lfo_tm_prob, e, 0.02f); touch_param("PROBABILITY"); return 1; }
@@ -655,42 +662,67 @@ static float lfo_process(void)
  * platform's total (plat_cpu_pct). Two tick reads around each part, per sample: a register read each on the device. */
 static uint32_t prof_voice_q8, prof_fx_q8; /* % x 256 */
 
+/* The FX run on the second core, one block behind (+5.8 ms): each render hands it the previous block's dry voices
+ * (and the LFO beside each sample, for the FX destinations) while this core renders the voices of the next. With
+ * CLOUD and the LFO on its knobs both on one core, the render overran (PEAK 97 %, late blocks). The job reads only
+ * its own buffers and a copy of the patch taken in the render; the FX state is touched by nothing else after
+ * app_init. One core (it failed, or the host): the same job, run here. */
+#define FX_BLOCK_MAX 256u
+static float fx_dry[2][FX_BLOCK_MAX], fx_lfo[2][FX_BLOCK_MAX], fx_wet[FX_BLOCK_MAX];
+static patch_t fx_job_patch;      /* the patch as the block handed over was rendered */
+static uint32_t fx_job_n, fx_job_ticks;
+static uint8_t fx_cur, fx_two_cores;
+
+static void fx_job(uint32_t which)
+{
+    uint32_t i, t0 = plat_ticks24();
+    const float *dry = fx_dry[which], *lfo = fx_lfo[which];
+    int slot = -1;
+    float base = 0.0f;
+    if (fx_job_patch.lfo_dest >= LFODEST_FXK1 && fx_job_patch.lfo_dest <= LFODEST_FXK4) {
+        slot = fx_job_patch.lfo_dest - LFODEST_FXK1;
+        base = fx_job_patch.fx_k[slot];
+    }
+    for (i = 0; i < fx_job_n; i++) {
+        if (slot >= 0) fx_job_patch.fx_k[slot] = fm_clampf(base + lfo[i], 0.0f, 1.0f); /* lfo has the depth in */
+        fx_wet[i] = fx_process(&fx, &fx_job_patch, dry[i], 44100.0f);
+    }
+    fx_job_ticks = plat_ticks24() - t0;
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t i, tv = 0, tf = 0, t;
+    uint32_t i, tv = 0, t, prev = fx_cur ^ 1u;
     float gain = (float)master_q12 / 4096.0f;
+    int handed;
+    if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in();
+    /* the previous block's FX, on the second core while this one renders the voices */
+    fx_job_patch = patch;
+    fx_job_n = n;
+    handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
     for (i = 0; i < n; i++) {
         float lfo_v = lfo_process();
         lfo_last = lfo_v;
-        float s;
-        const patch_t *fx_patch = &patch;
-        patch_t fx_mod;
         seq_tick_sample(&seq, &arp, voices, &patch, plat_ms());
         arp_tick_sample(&arp, voices, &patch, plat_ms());
         t = plat_ticks24();
-        s = voice_render_sample(voices, &patch, 44100.0f, lfo_v);
+        fx_dry[fx_cur][i] = voice_render_sample(voices, &patch, 44100.0f, lfo_v);
         tv += plat_ticks24() - t;
-        if (patch.lfo_dest >= LFODEST_FXK1 && patch.lfo_dest <= LFODEST_FXK4) {
-            /* same pattern voice_render_sample already uses for OSC K1-4: modulate a local copy, never the
-             * saved patch itself -- fx_process takes a plain patch_t, so the copy is passed in its place */
-            int slot = patch.lfo_dest - LFODEST_FXK1;
-            fx_mod = patch;
-            fx_mod.fx_k[slot] = fm_clampf(patch.fx_k[slot] + lfo_v, 0.0f, 1.0f); /* lfo_v has the depth in */
-            fx_patch = &fx_mod;
-        }
-        t = plat_ticks24();
-        s = fx_process(&fx, fx_patch, s, 44100.0f);
-        tf += plat_ticks24() - t;
-        s = fm_clampf(s * gain, -1.0f, 1.0f);
+        fx_lfo[fx_cur][i] = lfo_v;
+    }
+    if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
+    for (i = 0; i < n; i++) {
+        float s = fm_clampf(fx_wet[i] * gain, -1.0f, 1.0f);
         lr[2 * i] = (int32_t)(s * 8000000.0f);
         lr[2 * i + 1] = (int32_t)(s * 8000000.0f);
     }
-    {   /* budget: n samples at 44.1 kHz, in ticks */
+    fx_cur = (uint8_t)prev;
+    {   /* budget: n samples at 44.1 kHz, in ticks. FX: its own core's share when it has one */
         uint32_t budget = (uint32_t)((float)n * (float)PLAT_TICKS_PER_US * (1000000.0f / 44100.0f));
         if (budget) {
             prof_voice_q8 = (prof_voice_q8 * 15u + (uint32_t)((float)tv * 25600.0f / (float)budget)) / 16u;
-            prof_fx_q8 = (prof_fx_q8 * 15u + (uint32_t)((float)tf * 25600.0f / (float)budget)) / 16u;
+            prof_fx_q8 = (prof_fx_q8 * 15u + (uint32_t)((float)fx_job_ticks * 25600.0f / (float)budget)) / 16u;
         }
     }
 }
@@ -798,6 +830,20 @@ static void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float 
 }
 
 static int32_t knob_col_cx(int32_t col) { return 30 + col * 58; }
+
+/* The LFO's live value on a knob it modulates: a small green dot on the ring, the hand staying where the knob is
+ * set. Drawn after the knob, over its ring. */
+static void mod_dot_at(int32_t cx, int32_t cy, int32_t r, float value01)
+{
+    int32_t x, y, dx, dy;
+    dial_point(cx, cy, r, DIAL_START_DEG + DIAL_SWEEP_DEG * fm_clampf(value01, 0.0f, 1.0f), &x, &y);
+    for (dy = -2; dy <= 2; dy++)
+        for (dx = -2; dx <= 2; dx++)
+            if (dx * dx + dy * dy <= 5) cv_pset(x + dx, y + dy, CR_GREEN);
+}
+static void mod_dot(int32_t col, float value01) { mod_dot_at(knob_col_cx(col), KNOB_CY, KNOB_R, value01); }
+/* the LFO adds lfo_last (its depth in) to the knob in that slot; 1: it modulates that destination now */
+static int lfo_mods(uint8_t dest) { return patch.lfo_dest == dest && fm_fabsf(lfo_last) > 1e-4f; }
 
 static void knob(int32_t col, const char *label, float value01, const char *valtext)
 {
@@ -1274,7 +1320,13 @@ static void draw_sel_screen(void)
     if (osc_is_plaits(patch.osc_algo)) select_pct("AUX MIX", patch.osc_aux_mix);
     draw_sel_waveform();
     for (i = 0; i < 4; i++)
-        if (SEL_K_LABELS[patch.osc_algo][i][0]) knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
+        if (SEL_K_LABELS[patch.osc_algo][i][0]) {
+            knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
+            if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, patch.osc_k[i] + lfo_last);
+        }
+    /* Plaits: OSC K4 is its AUX MIX, on SELECT (voice.c) */
+    if (osc_is_plaits(patch.osc_algo) && lfo_mods(LFODEST_OSCK4))
+        mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, patch.osc_aux_mix + lfo_last);
 }
 
 /* The classic ADSR shape: rises to peak over Attack, falls to the Sustain level over Decay, a plateau at
@@ -1467,6 +1519,10 @@ static void draw_edit_screen(void)
     itoa_dec((int32_t)patch.filter_cutoff_hz, t);
     str_append(t, "Hz"); /* t is 16 bytes; filter_cutoff_hz is clamped under 18000, so this always fits */
     knob(0, "CUT", cutoff01, t);
+    if (lfo_mods(LFODEST_CUTOFF)) { /* voice.c adds lfo x 6000 Hz to the cutoff */
+        float c = fm_clampf(patch.filter_cutoff_hz + lfo_last * 6000.0f, 20.0f, 18000.0f);
+        mod_dot(0, (fm_log2f(c) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f)));
+    }
     knob_pct(1, "RES", patch.filter_reso);
     knob_pct(2, "DRIVE", patch.filter_drive);
     knob_pct(3, "KEY", patch.filter_keytrack);
@@ -1575,6 +1631,9 @@ static void draw_fx_screen(void)
     for (i = 0; i < 3; i++)
         if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
     knob_pct(3, "VERB", patch.fx_k[3]); /* always present, independent of fx_algo: see fx.c's fx_reverb_send */
+    for (i = 0; i < 4; i++)
+        if ((i == 3 || FX_K_LABELS[patch.fx_algo][i][0]) && lfo_mods((uint8_t)(LFODEST_FXK1 + i)))
+            mod_dot((int32_t)i, patch.fx_k[i] + lfo_last);
 }
 
 /* GLO is the one screen allowed to be menu-like (docs/ALPHA.md): SELECT picks the row, ALGORITHM (not a K
@@ -1656,7 +1715,7 @@ static void draw_home_screen(void)
         cv_text(8, 204, &FONT_XS, "VOICES", C_GRAY);
         itoa_dec((int32_t)(prof_voice_q8 >> 8), t); str_append(t, "%");
         cv_text(8, 218, &FONT_S, t, CR_YELLOW);
-        cv_text(70, 204, &FONT_XS, "FX", C_GRAY);
+        cv_text(70, 204, &FONT_XS, fx_two_cores && plat_cpu2_on() ? "FX (CORE 2)" : "FX (1 CORE)", C_GRAY);
         itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
         cv_text(70, 218, &FONT_S, t, CR_YELLOW);
     }
@@ -1739,7 +1798,9 @@ void app_frame(void)
         ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
          (screen == SCR_SEL && sel_preview_dirty) || /* a preview that found every voice busy retries */
          screen == SCR_HOME ||                        /* the live CPU / late readout */
-         (screen == SCR_EDIT && voice_any_active(voices))); /* EDIT: the envelope moving the filtered wave */
+         (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
+         (patch.lfo_dest != LFODEST_NONE && /* the LFO's dot moving on a knob */
+          (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
     {   /* ...and one redraw more once the last note has gone quiet: back to the idle (attack-peak) picture */
         static uint8_t edit_was_live;
         uint8_t live = screen == SCR_EDIT && voice_any_active(voices);
@@ -1779,6 +1840,7 @@ void app_init(void)
     for (i = 0; i < MARBLES_MAX_LEN; i++) lfo_mb_viz[i] = marbles_rseq_slot(&lfo_mb_seq, (uint8_t)(i % 8));
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
     settings_load();
+    fx_two_cores = plat_cpu2_set(1) == 0; /* the FX on the second core (app_render); -1: one core, all here */
     boot_splash_until = plat_ms() + BOOT_SPLASH_MS;
 }
 
