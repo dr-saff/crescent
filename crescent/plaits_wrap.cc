@@ -27,6 +27,13 @@
 #include "plaits/dsp/engine/snare_drum_engine.h"
 #include "plaits/dsp/engine/hi_hat_engine.h"
 #include "plaits/dsp/engine/speech_engine.h"
+#include "plaits/dsp/engine2/virtual_analog_vcf_engine.h"
+#include "plaits/dsp/engine2/phase_distortion_engine.h"
+#include "plaits/dsp/engine2/wave_terrain_engine.h"
+#include "plaits/dsp/engine2/string_machine_engine.h"
+#include "plaits/dsp/engine2/chiptune_engine.h"
+#include "plaits/dsp/engine2/six_op_engine.h"
+#include "plaits/resources.h"
 
 using namespace plaits;
 using namespace stmlib;
@@ -65,6 +72,14 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     1.00f,  // PLAITS_SNARE_DRUM (analog 808 snare; aux: synthetic snare; already-enveloped)
     1.00f,  // PLAITS_HI_HAT (808 metallic hi-hat; aux: ring-mod metallic hi-hat; already-enveloped)
     0.80f,  // PLAITS_SPEECH (formant, SAM, and LPC word-bank speech synthesis)
+    0.90f,  // PLAITS_VIRTUAL_ANALOG_VCF (Plaits 1.2: VA + resonant VCF; matches VA's -10 dBFS RMS)
+    0.75f,  // PLAITS_PHASE_DISTORTION (Plaits 1.2: phase distortion and asymmetric modulation)
+    0.75f,  // PLAITS_WAVE_TERRAIN (Plaits 1.2: 2D wave terrain synthesis)
+    1.35f,  // PLAITS_STRING_MACHINE (Plaits 1.2: divide-down ensemble string machine)
+    0.65f,  // PLAITS_CHIPTUNE (Plaits 1.2: chiptune arp/chord + NES triangle bass)
+    1.00f,  // PLAITS_SIX_OP_1 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 1)
+    1.00f,  // PLAITS_SIX_OP_2 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 2)
+    1.00f,  // PLAITS_SIX_OP_3 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 3)
 };
 
 // The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
@@ -85,6 +100,12 @@ union EngineUnion {
     SnareDrumEngine snare_drum;
     HiHatEngine hi_hat;
     SpeechEngine speech;
+    VirtualAnalogVCFEngine va_vcf;
+    PhaseDistortionEngine pd;
+    WaveTerrainEngine wave_terrain;
+    StringMachineEngine string_machine;
+    ChiptuneEngine chiptune;
+    SixOpEngine six_op;
     EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
     ~EngineUnion() {}
 };
@@ -120,11 +141,39 @@ Engine *construct_engine(Voice *v, int engine)
     case PLAITS_SNARE_DRUM: return new (&v->engines.snare_drum) SnareDrumEngine();
     case PLAITS_HI_HAT: return new (&v->engines.hi_hat) HiHatEngine();
     case PLAITS_SPEECH: return new (&v->engines.speech) SpeechEngine();
+    case PLAITS_VIRTUAL_ANALOG_VCF: return new (&v->engines.va_vcf) VirtualAnalogVCFEngine();
+    case PLAITS_PHASE_DISTORTION: return new (&v->engines.pd) PhaseDistortionEngine();
+    case PLAITS_WAVE_TERRAIN: return new (&v->engines.wave_terrain) WaveTerrainEngine();
+    case PLAITS_STRING_MACHINE: return new (&v->engines.string_machine) StringMachineEngine();
+    case PLAITS_CHIPTUNE: return new (&v->engines.chiptune) ChiptuneEngine();
+    case PLAITS_SIX_OP_1:
+    case PLAITS_SIX_OP_2:
+    case PLAITS_SIX_OP_3: return new (&v->engines.six_op) SixOpEngine();
     default: return new (&v->engines.va) VirtualAnalogEngine();
     }
 }
 
 } // namespace
+
+#ifndef PLAT_HOST
+// bsp/chip/libc.c provides freestanding memset/memcpy/memcmp, but not memmove. In the AC79 SDK's newlib
+// libc.a, memmove lives in the same archive member (lib_a-memcpy.o) as memcpy, so any C++ std::copy lowering
+// to memmove (SixOpEngine) would pull in lib_a-memcpy.o and collide with the BSP's memcpy. Supplying a tiny
+// overlap-safe memmove here keeps the device link clean without modifying the bsp submodule.
+extern "C" void *memmove(void *dst, const void *src, size_t n)
+{
+    unsigned char *d = static_cast<unsigned char *>(dst);
+    const unsigned char *s = static_cast<const unsigned char *>(src);
+    if (d < s || d >= s + n) {
+        while (n--) *d++ = *s++;
+    } else if (d > s) {
+        d += n;
+        s += n;
+        while (n--) *--d = *--s;
+    }
+    return dst;
+}
+#endif
 
 extern "C" void plaits_voice_init(void *storage)
 {
@@ -147,9 +196,12 @@ extern "C" void plaits_voice_set_engine(void *storage, int engine)
     v->active_type = engine;
     v->active->Init(&v->allocator);
     v->active->Reset();
-    // Every engine's LoadUserData must be called once, even with no user data: WavetableEngine's populates its
-    // wave_map_ from the built-in bank here (it has no other initializer); a no-op for the others.
-    v->active->LoadUserData(0);
+    // Every engine's LoadUserData must be called once: WavetableEngine populates its wave_map_ from the built-in
+    // bank when passed 0; SixOpEngine requires one of the three built-in DX7 SysEx banks (fm_patches_table[0..2]).
+    const uint8_t *user_data = 0;
+    if (engine >= PLAITS_SIX_OP_1 && engine <= PLAITS_SIX_OP_3)
+        user_data = fm_patches_table[engine - PLAITS_SIX_OP_1];
+    v->active->LoadUserData(user_data);
 }
 
 extern "C" void plaits_voice_note_on(void *storage, float note)
@@ -182,7 +234,10 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
     EngineParameters p;
     if (n > PLAITS_RENDER_BLOCK)
         n = PLAITS_RENDER_BLOCK;
-    p.trigger = v->trigger_pending ? TRIGGER_RISING_EDGE : (v->gate ? TRIGGER_HIGH : TRIGGER_LOW);
+    // Match plaits/dsp/voice.cc: set both TRIGGER_RISING_EDGE and TRIGGER_HIGH on note-on so SixOpEngine
+    // gates immediately on block 0.
+    p.trigger = (v->trigger_pending ? TRIGGER_RISING_EDGE : TRIGGER_LOW) |
+                (v->gate ? TRIGGER_HIGH : TRIGGER_LOW);
     p.note = v->note;
     p.timbre = v->timbre;
     p.morph = v->morph;

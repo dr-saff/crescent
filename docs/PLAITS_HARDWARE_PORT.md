@@ -85,38 +85,30 @@ arenas (129 KiB) is itself a real, counted cost, but it's not the dominant one �
 principle; the whole picture together currently doesn't, and needs a buffer-size decision before
 it will.
 
-### 4. Only 6 of Plaits' 16 engines are wired — DONE (all 16 classic engines wired; Plaits 1.2 deferred)
+### 4. Only 6 of Plaits' 16 engines are wired — DONE (all 24 Plaits v1.2 slots wired)
 
-**Update: all 16 classic Plaits engines** (`third_party/vendor/mutable-instruments/plaits/dsp/engine/`)
-are now wired into `lib/plaits_voice.h`, `crescent/plaits_wrap.cc`, `crescent/fm1.toml`,
-`crescent/state.h`, `crescent/app.c`, and `crescent/tests/alpha.txt`: Virtual Analog, Waveshaping,
-FM, Grain, Wavetable, String, Swarm, Modal, Additive, Chord, Noise, Particle, Bass Drum, Snare
-Drum, Hi-Hat, and Speech. All 16 fit within the existing 24 KiB arena / 32 KiB `PLAITS_VOICE_BYTES`
-(zero RAM growth — SRAM stays at 464,680 B / 475,136 B with 10,456 B free; flash image grew from
-216,472 B to 268,548 B, +52 KiB). Verified on both `--host` and the real JieLi `pi32v2` device
-build (`tools/build.py crescent`, all 32 `cxx` files, passing all safety checks after linking SDK
-`libm.a` for `NoiseEngine`'s `sqrtf` and adding `-D_LIBCPP_DISABLE_EXTERN_TEMPLATE` for
-`ChordBank`'s `std::sort<float*>`).
+**Update: all 24 stock Plaits v1.2 engines** are now wired into `lib/plaits_voice.h`,
+`crescent/plaits_wrap.cc`, `crescent/fm1.toml`, `crescent/state.h`, `crescent/app.c`,
+`crescent/words.tsv`, and `crescent/tests/alpha.txt` (27 total SEL slots including the 3 stand-in
+oscillators):
 
-**Deferred for later — Plaits v1.2 ("orange bank") engines:** The vendored Mutable Instruments
-submodule (`third_party/vendor/mutable-instruments`) also ships the newer Plaits 1.2 firmware's
-six additional engines (8 orange-LED slots in stock Plaits, since `SixOpEngine` covers 3 DX7
-preset banks). They live at:
+- **16 classic engines** (`third_party/vendor/mutable-instruments/plaits/dsp/engine/`): Virtual
+  Analog, Waveshaping, FM, Grain, Wavetable, String, Swarm, Modal, Additive, Chord, Noise,
+  Particle, Bass Drum, Snare Drum, Hi-Hat, and Speech.
+- **8 Plaits v1.2 "orange bank" slots** (`third_party/vendor/mutable-instruments/plaits/dsp/engine2/`
+  + `plaits/dsp/fm/{algorithms,dx_units}.cc`): Virtual Analog VCF (`VA VCF`), Phase Distortion
+  (`PH DIST`), Wave Terrain (`TERRAIN`), String Machine (`STR MCH`), Chiptune (`CHIPTUNE`), and
+  Six-Op DX7 FM banks 1–3 (`SIX-OP 1`, `SIX-OP 2`, `SIX-OP 3`, loading `fm_patches_table[0..2]`
+  in `LoadUserData`).
 
-- **Engine sources:** `third_party/vendor/mutable-instruments/plaits/dsp/engine2/`
-  - `virtual_analog_vcf_engine.{h,cc}` — Classic VA with built-in VCF
-  - `phase_distortion_engine.{h,cc}` — Phase distortion & asymmetric modulation
-  - `six_op_engine.{h,cc}` — 6-operator DX7 FM synth (3 built-in SysEx banks; also needs
-    `third_party/vendor/mutable-instruments/plaits/dsp/fm/{algorithms,dx_units}.cc` and headers in
-    `plaits/dsp/fm/`)
-  - `wave_terrain_engine.{h,cc}` — 2D wave-terrain synthesis
-  - `string_machine_engine.{h,cc}` — Ensemble divide-down string machine + chorus
-  - `chiptune_engine.{h,cc}` — Chiptune chord/arpeggio voice (uses `engine2/arpeggiator.h` and
-    `plaits/dsp/chords/chord_bank.cc`, already compiled)
-- **Reference wiring & gains:** `third_party/vendor/mutable-instruments/plaits/dsp/voice.cc`
-  (lines 40–47 register all six engines, their `already_enveloped` flags, and stock `out_gain` /
-  `aux_gain`). Note that `SixOpEngine::LoadUserData()` expects a SysEx bank pointer (e.g.
-  `fm_patches_table[bank]` from `plaits/resources.h`) rather than `0`.
+All 24 fit within the existing 24 KiB arena / 32 KiB `PLAITS_VOICE_BYTES` with **zero SRAM
+growth** (464,680 B / 475,136 B, 10,456 B free; flash image 309,216 B of ~630 KiB XIP). Verified
+on both `--host` (`alpha.txt` + 5×5×5 parameter sweeps) and the real JieLi `pi32v2` device build
+(`tools/build.py crescent`, all 40 `cxx` files, passing all safety checks after linking SDK
+`libm.a` for `NoiseEngine`'s `sqrtf`, adding `-D_LIBCPP_DISABLE_EXTERN_TEMPLATE` for
+`ChordBank`'s `std::sort<float*>`, and supplying a freestanding `#ifndef PLAT_HOST` `memmove` in
+`crescent/plaits_wrap.cc` so `SixOpEngine`'s `std::copy` doesn't pull `libc.a`'s combined
+`memcpy`+`memmove` object into collision with `bsp/chip/libc.c`).
 
 ## Summary for whoever's planning the work
 

@@ -7,6 +7,12 @@ VIRT AN	virtual analog
 WAVSHP	waveshaping
 WAVTBL	wavetable
 BASS DR	bass drum
+VA VCF	virtual analog filter
+PH DIST	phase distortion
+STR MCH	string machine
+SIX-OP 1	six op one
+SIX-OP 2	six op two
+SIX-OP 3	six op three
 ASPLAYED	as played
 SUBDIV	subdivision
 ENVAMT	envelope amount

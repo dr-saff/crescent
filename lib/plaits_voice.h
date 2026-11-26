@@ -34,7 +34,15 @@ enum {
     PLAITS_BASS_DRUM,      /* analog 808 bass drum (aux: synthetic bass drum) */
     PLAITS_SNARE_DRUM,     /* analog 808 snare drum (aux: synthetic snare drum) */
     PLAITS_HI_HAT,         /* 808-style metallic hi-hat (aux: ring-mod metallic hi-hat) */
-    PLAITS_SPEECH,         /* formant, SAM, and LPC speech synthesis */
+    PLAITS_SPEECH,              /* formant, SAM, and LPC speech synthesis */
+    PLAITS_VIRTUAL_ANALOG_VCF,  /* Plaits 1.2: classic VA oscillator + resonant VCF */
+    PLAITS_PHASE_DISTORTION,    /* Plaits 1.2: phase distortion and asymmetric modulation */
+    PLAITS_WAVE_TERRAIN,        /* Plaits 1.2: 2D wave terrain synthesis */
+    PLAITS_STRING_MACHINE,      /* Plaits 1.2: divide-down ensemble string machine */
+    PLAITS_CHIPTUNE,            /* Plaits 1.2: chiptune arpeggiator/chord + NES triangle bass */
+    PLAITS_SIX_OP_1,            /* Plaits 1.2: 6-operator DX7 FM synth (bank 1) */
+    PLAITS_SIX_OP_2,            /* Plaits 1.2: 6-operator DX7 FM synth (bank 2) */
+    PLAITS_SIX_OP_3,            /* Plaits 1.2: 6-operator DX7 FM synth (bank 3) */
     N_PLAITS_ENGINE
 };
 
