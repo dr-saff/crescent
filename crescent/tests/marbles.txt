@@ -67,3 +67,9 @@ expect rt_range_reset 0
 wait 16000
 expect rt_note_lo <44
 expect rt_note_hi >64
+
+# A switch of algorithm drops the latched notes (they carried over from RAINTREE to the next before).
+expect arp_held_n 2
+turn ALGO 1
+wait 1600
+expect arp_held_n 0

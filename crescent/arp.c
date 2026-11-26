@@ -126,8 +126,8 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
     a->mode = mode;
-    if (!arp_is_holding(a))
-        held_sync_to_phys(a);
+    held_sync_to_phys(a); /* a new algorithm starts from the keys actually down: the last one's latched notes go
+        (they used to carry across every switch but to DISABLED) */
 }
 
 void arp_hold_set(arp_t *a, uint8_t on)
