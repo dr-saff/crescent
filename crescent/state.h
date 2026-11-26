@@ -65,6 +65,9 @@ enum { FX_CLIP, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, N_FX }; /* FX_DELAY d
     stereo buffer was 344.5 KiB, the single largest contributor to a real-device link overflow; see
     docs/HARDWARE_BRINGUP.md Phase 2). Revisit once there's RAM to spare. */
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, N_CLOCKSRC };
+/* GLO VOICES. POLY first: 0 is what an older saved patch has in this byte (the struct's tail padding). MONO and
+ * UNISON play every note on 1/2/3 detuned voices together, last-note priority, returning to a note still held. */
+enum { VMODE_POLY, VMODE_MONO, VMODE_UNI2, VMODE_UNI3, N_VMODE };
 
 /* ---------------------------------------------------------------------- voice --- */
 typedef struct {
@@ -238,6 +241,7 @@ typedef struct {
     float tempo_bpm;
     uint8_t clock_source;             /* CLOCK_* */
     uint8_t midi_channel;             /* 0..15 */
+    uint8_t voice_mode;               /* VMODE_* (GLO VOICES) */
 } patch_t;
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

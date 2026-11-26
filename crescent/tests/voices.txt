@@ -1,0 +1,61 @@
+# GLO VOICES: POLY x3 / MONO / UNISON x2 / UNISON x3. Keys with the arp off.
+wait 2500
+tap GLO
+turn ALGO 1
+wait 1200
+expect voice_mode 0
+
+# POLY: two keys, two voices.
+key 0 down
+key 4 down
+wait 100
+expect active_gate_voices 2
+key 0 up
+key 4 up
+wait 100
+
+# MONO: two keys, one voice; releasing the newer one returns to the older without a new attack.
+turn SELECT 1
+wait 50
+expect voice_mode 1
+expect attacks_mark 0
+key 0 down
+wait 50
+key 4 down
+wait 100
+expect active_gate_voices 1
+key 4 up
+wait 100
+expect active_gate_voices 1
+expect attacks_since 2
+peakreset
+wait 200
+expect peak_db_min -40
+key 0 up
+wait 100
+expect active_gate_voices 0
+
+# UNISON x3: one key, all three voices, one attack.
+turn SELECT 2
+wait 50
+expect voice_mode 3
+expect attacks_mark 0
+key 0 down
+wait 100
+expect active_gate_voices 3
+expect attacks_since 1
+peakreset
+wait 300
+expect peak_db_max -0.3
+key 0 up
+wait 100
+
+# UNISON x2, and back round to POLY.
+turn SELECT -1
+expect voice_mode 2
+key 0 down
+wait 100
+expect active_gate_voices 2
+key 0 up
+turn SELECT 2
+expect voice_mode 0

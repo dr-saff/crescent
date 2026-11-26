@@ -10,6 +10,10 @@
 
 void voice_init_all(voice_t v[POLY]);
 
+/* VMODE_* (state.h): hard-stops every voice, then plays POLY (independent voices, oldest stolen) or MONO/UNISON
+ * (every note on 1/2/3 detuned voices together; a released note returns to one still held, without a new attack). */
+void voice_set_mode(voice_t v[POLY], uint8_t mode);
+
 extern uint32_t voice_attacks; /* note-ons so far (a legato glide is not one): for the host tests */
 
 /* Call whenever the SEL screen's ALGORITHM changes: (re)selects the active Plaits engine on every voice

@@ -38,6 +38,7 @@ static void patch_defaults(patch_t *p)
     p->tempo_bpm = 120.0f;
     p->clock_source = CLOCK_INTERNAL;
     p->midi_channel = 0;
+    p->voice_mode = VMODE_POLY;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -63,7 +64,7 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
                                           * same one-shot idiom as msg_until below */
 #define BOOT_SPLASH_MS 2000u
 static int8_t glo_item;    /* GLO: SELECT's current row */
-enum { GLO_TEMPO, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, N_GLOITEM };
+enum { GLO_TEMPO, GLO_VOICES, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, N_GLOITEM };
 
 static char msg[2][24];
 static uint32_t msg_until;
@@ -112,7 +113,8 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"POSITION", "SIZE", "DENSITY", ""},
     {"DELAY", "PITCH", "DENSITY", ""},
 };
-static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "CLOCK", "MIDI CH", "PANIC"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "VOICES", "CLOCK", "MIDI CH", "PANIC"};
+static const char *const VMODE_NAMES[N_VMODE] = {"POLY x3", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
 
@@ -122,6 +124,8 @@ static void settings_load(void)
     int n = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
     if (n != (int)sizeof patch || patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
+    if (patch.voice_mode >= N_VMODE) patch.voice_mode = VMODE_POLY;
+    voice_set_mode(voices, patch.voice_mode);
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
     voice_apply_env_shape(voices, &patch);
@@ -430,6 +434,17 @@ static int input_glo(uint32_t k, int32_t e)
     if (k != EN_SELECT || !e) return 0;
     switch (glo_item) {
     case GLO_TEMPO: patch.tempo_bpm = fm_clampf(patch.tempo_bpm + (float)e, 20.0f, 300.0f); touch_param("TEMPO"); return 1;
+    case GLO_VOICES: {
+        uint32_t f = plat_lock();
+        patch.voice_mode = (uint8_t)step_enum(patch.voice_mode, e, N_VMODE);
+        voice_set_mode(voices, patch.voice_mode); /* stops what sounds: the voices are regrouped */
+        arp.sounding_note = NOTE_NONE;
+        arp.gate_open = 0;
+        arp.tm_tie = 0;
+        plat_unlock(f);
+        touch_param("VOICES");
+        return 1;
+    }
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
     case GLO_PANIC: {
@@ -1459,6 +1474,8 @@ static void draw_glo_screen(void)
         itoa_dec((int32_t)patch.tempo_bpm, t);
         str_append(t, " BPM");
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
+    } else if (glo_item == GLO_VOICES) {
+        cv_text(8, CONTENT_Y0 + 18, &FONT_M, VMODE_NAMES[patch.voice_mode % N_VMODE], CR_YELLOW);
     } else if (glo_item == GLO_CLOCK) {
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, patch.clock_source == CLOCK_INTERNAL ? "INTERNAL" : "EXTERNAL", CR_YELLOW);
     } else if (glo_item == GLO_MIDICH) {
@@ -1623,6 +1640,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
+    else if (!strcmp(what, "voice_mode")) *got = patch.voice_mode;
     else if (!strcmp(what, "tm_legato_pct")) *got = (int)(arp.tm_legato * 100.0f + 0.5f);
     else if (!strcmp(what, "attacks_mark")) { static_attacks_mark = voice_attacks; *got = 0; } /* "expect attacks_mark 0" starts a count */
     else if (!strcmp(what, "attacks_since")) *got = (int)(voice_attacks - static_attacks_mark); /* note-ons since the mark (legato: fewer) */ /* bit k: key k lit for a latched note */

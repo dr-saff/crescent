@@ -75,6 +75,66 @@ static void voice_freq(voice_t *vv, float note_f, float sample_rate)
     osc_sawx_set_freq(&vv->sawx, hz, sample_rate);
 }
 
+/* ------------------------------------------------------------ mono / unison --- */
+#define VOICE_CLAIMED (NOTE_NONE - 1) /* app.c's SEL preview has borrowed this idle voice: leave it alone */
+#define MONO_STACK 8
+static uint8_t vmode = VMODE_POLY;
+static int8_t mono_stack[MONO_STACK]; /* notes held, oldest first: the top is the one sounding */
+static uint8_t mono_n;
+static int8_t mono_cur = NOTE_NONE;
+static float mono_vel = 1.0f;
+
+static int mono_voices(void) { return vmode == VMODE_MONO ? 1 : vmode == VMODE_UNI2 ? 2 : 3; }
+
+static void mono_stack_remove(int8_t note)
+{
+    int i, j = 0;
+    for (i = 0; i < mono_n; i++)
+        if (mono_stack[i] != note) mono_stack[j++] = mono_stack[i];
+    mono_n = (uint8_t)j;
+}
+
+static void mono_stack_push(int8_t note)
+{
+    mono_stack_remove(note);
+    if (mono_n == MONO_STACK) { int i; for (i = 1; i < MONO_STACK; i++) mono_stack[i - 1] = mono_stack[i]; mono_n--; }
+    mono_stack[mono_n++] = note;
+}
+
+/* Every unison voice to `note`: a fresh attack, or (retrigger 0) a glide that keeps the envelopes going. Detuned
+ * symmetrically, and scaled down so 2 or 3 voices land near one voice's level. */
+static void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int retrigger, uint32_t now_ms)
+{
+    static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-7.0f, 7.0f, 0.0f}, {-11.0f, 0.0f, 11.0f}};
+    static const float GAIN[3] = {1.0f, 0.71f, 0.58f};
+    int n = mono_voices(), j;
+    for (j = 0; j < n; j++) {
+        voice_t *vv = &v[j];
+        float note_f = (float)note + (cents + DETUNE[n - 1][j]) * 0.01f;
+        if (vv->note == VOICE_CLAIMED) continue;
+        vv->note = note;
+        vv->vel = fm_clampf(vel, 0.0f, 1.0f) * GAIN[n - 1];
+        voice_freq(vv, note_f, 44100.0f);
+        if (retrigger || !vv->gate_on) {
+            vv->gate_on = 1;
+            vv->age = now_ms;
+            plaits_voice_note_on(vv->plaits_storage.bytes, note_f);
+            envelope_adsr_gate_on(&vv->env);
+        } else {
+            plaits_voice_set_note(vv->plaits_storage.bytes, note_f);
+        }
+    }
+    if (retrigger) voice_attacks++;
+    mono_cur = note;
+    mono_vel = vel;
+}
+
+void voice_set_mode(voice_t v[POLY], uint8_t mode)
+{
+    voice_all_off(v);
+    vmode = (uint8_t)(mode < N_VMODE ? mode : VMODE_POLY);
+}
+
 int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms)
 {
     return voice_note_on_bend(v, note, 0.0f, velocity01, now_ms);
@@ -90,6 +150,11 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     int i, free_i = -1, oldest_i = 0;
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
+    if (vmode != VMODE_POLY) {
+        mono_stack_push(note);
+        mono_play(v, note, cents, velocity01, 1, now_ms);
+        return 0;
+    }
     for (i = 0; i < POLY; i++) {
         if (v[i].note == NOTE_NONE && free_i < 0)
             free_i = i;
@@ -110,6 +175,15 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
 void voice_note_off(voice_t v[POLY], int8_t note)
 {
     int i;
+    if (vmode != VMODE_POLY) {
+        mono_stack_remove(note);
+        if (note != mono_cur) return;          /* a note under the sounding one: just off the stack */
+        if (mono_n) {                          /* back to the newest note still held, no new attack */
+            mono_play(v, mono_stack[mono_n - 1], 0.0f, mono_vel, 0, 0);
+            return;
+        }
+        mono_cur = NOTE_NONE;                  /* the last one: release (below, on every unison voice) */
+    }
     for (i = 0; i < POLY; i++)
         if (v[i].note == note && v[i].gate_on) {
             v[i].gate_on = 0;
@@ -121,6 +195,13 @@ void voice_note_off(voice_t v[POLY], int8_t note)
 int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01)
 {
     int i;
+    if (vmode != VMODE_POLY) {
+        if (from != mono_cur || !v[0].gate_on) return 0;
+        mono_stack_remove(from);
+        mono_stack_push(to);
+        mono_play(v, to, 0.0f, velocity01, 0, 0);
+        return 1;
+    }
     for (i = 0; i < POLY; i++)
         if (v[i].note == from && v[i].gate_on) {
             v[i].note = to;
@@ -135,6 +216,8 @@ int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01)
 void voice_all_off(voice_t v[POLY])
 {
     int i;
+    mono_n = 0;
+    mono_cur = NOTE_NONE;
     for (i = 0; i < POLY; i++) {
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
