@@ -59,25 +59,25 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     0.75f,  // PLAITS_VIRTUAL_ANALOG
     0.85f,  // PLAITS_WAVESHAPING
     0.65f,  // PLAITS_FM
-    0.80f,  // PLAITS_GRAIN
-    0.035f, // PLAITS_WAVETABLE
-    1.60f,  // PLAITS_STRING (also already-enveloped: see docs/ALPHA.md)
-    1.50f,  // PLAITS_SWARM (8-voice sawtooth/sine swarm; matches ~-4.8 dBFS peak of VA/WS/FM/Grain at mid params)
+    1.12f,  // PLAITS_GRAIN
+    0.67f,  // PLAITS_WAVETABLE (was 0.035: ~25 dB under the others, measured in the host on 2026-11-26)
+    4.50f,  // PLAITS_STRING (also already-enveloped: see docs/ALPHA.md)
+    3.00f,  // PLAITS_SWARM (8-voice sawtooth/sine swarm; matches ~-4.8 dBFS peak of VA/WS/FM/Grain at mid params)
     0.80f,  // PLAITS_MODAL (mallet-excited resonator; already-enveloped like STRING, tanh tames initial strike)
     0.80f,  // PLAITS_ADDITIVE (24-harmonic additive synth; aux: 8-harmonic organ)
     0.80f,  // PLAITS_CHORD (wavetable/organ chords; matches VA's -9.6 dBFS RMS at mid params)
     0.65f,  // PLAITS_NOISE (clocked multimode filtered noise; aux: dual bandpass)
     1.20f,  // PLAITS_PARTICLE (sparse resonant dust + diffuser; tanh soft-limits impulse spikes like voice.cc)
-    1.50f,  // PLAITS_BASS_DRUM (analog 808 kick; aux: synthetic kick; already-enveloped)
+    3.20f,  // PLAITS_BASS_DRUM (analog 808 kick; aux: synthetic kick; already-enveloped)
     1.00f,  // PLAITS_SNARE_DRUM (analog 808 snare; aux: synthetic snare; already-enveloped)
     1.00f,  // PLAITS_HI_HAT (808 metallic hi-hat; aux: ring-mod metallic hi-hat; already-enveloped)
     0.80f,  // PLAITS_SPEECH (formant, SAM, and LPC word-bank speech synthesis)
-    0.90f,  // PLAITS_VIRTUAL_ANALOG_VCF (Plaits 1.2: VA + resonant VCF; matches VA's -10 dBFS RMS)
+    1.80f,  // PLAITS_VIRTUAL_ANALOG_VCF (Plaits 1.2: VA + resonant VCF; matches VA's -10 dBFS RMS)
     0.75f,  // PLAITS_PHASE_DISTORTION (Plaits 1.2: phase distortion and asymmetric modulation)
     0.75f,  // PLAITS_WAVE_TERRAIN (Plaits 1.2: 2D wave terrain synthesis)
     1.35f,  // PLAITS_STRING_MACHINE (Plaits 1.2: divide-down ensemble string machine)
     0.65f,  // PLAITS_CHIPTUNE (Plaits 1.2: chiptune arp/chord + NES triangle bass)
-    1.00f,  // PLAITS_SIX_OP_1 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 1)
+    1.40f,  // PLAITS_SIX_OP_1 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 1)
     1.00f,  // PLAITS_SIX_OP_2 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 2)
     1.00f,  // PLAITS_SIX_OP_3 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 3)
 };
