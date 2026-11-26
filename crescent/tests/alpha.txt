@@ -186,9 +186,7 @@ wait 30
 # docs/HARDWARE_BRINGUP.md Phase 2, and REVERB itself is a bad choice here since its own DECAY knob would
 # confound "send off" with "algorithm's own reverb off").
 tap GLO
-turn ALGO 2
-wait 1550
-expect glo_item 2
+expect glo_item 3
 turn SELECT 50
 expect reverb_pct 100
 shot glo_reverb.png
@@ -292,10 +290,14 @@ expect fx_algo 0
 
 tap GLO
 wait 1600
-shot glo_tempo.png
+expect glo_item 3
+shot glo_reverb_default.png
 
-# GLO: ALGORITHM picks the setting (a menu, as on every screen), SELECT edits it ("TURN SELECT TO EDIT")
+# GLO: ALGORITHM picks the setting (a menu, alphabetical, opening on REVERB), SELECT edits it
 turn ALGO 1
+wait 1550
+shot glo_tempo.png
+turn ALGO 2
 wait 1550
 shot glo_clock.png
 turn ALGO 1
@@ -921,7 +923,12 @@ turn ALGO -1
 wait 1600
 expect seq_mode 0
 
-# SAVE, reboot, confirm the patch (osc algorithm) persisted
+# SAVE, reboot, confirm the patch (osc algorithm) and the ARP screen's settings (TURING, RANGE 3) persisted
+tap ARP
+turn ALGO 2
+wait 1600
+turn K2 1
+expect tm_range 3
 tap SEL
 wait 30
 press SAVE
@@ -932,3 +939,5 @@ expect dirty 0
 reboot
 wait 300
 expect osc_algo 26
+expect arp_mode 2
+expect tm_range 3

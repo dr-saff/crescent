@@ -18,9 +18,10 @@
  * the hard way: the knob dials, their labels, the bottom of some option lists) is silently clipped, not drawn. */
 #define APP_CANVAS_PX (240u * 240u)
 
-/* the store: the patch (osc/filter/env/lfo/fx settings -- SAVE) and the panel calibration (the platform's) */
-enum { OBJ_PATCH, OBJ_PANEL, OBJ_NOBJ };
-#define APP_STORE_MAP {0x97000u, 0x99000u}
+/* the store: the patch (osc/filter/env/lfo/fx settings -- SAVE), the panel calibration (the platform's), and the
+ * ARP screen's settings (SAVE too: its own object, so the patch's layout and saved copies stay as they were) */
+enum { OBJ_PATCH, OBJ_PANEL, OBJ_ARP, OBJ_NOBJ };
+#define APP_STORE_MAP {0x97000u, 0x99000u, 0x9B000u}
 
 /* the contract: the platform calls these */
 void app_init(void);

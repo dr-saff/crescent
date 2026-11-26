@@ -71,8 +71,8 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
                                           * in app_init (plat_ms() isn't meaningful before then); 0 once past,
                                           * same one-shot idiom as msg_until below */
 #define BOOT_SPLASH_MS 2000u
-static int8_t glo_item;    /* GLO: SELECT's current row */
-enum { GLO_TEMPO, GLO_VOICES, GLO_REVERB, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, N_GLOITEM };
+enum { GLO_CLOCK, GLO_MIDICH, GLO_PANIC, GLO_REVERB, GLO_TEMPO, GLO_VOICES, N_GLOITEM }; /* alphabetical */
+static int8_t glo_item = GLO_REVERB;    /* GLO: SELECT's current row */
 
 static char msg[2][24];
 static uint32_t msg_until;
@@ -114,7 +114,7 @@ static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 1
 static const char *const LFODEST_NAMES[N_LFODEST] = {
     "NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4", "FX K1", "FX K2", "FX K3", "FX K4"
 };
-static const char *const FX_NAMES[N_FX] = {"CLIP", "REVERB", "CLOUD", "BEADS"}; /* DELAY dropped for RAM,
+static const char *const FX_NAMES[N_FX] = {"CLIP", "REVERB", "CLOUDS", "BEADS"}; /* DELAY dropped for RAM,
     docs/HARDWARE_BRINGUP.md Phase 2 -- revisit once there's RAM to spare */
 /* K4 is free on every algorithm now that MIX moved to SELECT (docs/ALPHA.md) -- left unused rather than
  * speculatively inventing a 4th param; a candidate for a future round. */
@@ -124,7 +124,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"POSITION", "SIZE", "DENSITY", "TEXTURE"},
     {"TIME", "SIZE", "DENSITY", "FEEDBACK"}, /* BEADS (in its delay mode, SIZE fully up, DENSITY rests) */
 };
-static const char *const GLO_NAMES[N_GLOITEM] = {"TEMPO", "VOICES", "REVERB", "CLOCK", "MIDI CH", "PANIC"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"CLOCK", "MIDI CH", "PANIC", "REVERB", "TEMPO", "VOICES"};
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY x3", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
@@ -155,6 +155,65 @@ static void outline(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 }
 
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* The ARP screen's settings, as SAVE keeps them (OBJ_ARP): every algorithm's knobs, TURING's register (a locked
+ * loop comes back as it was) and the TREE (a new one grows from it: each is grown from a fresh seed) */
+#define ARP_SAVED_MAGIC 0x41525031u /* "ARP1" */
+typedef struct {
+    uint32_t magic;
+    uint8_t mode, direction, subdiv, octaves, hold, tm_length, tm_range, rt_topology, mb_length, pad[3];
+    uint16_t tm_reg, pad2;
+    float gate_len, tm_accent, tm_legato, tm_prob;
+    float mb_gates, mb_deja_vu, mb_spread, mb_bias;
+    float rt_speed, rt_centre, rt_spread, rt_bend;
+} arp_saved_t;
+
+static int arp_save(void)
+{
+    arp_saved_t s;
+    unsigned i;
+    for (i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;
+    s.magic = ARP_SAVED_MAGIC;
+    s.mode = arp.mode; s.direction = arp.direction; s.subdiv = arp.subdiv; s.octaves = arp.octaves;
+    s.hold = arp.hold; s.gate_len = arp.gate_len;
+    s.tm_length = arp.tm_length; s.tm_range = arp.tm_range; s.tm_reg = arp.tm.shift_register;
+    s.tm_accent = arp.tm_accent; s.tm_legato = arp.tm_legato; s.tm_prob = arp.tm.probability;
+    s.mb_length = arp.mb.length; s.mb_gates = arp.mb.gates; s.mb_deja_vu = arp.mb.deja_vu;
+    s.mb_spread = arp.mb.spread; s.mb_bias = arp.mb.bias;
+    s.rt_topology = arp.rt_topology; s.rt_speed = arp.rt_speed; s.rt_centre = arp.rt_centre;
+    s.rt_spread = arp.rt_spread; s.rt_bend = arp.rt_bend;
+    return plat_store_save(OBJ_ARP, &s, sizeof s);
+}
+
+static void arp_load(void)
+{
+    arp_saved_t s;
+    if (plat_store_load(OBJ_ARP, &s, sizeof s) != (int)sizeof s || s.magic != ARP_SAVED_MAGIC) return; /* none: the
+        defaults arp_init set */
+    arp.direction = (uint8_t)(s.direction < N_ARPDIR ? s.direction : 0);
+    arp.subdiv = (uint8_t)(s.subdiv < N_ARPSUBDIV ? s.subdiv : 2);
+    arp.octaves = (uint8_t)clampi(s.octaves, 1, 4);
+    arp.gate_len = fm_clampf(s.gate_len, 0.0f, 1.0f);
+    arp.tm_length = (uint8_t)clampi(s.tm_length, 1, 16);
+    arp.tm_range = (uint8_t)clampi(s.tm_range, 1, 4);
+    arp.tm.shift_register = s.tm_reg;
+    arp.tm_accent = fm_clampf(s.tm_accent, 0.0f, 1.0f);
+    arp.tm_legato = fm_clampf(s.tm_legato, 0.0f, 1.0f);
+    tm_set_probability(&arp.tm, fm_clampf(s.tm_prob, 0.0f, 1.0f));
+    marbles_set_length(&arp.mb, (uint8_t)clampi(s.mb_length, 1, MARBLES_MAX_LEN));
+    arp.mb.gates = fm_clampf(s.mb_gates, 0.0f, 1.0f);
+    arp.mb.deja_vu = fm_clampf(s.mb_deja_vu, 0.0f, 1.0f);
+    arp.mb.spread = fm_clampf(s.mb_spread, 0.0f, 1.0f);
+    arp.mb.bias = fm_clampf(s.mb_bias, 0.0f, 1.0f);
+    arp.rt_speed = fm_clampf(s.rt_speed, 0.0f, 1.0f);
+    arp.rt_centre = fm_clampf(s.rt_centre, 0.0f, 1.0f);
+    arp.rt_spread = fm_clampf(s.rt_spread, 0.0f, 1.0f);
+    arp.rt_bend = fm_clampf(s.rt_bend, 0.0f, 1.0f);
+    if (s.rt_topology < N_RT_TOPOLOGY && s.rt_topology != arp.rt_topology) arp_raintree_grow(&arp, s.rt_topology);
+    arp_hold_set(&arp, s.hold);
+    arp_set_mode(&arp, voices, (uint8_t)(s.mode < N_ARPMODE ? s.mode : ARP_DISABLED));
+}
+
 
 static float step01(float cur, int32_t delta, float step)
 {
@@ -547,7 +606,7 @@ static void input(void)
         }
         else if (k == B_REC) { seq_toggle_rec(&seq); app_say("REC", seq.recording ? "ON" : "OFF"); }
         else if (k == B_SAVE) {
-            if (plat_store_save(OBJ_PATCH, &patch, sizeof patch) == 0) { patch_dirty = 0; app_say("SAVED", ""); }
+            if (plat_store_save(OBJ_PATCH, &patch, sizeof patch) == 0 && arp_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
             else app_say("SAVE", "FAILED");
         }
         else if (k == B_FX) screen = SCR_FX;
@@ -555,7 +614,7 @@ static void input(void)
         else if (k == B_ENV) screen = SCR_ENV;
         else if (k == B_LFO) screen = SCR_LFO;
         else if (k == B_EDIT) screen = SCR_EDIT;
-        else if (k == B_GLO) screen = SCR_GLO;
+        else if (k == B_GLO) { screen = SCR_GLO; glo_item = GLO_REVERB; } /* GLO opens on REVERB, every time */
         else if (k == B_HOME) screen = SCR_HOME;
         else if (k == B_ARP) screen = SCR_ARP;
         else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: ALGORITHM picks KEYS/STEP */
@@ -1912,6 +1971,7 @@ void app_init(void)
     for (i = 0; i < MARBLES_MAX_LEN; i++) lfo_mb_viz[i] = marbles_rseq_slot(&lfo_mb_seq, (uint8_t)(i % 8));
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
     settings_load();
+    arp_load(); /* the ARP screen's, as SAVE left them */
     fx_two_cores = plat_cpu2_set(1) == 0; /* the FX on the second core (app_render); -1: one core, all here */
     boot_splash_until = plat_ms() + BOOT_SPLASH_MS;
 }

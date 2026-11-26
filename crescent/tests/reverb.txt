@@ -2,8 +2,7 @@
 # sustain 0) each time, recorded to WAV:  crescent/build/host/crescent_host crescent/tests/reverb.txt OUTDIR
 wait 2200
 tap GLO
-turn ALGO 2
-wait 1550
+expect glo_item 3
 turn SELECT -20
 expect reverb_pct 0
 wait 30

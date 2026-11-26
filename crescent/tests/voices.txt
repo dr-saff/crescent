@@ -1,7 +1,7 @@
 # GLO VOICES: POLY x3 / MONO / UNISON x2 / UNISON x3. Keys with the arp off.
 wait 2500
 tap GLO
-turn ALGO 1
+turn ALGO 2
 wait 1200
 expect voice_mode 0
 
