@@ -1769,6 +1769,9 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
     else if (!strcmp(what, "voice_mode")) *got = patch.voice_mode;
     else if (!strcmp(what, "lfo_shape")) *got = patch.lfo_shape;
+    else if (!strcmp(what, "rt_range_reset")) { arp.rt_note_lo = 127; arp.rt_note_hi = 0; *got = 0; }
+    else if (!strcmp(what, "rt_note_lo")) *got = arp.rt_note_lo;
+    else if (!strcmp(what, "rt_note_hi")) *got = arp.rt_note_hi;
     else if (!strcmp(what, "lfo_out_pct")) *got = (int)(lfo_last * 100.0f + (lfo_last < 0.0f ? -0.5f : 0.5f));
     else if (!strcmp(what, "lfo_mark")) { lfo_mark = lfo_last; *got = 0; } /* "expect lfo_mark 0" keeps the output */
     else if (!strcmp(what, "lfo_diff_pmil")) *got = (int)(fm_fabsf(lfo_last - lfo_mark) * 1000.0f + 0.5f);

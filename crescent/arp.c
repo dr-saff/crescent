@@ -373,15 +373,32 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
     b = &a->rt_branches[chosen];
 
     {
-        float delta_y = 2.0f * (b->y_pos - 0.5f);
-        float r_max = 2.0f * (float)n;
-        float offset_f = delta_y * a->rt_spread * r_max;
-        int c = (int)(a->rt_centre * (float)(n - 1) + 0.5f);
-        int offset = (int)(offset_f >= 0.0f ? offset_f + 0.5f : offset_f - 0.5f);
-        int k = c + offset;
-        int idx = k % n; if (idx < 0) idx += n;
-        int oct = (k - idx) / n;
-        int8_t note = (int8_t)(sorted[idx] + 12 * oct);
+        /* Pitch (the spec's section 4, widened as MARBLES: both knobs were heard as barely doing anything). The pool
+         * is the held notes over -2..+2 octaves: k counts its steps from the lowest held note, n a step an octave.
+         * CENTRE sweeps that whole pool (50%: the octave played). SPREAD moves away from CENTRE by the branch's
+         * height within this tree's own lowest..highest branch (raw heights bunched in the canopy: little moved),
+         * up to +-2 octaves at 100%: low branches below CENTRE, high ones above. */
+        float ylo = 1.0f, yhi = 0.0f, delta_y, offset_f;
+        int c, offset, k, idx, oct, note_i;
+        int8_t note;
+        for (i = 0; i < a->rt_n_branches; i++) {
+            if (a->rt_branches[i].y_pos < ylo) ylo = a->rt_branches[i].y_pos;
+            if (a->rt_branches[i].y_pos > yhi) yhi = a->rt_branches[i].y_pos;
+        }
+        delta_y = yhi - ylo > 1e-3f ? 2.0f * (b->y_pos - ylo) / (yhi - ylo) - 1.0f : 0.0f;
+        offset_f = delta_y * a->rt_spread * 2.0f * (float)n;
+        c = (int)((a->rt_centre * 4.0f - 2.0f) * (float)n + (a->rt_centre * 4.0f - 2.0f >= 0.0f ? 0.5f : -0.5f));
+        offset = (int)(offset_f >= 0.0f ? offset_f + 0.5f : offset_f - 0.5f);
+        k = c + offset;
+        idx = k % n; if (idx < 0) idx += n;
+        oct = (k - idx) / n;
+        note_i = sorted[idx] + 12 * oct;
+        while (note_i > 115) note_i -= 12; /* off the top or bottom: folded back an octave at a time */
+        while (note_i < 12) note_i += 12;
+        note = (int8_t)note_i;
+        if (note < a->rt_note_lo) a->rt_note_lo = note;
+        if (note > a->rt_note_hi) a->rt_note_hi = note;
+        {
         /* MaxBendCents 200 (the spec's section 5 says e.g. 50): x_pos is within about +-0.5, so the thinnest outer
          * twigs reach +-100 cents at BEND 100%, thick branches stay near 12-TET. At 50 the most was ~12 cents:
          * not heard on the hardware */
@@ -408,6 +425,7 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
         a->rt_active[slot].note = note;
         a->rt_active[slot].release_at_ms = now_ms + (uint32_t)gate_ms;
         b->excitation = 1.0f; /* the visualization's "vibrate" (app.c draws and decays it); not musical */
+        }
     }
 }
 

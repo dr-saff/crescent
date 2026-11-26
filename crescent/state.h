@@ -164,6 +164,7 @@ typedef struct {
     float rt_speed, rt_centre, rt_spread, rt_bend; /* RAINTREE's K1-4, each 0..1 */
     float rt_next_event_s;     /* seconds left until the stochastic timer's next event (arp.c) */
     uint32_t rt_rng;
+    int8_t rt_note_lo, rt_note_hi; /* RAINTREE: the lowest/highest note since the host tests' rt_range_reset */
     rt_active_t rt_active[RT_MAX_ACTIVE];
 
     int8_t held[ARP_MAX_HELD]; /* active/latched pitch pool from SEQ/MIDI (NOTE_NONE: unused slots) */
