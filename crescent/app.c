@@ -958,12 +958,10 @@ static void select_num(const char *label, float value01, float lo, float hi, con
 /* Top-right: what ALGORITHM has picked on this screen (MARBLES, SAWX, STEP...), or nothing on a screen without
  * one (HOME, ENV, EDIT) -- the screen's own name is not shown (the user's call). For PARAM_POPUP_MS after a knob
  * turn, the full name of that knob takes the place instead. */
+/* top right: the screen's algorithm, always (a touched knob's name no longer replaces it: every knob's name is under
+ * it already, the widest, FEEDBACK, 50 px of a 58 px column) */
 static void title(const char *algo)
 {
-    if (last_param_at && plat_ms() - last_param_at < PARAM_POPUP_MS) {
-        cv_text(232 - text_w(&FONT_B, last_param_name), 6, &FONT_B, last_param_name, CR_YELLOW);
-        return;
-    }
     if (algo) cv_text(232 - text_w(&FONT_B, algo), 6, &FONT_B, algo, CR_YELLOW);
 }
 
