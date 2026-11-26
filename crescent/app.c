@@ -90,6 +90,7 @@ enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_LFOSHA
        LIST_GLO };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
+static uint32_t rt_grow_t0; /* RAINTREE: plat_ms() when the tree shown started growing; 0: not yet (rt_reveal_update) */
 static uint8_t sel_preview_dirty = 1; /* SEL's oscillator waveform preview needs a re-render (see draw_sel_screen) */
 static uint32_t ui_keys, ui_btn;
 static int32_t ui_turns[NE];
@@ -277,7 +278,8 @@ static int input_arp(uint32_t k, int32_t e)
             /* SELECT both picks and regrows the topology in one action, collapsing the doc's separate
              * Preset Selector + Seed/Grow Trigger into one (per the user's own simplification, docs/ALPHA.md) */
             int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
-            arp_raintree_grow(&arp, topo);
+            arp_raintree_grow(&arp, topo); /* a new tree from a fresh seed, every pick */
+            rt_grow_t0 = 0;
             touch_param("TREE"); /* a dial, not a menu: menus are ALGORITHM's, and ALGORITHM picks the arp mode */
         } else if (arp.mode == ARP_MARBLES) {
             uint32_t f = plat_lock();
@@ -415,8 +417,8 @@ static int input_lfo(uint32_t k, int32_t e)
 {
     uint8_t sh = patch.lfo_shape;
     if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
-    /* K4 is the destination on every shape but ASR (its four times and slope take K1-4) */
-    if (k == EN_K4 && sh != LFO_ASR && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_param("LFO DESTINATION"); return 1; }
+    /* K4 is the destination on every shape (ASR's SLOPE gave it up: on the hardware it couldn't be targeted) */
+    if (k == EN_K4 && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_param("LFO DESTINATION"); return 1; }
     if (sh == LFO_TURING) { /* as the TURING arp: SELECT LENGTH, K1 PROB, K2 SCALE (the module's; = depth), K3 RATE */
         if (k == EN_SELECT) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, 16); touch_param("LENGTH"); return 1; }
         if (k == EN_K1) { patch.lfo_tm_prob = step01(patch.lfo_tm_prob, e, 0.02f); touch_param("PROBABILITY"); return 1; }
@@ -432,11 +434,10 @@ static int input_lfo(uint32_t k, int32_t e)
         return 0;
     }
     if (k == EN_SELECT && e) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("LFO DEPTH"); return 1; }
-    if (sh == LFO_ASR) { /* ATK, SUS (the hold at the top, a time), REL, SLOPE; the destination is set from another shape */
+    if (sh == LFO_ASR) { /* ATK, SUS (the hold at the top, a time), REL; K4 DEST (above); straight ramps */
         if (k == EN_K1) { patch.lfo_asr_attack = lfo_time_step(patch.lfo_asr_attack, e, 0.001f); touch_param("ATTACK"); return 1; }
         if (k == EN_K2) { patch.lfo_asr_sustain = lfo_time_step(patch.lfo_asr_sustain, e, 0.0f); touch_param("SUSTAIN"); return 1; }
         if (k == EN_K3) { patch.lfo_asr_release = lfo_time_step(patch.lfo_asr_release, e, 0.001f); touch_param("RELEASE"); return 1; }
-        if (k == EN_K4) { patch.lfo_asr_slope = step01(patch.lfo_asr_slope, e, 0.02f); touch_param("SLOPE"); return 1; }
         return 0;
     }
     if (k == EN_K1) { patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f); touch_param("LFO RATE"); return 1; }
@@ -585,11 +586,11 @@ void app_input_only(void) { input(); }
 static float lfo_asr_at(float t)
 {
     float a = patch.lfo_asr_attack, h = patch.lfo_asr_sustain, r = patch.lfo_asr_release;
-    if (t < a) return envelope_adsr_shape(t / a, patch.lfo_asr_slope);
+    if (t < a) return t / a; /* straight ramps: no powf per sample (SLOPE left the panel for DEST) */
     t -= a;
     if (t < h) return 1.0f;
     t -= h;
-    if (t < r) return 1.0f - envelope_adsr_shape(t / r, patch.lfo_asr_slope);
+    if (t < r) return 1.0f - t / r;
     return 0.0f;
 }
 
@@ -946,6 +947,22 @@ static float tree_randf(void)
 /* The tree fills the screen: its root at the bottom edge, its trunk rising between the 2nd and 3rd knobs, its
  * crown up to just under the title; drawn first so the knobs sit over it. Thick branches bright yellow (2 px), the
  * fine ones dim; a branch a note just fired on turns green and shakes. No panel behind it. */
+/* RAINTREE's growth, animated: arp_raintree_grow swaps in a whole new tree with rt_n_live = 0, and this reveals
+ * its branches in the order they grew (trunk first, out to the tips) over RT_GROW_MS, eased. The rain falls only on
+ * what has grown (arp.c reads rt_n_live). Run every frame, whatever the screen, so a tree left half grown finishes. */
+#define RT_GROW_MS 1800u
+static void rt_reveal_update(void)
+{
+    uint32_t now = plat_ms(), n = arp.rt_n_branches;
+    float f;
+    if (arp.rt_n_live >= n) return;
+    if (!rt_grow_t0) rt_grow_t0 = now;
+    f = (float)(now - rt_grow_t0) / (float)RT_GROW_MS;
+    if (f >= 1.0f) { arp.rt_n_live = (uint8_t)n; rt_grow_t0 = 0; return; }
+    f = f * f * (3.0f - 2.0f * f); /* ease in and out */
+    arp.rt_n_live = (uint8_t)((float)n * f);
+}
+
 static void draw_raintree(void)
 {
     const float root_x = 117.0f, root_y = 239.0f, room_x = 110.0f, room_y = 200.0f;
@@ -961,12 +978,13 @@ static void draw_raintree(void)
         if (fm_fabsf(b->x0) > max_x) max_x = fm_fabsf(b->x0);
     }
     scale = room_y / max_y < room_x / max_x ? room_y / max_y : room_x / max_x;
-    for (i = 0; i < arp.rt_n_branches; i++) {
+    for (i = 0; i < arp.rt_n_live && i < arp.rt_n_branches; i++) { /* what has grown so far (rt_reveal_update) */
         rt_branch_t *b = &arp.rt_branches[i];
+        int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
         float sx0 = root_x + b->x0 * scale, sy0 = root_y - b->y0 * scale;
         float sx1 = root_x + b->x1 * scale, sy1 = root_y - b->y1 * scale;
         int lit = b->excitation > 0.05f;
-        uint16_t color = lit ? CR_GREEN : (b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM);
+        uint16_t color = lit || tip ? CR_GREEN : (b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM);
         if (lit) { /* jitter the tip, perpendicular to the branch, scaled by excitation */
             float dx = sx1 - sx0, dy = sy1 - sy0, len = fm_sqrtf(dx * dx + dy * dy);
             float px, py, off;
@@ -1540,10 +1558,7 @@ static void draw_lfo_screen(void)
         knob_num(0, "ATK", patch.lfo_asr_attack / 4.0f, 0, 4000, "ms");
         knob_num(1, "SUS", patch.lfo_asr_sustain / 4.0f, 0, 4000, "ms");
         knob_num(2, "REL", patch.lfo_asr_release / 4.0f, 0, 4000, "ms");
-        knob_pct(3, "SLOPE", patch.lfo_asr_slope);
-        return;
-    }
-    if (sh == LFO_TRIANGLE || sh == LFO_SQUARE) {
+    } else if (sh == LFO_TRIANGLE || sh == LFO_SQUARE) {
         float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
         itoa_dec((int32_t)(patch.lfo_rate_hz * 100.0f), t);
         str_append(t, "cHz");
@@ -1588,6 +1603,22 @@ static void draw_glo_screen(void)
     }
 }
 
+/* the logo at half size, each pixel lit if any of its 2x2 source pixels is (thin strokes survive) */
+static void draw_logo_half(int32_t ox, int32_t oy)
+{
+    int32_t x, y, dx, dy;
+    for (y = 0; y < CRESCENT_LOGO_H / 2; y++)
+        for (x = 0; x < CRESCENT_LOGO_W / 2; x++) {
+            int lit = 0;
+            for (dy = 0; dy < 2 && !lit; dy++)
+                for (dx = 0; dx < 2 && !lit; dx++) {
+                    int32_t idx = (2 * y + dy) * CRESCENT_LOGO_W + 2 * x + dx;
+                    lit = (crescent_logo_bits[idx >> 3] & (0x80 >> (idx & 7))) != 0;
+                }
+            if (lit) cv_pset(ox + x, oy + y, CR_YELLOW);
+        }
+}
+
 static void draw_home_screen(void)
 {
     char t[12];
@@ -1596,37 +1627,38 @@ static void draw_home_screen(void)
     static const char DIG[] = "0123456789";
     char buf[8];
     title(0);
+    draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, 30); /* the logo above, the readouts in three rows below */
     u = (uint32_t)(neg ? -n : n);
     do { buf[i++] = DIG[u % 10u]; u /= 10u; } while (u);
     { int32_t j = 0; while (i) t[j++] = buf[--i]; t[j] = 0; }
-    cv_text(8, 40, &FONT_XS, "TEMPO", C_GRAY);
-    cv_text(8, 54, &FONT_S, t, CR_YELLOW);
-    cv_text(70, 40, &FONT_XS, "OCTAVE", C_GRAY);
-    cv_text(70, 54, &FONT_S, octave < 0 ? "-" : "+", CR_YELLOW); /* a rough sign; the exact count is secondary on HOME */
-    cv_text(140, 40, &FONT_XS, "DIRTY", C_GRAY);
-    cv_text(140, 54, &FONT_S, patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
+    cv_text(8, 136, &FONT_XS, "TEMPO", C_GRAY);
+    cv_text(8, 150, &FONT_S, t, CR_YELLOW);
+    cv_text(70, 136, &FONT_XS, "OCTAVE", C_GRAY);
+    cv_text(70, 150, &FONT_S, octave < 0 ? "-" : "+", CR_YELLOW); /* a rough sign; the exact count is secondary on HOME */
+    cv_text(140, 136, &FONT_XS, "DIRTY", C_GRAY);
+    cv_text(140, 150, &FONT_S, patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
     /* the audio render's load (plat_cpu_pct: its share of each block's time, smoothed over ~16 blocks) and the
      * blocks it finished too late to play (plat_xruns: each one an audible glitch); red past 90 % / any late */
     {
         uint32_t c = plat_cpu_pct(), x = plat_xruns();
         static uint32_t cmax;
         if (c > cmax) cmax = c;
-        cv_text(8, 90, &FONT_XS, "AUDIO CPU", C_GRAY);
+        cv_text(8, 170, &FONT_XS, "AUDIO CPU", C_GRAY);
         itoa_dec((int32_t)c, t); str_append(t, "%");
-        cv_text(8, 104, &FONT_S, t, c > 90u ? CR_RED : CR_YELLOW);
-        cv_text(70, 90, &FONT_XS, "PEAK", C_GRAY);
+        cv_text(8, 184, &FONT_S, t, c > 90u ? CR_RED : CR_YELLOW);
+        cv_text(70, 170, &FONT_XS, "PEAK", C_GRAY);
         itoa_dec((int32_t)cmax, t); str_append(t, "%");
-        cv_text(70, 104, &FONT_S, t, cmax > 90u ? CR_RED : CR_YELLOW);
-        cv_text(140, 90, &FONT_XS, "LATE", C_GRAY);
+        cv_text(70, 184, &FONT_S, t, cmax > 90u ? CR_RED : CR_YELLOW);
+        cv_text(140, 170, &FONT_XS, "LATE", C_GRAY);
         itoa_dec((int32_t)x, t);
-        cv_text(140, 104, &FONT_S, t, x ? CR_RED : C_DIM);
+        cv_text(140, 184, &FONT_S, t, x ? CR_RED : C_DIM);
         /* the split: the voices (oscillators, filters, envelopes) and the FX (incl. the K4 reverb send) */
-        cv_text(8, 130, &FONT_XS, "VOICES", C_GRAY);
+        cv_text(8, 204, &FONT_XS, "VOICES", C_GRAY);
         itoa_dec((int32_t)(prof_voice_q8 >> 8), t); str_append(t, "%");
-        cv_text(8, 144, &FONT_S, t, CR_YELLOW);
-        cv_text(70, 130, &FONT_XS, "FX", C_GRAY);
+        cv_text(8, 218, &FONT_S, t, CR_YELLOW);
+        cv_text(70, 204, &FONT_XS, "FX", C_GRAY);
         itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
-        cv_text(70, 144, &FONT_S, t, CR_YELLOW);
+        cv_text(70, 218, &FONT_S, t, CR_YELLOW);
     }
 }
 
@@ -1691,6 +1723,7 @@ void app_frame(void)
 {
     uint32_t now;
     int param_popup_expired, splash_done, screen_animating;
+    rt_reveal_update(); /* RAINTREE's growth animation runs on whatever the screen */
     if (!(boot_splash_until && plat_ms() < boot_splash_until))
         input(); /* no panel input while the splash shows: nothing to act on yet, and nothing should */
     now = plat_ms();

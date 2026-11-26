@@ -31,7 +31,7 @@ enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, N_AR
  * six starter topologies; K1-4 are Speed, Centre, Spread, Bend, exactly as the doc's section 2. */
 enum { RT_BROAD_OAK, RT_TALL_CONIFER, RT_WEEPING_WILLOW, RT_DESERT_SCRUB, RT_LIGHTNING_CORAL, RT_ASYMMETRIC_BONSAI,
        N_RT_TOPOLOGY };
-#define RT_MAX_BRANCHES 64   /* the doc's K_max */
+#define RT_MAX_BRANCHES 160  /* the doc's K_max (was 64: too few for a crown that reads as the tree it is named after) */
 #define RT_MAX_ACTIVE POLY    /* this engine's real polyphony; at most this many Raintree notes at once */
 enum { ARPDIR_UP, ARPDIR_DOWN, ARPDIR_ASPLAYED, ARPDIR_RANDOM, N_ARPDIR };
 #define N_ARPSUBDIV 4                      /* 1/4, 1/8, 1/16, 1/8T: arp.c's SUBDIV_TICKS */
@@ -164,6 +164,7 @@ typedef struct {
     float rt_speed, rt_centre, rt_spread, rt_bend; /* RAINTREE's K1-4, each 0..1 */
     float rt_next_event_s;     /* seconds left until the stochastic timer's next event (arp.c) */
     uint32_t rt_rng;
+    uint8_t rt_n_live;         /* RAINTREE: branches grown so far (app.c animates 0..rt_n_branches); rain falls on these */
     int8_t rt_note_lo, rt_note_hi; /* RAINTREE: the lowest/highest note since the host tests' rt_range_reset */
     rt_active_t rt_active[RT_MAX_ACTIVE];
 

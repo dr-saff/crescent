@@ -2,6 +2,7 @@
  * Copyright (C) 2026 the Crescent project */
 #include "arp.h"
 #include "fastmath.h"
+#include "plat.h"
 
 /* Quarter-note fractions for ARP's K1 (time subdivision): 1/4, 1/8, 1/16, 1/8 triplet. */
 static const float SUBDIV_QN[N_ARPSUBDIV] = {1.0f, 0.5f, 0.25f, 1.0f / 3.0f};
@@ -182,29 +183,40 @@ void arp_panic(arp_t *a, voice_t v[POLY])
 /* docs/raintree_midi_arpeggiator_specification.md section 4: Space Colonization growth (Runions et al., 2007)
  * and its six starter topologies, run once (control-thread only, never the audio ISR) whenever SEL's ALGORITHM
  * changes -- see arp_raintree_grow below and input_arp in app.c. */
-enum { RT_SHAPE_ELLIPSE, RT_SHAPE_CONE, RT_SHAPE_RECT };
+enum { RT_SHAPE_ELLIPSE, RT_SHAPE_CONE, RT_SHAPE_RECT, RT_SHAPE_UMBRELLA };
 typedef struct {
     uint8_t shape;
-    float p0, p1, p2, p3;      /* ellipse: cx,cy,rx,ry; cone: y0,y1,r0,r1; rect: x0,x1,y0,y1 */
+    float p0, p1, p2, p3;      /* ellipse: cx,cy,rx,ry; cone: y0,y1,r0,r1; rect: x0,x1,y0,y1;
+                                * umbrella: cy (the dome's centre), rx, ry (the dome), y_bottom (the curtains') */
     int n_points;
     float d_i, d_k, step, gx, gy;
     uint8_t gx_random_sign;    /* Desert Scrub's "(+-0.15, -0.05)": randomize gx's sign per node */
+    float trunk_h, trunk_lean; /* the trunk grows to trunk_h before any branch (0: until a point is near, the
+                                * doc's rule), leaning trunk_lean sideways a unit up: a conifer's straight leader */
 } rt_topology_t;
+
+/* Shapes retuned on the hardware's request ("not very evocative of the trees they refer to"), with 160 branches
+ * instead of 64: the attraction points now outline each tree's silhouette, and the growth tropism its habit. */
 static const rt_topology_t RT_TOPO[N_RT_TOPOLOGY] = {
-    /* shape              p0     p1     p2     p3    N    d_i    d_k    step    gx     gy    +-gx */
-    {RT_SHAPE_ELLIPSE,  0.00f, 0.65f, 0.85f, 0.35f, 150, 0.25f, 0.06f, 0.030f, 0.00f,  0.00f, 0}, /* Broad Oak */
-    {RT_SHAPE_CONE,     0.15f, 0.98f, 0.40f, 0.05f, 100, 0.18f, 0.04f, 0.025f, 0.00f,  0.30f, 0}, /* Tall Conifer */
-    {RT_SHAPE_ELLIPSE,  0.00f, 0.72f, 0.85f, 0.52f, 180, 0.22f, 0.04f, 0.040f, 0.00f, -0.45f, 0}, /* Weeping Willow:
-        a dome-plus-skirt reaching y=0.20 approximated as one ellipse of the same vertical extent */
-    {RT_SHAPE_RECT,    -0.90f, 0.90f, 0.15f, 0.45f,  55, 0.35f, 0.09f, 0.025f, 0.15f, -0.05f, 1}, /* Desert Scrub */
-    {RT_SHAPE_RECT,    -0.45f, 0.45f, 0.10f, 0.95f,  45, 0.50f, 0.10f, 0.050f, 0.00f,  0.10f, 0}, /* Lightning/Coral */
-    {RT_SHAPE_ELLIPSE,  0.35f, 0.55f, 0.55f, 0.30f,  75, 0.28f, 0.07f, 0.030f, 0.35f,  0.05f, 0}, /* Asymmetric Bonsai */
+    /* shape               p0     p1     p2     p3    N    d_i    d_k    step    gx     gy   +-gx trunk  lean */
+    {RT_SHAPE_ELLIPSE,   0.00f, 0.68f, 1.00f, 0.34f, 260, 0.30f, 0.05f, 0.035f, 0.00f,  0.05f, 0, 0.36f, 0.00f},
+        /* Broad Oak: a short, stout trunk under a wide, low dome */
+    {RT_SHAPE_CONE,      0.15f, 1.05f, 0.48f, 0.02f, 240, 0.20f, 0.04f, 0.030f, 0.00f, -0.25f, 0, 1.00f, 0.00f},
+        /* Tall Conifer: a straight leader to the top, short side branches held level, wide low and narrow up */
+    {RT_SHAPE_UMBRELLA,  0.74f, 0.80f, 0.18f, 0.05f, 260, 0.26f, 0.03f, 0.035f, 0.00f, -0.75f, 0, 0.58f, 0.00f},
+        /* Weeping Willow: a dome, its outer branches hanging down in curtains to near the ground */
+    {RT_SHAPE_RECT,     -0.80f, 0.80f, 0.04f, 0.55f, 200, 0.30f, 0.06f, 0.030f, 0.25f,  0.10f, 1, 0.00f, 0.00f},
+        /* Desert Scrub: low and wide, many stems straight from the base */
+    {RT_SHAPE_RECT,     -0.40f, 0.40f, 0.10f, 1.00f,  70, 0.50f, 0.10f, 0.060f, 0.40f,  0.10f, 1, 0.00f, 0.00f},
+        /* Lightning: long jagged strokes zigzagging up */
+    {RT_SHAPE_ELLIPSE,   0.30f, 0.66f, 0.55f, 0.16f, 200, 0.26f, 0.05f, 0.030f, 0.20f,  0.00f, 0, 0.55f, 0.45f},
+        /* Bonsai: a trunk leaning out under a flat pad of foliage */
 };
 const char *const RT_TOPOLOGY_NAMES[N_RT_TOPOLOGY] = {
     "BROAD OAK", "TALL CONIFER", "WEEPING WILLOW", "DESERT SCRUB", "LIGHTNING", "BONSAI"
 };
 
-#define RT_MAX_POINTS 180
+#define RT_MAX_POINTS 260
 #define RT_MAX_NODES (RT_MAX_BRANCHES + 1)
 static float rt_px[RT_MAX_POINTS], rt_py[RT_MAX_POINTS];
 static uint8_t rt_alive[RT_MAX_POINTS];
@@ -227,6 +239,16 @@ static void rt_seed_point(const rt_topology_t *t, uint32_t *rng, float *px, floa
             y = t->p0 + rt_randf(rng) * (t->p1 - t->p0);
             r = t->p2 + (t->p3 - t->p2) * (y - t->p0) / (t->p1 - t->p0);
             x = (rt_randf(rng) * 2.0f - 1.0f) * r;
+        } else if (t->shape == RT_SHAPE_UMBRELLA) {
+            if (rt_randf(rng) < 0.25f) {             /* the dome's upper half */
+                float nx = rt_randf(rng) * 2.0f - 1.0f, ny = rt_randf(rng);
+                if (nx * nx + ny * ny > 1.0f) continue;
+                x = nx * t->p1; y = t->p0 + ny * t->p2;
+            } else {                                 /* the curtains: hanging from the dome's rim */
+                float side = rt_randf(rng) < 0.5f ? -1.0f : 1.0f;
+                x = side * t->p1 * (0.70f + 0.35f * rt_randf(rng));
+                y = t->p3 + rt_randf(rng) * (t->p0 - t->p3);
+            }
         } else {
             x = t->p0 + rt_randf(rng) * (t->p1 - t->p0);
             y = t->p2 + rt_randf(rng) * (t->p3 - t->p2);
@@ -244,29 +266,38 @@ void arp_raintree_grow(arp_t *a, int topology)
     int n_nodes = 1, i, j, iter;
     float max_len = 0.0f;
 
-    a->rt_topology = (uint8_t)(topology % N_RT_TOPOLOGY);
-    if (!a->rt_rng) a->rt_rng = 0x52545245u;
+    uint32_t rng = a->rt_rng ^ (plat_ticks24() * 2654435761u); /* a fresh seed every time: a new tree each pick */
+    int n_branches;
+    if (!rng) rng = 0x52545245u;
+    {   /* no tree while it grows: the audio's rain pauses (rt_n_live 0) and reads no branch until it is whole */
+        uint32_t f = plat_lock();
+        a->rt_n_live = 0;
+        a->rt_n_branches = 0;
+        plat_unlock(f);
+    }
 
-    for (i = 0; i < n_points; i++) { rt_seed_point(t, &a->rt_rng, &rt_px[i], &rt_py[i]); rt_alive[i] = 1; }
+    for (i = 0; i < n_points; i++) { rt_seed_point(t, &rng, &rt_px[i], &rt_py[i]); rt_alive[i] = 1; }
     rt_nx[0] = 0.0f; rt_ny[0] = 0.0f; rt_parent[0] = -1;
 
-    /* initial trunk, straight up, until a point enters the influence radius of the tip */
+    /* initial trunk, straight up (or leaning: trunk_lean), until a point enters the influence radius of the tip --
+     * or, with trunk_h, to that height whatever is near */
     while (n_nodes < RT_MAX_BRANCHES) {
         int has_near = 0;
-        float tx = rt_nx[n_nodes - 1], ty = rt_ny[n_nodes - 1] + t->step;
+        float ty = rt_ny[n_nodes - 1] + t->step;
+        float tx = rt_nx[n_nodes - 1] + t->trunk_lean * t->step * (0.5f + ty); /* a lean that grows with height */
         rt_nx[n_nodes] = tx; rt_ny[n_nodes] = ty; rt_parent[n_nodes] = (int16_t)(n_nodes - 1);
         n_nodes++;
         for (i = 0; i < n_points; i++) {
             float dx = rt_px[i] - tx, dy = rt_py[i] - ty;
             if (rt_alive[i] && dx * dx + dy * dy <= t->d_i * t->d_i) { has_near = 1; break; }
         }
-        if (has_near || ty > 1.6f) break;
+        if (t->trunk_h > 0.0f ? ty >= t->trunk_h : (has_near || ty > 1.6f)) break;
     }
 
     /* the Space Colonization loop proper: associate, step, kill, repeat */
     for (iter = 0; iter < 300 && n_nodes < RT_MAX_BRANCHES; iter++) {
-        float accx[RT_MAX_NODES], accy[RT_MAX_NODES];
-        uint8_t assoc[RT_MAX_NODES];
+        static float accx[RT_MAX_NODES], accy[RT_MAX_NODES]; /* static: ~1.4 KB off the main loop's stack */
+        static uint8_t assoc[RT_MAX_NODES];
         int any_near = 0, n_before = n_nodes;
         for (j = 0; j < n_nodes; j++) { accx[j] = accy[j] = 0.0f; assoc[j] = 0; }
         for (i = 0; i < n_points; i++) {
@@ -288,7 +319,7 @@ void arp_raintree_grow(arp_t *a, int topology)
             float vx, vy, len, gx = t->gx;
             if (!assoc[j]) continue;
             vx = accx[j] / assoc[j]; vy = accy[j] / assoc[j];
-            if (t->gx_random_sign) gx = (rt_randf(&a->rt_rng) < 0.5f) ? -gx : gx;
+            if (t->gx_random_sign) gx = (rt_randf(&rng) < 0.5f) ? -gx : gx;
             vx += gx; vy += t->gy;
             len = fm_sqrtf(vx * vx + vy * vy); if (len < 1e-6f) len = 1e-6f;
             vx /= len; vy /= len;
@@ -306,7 +337,7 @@ void arp_raintree_grow(arp_t *a, int topology)
         }
     }
 
-    a->rt_n_branches = (uint8_t)(n_nodes - 1);
+    n_branches = n_nodes - 1;
     for (i = 1; i < n_nodes; i++) {
         rt_branch_t *b = &a->rt_branches[i - 1];
         int p = rt_parent[i];
@@ -319,14 +350,14 @@ void arp_raintree_grow(arp_t *a, int topology)
         b->excitation = 0.0f;
     }
     if (max_len > 0.0f)
-        for (i = 0; i < a->rt_n_branches; i++) a->rt_branches[i].length /= max_len;
+        for (i = 0; i < n_branches; i++) a->rt_branches[i].length /= max_len;
 
     /* pipe model thickness, tips to root: r_parent^n = sum(r_child^n), n = 2.2 (section 3). Every child has a
      * strictly greater node index than its parent (by construction, above), so one descending pass visits
      * every child before its parent and the accumulation is exact in one sweep. */
     {
-        float rp[RT_MAX_NODES];
-        uint8_t has_child[RT_MAX_NODES];
+        static float rp[RT_MAX_NODES];
+        static uint8_t has_child[RT_MAX_NODES];
         float max_r = 0.0f;
         const float n_exp = 2.2f;
         for (i = 0; i < n_nodes; i++) { rp[i] = 0.0f; has_child[i] = 0; }
@@ -337,11 +368,19 @@ void arp_raintree_grow(arp_t *a, int topology)
         if (max_r <= 0.0f) max_r = 1.0f;
         for (i = 1; i < n_nodes; i++) a->rt_branches[i - 1].thickness = fm_powf(rp[i], 1.0f / n_exp) / max_r;
     }
+    {   /* whole now: app.c reveals it from rt_n_live 0 */
+        uint32_t f = plat_lock();
+        a->rt_n_branches = (uint8_t)n_branches;
+        a->rt_n_live = 0;
+        a->rt_topology = (uint8_t)(topology % N_RT_TOPOLOGY);
+        a->rt_rng = rng;
+        plat_unlock(f);
+    }
 }
 
 static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
-    int i, n, chosen = 0;
+    int i, n, chosen = 0, live;
     int8_t sorted[ARP_MAX_HELD];
     float speed_hz, total, r, acc;
     rt_branch_t *b;
@@ -355,7 +394,8 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
     n = held_sorted(a, sorted);
     speed_hz = 0.25f * fm_exp2f(a->rt_speed * 6.9f); /* exponential 0.25 Hz (a drop every ~4 s) .. 30 Hz: the
         doc's linear 0.1-30 Hz put nearly the whole knob above several drops a second (the user's report) */
-    if (n == 0 || a->rt_n_branches == 0) { a->rt_next_event_s = 0.2f; return; } /* M=0: pause (section 5) */
+    live = a->rt_n_live < a->rt_n_branches ? a->rt_n_live : a->rt_n_branches; /* rain on the grown part only */
+    if (n == 0 || live == 0) { a->rt_next_event_s = 0.2f; return; } /* M=0 (or no tree yet): pause (section 5) */
 
     a->rt_next_event_s -= 1.0f / 44100.0f;
     if (a->rt_next_event_s > 0.0f) return;
@@ -364,9 +404,9 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
 
     /* branch selection, weighted toward thicker branches so structural branches fire more reliably */
     total = 0.0f;
-    for (i = 0; i < a->rt_n_branches; i++) total += 0.3f + 0.7f * a->rt_branches[i].thickness;
+    for (i = 0; i < live; i++) total += 0.3f + 0.7f * a->rt_branches[i].thickness;
     r = rt_randf(&a->rt_rng) * total; acc = 0.0f;
-    for (i = 0; i < a->rt_n_branches; i++) {
+    for (i = 0; i < live; i++) {
         acc += 0.3f + 0.7f * a->rt_branches[i].thickness;
         if (r <= acc) { chosen = i; break; }
     }

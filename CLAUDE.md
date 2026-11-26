@@ -59,6 +59,6 @@ real hardware showed. This file is the handoff between sessions and machines: up
    render is over budget, the FM-1's second core (`plat_cpu2_run`, `include/plat.h`) can take part of it (the FX
    or a voice), or the grain engine gets cheaper (8 grains, a cosine and two integer modulos each, per sample).
 2. User to try on hardware: TURING (RANGE/ACCENT/LEGATO), MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, the Clouds
-   reverb, the STEP sequencer, RAINTREE (now latching).
-3. Open question: ASR's DEST is unreachable (its four knobs are ATK/SUS/REL/SLOPE).
+   reverb, the STEP sequencer, RAINTREE (latching; CENTRE/SPREAD over +-2 octaves; a new tree from a fresh seed on every pick, grown on screen).
+3. ASR: K4 is DEST now; SLOPE left the panel (straight ramps).
 4. Possible debug improvements: a `speak()` so `fm1_remote screen` works; screen mirroring if the RAM allows.
