@@ -33,6 +33,8 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
 void voice_note_off(voice_t v[POLY], int8_t note);
 /* Legato: the gated voice playing `from` moves to `to` (and velocity01) without retriggering its envelope.
  * Returns 0, doing nothing, when no gated voice plays `from`. */
+/* the accent (0..1) the following note-ons and glides take, until set again: TURING's (0 for every other source) */
+void voice_set_accent(float a);
 int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01);
 void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no release tail */
 

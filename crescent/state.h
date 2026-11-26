@@ -78,6 +78,7 @@ typedef struct {
     uint8_t gate_on;           /* held (osc/filter run; envelope may still be releasing after this clears) */
     uint32_t age;              /* plat_ms() at note-on, for oldest-steal */
     float vel;                 /* 0..1: scales the voice's output (TURING's ACCENT, RAINTREE's branch thickness) */
+    float accent;              /* 0..1: TURING's accent on this note: opens the filter and drives it (voice.c) */
     osc_bass_t bass;
     osc_harm_t harm;
     osc_sawx_t sawx;

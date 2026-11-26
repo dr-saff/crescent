@@ -13,6 +13,7 @@ void voice_init_all(voice_t v[POLY])
         v[i].gate_on = 0;
         v[i].age = 0;
         v[i].vel = 1.0f;
+        v[i].accent = 0.0f;
         osc_bass_init(&v[i].bass, (uint32_t)(i + 1));
         osc_harm_init(&v[i].harm);
         osc_sawx_init(&v[i].sawx, (uint32_t)(i + 101));
@@ -83,6 +84,9 @@ static int8_t mono_stack[MONO_STACK]; /* notes held, oldest first: the top is th
 static uint8_t mono_n;
 static int8_t mono_cur = NOTE_NONE;
 static float mono_vel = 1.0f;
+/* the accent the next note-on or glide takes (voice_set_accent: TURING sets it around its own, else 0) */
+static float next_accent;
+void voice_set_accent(float a) { next_accent = fm_clampf(a, 0.0f, 1.0f); }
 
 static int mono_voices(void) { return vmode == VMODE_MONO ? 1 : vmode == VMODE_UNI2 ? 2 : 3; }
 
@@ -114,6 +118,7 @@ static void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int 
         if (vv->note == VOICE_CLAIMED) continue;
         vv->note = note;
         vv->vel = fm_clampf(vel, 0.0f, 1.0f) * GAIN[n - 1];
+        vv->accent = next_accent;
         voice_freq(vv, note_f, 44100.0f);
         if (retrigger || !vv->gate_on) {
             vv->gate_on = 1;
@@ -165,6 +170,7 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     v[i].gate_on = 1;
     v[i].age = now_ms;
     v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
+    v[i].accent = next_accent;
     voice_attacks++;
     voice_freq(&v[i], note_f, 44100.0f);
     plaits_voice_note_on(v[i].plaits_storage.bytes, note_f);
@@ -206,6 +212,7 @@ int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01)
         if (v[i].note == from && v[i].gate_on) {
             v[i].note = to;
             v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
+            v[i].accent = next_accent;
             voice_freq(&v[i], (float)to, 44100.0f);
             plaits_voice_set_note(v[i].plaits_storage.bytes, (float)to);
             return 1;
@@ -280,15 +287,18 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
         if (!vv->gate_on && !envelope_adsr_active(&vv->env))
             vv->note = NOTE_NONE; /* released and settled: free for the next steal */
 
-        if (p->filter_drive > 0.0f) { /* EDIT's K3: pre-filter overdrive, a real soft clip ahead of the filter
-            stage, not cosmetic -- gated so drive=0 (the default) is an exact passthrough */
-            float drive_amt = 1.0f + p->filter_drive * 11.0f; /* 1x (no drive) .. 12x pre-filter gain */
+        if (p->filter_drive > 0.0f || vv->accent > 0.0f) { /* EDIT's K3: pre-filter overdrive, a real soft clip
+            ahead of the filter stage, not cosmetic -- gated so drive=0 (the default) is an exact passthrough. An
+            accented note (TURING) adds up to 4x more */
+            float drive_amt = 1.0f + p->filter_drive * 11.0f + vv->accent * 3.0f; /* 1x .. 15x pre-filter gain */
             raw = fm_tanhf(raw * drive_amt);
         }
 
         cutoff = p->filter_cutoff_hz + p->filter_env_amt * env_val * 8000.0f
                + lfo_cutoff_hz
                + p->filter_cutoff_hz * (fm_exp2f(p->filter_keytrack * (float)(vv->note - 60) / 12.0f) - 1.0f);
+        if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
+            cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
         filter_lp12_set(&vv->filter, cutoff, p->filter_reso, sample_rate);
         filtered = filter_lp12_process(&vv->filter, raw);
         sum += filtered * env_val * vv->vel;

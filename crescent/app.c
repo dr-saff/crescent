@@ -2000,6 +2000,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
+    else if (!strcmp(what, "accent_max_pct")) { int j; *got = 0; for (j = 0; j < POLY; j++) if (voices[j].accent * 100.0f > (float)*got) *got = (int)(voices[j].accent * 100.0f + 0.5f); }
     else if (!strcmp(what, "voice_mode")) *got = patch.voice_mode;
     else if (!strcmp(what, "glo_item")) *got = glo_item;
     else if (!strcmp(what, "reverb_pct")) *got = (int)(patch.reverb_send * 100.0f + 0.5f);

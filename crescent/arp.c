@@ -623,12 +623,14 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
         tie_v = ((float)t + 0.5f) / (float)(1u << bits);
     }
 
+    voice_set_accent(accent ? a->tm_accent : 0.0f); /* accented: louder, the filter opened and driven, by ACCENT */
     if (a->tm_tie && a->sounding_note != NOTE_NONE && voice_glide(v, a->sounding_note, note, vel)) {
         /* the previous note was tied: this one takes its voice over, no new attack */
     } else {
         if (a->sounding_note != NOTE_NONE) voice_note_off(v, a->sounding_note);
         voice_note_on(v, note, vel, now_ms);
     }
+    voice_set_accent(0.0f); /* only TURING's own notes */
     a->sounding_note = note;
     a->gate_open = 1;
     a->tm_tie = (uint8_t)(tie_v < a->tm_legato);
