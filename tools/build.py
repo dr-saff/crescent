@@ -144,6 +144,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              kept are the flash's data cache: fewer of them make big flash reads slower (7 as RAM: 57x
                              over 16 KiB on an FM-1; 2 in daily use there). The host: a buffer of that size stands in.
                              An app's own objects in section .cache_ram come first (the build checks they fit)
+  loader_theme = ["#000000", "#F0E8D8", "#FFB800", "#5F4500"]
+                             the update loader's screen (UPDATING, its bar) in the app's colours instead of the
+                             installer page's cream and coral: background, text, bar, empty bar
   ram_layout = "packed"      one SRAM budget (device/app_packed.ld): the RAM code, .data/.bss and the pool packed from
                              the SRAM's bottom up to the stacks, 8 KiB kept spare, the rest free above _pool_end (the
                              default, "fixed", is device/app.ld: RAM code 32 KiB, .data/.bss 96 KiB, pool 336 KiB, each
@@ -542,9 +545,44 @@ def ldr_wrap(image):
     return ldr_head(crc16(body), 0x20, len(body), 0x41, LOADER_NAME) + body
 
 
+LOADER_THEME = ("SCR_BG", "SCR_FG", "SCR_BAR", "SCR_TRACK")   # fm1.toml loader_theme's four, in this order
+
+
+def rgb565(hexcol):
+    """"#RRGGBB" -> the panel's RGB565, as ldr_screen.c writes its colours"""
+    v = int(hexcol.lstrip("#"), 16)
+    return ((v >> 19 & 0x1F) << 11) | ((v >> 10 & 0x3F) << 5) | (v >> 3 & 0x1F)
+
+
+def loader_source():
+    """felucca-bsp's loader, or with fm1.toml's loader_theme a copy whose screen takes the app's colours. Only the
+    four colour constants change (each replacement must apply: the build stops otherwise); the copy's own "../chip"
+    and "../boards" includes still reach the submodule through -I BSP/chip, so the submodule stays untouched."""
+    theme = CONF.get("loader_theme")
+    src = BSP / "loader"
+    if not theme:
+        return src
+    if len(theme) != 4 or not all(re.fullmatch(r"#[0-9A-Fa-f]{6}", c) for c in theme):
+        raise SystemExit('loader_theme: four "#RRGGBB" colours: background, text, bar, empty bar')
+    out = LDR / "src" / "loader"
+    out.mkdir(parents=True, exist_ok=True)
+    for f in src.iterdir():
+        if f.is_file():
+            (out / f.name).write_bytes(f.read_bytes())
+    scr = (src / "ldr_screen.c").read_text()
+    for name, col in zip(LOADER_THEME, theme):
+        new, n = re.subn(rf"(#define {name} )0x[0-9A-Fa-f]{{4}}u", rf"\g<1>0x{rgb565(col):04X}u", scr)
+        if n != 1:
+            raise SystemExit(f"loader_theme: {name} not found once in ldr_screen.c")
+        scr = new
+    (out / "ldr_screen.c").write_text(scr)
+    print("loader: screen in the app's colours (" + ", ".join(theme) + ")")
+    return out
+
+
 def build_loader():
     LDR.mkdir(parents=True, exist_ok=True)
-    src = BSP / "loader"
+    src = loader_source()
     flags = [*CFLAGS, *inc(BSP / "chip", BSP / "boards" / "fm1")]
     tc_all(("cc", "-c", src / "crt0_ldr.S", "-o", LDR / "crt0_ldr.o"),
            ("cc", *flags, "-c", src / "loader.c", "-o", LDR / "loader.o"))

@@ -21,6 +21,10 @@ cpu2 = true
 cpu2_fallback = true
 cpu2_stack = 4096
 
+# The update loader's screen (UPDATING, DO NOT UNPLUG, the bar) in Crescent's colours: black, warm white, the
+# Digitakt yellow, its dim shade for the empty bar (colors.h). Colours only: felucca-bsp's loader is untouched.
+loader_theme = ["#000000", "#F0E8D8", "#FFB800", "#5F4500"]   # background, text, bar, empty bar
+
 # Real Mutable Instruments Plaits engines (MIT), vendored unmodified under third_party/vendor/mutable-instruments,
 # plus our own extern-"C" wrapper (plaits_wrap.cc), compiled for host, web, and the real device (tools/build.py's
 # cxx support, docs/HARDWARE_BRINGUP.md Phase 1). See lib/plaits_voice.h and docs/ALPHA.md.
