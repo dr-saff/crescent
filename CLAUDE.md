@@ -47,18 +47,18 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 ## Status (2026-11-26)
 
-- `main` has the first hardware round merged with another agent's 8 Plaits 1.2 engines (24 in all). It builds,
-  all tests pass, and 32,856 B of SRAM are free.
-- On the user's FM-1: the build **before** that merge (the hardware round, without the 8 new engines).
+- On the user's FM-1: current `main`. Plaits is **confirmed by ear** (the FPU fix works). Engine levels were matched
+  in the host (WAVETABLE was ~25 dB low).
+- The analog clock is **dropped** for good (the TRS jack is MIDI in only; findings stay in
+  `docs/HARDWARE_BRINGUP.md` Phase 5).
+- HOME shows the live audio CPU %, its peak and the late (overrun) audio blocks: the way to check load on the device.
 
 ## Next
 
-1. Flash the current `main`. Confirm **by ear** and with a USB recording that the Plaits engines sound right
-   with the FPU fix. Compare a recording with the host's render of the same engine.
-2. User to try on hardware: the Clouds reverb and its K4 send, the reworked STEP sequencer (keys sound, the same
-   note clears a step, REC quantizes, SELECT = step, K1 = length), TURING, RAINTREE, and the EDIT envelope view.
-3. Parked: an analog clock. TRS **out** is impossible: the jack is a MIDI input only. TRS **in** might work (the
-   test plan is in `docs/HARDWARE_BRINGUP.md` Phase 5). The open question to the user: USB MIDI clock out, and/or a
-   sync pulse on one audio channel.
-4. Possible debug improvements: turn on `crash_history`/`debug_stats`; a `speak()` so `fm1_remote screen` works;
-   screen mirroring if the RAM allows.
+1. Open: with FX CLOUD on, the user hears an odd sound and lag. Read HOME's CPU/LATE readout with it on. If the
+   render is over budget, the FM-1's second core (`plat_cpu2_run`, `include/plat.h`) can take part of it (the FX
+   or a voice), or the grain engine gets cheaper (8 grains, a cosine and two integer modulos each, per sample).
+2. User to try on hardware: TURING (RANGE/ACCENT/LEGATO), MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, the Clouds
+   reverb, the STEP sequencer, RAINTREE (now latching).
+3. Open question: ASR's DEST is unreachable (its four knobs are ATK/SUS/REL/SLOPE).
+4. Possible debug improvements: a `speak()` so `fm1_remote screen` works; screen mirroring if the RAM allows.
