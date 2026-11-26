@@ -1779,6 +1779,17 @@ static void draw_boot_splash(void)
     cv_text((240 - text_w(&FONT_M, APP_NAME)) / 2, oy + CRESCENT_LOGO_H + 6, &FONT_M, APP_NAME, CR_YELLOW);
 }
 
+#ifdef APP_SPLASH
+/* fm1-base's first screen at power-on, before app_init: the same logo the app then holds for BOOT_SPLASH_MS, so the
+ * boot shows one picture throughout (device only; the host and the web start straight in app_frame) */
+void app_splash(void)
+{
+    cv_begin(240, 240, C_BLACK);
+    draw_boot_splash();
+    cv_blit(0, 0);
+}
+#endif
+
 static void draw(void)
 {
     char t[24];
