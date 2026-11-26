@@ -40,5 +40,5 @@ void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no r
 int voice_any_active(const voice_t v[POLY]);
 
 /* One sample, mixed across every active voice, roughly -1..1 before the master/FX stage.
- * lfo_value: -1..1, the shared LFO's current output; the patch says where it goes (p->lfo_dest). */
+ * lfo_value: the shared LFO's current output, its depth already in (-depth..depth); p->lfo_dest says where it goes. */
 float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, float lfo_value);

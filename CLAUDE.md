@@ -8,7 +8,8 @@ real hardware showed. This file is the handoff between sessions and machines: up
 ## The synth (the user's design)
 
 - A single-part synth with an OP-1-style modal UI: one screen per button. SEQ (KEYS/STEP), ARP
-  (off/ARP/TURING/RAINTREE/MARBLES; `docs/MARBLES.md`), SEL (oscillator: 3 own + 24 Plaits engines), ENV, EDIT (filter), LFO (+ looping ASR),
+  (off/ARP/TURING/RAINTREE/MARBLES; `docs/MARBLES.md`), SEL (oscillator: 3 own + 24 Plaits engines), ENV, EDIT (filter), LFO (TRI/SQUARE/TURING/MARBLES/ASR;
+  K4 = DEST; TURING/MARBLES are tempo-locked stepped versions of the arps),
   FX (clip, Clouds reverb, Clouds/Beads-style granular; K4 = one-knob Clouds reverb send everywhere), GLO (VOICES:
   POLY x3 / MONO / UNISON x2 / UNISON x3).
 - UI rules the user set:
@@ -28,7 +29,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - Device: `.venv/bin/python tools/build.py crescent`
   - Simulator: `tools/build.py crescent --host`
   - Browser emulator: `tools/build.py crescent --web`
-- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,step,reverb,marbles,turing,voices}.txt OUTDIR` (all must pass).
+- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,step,reverb,marbles,turing,voices,lfo}.txt OUTDIR` (all must pass).
 - Flash: `.venv/bin/python tools/fm1_install.py crescent/build/crescent.fwsc --yes`. `--info` shows what runs:
   identity `FM-1_9000`. macOS may show the MIDI port under an old cached name ("Mutable Dreams FM-1").
   Rescue: hold OCT- at power-on.

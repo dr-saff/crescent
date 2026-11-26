@@ -55,7 +55,10 @@ static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRT
 
 /* LFO_ASR: a free-running, self-looping ASR envelope used as an LFO shape (K1-4 remap to Attack/Sustain/
  * Release/Slope while it's selected; see docs/ALPHA.md). */
-enum { LFO_TRIANGLE, LFO_SQUARE, LFO_RANDOM, LFO_ASR, N_LFOSHAPE };
+/* TURING and MARBLES: the arps' generators as stepped modulation, one step per LFO_DIV of the tempo. MARBLES took
+ * RANDOM's place: with DEJA VU fully right and SPREAD at 50% it is a plain sample & hold. */
+enum { LFO_TRIANGLE, LFO_SQUARE, LFO_TURING, LFO_MARBLES, LFO_ASR, N_LFOSHAPE };
+enum { LFODIV_16TH, LFODIV_8TH, LFODIV_4TH, LFODIV_HALF, LFODIV_1BAR, LFODIV_2BAR, LFODIV_4BAR, N_LFODIV };
 /* LFODEST_ALGO (the spec's "ALGORITHM" destination) is reinterpreted as filter cutoff: modulating which
  * oscillator algorithm is selected isn't a continuous, modulatable thing. LFODEST_SELECT (the spec's "SELECT")
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
@@ -230,8 +233,13 @@ typedef struct {
 
     uint8_t lfo_shape, lfo_dest;
     float lfo_rate_hz, lfo_depth;
-    float lfo_asr_attack, lfo_asr_sustain, lfo_asr_release; /* seconds, 0..1, seconds: LFO_ASR's K1-3 */
+    float lfo_asr_attack, lfo_asr_sustain, lfo_asr_release; /* seconds: LFO_ASR's K1-3 (SUS: the hold at the top) */
     float lfo_asr_slope;                                    /* 0..1: LFO_ASR's K4, envelope_adsr_shape's shape01 */
+    uint8_t lfo_div;                  /* LFODIV_*: TURING/MARBLES step length, locked to the tempo */
+    uint8_t lfo_tm_length;            /* TURING SELECT: 1..16 */
+    uint8_t lfo_mb_length;            /* MARBLES SELECT: 1..16 */
+    float lfo_tm_prob;                /* TURING K1 (its K2 SCALE is lfo_depth) */
+    float lfo_mb_dejavu, lfo_mb_spread; /* MARBLES K2, K3 (SPREAD is its depth too: the module has no other) */
 
     uint8_t fx_algo;
     float fx_k[4];

@@ -30,7 +30,9 @@ static void patch_defaults(patch_t *p)
     p->filter_drive = 0.0f; /* EDIT's new K3: off by default (an exact passthrough, see voice.c) */
     p->lfo_shape = LFO_TRIANGLE; p->lfo_dest = LFODEST_NONE;
     p->lfo_rate_hz = 2.0f; p->lfo_depth = 0.3f;
-    p->lfo_asr_attack = 0.1f; p->lfo_asr_sustain = 0.7f; p->lfo_asr_release = 0.3f; p->lfo_asr_slope = 0.5f;
+    p->lfo_asr_attack = 0.1f; p->lfo_asr_sustain = 0.2f; p->lfo_asr_release = 0.3f; p->lfo_asr_slope = 0.5f;
+    p->lfo_div = LFODIV_4TH; p->lfo_tm_length = 8; p->lfo_mb_length = 8;
+    p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->lfo_mb_spread = 0.5f;
     p->fx_algo = FX_CLIP;
     for (i = 0; i < 4; i++) p->fx_k[i] = 0.3f;
     p->fx_k[1] = 1.0f; /* clip's K2 (output level) at unity by default */
@@ -53,10 +55,16 @@ static arp_t arp;
 static fx_state_t fx PLAT_POOL;
 
 static float lfo_phase;    /* 0..1 turns */
-static uint32_t lfo_rng = 2463534242U;
-static float lfo_sh_value; /* LFO_RANDOM: held sample-and-hold value */
-static envelope_adsr_t lfo_asr_env; /* LFO_ASR: a free-running loop, reusing lib/envelope_adsr.h's engine
-    rather than a second implementation -- see lfo_process and lfo_asr_apply */
+static float lfo_asr_t;    /* LFO_ASR: seconds into the attack + hold + release loop */
+static float lfo_last, lfo_mark; /* test hooks: the last output (app_render), and one kept by "lfo_mark" */
+static float lfo_step_phase; /* TURING/MARBLES: 0..1 of one LFO_DIV step */
+static float lfo_step_target, lfo_step_out; /* the stepped value (-1..1, before depth), and it slewed ~3 ms */
+static tm_t lfo_tm;          /* TURING: its own register, apart from the arp's */
+static uint8_t lfo_tm_pos;   /* TURING: steps so far mod length, for the drawing (as the arp's tm_pos) */
+static marbles_rseq_t lfo_mb_seq; /* MARBLES: a Deja Vu loop of uniforms */
+static uint32_t lfo_mb_rng = 0x4C464F4Du;
+static uint8_t lfo_mb_beat;  /* MARBLES: cell of the last step, for the drawing */
+static float lfo_mb_viz[MARBLES_MAX_LEN]; /* MARBLES: the uniform last played in each cell */
 
 static uint8_t screen = SCR_HOME;
 static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this plat_ms() deadline; set properly
@@ -99,7 +107,9 @@ static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING"
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
-static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "RANDOM", "ASR"};
+static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "TURING", "MARBLES", "ASR"};
+static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
+static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
 static const char *const LFODEST_NAMES[N_LFODEST] = {
     "NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4", "FX K1", "FX K2", "FX K3", "FX K4"
 };
@@ -394,24 +404,42 @@ static int input_edit(uint32_t k, int32_t e)
 
 /* SELECT = DEPTH (was K2); K2 is freed for LFO's destination (was SELECT), now a plain K-knob choice rather
  * than a fullscreen list, same convention as ARP's direction on K4 (docs/ALPHA.md). */
-static void lfo_asr_apply(void); /* defined with lfo_process, below: pushes patch.lfo_asr_* into lfo_asr_env */
+
+/* ASR times: on a 10 ms grid, so the dials read 2000ms, not 1999ms, after 180 detents of float steps */
+static float lfo_time_step(float cur, int32_t e, float lo)
+{
+    return fm_clampf((float)(int32_t)(cur * 100.0f + 0.5f) * 0.01f + (float)e * 0.01f, lo, 4.0f);
+}
 
 static int input_lfo(uint32_t k, int32_t e)
 {
+    uint8_t sh = patch.lfo_shape;
     if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
+    /* K4 is the destination on every shape but ASR (its four times and slope take K1-4) */
+    if (k == EN_K4 && sh != LFO_ASR && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_param("LFO DESTINATION"); return 1; }
+    if (sh == LFO_TURING) { /* as the TURING arp: SELECT LENGTH, K1 PROB, K2 SCALE (the module's; = depth), K3 RATE */
+        if (k == EN_SELECT) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, 16); touch_param("LENGTH"); return 1; }
+        if (k == EN_K1) { patch.lfo_tm_prob = step01(patch.lfo_tm_prob, e, 0.02f); touch_param("PROBABILITY"); return 1; }
+        if (k == EN_K2) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("SCALE"); return 1; }
+        if (k == EN_K3 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
+        return 0;
+    }
+    if (sh == LFO_MARBLES) { /* as the MARBLES arp: SELECT LENGTH, K1 RATE (its GATES), K2 DEJA VU, K3 SPREAD */
+        if (k == EN_SELECT) { patch.lfo_mb_length = (uint8_t)clampi(patch.lfo_mb_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); return 1; }
+        if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
+        if (k == EN_K2) { patch.lfo_mb_dejavu = step01(patch.lfo_mb_dejavu, e, 0.02f); touch_param("DEJA VU"); return 1; }
+        if (k == EN_K3) { patch.lfo_mb_spread = step01(patch.lfo_mb_spread, e, 0.02f); touch_param("SPREAD"); return 1; }
+        return 0;
+    }
     if (k == EN_SELECT && e) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("LFO DEPTH"); return 1; }
-    /* LFO_ASR takes over K1-4 for its own Attack/Sustain/Release/Slope (docs/ALPHA.md); RATE/DESTINATION are
-     * unreachable while it's selected (RATE doesn't apply -- ASR's own A/R times define its loop period
-     * instead -- and DESTINATION simply keeps whatever it was last set to from another shape). */
-    if (patch.lfo_shape == LFO_ASR) {
-        if (k == EN_K1) { patch.lfo_asr_attack = fm_clampf(patch.lfo_asr_attack + (float)e * 0.01f, 0.001f, 4.0f); touch_param("ATTACK"); lfo_asr_apply(); return 1; }
-        if (k == EN_K2) { patch.lfo_asr_sustain = step01(patch.lfo_asr_sustain, e, 0.02f); touch_param("SUSTAIN"); lfo_asr_apply(); return 1; }
-        if (k == EN_K3) { patch.lfo_asr_release = fm_clampf(patch.lfo_asr_release + (float)e * 0.01f, 0.001f, 4.0f); touch_param("RELEASE"); lfo_asr_apply(); return 1; }
-        if (k == EN_K4) { patch.lfo_asr_slope = step01(patch.lfo_asr_slope, e, 0.02f); touch_param("SLOPE"); lfo_asr_apply(); return 1; }
+    if (sh == LFO_ASR) { /* ATK, SUS (the hold at the top, a time), REL, SLOPE; the destination is set from another shape */
+        if (k == EN_K1) { patch.lfo_asr_attack = lfo_time_step(patch.lfo_asr_attack, e, 0.001f); touch_param("ATTACK"); return 1; }
+        if (k == EN_K2) { patch.lfo_asr_sustain = lfo_time_step(patch.lfo_asr_sustain, e, 0.0f); touch_param("SUSTAIN"); return 1; }
+        if (k == EN_K3) { patch.lfo_asr_release = lfo_time_step(patch.lfo_asr_release, e, 0.001f); touch_param("RELEASE"); return 1; }
+        if (k == EN_K4) { patch.lfo_asr_slope = step01(patch.lfo_asr_slope, e, 0.02f); touch_param("SLOPE"); return 1; }
         return 0;
     }
     if (k == EN_K1) { patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f); touch_param("LFO RATE"); return 1; }
-    if (k == EN_K2 && e) { patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST); touch_param("LFO DESTINATION"); return 1; }
     return 0;
 }
 
@@ -552,40 +580,74 @@ static void input(void)
 void app_input_only(void) { input(); }
 
 /* ------------------------------------------------------------------- audio --- */
-/* Pushes the patch's current A/S/R/Slope into lfo_asr_env. Called once at init and whenever LFO_ASR's K1-4
- * change (input_lfo) -- decay_s is fixed deliberately tiny (not a control the user asked for): attack always
- * rises to 1.0 internally, then this near-instant decay snaps it to the Sustain level before release begins,
- * reusing envelope_adsr_t's existing attack/decay/sustain/release machinery unmodified rather than writing a
- * second envelope engine just to drop one stage. */
-static void lfo_asr_apply(void)
+/* LFO_ASR's level, 0..1, at t seconds into its loop: up over ATTACK, held at the top for SUS, down over RELEASE
+ * (both curves envelope_adsr_shape's SLOPE), then again. Shared by the engine and the drawing. */
+static float lfo_asr_at(float t)
 {
-    envelope_adsr_set(&lfo_asr_env, patch.lfo_asr_attack, 0.005f, patch.lfo_asr_sustain, patch.lfo_asr_release, 44100.0f);
-    envelope_adsr_set_shape(&lfo_asr_env, patch.lfo_asr_slope);
+    float a = patch.lfo_asr_attack, h = patch.lfo_asr_sustain, r = patch.lfo_asr_release;
+    if (t < a) return envelope_adsr_shape(t / a, patch.lfo_asr_slope);
+    t -= a;
+    if (t < h) return 1.0f;
+    t -= h;
+    if (t < r) return 1.0f - envelope_adsr_shape(t / r, patch.lfo_asr_slope);
+    return 0.0f;
 }
 
+static float lfo_asr_period(void) { return patch.lfo_asr_attack + patch.lfo_asr_sustain + patch.lfo_asr_release; }
+
+/* TURING's register rotated left by k within its L bits, as a level 0..1: its value k steps from now, while the
+ * loop holds (what the drawing shows in each cell). */
+static float lfo_tm_level(uint16_t reg, uint8_t L, uint8_t k)
+{
+    uint16_t mask = (uint16_t)((1u << L) - 1u);
+    reg &= mask;
+    k = (uint8_t)(k % L);
+    if (k) reg = (uint16_t)(((reg << k) | (reg >> (L - k))) & mask);
+    return (float)reg / (float)mask;
+}
+
+/* One step of TURING or MARBLES: a new target level, -1..1 before depth. */
+static void lfo_step(void)
+{
+    if (patch.lfo_shape == LFO_TURING) {
+        tm_set_length(&lfo_tm, patch.lfo_tm_length);
+        tm_set_probability(&lfo_tm, patch.lfo_tm_prob);
+        tm_clock(&lfo_tm);
+        lfo_tm_pos = (uint8_t)((lfo_tm_pos + 1u) % lfo_tm.length);
+        lfo_step_target = lfo_tm_level(lfo_tm.shift_register, lfo_tm.length, 0) * 2.0f - 1.0f;
+    } else {
+        float u;
+        marbles_rseq_set_length(&lfo_mb_seq, patch.lfo_mb_length);
+        u = marbles_rseq_next(&lfo_mb_seq, patch.lfo_mb_dejavu, &lfo_mb_rng);
+        lfo_mb_beat = (uint8_t)((lfo_mb_beat + 1u) % lfo_mb_seq.length);
+        lfo_mb_viz[lfo_mb_beat] = u;
+        lfo_step_target = marbles_shape(u, patch.lfo_mb_spread, 0.5f) * 2.0f - 1.0f;
+    }
+}
+
+/* The LFO's output for this sample, depth applied: what the destinations add (voice.c, the FX in app_render). */
 static float lfo_process(void)
 {
     float v;
     if (patch.lfo_shape == LFO_ASR) {
-        /* free-running and self-looping (docs/ALPHA.md): "rises over Attack, holds at Sustain, falls over
-         * Release, then loops" -- the "hold" is the instant the near-zero decay above reaches ENV_SUSTAIN, not
-         * a separate dwell time (no knob was given for one); gate back on the moment it idles, forever. */
-        if (lfo_asr_env.stage == ENV_SUSTAIN) envelope_adsr_gate_off(&lfo_asr_env);
-        else if (lfo_asr_env.stage == ENV_IDLE) envelope_adsr_gate_on(&lfo_asr_env);
-        return envelope_adsr_process(&lfo_asr_env) * 2.0f - 1.0f; /* envelope's 0..1 -> LFO's -1..1 */
+        float period = lfo_asr_period();
+        lfo_asr_t += 1.0f / 44100.0f;
+        if (lfo_asr_t >= period) lfo_asr_t -= period;
+        if (lfo_asr_t >= period || lfo_asr_t < 0.0f) lfo_asr_t = 0.0f; /* the times just shrank under it */
+        return (lfo_asr_at(lfo_asr_t) * 2.0f - 1.0f) * patch.lfo_depth;
+    }
+    if (patch.lfo_shape == LFO_TURING || patch.lfo_shape == LFO_MARBLES) {
+        float spstep = LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f / patch.tempo_bpm * 44100.0f;
+        lfo_step_phase += 1.0f / spstep;
+        if (lfo_step_phase >= 1.0f) { lfo_step_phase -= 1.0f; lfo_step(); }
+        lfo_step_out += (lfo_step_target - lfo_step_out) * 0.008f; /* ~3 ms: steps, without clicks */
+        /* MARBLES: SPREAD is the depth (0% holds still), as on the module */
+        return lfo_step_out * (patch.lfo_shape == LFO_TURING ? patch.lfo_depth : 1.0f);
     }
     lfo_phase += patch.lfo_rate_hz / 44100.0f;
-    if (lfo_phase >= 1.0f) {
-        lfo_phase -= 1.0f;
-        lfo_rng ^= lfo_rng << 13; lfo_rng ^= lfo_rng >> 17; lfo_rng ^= lfo_rng << 5;
-        lfo_sh_value = (float)(int32_t)lfo_rng * (1.0f / 2147483648.0f);
-    }
-    switch (patch.lfo_shape) {
-    case LFO_SQUARE: v = lfo_phase < 0.5f ? 1.0f : -1.0f; break;
-    case LFO_RANDOM: v = lfo_sh_value; break;
-    default: v = 4.0f * fm_fabsf(lfo_phase - 0.5f) - 1.0f; break; /* triangle */
-    }
-    return v;
+    if (lfo_phase >= 1.0f) lfo_phase -= 1.0f;
+    v = patch.lfo_shape == LFO_SQUARE ? (lfo_phase < 0.5f ? 1.0f : -1.0f) : 4.0f * fm_fabsf(lfo_phase - 0.5f) - 1.0f;
+    return v * patch.lfo_depth;
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -595,6 +657,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     midi_in();
     for (i = 0; i < n; i++) {
         float lfo_v = lfo_process();
+        lfo_last = lfo_v;
         float s;
         const patch_t *fx_patch = &patch;
         patch_t fx_mod;
@@ -606,7 +669,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
              * saved patch itself -- fx_process takes a plain patch_t, so the copy is passed in its place */
             int slot = patch.lfo_dest - LFODEST_FXK1;
             fx_mod = patch;
-            fx_mod.fx_k[slot] = fm_clampf(patch.fx_k[slot] + lfo_v * patch.lfo_depth, 0.0f, 1.0f);
+            fx_mod.fx_k[slot] = fm_clampf(patch.fx_k[slot] + lfo_v, 0.0f, 1.0f); /* lfo_v has the depth in */
             fx_patch = &fx_mod;
         }
         s = fx_process(&fx, fx_patch, s, 44100.0f);
@@ -1366,47 +1429,37 @@ static void draw_edit_screen(void)
  * treatment Raintree's tree gets). RANDOM has no history buffer to scroll through, so its "waveform" is an
  * illustrative staircase (a deterministic function of position, not the live held sample) -- the cursor is
  * still the real thing moving over it. */
-/* LFO_ASR's shape over one display cycle, 0..1 split between the attack and release portions by their actual
- * relative durations (so turning ATK/REL visibly widens/narrows each half), each shaped by envelope_adsr_shape
- * (the same function the real engine in lfo_process uses) and scaled by the Sustain level (the peak the
- * attack actually reaches) -- then rescaled 0..1 -> -1..1 like every other shape here. */
-static float lfo_asr_shape_value(float frac)
-{
-    float wa = patch.lfo_asr_attack, wr = patch.lfo_asr_release;
-    float total = wa + wr < 0.001f ? 0.001f : wa + wr;
-    float split = fm_clampf(wa / total, 0.05f, 0.95f);
-    float val01;
-    if (frac < split) val01 = envelope_adsr_shape(frac / split, patch.lfo_asr_slope) * patch.lfo_asr_sustain;
-    else val01 = patch.lfo_asr_sustain * (1.0f - envelope_adsr_shape((frac - split) / (1.0f - split), patch.lfo_asr_slope));
-    return val01 * 2.0f - 1.0f;
-}
-
-/* Where lfo_asr_env actually is right now, mapped into the same 0..1 "frac" space draw_lfo_waveform's static
- * shape uses, so the live cursor (ASR has no lfo_phase of its own -- it runs on lfo_asr_env's stage/t instead)
- * lands in the right place. Only ATTACK and RELEASE have real width in the display (the decay stage is a
- * near-instant implementation detail, see lfo_asr_apply): both other stages just read as "at the start". */
-static float lfo_asr_frac(void)
-{
-    float wa = patch.lfo_asr_attack, wr = patch.lfo_asr_release;
-    float total = wa + wr < 0.001f ? 0.001f : wa + wr;
-    float split = fm_clampf(wa / total, 0.05f, 0.95f);
-    if (lfo_asr_env.stage == ENV_RELEASE) return split + lfo_asr_env.t * (1.0f - split);
-    if (lfo_asr_env.stage == ENV_ATTACK) return lfo_asr_env.t * split;
-    return 0.0f;
-}
-
-/* The selected shape's value, -1..1, at fraction frac (0..1) through one cycle. Shared by the waveform trace
- * and the live cursor so the dot always lands exactly on the curve it's drawn over. */
+/* The selected shape's value, -1..1, at fraction frac (0..1) through one cycle (ASR: through its loop). Shared by
+ * the waveform trace and the live cursor so the dot always lands exactly on the curve it's drawn over. */
 static float lfo_shape_value(float frac)
 {
     if (patch.lfo_shape == LFO_SQUARE) return frac < 0.5f ? 1.0f : -1.0f;
-    if (patch.lfo_shape == LFO_RANDOM) {
-        uint32_t step = (uint32_t)(frac * 8.0f), h = step * 2654435761u ^ 0x9E3779B9u;
-        h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
-        return (float)(h & 0xFFFFu) / 32768.0f - 1.0f;
-    }
-    if (patch.lfo_shape == LFO_ASR) return lfo_asr_shape_value(frac);
+    if (patch.lfo_shape == LFO_ASR) return lfo_asr_at(frac * lfo_asr_period()) * 2.0f - 1.0f;
     return 4.0f * fm_fabsf(frac - 0.5f) - 1.0f; /* triangle */
+}
+
+/* TURING / MARBLES: the loop as a row of stepped levels that stay put, a green read head moving through them (as
+ * the TURING arp's grid). TURING: cell j holds the register's level when the head is there, from the register
+ * now (rotated); a flipped bit changes cells in place. MARBLES: the level each cell last played. */
+static void draw_lfo_steps(void)
+{
+    const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
+    int turing = patch.lfo_shape == LFO_TURING;
+    uint8_t L = turing ? lfo_tm.length : lfo_mb_seq.length, head = turing ? (uint8_t)(lfo_tm_pos % L) : lfo_mb_beat, j;
+    int32_t cy = (y0 + y1) / 2, cw = (x1 - x0) / 16, xs = 120 - (cw * L) / 2, prev_y = 0;
+    float amp = (float)(y1 - y0) / 2.0f;
+    if (turing && L != patch.lfo_tm_length) L = patch.lfo_tm_length; /* the next step applies it: show it now */
+    cv_line(x0, cy, x1, cy, C_LINE);
+    for (j = 0; j < L; j++) {
+        float lv;
+        int32_t x = xs + j * cw, y;
+        if (turing) lv = (lfo_tm_level(lfo_tm.shift_register, lfo_tm.length, (uint8_t)((j + L - head) % L)) * 2.0f - 1.0f) * patch.lfo_depth;
+        else lv = marbles_shape(lfo_mb_viz[j], patch.lfo_mb_spread, 0.5f) * 2.0f - 1.0f;
+        y = cy - (int32_t)(lv * amp);
+        if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
+        cv_rect(x, y - 1, cw, 3, j == head ? CR_GREEN : CR_YELLOW);
+        prev_y = y;
+    }
 }
 
 static void draw_lfo_waveform(void)
@@ -1415,7 +1468,7 @@ static void draw_lfo_waveform(void)
     const int32_t n = 120;
     int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy, cursor_x, cursor_y;
     float amp = (float)(y1 - y0) / 2.4f;
-    float cursor_frac = patch.lfo_shape == LFO_ASR ? lfo_asr_frac() : lfo_phase;
+    float cursor_frac = patch.lfo_shape == LFO_ASR ? lfo_asr_t / lfo_asr_period() : lfo_phase;
     cv_line(x0, cy, x1, cy, C_LINE);
     for (i = 0; i < n; i++) {
         float frac = (float)i / (float)(n - 1), v = lfo_shape_value(frac);
@@ -1432,23 +1485,41 @@ static void draw_lfo_waveform(void)
 static void draw_lfo_screen(void)
 {
     char t[16];
-    title(LFOSHAPE_NAMES[patch.lfo_shape]);
-    select_pct("DEPTH", patch.lfo_depth);
-    draw_lfo_waveform();
-    if (patch.lfo_shape == LFO_ASR) {
-        /* K1-4 taken over for Attack/Sustain/Release/Slope; RATE/DESTINATION sit out this shape entirely
-         * (docs/ALPHA.md) -- DESTINATION still applies in the background, just unreachable from here */
+    uint8_t sh = patch.lfo_shape;
+    title(LFOSHAPE_NAMES[sh]);
+    if (sh == LFO_TURING) {
+        select_num("LENGTH", (float)(patch.lfo_tm_length - 1) / 15.0f, 1, 16, "");
+        draw_lfo_steps();
+        if (patch.lfo_tm_prob <= 0.0f) knob(0, "PROB", 0.0f, "LOCK");
+        else if (patch.lfo_tm_prob >= 1.0f) knob(0, "PROB", 1.0f, "x2 LOCK");
+        else knob_pct(0, "PROB", patch.lfo_tm_prob);
+        knob_pct(1, "SCALE", patch.lfo_depth);
+        knob(2, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
+    } else if (sh == LFO_MARBLES) {
+        select_num("LENGTH", (float)(patch.lfo_mb_length - 1) / 15.0f, 1, 16, "");
+        draw_lfo_steps();
+        knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
+        if (marbles_is_locked(patch.lfo_mb_dejavu)) knob(1, "DEJA VU", patch.lfo_mb_dejavu, "LOCK");
+        else knob_pct(1, "DEJA VU", patch.lfo_mb_dejavu);
+        knob_pct(2, "SPREAD", patch.lfo_mb_spread);
+    } else {
+        select_pct("DEPTH", patch.lfo_depth);
+        draw_lfo_waveform();
+    }
+    if (sh == LFO_ASR) {
         knob_num(0, "ATK", patch.lfo_asr_attack / 4.0f, 0, 4000, "ms");
-        knob_pct(1, "SUS", patch.lfo_asr_sustain);
+        knob_num(1, "SUS", patch.lfo_asr_sustain / 4.0f, 0, 4000, "ms");
         knob_num(2, "REL", patch.lfo_asr_release / 4.0f, 0, 4000, "ms");
         knob_pct(3, "SLOPE", patch.lfo_asr_slope);
-    } else {
+        return;
+    }
+    if (sh == LFO_TRIANGLE || sh == LFO_SQUARE) {
         float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
         itoa_dec((int32_t)(patch.lfo_rate_hz * 100.0f), t);
         str_append(t, "cHz");
         knob(0, "RATE", rate01, t);
-        knob(1, "DEST", (float)patch.lfo_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[patch.lfo_dest]);
     }
+    knob(3, "DEST", (float)patch.lfo_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[patch.lfo_dest]);
 }
 
 static void draw_fx_screen(void)
@@ -1615,10 +1686,11 @@ void app_init(void)
     seq_init(&seq);
     arp_init(&arp);
     fx_init(&fx);
-    envelope_adsr_init(&lfo_asr_env);
+    tm_init(&lfo_tm, 0x4C54524Du);
+    marbles_rseq_init(&lfo_mb_seq, 8, &lfo_mb_rng);
+    for (i = 0; i < MARBLES_MAX_LEN; i++) lfo_mb_viz[i] = marbles_rseq_slot(&lfo_mb_seq, (uint8_t)(i % 8));
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
     settings_load();
-    lfo_asr_apply();
     boot_splash_until = plat_ms() + BOOT_SPLASH_MS;
 }
 
@@ -1641,6 +1713,11 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
     else if (!strcmp(what, "voice_mode")) *got = patch.voice_mode;
+    else if (!strcmp(what, "lfo_shape")) *got = patch.lfo_shape;
+    else if (!strcmp(what, "lfo_out_pct")) *got = (int)(lfo_last * 100.0f + (lfo_last < 0.0f ? -0.5f : 0.5f));
+    else if (!strcmp(what, "lfo_mark")) { lfo_mark = lfo_last; *got = 0; } /* "expect lfo_mark 0" keeps the output */
+    else if (!strcmp(what, "lfo_diff_pmil")) *got = (int)(fm_fabsf(lfo_last - lfo_mark) * 1000.0f + 0.5f);
+    else if (!strcmp(what, "lfo_restart")) { lfo_asr_t = 0.0f; lfo_step_phase = 0.0f; *got = 0; }
     else if (!strcmp(what, "tm_legato_pct")) *got = (int)(arp.tm_legato * 100.0f + 0.5f);
     else if (!strcmp(what, "attacks_mark")) { static_attacks_mark = voice_attacks; *got = 0; } /* "expect attacks_mark 0" starts a count */
     else if (!strcmp(what, "attacks_since")) *got = (int)(voice_attacks - static_attacks_mark); /* note-ons since the mark (legato: fewer) */ /* bit k: key k lit for a latched note */

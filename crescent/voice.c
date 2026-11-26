@@ -253,7 +253,7 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
 {
     int i;
     float sum = 0.0f;
-    float lfo_cutoff_hz = p->lfo_dest == LFODEST_CUTOFF ? lfo_value * p->lfo_depth * 6000.0f : 0.0f;
+    float lfo_cutoff_hz = p->lfo_dest == LFODEST_CUTOFF ? lfo_value * 6000.0f /* lfo_value has the depth in (app.c lfo_process) */ : 0.0f;
     for (i = 0; i < POLY; i++) {
         voice_t *vv = &v[i];
         float raw, env_val, cutoff, filtered;
@@ -286,7 +286,7 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
         float k[4];
         int j;
         for (j = 0; j < 4; j++) k[j] = p->osc_k[j];
-        k[slot] = fm_clampf(k[slot] + lfo_value * p->lfo_depth, 0.0f, 1.0f);
+        k[slot] = fm_clampf(k[slot] + lfo_value, 0.0f, 1.0f);
         for (i = 0; i < POLY; i++) {
             if (p->osc_algo == OSC_BASS) {
                 osc_bass_set_saturate(&v[i].bass, k[0]);

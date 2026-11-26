@@ -1,0 +1,45 @@
+# LFO TURING / MARBLES (stepped, tempo-locked) and ASR with SUS as a hold time. 120 BPM.
+wait 2500
+tap LFO
+wait 30
+turn ALGO 2
+wait 1200
+expect lfo_shape 2
+
+# TURING: K4 DEST -> CUTOFF; K1 PROB 0% (locked); K3 RATE 1/4 -> 1/16; LENGTH 8: the loop is 8 x 125 ms = 1 s.
+turn K4 1
+turn K1 -20
+turn K3 -2
+wait 1500
+expect lfo_out_pct >-31
+expect lfo_out_pct <31
+expect lfo_mark 0
+wait 1000
+expect lfo_diff_pmil <20
+wait 2000
+expect lfo_diff_pmil <20
+shot lfo_turing.png
+
+# MARBLES: SPREAD 0% holds still (it is the depth too).
+turn ALGO 1
+wait 1200
+expect lfo_shape 3
+wait 1000
+shot lfo_marbles.png
+turn K3 -25
+wait 500
+expect lfo_out_pct 0
+
+# ASR: ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at the top from 0.1 s to 2.1 s.
+turn ALGO 1
+wait 1200
+expect lfo_shape 4
+turn K2 180
+expect lfo_restart 0
+wait 500
+expect lfo_out_pct 30
+wait 1500
+expect lfo_out_pct 30
+wait 250
+expect lfo_out_pct <30
+shot lfo_asr.png
