@@ -6,8 +6,8 @@ turn ALGO 2
 wait 1200
 expect lfo_shape 2
 
-# TURING: K4 DEST -> CUTOFF; K1 PROB 0% (locked); K3 RATE 1/4 -> 1/16; LENGTH 8: the loop is 8 x 125 ms = 1 s.
-turn K4 1
+# TURING: SELECT DEST -> CUTOFF; K1 PROB 0% (locked); K3 RATE 1/4 -> 1/16; LENGTH 8: the loop is 8 x 125 ms = 1 s.
+turn SELECT 1
 turn K1 -20
 turn K3 -2
 wait 1500
@@ -20,15 +20,16 @@ wait 2000
 expect lfo_diff_pmil <20
 shot lfo_turing.png
 
-# MARBLES: SPREAD 0% holds still (it is the depth too).
+# MARBLES: DEPTH 0% holds still (it is its SPREAD too).
 turn ALGO 1
 wait 1200
 expect lfo_shape 3
 wait 1000
 shot lfo_marbles.png
-turn K3 -25
+turn K4 -25
 wait 500
 expect lfo_out_pct 0
+turn K4 15
 
 # ASR: ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at the top from 0.1 s to 2.1 s.
 turn ALGO 1

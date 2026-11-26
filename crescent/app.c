@@ -413,33 +413,32 @@ static float lfo_time_step(float cur, int32_t e, float lo)
 
 static int input_lfo(uint32_t k, int32_t e)
 {
+    /* Every shape alike (the user's layout): SELECT the destination, K4 the depth, K1-K3 the shape's own */
     uint8_t sh = patch.lfo_shape;
     if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
-    /* K4 is the destination on every shape (ASR's SLOPE gave it up: on the hardware it couldn't be targeted) */
-    if (k == EN_K4 && e) {
+    if (k == EN_SELECT && e) {
         uint32_t f = plat_lock();
         patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST);
         voice_apply_osc_k(voices, &patch); /* the knobs' own values back, wherever the LFO pointed before */
         plat_unlock(f);
-        touch_param("LFO DESTINATION");
+        touch_param("DESTINATION");
         return 1;
     }
-    if (sh == LFO_TURING) { /* as the TURING arp: SELECT LENGTH, K1 PROB, K2 SCALE (the module's; = depth), K3 RATE */
-        if (k == EN_SELECT) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, 16); touch_param("LENGTH"); return 1; }
+    if (k == EN_K4) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("DEPTH"); return 1; }
+    if (sh == LFO_TURING) { /* as the TURING arp: K1 PROB, K2 LENGTH, K3 RATE; DEPTH is the module's SCALE */
         if (k == EN_K1) { patch.lfo_tm_prob = step01(patch.lfo_tm_prob, e, 0.02f); touch_param("PROBABILITY"); return 1; }
-        if (k == EN_K2) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("SCALE"); return 1; }
+        if (k == EN_K2) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, 16); touch_param("LENGTH"); return 1; }
         if (k == EN_K3 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
         return 0;
     }
-    if (sh == LFO_MARBLES) { /* as the MARBLES arp: SELECT LENGTH, K1 RATE (its GATES), K2 DEJA VU, K3 SPREAD */
-        if (k == EN_SELECT) { patch.lfo_mb_length = (uint8_t)clampi(patch.lfo_mb_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); return 1; }
+    if (sh == LFO_MARBLES) { /* as the MARBLES arp: K1 RATE (its GATES), K2 DEJA VU, K3 LENGTH; DEPTH is its SPREAD
+                              * (0 % holds still, as on the module) */
         if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
         if (k == EN_K2) { patch.lfo_mb_dejavu = step01(patch.lfo_mb_dejavu, e, 0.02f); touch_param("DEJA VU"); return 1; }
-        if (k == EN_K3) { patch.lfo_mb_spread = step01(patch.lfo_mb_spread, e, 0.02f); touch_param("SPREAD"); return 1; }
+        if (k == EN_K3) { patch.lfo_mb_length = (uint8_t)clampi(patch.lfo_mb_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); return 1; }
         return 0;
     }
-    if (k == EN_SELECT && e) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("LFO DEPTH"); return 1; }
-    if (sh == LFO_ASR) { /* ATK, SUS (the hold at the top, a time), REL; K4 DEST (above); straight ramps */
+    if (sh == LFO_ASR) { /* ATK, SUS (the hold at the top, a time), REL; straight ramps */
         if (k == EN_K1) { patch.lfo_asr_attack = lfo_time_step(patch.lfo_asr_attack, e, 0.001f); touch_param("ATTACK"); return 1; }
         if (k == EN_K2) { patch.lfo_asr_sustain = lfo_time_step(patch.lfo_asr_sustain, e, 0.0f); touch_param("SUSTAIN"); return 1; }
         if (k == EN_K3) { patch.lfo_asr_release = lfo_time_step(patch.lfo_asr_release, e, 0.001f); touch_param("RELEASE"); return 1; }
@@ -627,7 +626,7 @@ static void lfo_step(void)
         u = marbles_rseq_next(&lfo_mb_seq, patch.lfo_mb_dejavu, &lfo_mb_rng);
         lfo_mb_beat = (uint8_t)((lfo_mb_beat + 1u) % lfo_mb_seq.length);
         lfo_mb_viz[lfo_mb_beat] = u;
-        lfo_step_target = marbles_shape(u, patch.lfo_mb_spread, 0.5f) * 2.0f - 1.0f;
+        lfo_step_target = marbles_shape(u, patch.lfo_depth, 0.5f) * 2.0f - 1.0f; /* DEPTH is its SPREAD */
     }
 }
 
@@ -1557,7 +1556,7 @@ static void draw_lfo_steps(void)
         float lv;
         int32_t x = xs + j * cw, y;
         if (turing) lv = (lfo_tm_level(lfo_tm.shift_register, lfo_tm.length, (uint8_t)((j + L - head) % L)) * 2.0f - 1.0f) * patch.lfo_depth;
-        else lv = marbles_shape(lfo_mb_viz[j], patch.lfo_mb_spread, 0.5f) * 2.0f - 1.0f;
+        else lv = marbles_shape(lfo_mb_viz[j], patch.lfo_depth, 0.5f) * 2.0f - 1.0f;
         y = cy - (int32_t)(lv * amp);
         if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
         cv_rect(x, y - 1, cw, 3, j == head ? CR_GREEN : CR_YELLOW);
@@ -1590,36 +1589,34 @@ static void draw_lfo_screen(void)
     char t[16];
     uint8_t sh = patch.lfo_shape;
     title(LFOSHAPE_NAMES[sh]);
+    select_knob("DEST", (float)patch.lfo_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[patch.lfo_dest]);
     if (sh == LFO_TURING) {
-        select_num("LENGTH", (float)(patch.lfo_tm_length - 1) / 15.0f, 1, 16, "");
         draw_lfo_steps();
         if (patch.lfo_tm_prob <= 0.0f) knob(0, "PROB", 0.0f, "LOCK");
         else if (patch.lfo_tm_prob >= 1.0f) knob(0, "PROB", 1.0f, "x2 LOCK");
         else knob_pct(0, "PROB", patch.lfo_tm_prob);
-        knob_pct(1, "SCALE", patch.lfo_depth);
+        knob_num(1, "LENGTH", (float)(patch.lfo_tm_length - 1) / 15.0f, 1, 16, "");
         knob(2, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
     } else if (sh == LFO_MARBLES) {
-        select_num("LENGTH", (float)(patch.lfo_mb_length - 1) / 15.0f, 1, 16, "");
         draw_lfo_steps();
         knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
         if (marbles_is_locked(patch.lfo_mb_dejavu)) knob(1, "DEJA VU", patch.lfo_mb_dejavu, "LOCK");
         else knob_pct(1, "DEJA VU", patch.lfo_mb_dejavu);
-        knob_pct(2, "SPREAD", patch.lfo_mb_spread);
+        knob_num(2, "LENGTH", (float)(patch.lfo_mb_length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
     } else {
-        select_pct("DEPTH", patch.lfo_depth);
         draw_lfo_waveform();
+        if (sh == LFO_ASR) {
+            knob_num(0, "ATK", patch.lfo_asr_attack / 4.0f, 0, 4000, "ms");
+            knob_num(1, "SUS", patch.lfo_asr_sustain / 4.0f, 0, 4000, "ms");
+            knob_num(2, "REL", patch.lfo_asr_release / 4.0f, 0, 4000, "ms");
+        } else {
+            float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
+            itoa_dec((int32_t)(patch.lfo_rate_hz * 100.0f), t);
+            str_append(t, "cHz");
+            knob(0, "RATE", rate01, t);
+        }
     }
-    if (sh == LFO_ASR) {
-        knob_num(0, "ATK", patch.lfo_asr_attack / 4.0f, 0, 4000, "ms");
-        knob_num(1, "SUS", patch.lfo_asr_sustain / 4.0f, 0, 4000, "ms");
-        knob_num(2, "REL", patch.lfo_asr_release / 4.0f, 0, 4000, "ms");
-    } else if (sh == LFO_TRIANGLE || sh == LFO_SQUARE) {
-        float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
-        itoa_dec((int32_t)(patch.lfo_rate_hz * 100.0f), t);
-        str_append(t, "cHz");
-        knob(0, "RATE", rate01, t);
-    }
-    knob(3, "DEST", (float)patch.lfo_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[patch.lfo_dest]);
+    knob_pct(3, "DEPTH", patch.lfo_depth);
 }
 
 static void draw_fx_screen(void)

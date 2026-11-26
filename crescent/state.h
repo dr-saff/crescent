@@ -243,7 +243,8 @@ typedef struct {
     uint8_t lfo_tm_length;            /* TURING SELECT: 1..16 */
     uint8_t lfo_mb_length;            /* MARBLES SELECT: 1..16 */
     float lfo_tm_prob;                /* TURING K1 (its K2 SCALE is lfo_depth) */
-    float lfo_mb_dejavu, lfo_mb_spread; /* MARBLES K2, K3 (SPREAD is its depth too: the module has no other) */
+    float lfo_mb_dejavu, lfo_mb_spread; /* MARBLES K2; lfo_mb_spread unused now (K4 DEPTH is its spread), kept so
+                                          * saved patches still load */
 
     uint8_t fx_algo;
     float fx_k[4];

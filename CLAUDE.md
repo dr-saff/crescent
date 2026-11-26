@@ -60,5 +60,5 @@ real hardware showed. This file is the handoff between sessions and machines: up
    blocks). HOME shows "FX (CORE 2)" or "FX (1 CORE)". To check on the device: PEAK/LATE with CLOUD + RAINTREE.
 2. User to try on hardware: TURING (RANGE/ACCENT/LEGATO), MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, the Clouds
    reverb, the STEP sequencer, RAINTREE (latching; CENTRE/SPREAD over +-2 octaves; a new tree from a fresh seed on every pick, grown on screen).
-3. ASR: K4 is DEST now; SLOPE left the panel (straight ramps).
+3. LFO, every shape: SELECT = DEST, K4 = DEPTH (MARBLES: DEPTH is its SPREAD). ASR: SLOPE left the panel.
 4. Possible debug improvements: a `speak()` so `fm1_remote screen` works; screen mirroring if the RAM allows.
