@@ -20,6 +20,7 @@ void seq_set_length(seq_t *s, uint8_t length);     /* STEP: 2..16 */
 void seq_set_edit_step(seq_t *s, int delta);       /* STEP: SELECT turned */
 void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on);
 void seq_toggle_rec(seq_t *s);
+void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms);
 
 /* Advances the STEP playhead by one sample (a no-op unless running). Call once per sample, every sample. */
 void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms);

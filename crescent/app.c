@@ -94,7 +94,7 @@ static const char *const OSC_NAMES[N_OSC] = {
     "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH", "VA VCF",
     "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE", "SIX-OP 1", "SIX-OP 2", "SIX-OP 3"
 };
-static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE"};
+static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLES"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
@@ -187,10 +187,12 @@ static void note_off(int8_t note, uint32_t now_ms)
 /* ------------------------------------------------------------------- input --- */
 static int8_t octave = 0;
 
-static void handle_key(uint32_t k, int on, uint32_t now_ms)
+static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
 {
     int8_t note = (int8_t)(53 + (int32_t)k + 12 * octave); /* key 0 = F3, as the panel's PLAT_WHITE/BLACK_KEYS */
-    seq_key_event(&seq, &arp, voices, note, on, ui_keys, now_ms); /* both edges, every mode: STEP sounds keys too */
+    uint32_t f = plat_lock();
+    seq_key_event(&seq, &arp, voices, note, on, cur_keys, now_ms); /* both edges, every mode: STEP sounds keys too */
+    plat_unlock(f);
 }
 
 static void midi_in(void)
@@ -225,26 +227,33 @@ static int input_seq(uint32_t k, int32_t e)
         if (k == EN_SELECT) { seq_set_edit_step(&seq, (int)e); touch_param("STEP"); }
         else if (k == EN_K1) { seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS)); touch_param("LENGTH"); }
     } else if (k == EN_K4) {
+        uint32_t f = plat_lock();
         seq.chord_hold = (uint8_t)!seq.chord_hold;
+        if (!seq.chord_hold)
+            seq_chord_release(&seq, &arp, voices, plat_ms());
+        plat_unlock(f);
         touch_param("CHORD HOLD");
     }
     return 0;
 }
 
-/* ALGORITHM now exclusively picks DISABLED/ARP/TURING/RAINTREE (was SELECT); SELECT's role is context-
- * sensitive per sub-mode, taking over whatever each sub-mode used to put on ALGORITHM, since ALGORITHM is now
- * taken (docs/ALPHA.md): ARPEGGIATE -> HOLD (was K4; K4 is freed for DIRECTION, was ALGORITHM); TURING ->
- * sequence length (was ALGORITHM); RAINTREE -> topology select+regrow (was ALGORITHM); DISABLED -> inert. */
+/* ALGORITHM exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLES; SELECT is context-sensitive per sub-mode:
+ * ARPEGGIATE -> HOLD; TURING -> sequence length; RAINTREE -> topology select+regrow; MARBLES -> loop length
+ * (1..16); DISABLED -> inert. */
 static int input_arp(uint32_t k, int32_t e)
 {
     if (k == EN_ALGO && e) {
-        arp.mode = (uint8_t)step_enum(arp.mode, e, N_ARPMODE);
+        uint32_t f = plat_lock();
+        arp_set_mode(&arp, voices, (uint8_t)step_enum(arp.mode, e, N_ARPMODE));
+        plat_unlock(f);
         touch_list("ARP MODE", LIST_ARPMODE);
         return 0;
     }
     if (k == EN_SELECT && e) {
         if (arp.mode == ARP_ARPEGGIATE) {
-            arp.hold = (uint8_t)!arp.hold;
+            uint32_t f = plat_lock();
+            arp_hold_set(&arp, (uint8_t)!arp.hold);
+            plat_unlock(f);
             touch_param("ARP HOLD"); /* a plain transient label, not app_say's fullscreen toast: found while
                 chasing a report that turning this hid the rest of the screen -- same fix as SEQ's chord-hold */
         } else if (arp.mode == ARP_TURING) {
@@ -256,6 +265,11 @@ static int input_arp(uint32_t k, int32_t e)
             int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
             arp_raintree_grow(&arp, topo);
             touch_param("TREE"); /* a dial, not a menu: menus are ALGORITHM's, and ALGORITHM picks the arp mode */
+        } else if (arp.mode == ARP_MARBLES) {
+            uint32_t f = plat_lock();
+            marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)arp.mb.length + e, 1, MARBLES_MAX_LEN));
+            plat_unlock(f);
+            touch_param("MARBLES LENGTH");
         }
         return 0;
     }
@@ -268,13 +282,20 @@ static int input_arp(uint32_t k, int32_t e)
         tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f));
         touch_param("PROBABILITY");
     } else if (arp.mode == ARP_TURING && k == EN_K4 && e) {
-        arp.hold = (uint8_t)!arp.hold; /* the played notes latch after release, as ARP's own HOLD */
+        uint32_t f = plat_lock();
+        arp_hold_set(&arp, (uint8_t)!arp.hold); /* the played notes latch after release, as ARP's own HOLD */
+        plat_unlock(f);
         touch_param("HOLD");
     } else if (arp.mode == ARP_RAINTREE) {
         if (k == EN_K1) { arp.rt_speed = step01(arp.rt_speed, e, 0.02f); touch_param("SPEED"); }
         else if (k == EN_K2) { arp.rt_centre = step01(arp.rt_centre, e, 0.02f); touch_param("CENTRE"); }
         else if (k == EN_K3) { arp.rt_spread = step01(arp.rt_spread, e, 0.02f); touch_param("SPREAD"); }
         else if (k == EN_K4) { arp.rt_bend = step01(arp.rt_bend, e, 0.02f); touch_param("BEND"); }
+    } else if (arp.mode == ARP_MARBLES) {
+        if (k == EN_K1) { arp.mb.gates = step01(arp.mb.gates, e, 0.02f); touch_param("GATES"); }
+        else if (k == EN_K2) { arp.mb.deja_vu = step01(arp.mb.deja_vu, e, 0.02f); touch_param("DEJA VU"); }
+        else if (k == EN_K3) { arp.mb.spread = step01(arp.mb.spread, e, 0.02f); touch_param("SPREAD"); }
+        else if (k == EN_K4) { arp.mb.bias = step01(arp.mb.bias, e, 0.02f); touch_param("BIAS"); }
     }
     return 0;
 }
@@ -414,20 +435,34 @@ static int input_glo(uint32_t k, int32_t e)
     case GLO_TEMPO: patch.tempo_bpm = fm_clampf(patch.tempo_bpm + (float)e, 20.0f, 300.0f); touch_param("TEMPO"); return 1;
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
-    case GLO_PANIC: voice_all_off(voices); arp_panic(&arp, voices); app_say("PANIC", ""); return 0;
+    case GLO_PANIC: {
+        uint32_t f = plat_lock();
+        seq_chord_release(&seq, &arp, voices, plat_ms());
+        voice_all_off(voices);
+        arp_panic(&arp, voices);
+        plat_unlock(f);
+        app_say("PANIC", "");
+        return 0;
+    }
     default: return 0;
     }
 }
 
 static void input(void)
 {
-    uint32_t keys = plat_keys(), btn = plat_buttons(), k;
+    uint32_t keys = plat_keys(), btn = plat_buttons(), live_keys = ui_keys, k;
+    uint32_t now = plat_ms();
     int32_t e;
 
+    /* Falling edges first, then rising edges, updating live_keys per edge so releasing the last key and
+     * pressing a new key on the same frame still transitions through live_keys == 0 cleanly for smart hold. */
     for (k = 0; k < NKEYS; k++) {
         uint32_t bit = 1u << k;
-        if ((keys & bit) && !(ui_keys & bit)) handle_key(k, 1, plat_ms());
-        else if (!(keys & bit) && (ui_keys & bit)) handle_key(k, 0, plat_ms());
+        if (!(keys & bit) && (ui_keys & bit)) { live_keys &= ~bit; handle_key(k, 0, live_keys, now); }
+    }
+    for (k = 0; k < NKEYS; k++) {
+        uint32_t bit = 1u << k;
+        if ((keys & bit) && !(ui_keys & bit)) { live_keys |= bit; handle_key(k, 1, live_keys, now); }
     }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
@@ -435,11 +470,14 @@ static void input(void)
         if (k == B_OCTDN) { octave = (int8_t)clampi(octave - 1, -3, 3); app_say("OCTAVE", ""); }
         else if (k == B_OCTUP) { octave = (int8_t)clampi(octave + 1, -3, 3); app_say("OCTAVE", ""); }
         else if (k == B_PLAY) {
+            uint32_t f = plat_lock();
             seq_play(&seq, &arp, voices, !seq.running);
             /* PLAY/STOP doubles as panic: the one reliable way to silence a stuck note (a KEYS/chord-hold latch,
              * say), whichever way the transport goes and whichever SEQ sub-mode is active. */
+            seq_chord_release(&seq, &arp, voices, now);
             voice_all_off(voices);
             arp_panic(&arp, voices);
+            plat_unlock(f);
             app_say(seq.running ? "PLAY" : "STOP", "");
         }
         else if (k == B_REC) { seq_toggle_rec(&seq); app_say("REC", seq.recording ? "ON" : "OFF"); }
@@ -552,8 +590,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 
 void app_panic(void)
 {
+    uint32_t f = plat_lock();
+    seq_chord_release(&seq, &arp, voices, plat_ms());
     voice_all_off(voices);
     arp_panic(&arp, voices);
+    plat_unlock(f);
 }
 
 /* ------------------------------------------------------------------- draw --- */
@@ -900,6 +941,60 @@ static void draw_arp_score(void)
     }
 }
 
+static void draw_marble_dot(int32_t cx, int32_t cy, uint16_t body, uint16_t shadow)
+{
+    cv_rect(cx - 1, cy - 2, 3, 5, body);
+    cv_rect(cx - 2, cy - 1, 5, 3, body);
+    /* 3D spherical shading: top-left specular light reflection + bottom-right shadow rim */
+    cv_pset(cx - 1, cy - 1, CR_WHITE);
+    cv_pset(cx + 2, cy, shadow);
+    cv_pset(cx + 1, cy + 1, shadow);
+    cv_pset(cx + 2, cy + 1, shadow);
+    cv_pset(cx, cy + 2, shadow);
+    cv_pset(cx + 1, cy + 2, shadow);
+}
+
+/* MARBLES visualization: tiny 3D-shaded marbles plotted with X = time (fixed tight step pitch, centered,
+ * spanning full width only at length=16) and Y = shaped pitch distribution (grouped near center/bias at low
+ * spread, reaching full vertical space only at maximal spread; invariant to held keyboard notes). */
+static void draw_marbles(void)
+{
+    const int32_t y0 = CONTENT_Y0, y1 = CONTENT_Y1;
+    const int32_t py0 = y0 + 4, py1 = y1 - 4;
+    const float step_px = 12.0f; /* 16 steps = 192 px (x = 24..216); shorter lengths stay proportionally narrow */
+    const marbles_t *m = &arp.mb;
+    const float span_w = (float)m->length * step_px;
+    const float x_start = 120.0f - 0.5f * span_w;
+    int32_t line_x0 = (int32_t)(x_start - 4.0f), line_x1 = (int32_t)(x_start + span_w + 4.0f);
+    uint8_t s, sub;
+    int have_active = 0;
+    int32_t act_x = 0, act_y = 0;
+
+    if (line_x0 < 8) line_x0 = 8;
+    if (line_x1 > 232) line_x1 = 232;
+    cv_line(line_x0, (y0 + y1) / 2, line_x1, (y0 + y1) / 2, C_LINE);
+
+    for (s = 0; s < m->length; s++) {
+        float g = marbles_rseq_slot(&m->gate_seq, s);
+        uint8_t subdiv = marbles_step_subdiv(g, s, m->gates);
+        for (sub = 0; sub < subdiv; sub++) {
+            float u_note = m->viz_u[s][sub];
+            float y_norm = marbles_shape(u_note, m->spread, m->bias);
+            int32_t mx = (int32_t)(x_start + ((float)s + ((float)sub + 0.5f) / (float)subdiv) * step_px + 0.5f);
+            int32_t my = py1 - (int32_t)(y_norm * (float)(py1 - py0) + 0.5f);
+            if (s == m->last_fire_step && sub == m->last_fire_sub) {
+                have_active = 1;
+                act_x = mx;
+                act_y = my;
+            } else {
+                draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+            }
+        }
+    }
+    if (have_active)
+        draw_marble_dot(act_x, act_y, CR_GREEN, CR_GREEN_DIM);
+}
+
 static void draw_arp_screen(void)
 {
     title(0);
@@ -923,6 +1018,16 @@ static void draw_arp_screen(void)
         knob_pct(1, "CENTRE", arp.rt_centre);
         knob_pct(2, "SPREAD", arp.rt_spread);
         knob_pct(3, "BEND", arp.rt_bend);
+    } else if (arp.mode == ARP_MARBLES) {
+        select_num("LENGTH", (float)(arp.mb.length - 1) / 15.0f, 1, 16, "");
+        draw_marbles();
+        knob_pct(0, "GATES", arp.mb.gates);
+        if (marbles_is_locked(arp.mb.deja_vu))
+            knob(1, "DEJA VU", arp.mb.deja_vu, "LOCK");
+        else
+            knob_pct(1, "DEJA VU", arp.mb.deja_vu);
+        knob_pct(2, "SPREAD", arp.mb.spread);
+        knob_pct(3, "BIAS", arp.mb.bias);
     }
 }
 
@@ -1508,7 +1613,14 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "osc_aux_mix_pct")) *got = (int)(patch.osc_aux_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
     else if (!strcmp(what, "arp_hold")) *got = arp.hold;
+    else if (!strcmp(what, "arp_held_n")) *got = arp.held_n;
+    else if (!strcmp(what, "arp_phys_n")) *got = arp.phys_n;
     else if (!strcmp(what, "arp_direction")) *got = arp.direction;
+    else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
+    else if (!strcmp(what, "active_gate_voices")) {
+        int i; *got = 0;
+        for (i = 0; i < POLY; i++) if (voices[i].gate_on) (*got)++;
+    }
     else if (!strcmp(what, "seq_length")) *got = seq.length;
     else if (!strcmp(what, "seq_edit_step")) *got = seq.edit_step;
     else if (!strcmp(what, "seq_cursor_note")) *got = seq.steps[seq.edit_step].note;

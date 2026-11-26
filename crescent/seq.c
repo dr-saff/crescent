@@ -8,7 +8,7 @@ void seq_init(seq_t *s)
     s->mode = SEQ_KEYS;
     s->chord_hold = 0;
     s->held_keys_phys = 0;
-    for (i = 0; i < POLY; i++) s->chord_notes[i] = NOTE_NONE;
+    for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
     s->length = 8;
     s->edit_step = 0;
     s->playhead = 0;
@@ -37,12 +37,24 @@ void seq_set_edit_step(seq_t *s, int delta)
 static void chord_add(seq_t *s, int8_t note)
 {
     int i;
-    for (i = 0; i < POLY; i++) if (s->chord_notes[i] == note) return;
-    for (i = 0; i < POLY; i++) if (s->chord_notes[i] == NOTE_NONE) { s->chord_notes[i] = note; return; }
+    for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == note) return;
+    for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == NOTE_NONE) { s->chord_notes[i] = note; return; }
+}
+
+void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++) {
+        if (s->chord_notes[i] != NOTE_NONE) {
+            arp_note_in(a, v, s->chord_notes[i], 0, now_ms);
+            s->chord_notes[i] = NOTE_NONE;
+        }
+    }
 }
 
 void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, uint32_t now_ms)
 {
+    uint32_t prev_phys = s->held_keys_phys;
     s->held_keys_phys = phys_keys;
 
     if (s->mode == SEQ_KEYS) {
@@ -50,15 +62,13 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
             arp_note_in(a, v, note, on, now_ms);
             return;
         }
-        /* chord-hold: notes accumulate on press; the whole chord releases only once every physical key is up,
-         * and a press after that starts a fresh chord. */
+        /* Smart chord-hold latch: overlapping presses accumulate up to ARP_MAX_HELD notes and stay latched after
+         * every physical key is released; the first fresh press once all keys were up replaces the latched chord. */
         if (on) {
+            if (prev_phys == 0u)
+                seq_chord_release(s, a, v, now_ms);
             chord_add(s, note);
             arp_note_in(a, v, note, 1, now_ms);
-        } else if (phys_keys == 0u) {
-            int i;
-            for (i = 0; i < POLY; i++)
-                if (s->chord_notes[i] != NOTE_NONE) { arp_note_in(a, v, s->chord_notes[i], 0, now_ms); s->chord_notes[i] = NOTE_NONE; }
         }
         return;
     }

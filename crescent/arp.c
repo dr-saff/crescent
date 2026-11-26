@@ -14,44 +14,86 @@ void arp_init(arp_t *a)
     a->subdiv = 2; /* 1/16 */
     a->octaves = 1;
     a->gate_len = 0.6f;
-    a->hold = 0;
+    a->hold = 1;   /* smart hold ON by default */
     a->tm_length = 8;
+    a->tm_pos = 0;
     tm_init(&a->tm, 1);
+    marbles_init(&a->mb, 0x4D52424Cu);
     a->rt_speed = 0.3f; /* ~1 drop a second with the exponential SPEED */
     a->rt_centre = 0.5f; a->rt_spread = 0.3f; a->rt_bend = 0.2f;
     a->rt_next_event_s = 0.2f;
     a->rt_rng = 0x52545245u; /* "RTRE", any nonzero seed */
     for (i = 0; i < RT_MAX_ACTIVE; i++) a->rt_active[i].note = NOTE_NONE;
     arp_raintree_grow(a, RT_BROAD_OAK);
-    for (i = 0; i < POLY; i++) a->held[i] = NOTE_NONE;
+    for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
+    a->phys_n = 0;
     a->step_idx = 0;
     a->sounding_note = NOTE_NONE;
     a->clock_phase = 0.0f;
     a->gate_open = 0;
 }
 
+static int arp_is_holding(const arp_t *a)
+{
+    if (a->mode == ARP_MARBLES) return 1;
+    if (a->mode == ARP_ARPEGGIATE || a->mode == ARP_TURING) return a->hold != 0;
+    return 0;
+}
+
 static void held_add(arp_t *a, int8_t note)
 {
     int i;
-    for (i = 0; i < POLY; i++)
+    for (i = 0; i < ARP_MAX_HELD; i++)
         if (a->held[i] == note) return; /* already held */
-    for (i = 0; i < POLY; i++)
+    for (i = 0; i < ARP_MAX_HELD; i++)
         if (a->held[i] == NOTE_NONE) { a->held[i] = note; a->held_n++; return; }
 }
 
 static void held_remove(arp_t *a, int8_t note)
 {
     int i;
-    for (i = 0; i < POLY; i++)
+    for (i = 0; i < ARP_MAX_HELD; i++)
         if (a->held[i] == note) { a->held[i] = NOTE_NONE; if (a->held_n) a->held_n--; return; }
 }
 
+static void held_clear(arp_t *a)
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++) a->held[i] = NOTE_NONE;
+    a->held_n = 0;
+}
+
+static void phys_add(arp_t *a, int8_t note)
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++)
+        if (a->phys[i] == note) return;
+    for (i = 0; i < ARP_MAX_HELD; i++)
+        if (a->phys[i] == NOTE_NONE) { a->phys[i] = note; a->phys_n++; return; }
+}
+
+static void phys_remove(arp_t *a, int8_t note)
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++)
+        if (a->phys[i] == note) { a->phys[i] = NOTE_NONE; if (a->phys_n) a->phys_n--; return; }
+}
+
+/* Sync held[] to match currently pressed physical/MIDI keys (used when disabling hold or switching modes). */
+static void held_sync_to_phys(arp_t *a)
+{
+    int i;
+    held_clear(a);
+    for (i = 0; i < ARP_MAX_HELD; i++)
+        if (a->phys[i] != NOTE_NONE) held_add(a, a->phys[i]);
+}
+
 /* held[], compacted and sorted ascending, into out[]; returns the count. */
-static int held_sorted(const arp_t *a, int8_t out[POLY])
+static int held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
 {
     int i, j, n = 0;
-    for (i = 0; i < POLY; i++)
+    for (i = 0; i < ARP_MAX_HELD; i++)
         if (a->held[i] != NOTE_NONE) out[n++] = a->held[i];
     for (i = 1; i < n; i++) {
         int8_t key = out[i];
@@ -62,23 +104,53 @@ static int held_sorted(const arp_t *a, int8_t out[POLY])
     return n;
 }
 
+void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
+{
+    int i;
+    mode %= N_ARPMODE;
+    if (mode == a->mode) return;
+    if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
+    for (i = 0; i < RT_MAX_ACTIVE; i++)
+        if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
+    a->gate_open = 0;
+    a->clock_phase = 0.0f;
+    a->mb.cur_subdiv = 0;
+    a->mb.cur_sub_idx = 0;
+    a->mb.gate_samples_left = 0.0f;
+    a->mb.started = 0;
+    a->mode = mode;
+    if (!arp_is_holding(a))
+        held_sync_to_phys(a);
+}
+
+void arp_hold_set(arp_t *a, uint8_t on)
+{
+    a->hold = on ? 1 : 0;
+    if (!arp_is_holding(a))
+        held_sync_to_phys(a);
+}
+
 void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
 {
+    int hold_active;
     if (a->mode == ARP_DISABLED) {
-        if (on) voice_note_on(v, note, 1.0f, now_ms);
-        else voice_note_off(v, note);
+        if (on) { phys_add(a, note); voice_note_on(v, note, 1.0f, now_ms); }
+        else { phys_remove(a, note); voice_note_off(v, note); }
         return;
     }
-    if (on) held_add(a, note);
-    else if (!a->hold) held_remove(a, note);
-    /* with hold on, a release doesn't shrink the held set: it keeps arpeggiating until a fresh press, which
-     * replaces the latched set (the first new press after every key is up starts a new one). */
-    if (on && a->hold && a->held_n == 1) {
-        /* this is the first key of a fresh press after a fully-released hold: drop whatever was latched before */
-        int i;
-        for (i = 0; i < POLY; i++)
-            if (a->held[i] != NOTE_NONE && a->held[i] != note) { a->held[i] = NOTE_NONE; a->held_n--; }
+    hold_active = arp_is_holding(a);
+    if (on) {
+        int was_empty = (a->phys_n == 0);
+        phys_add(a, note);
+        /* Smart hold: the first key-on after every input key had been released replaces the latched set;
+         * overlapping key-ons accumulate into the held pitch pool up to ARP_MAX_HELD notes. */
+        if (hold_active && was_empty)
+            held_clear(a);
         held_add(a, note);
+    } else {
+        phys_remove(a, note);
+        if (!hold_active)
+            held_remove(a, note);
     }
 }
 
@@ -88,10 +160,15 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
-    for (i = 0; i < POLY; i++) a->held[i] = NOTE_NONE;
+    for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
+    a->phys_n = 0;
     a->gate_open = 0;
     a->clock_phase = 0.0f;
+    a->mb.cur_subdiv = 0;
+    a->mb.cur_sub_idx = 0;
+    a->mb.gate_samples_left = 0.0f;
+    a->mb.started = 0;
 }
 
 /* ------------------------------------------------------------- raintree --- */
@@ -258,7 +335,7 @@ void arp_raintree_grow(arp_t *a, int topology)
 static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     int i, n, chosen = 0;
-    int8_t sorted[POLY];
+    int8_t sorted[ARP_MAX_HELD];
     float speed_hz, total, r, acc;
     rt_branch_t *b;
 
@@ -324,6 +401,97 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
     }
 }
 
+/* -------------------------------------------------------------- marbles --- */
+/* Strictly mono Marbles-style sequencer: gate_seq steps once per 1/8-note beat and produces 0..4 sub-pulses
+ * via marbles_step_subdiv(); note_seq advances on every fired gate/sub-pulse (polymetric), shaped by Beta
+ * SPREAD/BIAS onto +-2 octaves of the held keyboard notes. */
+static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_t sub_idx,
+                             float gate_samples, uint32_t now_ms)
+{
+    marbles_t *m = &a->mb;
+    int8_t sorted[ARP_MAX_HELD];
+    int n = held_sorted(a, sorted);
+    float u_note, shaped_y;
+    int8_t note;
+
+    u_note = marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
+    if (step_pos < MARBLES_MAX_LEN && sub_idx < 4u)
+        m->viz_u[step_pos][sub_idx] = u_note;
+    m->last_fire_step = step_pos;
+    m->last_fire_sub = sub_idx;
+
+    if (n <= 0)
+        return;
+
+    shaped_y = marbles_shape(u_note, m->spread, m->bias);
+    note = marbles_pick_note(sorted, n, shaped_y);
+    if (note == NOTE_NONE)
+        return;
+
+    if (a->sounding_note != NOTE_NONE) {
+        voice_note_off(v, a->sounding_note);
+        a->sounding_note = NOTE_NONE;
+    }
+    voice_note_on(v, note, 1.0f, now_ms);
+    a->sounding_note = note;
+    a->gate_open = 1;
+    m->gate_samples_left = gate_samples;
+}
+
+static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
+{
+    marbles_t *m = &a->mb;
+    float samples_per_step = 0.5f * 60.0f / p->tempo_bpm * 44100.0f; /* 1/8-note base step */
+    if (samples_per_step < 1.0f) samples_per_step = 1.0f;
+
+    if (a->gate_open) {
+        m->gate_samples_left -= 1.0f;
+        if (m->gate_samples_left <= 0.0f) {
+            if (a->sounding_note != NOTE_NONE) {
+                voice_note_off(v, a->sounding_note);
+                a->sounding_note = NOTE_NONE;
+            }
+            a->gate_open = 0;
+            m->gate_samples_left = 0.0f;
+        }
+    }
+
+    if (!m->started) {
+        m->started = 1;
+        a->clock_phase = 1.0f;
+    } else {
+        a->clock_phase += 1.0f / samples_per_step;
+    }
+
+    if (a->clock_phase >= 1.0f) {
+        float g;
+        uint8_t step_pos;
+        a->clock_phase -= 1.0f;
+
+        g = marbles_rseq_next(&m->gate_seq, m->deja_vu, &m->rng);
+        step_pos = m->gate_seq.step;
+        m->cur_subdiv = marbles_step_subdiv(g, step_pos, m->gates);
+        m->cur_sub_idx = 0;
+
+        if (m->cur_subdiv > 0) {
+            float gate_len_steps = (m->cur_subdiv == 1)
+                ? (1.6f - fm_clampf(m->gates / 0.45f, 0.0f, 1.0f) * 0.95f)
+                : (0.55f / (float)m->cur_subdiv);
+            arp_marbles_fire(a, v, step_pos, 0, gate_len_steps * samples_per_step, now_ms);
+            m->cur_sub_idx = 1;
+        }
+    }
+
+    if (m->cur_subdiv > 1 && m->cur_sub_idx < m->cur_subdiv) {
+        float next_phase = (float)m->cur_sub_idx / (float)m->cur_subdiv;
+        if (a->clock_phase >= next_phase) {
+            float gate_samples = (0.55f / (float)m->cur_subdiv) * samples_per_step;
+            arp_marbles_fire(a, v, m->gate_seq.step, m->cur_sub_idx, gate_samples, now_ms);
+            m->cur_sub_idx++;
+        }
+    }
+}
+
 static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n)
 {
     int idx;
@@ -345,6 +513,7 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
     if (a->mode == ARP_DISABLED)
         return;
     if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms); return; }
+    if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms); return; }
     samples_per_tick = SUBDIV_QN[a->subdiv] * 60.0f / p->tempo_bpm * 44100.0f;
     if (samples_per_tick < 1.0f) samples_per_tick = 1.0f;
 
@@ -359,7 +528,7 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
         if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; a->gate_open = 0; }
 
         if (a->mode == ARP_ARPEGGIATE) {
-            int8_t sorted[POLY];
+            int8_t sorted[ARP_MAX_HELD];
             int n = held_sorted(a, sorted);
             int8_t note = pick_arp_note(a, sorted, n);
             if (note != NOTE_NONE) {
@@ -368,7 +537,7 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
                 a->gate_open = 1;
             }
         } else if (a->mode == ARP_TURING) {
-            int8_t sorted[POLY];
+            int8_t sorted[ARP_MAX_HELD];
             int n = held_sorted(a, sorted);
             tm_set_length(&a->tm, a->tm_length);
             tm_clock(&a->tm);

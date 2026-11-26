@@ -726,40 +726,64 @@ key 2 up
 key 4 up
 wait 30
 
-# ARPEGGIATE: SELECT is now HOLD (was K4); K4 is now DIRECTION (was ALGORITHM). HOLD must behave like any
-# other knob touch (a small transient label), not blank the screen -- the user's reported bug, traced here
-# (and to SEQ's identical chord-hold, fixed last round) rather than to SEL as first described.
-turn ALGO 2
+# ARPEGGIATE: SELECT is HOLD (smart hold ON by default); K4 is DIRECTION. From RAINTREE (3), turn +3 wraps
+# through MARBLES (4) and DISABLED (0) to ARPEGGIATE (1).
+turn ALGO 3
 wait 1550
 expect arp_mode 1
+expect arp_hold 1
 shot arp_arpeggiate.png
 turn SELECT 1
 wait 60
-expect arp_hold 1
+expect arp_hold 0
 shot arp_hold_toggle.png
+turn SELECT 1
+wait 60
+expect arp_hold 1
 turn K4 1
 wait 30
 expect arp_direction 1
 expect arp_mode 1
 
-# ARPEGGIATE's score view (Batch 2): hold a few notes long enough for the arp to cycle through them several
-# times at the default 1/16 subdivision, populating the rolling window -- OP-1 Field-style, pitch on the
-# vertical axis, newest mark in CR_GREEN.
+# Smart hold regression test: latch 5 simultaneous notes (previously capped at POLY=3), release all keys
+# (stays latched at 5), then press a fresh 4-note chord (cleanly replaces old 5 instead of sticking at 2-3).
 key 0 down
-wait 30
+wait 20
 key 4 down
-wait 30
+wait 20
 key 7 down
-wait 1200
-shot arp_score.png
+wait 20
+key 11 down
+wait 20
+key 14 down
+wait 20
+expect arp_held_n 5
 key 0 up
 key 4 up
 key 7 up
-wait 200
+key 11 up
+key 14 up
+wait 1200
+expect arp_held_n 5
+expect arp_phys_n 0
+shot arp_score.png
+key 2 down
+wait 20
+key 5 down
+wait 20
+key 9 down
+wait 20
+key 12 down
+wait 20
+expect arp_held_n 4
+key 2 up
+key 5 up
+key 9 up
+key 12 up
+wait 100
+expect arp_held_n 4
 
-# TURING: SELECT is now sequence length (was ALGORITHM); K1 (probability) unchanged. Its 4x4 register grid
-# (Batch 2) clocks on its own -- bit 0 (tm_gate's read bit) always CR_GREEN, cells past `length` dimmed -- so
-# a short wait is enough to show a real, live pattern, not a static placeholder.
+# TURING: SELECT is sequence length; K1 is probability; smart hold is always active.
 turn ALGO 1
 wait 1550
 expect arp_mode 2
@@ -767,7 +791,61 @@ turn SELECT 3
 wait 630
 shot arp_turing.png
 
+# MARBLES: mono Cluster-gate + Beta Spread/Bias sequencer with Deja Vu (SELECT=length, K1=gates, K2=deja vu,
+# K3=spread, K4=bias) and smart hold. From TURING (2), turn +2 reaches MARBLES (4).
 turn ALGO 2
+wait 1550
+expect arp_mode 4
+expect mb_length 8
+key 0 down
+wait 20
+key 3 down
+wait 20
+key 7 down
+wait 20
+key 10 down
+wait 20
+key 14 down
+wait 20
+expect arp_held_n 5
+key 0 up
+key 3 up
+key 7 up
+key 10 up
+key 14 up
+wait 400
+expect arp_held_n 5
+shot arp_marbles_default.png
+
+# Real mono audio from MARBLES (locked DEJA VU, latched 5-note chord, non-silent and non-clipping).
+peakreset
+wav marbles_audio.wav
+wait 1200
+wavstop
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Exercise SELECT (length), K1 (dense clusters), K3 (bimodal spread), K4 (high bias), and K2 (deja vu mutate).
+turn SELECT 4
+wait 30
+expect mb_length 12
+turn K1 20
+wait 400
+shot arp_marbles_dense.png
+turn K1 -40
+wait 400
+shot arp_marbles_sparse.png
+turn K1 20
+turn K3 35
+wait 30
+turn K4 15
+wait 400
+shot arp_marbles_spread_bias.png
+turn K2 -20
+wait 400
+shot arp_marbles_mutate.png
+
+turn ALGO 1
 wait 30
 expect arp_mode 0
 

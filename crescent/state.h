@@ -11,11 +11,13 @@
 #include "filter_lp12.h"
 #include "envelope_adsr.h"
 #include "turing_machine.h"
+#include "marbles_seq.h"
 #include "clouds_reverb.h"
 #include "plaits_voice.h"
 
 #define POLY 3 /* was 4; dropped one voice (32 KiB) for RAM, alongside reusing the SEL preview's own arena
     instead of a dedicated one -- docs/HARDWARE_BRINGUP.md Phase 2, the user's call */
+#define ARP_MAX_HELD 27 /* matches NKEYS (27): held/latched pitch pool capacity, decoupled from POLY voice count */
 #define NOTE_NONE (-1)
 #define NSTEPS 16
 
@@ -23,7 +25,7 @@
 enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, N_SCREEN };
 
 enum { SEQ_KEYS, SEQ_STEP, N_SEQMODE };
-enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, N_ARPMODE };
+enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, N_ARPMODE };
 /* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
  * (not real MIDI/MPE -- see docs/ALPHA.md for exactly what changed). ALGORITHM both picks and (re)grows one of
  * six starter topologies; K1-4 are Speed, Centre, Spread, Bend, exactly as the doc's section 2. */
@@ -97,10 +99,10 @@ typedef struct {
 } step_t;
 
 typedef struct {
-    uint8_t mode;              /* SEQ_* */
-    uint8_t chord_hold;        /* KEYS: KNOB4 -- accumulate a chord until every key is released */
-    uint32_t held_keys_phys;   /* physical keys currently down (plat_keys bitmask), for the chord-hold release rule */
-    int8_t chord_notes[POLY];  /* KEYS + chord_hold: the notes currently sounding as a held chord (NOTE_NONE: unused) */
+    uint8_t mode;                      /* SEQ_* */
+    uint8_t chord_hold;                /* KEYS: KNOB4 -- smart latch a chord until a fresh press after release */
+    uint32_t held_keys_phys;           /* physical keys currently down (plat_keys bitmask), for smart latch */
+    int8_t chord_notes[ARP_MAX_HELD];  /* KEYS + chord_hold: latched chord notes (NOTE_NONE: unused) */
 
     uint8_t length;            /* STEP: 2..16 */
     uint8_t edit_step;         /* STEP: SELECT's current step, 0..length-1 */
@@ -136,12 +138,14 @@ typedef struct {
     uint8_t subdiv;            /* index into arp.c's SUBDIV_TICKS, 0..N_ARPSUBDIV-1 */
     uint8_t octaves;           /* 1..4 */
     float gate_len;            /* 0..1 of the subdivision */
-    uint8_t hold;              /* K4: latch the held set after release */
+    uint8_t hold;              /* SELECT in ARP_ARPEGGIATE: smart-latch held set after release (default ON) */
 
     uint8_t tm_length;         /* TURING: 1..16 */
     uint8_t tm_pos;            /* TURING: clocks so far, mod length: draws the register's bits where they stay put
                                 * and the read head moving through them (app.c draw_turing_grid) */
     tm_t tm;
+
+    marbles_t mb;              /* MARBLES: mono generative Cluster-gate + Beta-pitch sequencer */
 
     uint8_t rt_topology;       /* RAINTREE: RT_*; also regrows the tree when ALGORITHM changes it */
     uint8_t rt_n_branches;
@@ -151,10 +155,12 @@ typedef struct {
     uint32_t rt_rng;
     rt_active_t rt_active[RT_MAX_ACTIVE];
 
-    int8_t held[POLY];         /* the note-in set from SEQ, as last changed (NOTE_NONE: unused slots) */
+    int8_t held[ARP_MAX_HELD]; /* active/latched pitch pool from SEQ/MIDI (NOTE_NONE: unused slots) */
     uint8_t held_n;
+    int8_t phys[ARP_MAX_HELD]; /* currently down input notes (physical + MIDI + STEP), for smart-hold reset */
+    uint8_t phys_n;
     uint8_t step_idx;          /* ARP: position in the up/down/as-played sequence */
-    int8_t sounding_note;      /* the one note arp.c currently has on toward the voice engine, NOTE_NONE if none */
+    int8_t sounding_note;      /* the one mono note arp.c currently has on toward the voice engine, NOTE_NONE if none */
 
     float clock_phase;         /* 0..1 of one subdivision tick, sample-accurate (arp.c) */
     uint8_t gate_open;         /* 1 between a tick's note-on and its gate_len-scheduled note-off */
