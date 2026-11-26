@@ -458,6 +458,7 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
 
     if (!m->started) {
         m->started = 1;
+        m->beat = (uint8_t)(m->length - 1); /* so the first step is the downbeat */
         a->clock_phase = 1.0f;
     } else {
         a->clock_phase += 1.0f / samples_per_step;
@@ -469,7 +470,9 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
         a->clock_phase -= 1.0f;
 
         g = marbles_rseq_next(&m->gate_seq, m->deja_vu, &m->rng);
-        step_pos = m->gate_seq.step;
+        m->beat = (uint8_t)((m->beat + 1u) % m->length);
+        step_pos = m->beat; /* the metric position, not gate_seq.step (lib/marbles_seq.h, marbles_t.beat) */
+        m->viz_g[step_pos] = g;
         m->cur_subdiv = marbles_step_subdiv(g, step_pos, m->gates);
         m->cur_sub_idx = 0;
 
@@ -486,7 +489,7 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
         float next_phase = (float)m->cur_sub_idx / (float)m->cur_subdiv;
         if (a->clock_phase >= next_phase) {
             float gate_samples = (0.55f / (float)m->cur_subdiv) * samples_per_step;
-            arp_marbles_fire(a, v, m->gate_seq.step, m->cur_sub_idx, gate_samples, now_ms);
+            arp_marbles_fire(a, v, m->beat, m->cur_sub_idx, gate_samples, now_ms);
             m->cur_sub_idx++;
         }
     }

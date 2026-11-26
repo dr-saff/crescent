@@ -18,7 +18,7 @@ Mutable Instruments Marbles has 3 gate outputs (`t1/t2/t3`), 3 X CV outputs (`X1
 
 | Control | Parameter | Range / Default | Behavior |
 |---|---|---|---|
-| `ALGORITHM` | ARP Sub-mode | `DISABLED / ARP / TURING / RAINTREE / MARBLES` | Selects `MARBLES` (5th slot, fits `LIST_VISIBLE = 5` without scrolling) |
+| `ALGORITHM` | ARP Sub-mode | `DISABLED / ARP / TURING / RAINTREE / MARBLES` | Selects `MARBLES` (5th slot) |
 | `SELECT` | `LENGTH` | `1..16` (default `8`) | Active loop length for both `gate_seq` and `note_seq` |
 | `K1` | `GATES` | `0%..100%` (default `50%`) | Metric-locked Clusters density + granularity (reshape only) |
 | `K2` | `DEJA VU` | `0%..100%` (default `50%` = `LOCK`) | `0%..46%` mutate ← `46%..54%` locked notch → `54%..100%` shuffle |
@@ -58,7 +58,12 @@ Evaluated Marbles' three primary `t`-section models for a single gate output:
 ## 4. Deja Vu & Polymetric Note Stepping (`K2`)
 
 - **Two `marbles_rseq_t` loops** (`gate_seq` and `note_seq`), both 16-slot circular buffers sharing `length` and `deja_vu`.
-- **Virtual locked notch**: `deja_vu ∈ [0.46, 0.54]` snaps mutation/shuffle probability `p = 0` and displays `LOCK` under `K2` (~4 encoder detents wide at `0.02` step).
+- **The metric position is its own counter (`marbles_t.beat`)**, +1 every base step. Deja Vu moves `gate_seq`'s playback
+  index (a mutation resets it to `length - 1`, a shuffle jumps it), so feeding that index to the metric tiers broke them:
+  at `DEJA VU = 0%` every step mutated, the index sat on `length - 1` (an offbeat for even lengths) and Marbles went
+  silent below `GATES = 30%`. Deja Vu now changes which gate values play, never where the beat is. The screen draws, per
+  beat, the gate value last played there (`viz_g`), as it already did for the notes (`viz_u`).
+- **Virtual locked notch**: `deja_vu ∈ [0.455, 0.545]` (46%..54% with a rounding margin: two detents each side of centre) snaps mutation/shuffle probability `p = 0` and displays `LOCK` under `K2` (~4 encoder detents wide at `0.02` step).
   - Below `0.46`: quadratic mutation probability `p = ((0.46 - dv) / 0.46)^2`; writes a fresh uniform to `loop[write_head]`, advances `write_head`, sets `step = length - 1`.
   - Above `0.54`: quadratic shuffle probability `p = ((dv - 0.54) / 0.46)^2`; jumps `step` randomly within `0..length - 1`.
 - **Polymetric note advance**: `note_seq` advances **on every fired gate/sub-pulse**, not every clock step. When the number of fired gates `G` per `length`-step cycle does not divide `length`, the melody shifts phase across the rhythm on each repetition (classic Marbles behavior).

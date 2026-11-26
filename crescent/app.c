@@ -448,6 +448,20 @@ static int input_glo(uint32_t k, int32_t e)
     }
 }
 
+/* The keys whose notes are latched, so they stay lit after release: the arp's pitch pool (ARP, TURING,
+ * MARBLES, RAINTREE) or, with the arp off, KEYS' chord hold. Notes off the panel at the current octave stay dark. */
+static uint32_t latched_keys(void)
+{
+    uint32_t bits = 0;
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++) {
+        int8_t n = arp.mode != ARP_DISABLED ? arp.held[i] : (seq.chord_hold ? seq.chord_notes[i] : NOTE_NONE);
+        int32_t k = (int32_t)n - 53 - 12 * octave; /* key 0 = F3, as handle_key */
+        if (n != NOTE_NONE && k >= 0 && k < NKEYS) bits |= 1u << k;
+    }
+    return bits;
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), live_keys = ui_keys, k;
@@ -518,7 +532,7 @@ static void input(void)
     ui_keys = keys;
     ui_btn = btn;
     plat_glow(1);
-    plat_leds(btn | (patch_dirty ? 1u << B_SAVE : 0u) | (seq.running ? LED_PLAY_GREEN : 0u), keys);
+    plat_leds(btn | (patch_dirty ? 1u << B_SAVE : 0u) | (seq.running ? LED_PLAY_GREEN : 0u), keys | latched_keys());
 }
 
 void app_input_only(void) { input(); }
@@ -966,7 +980,7 @@ static void draw_marbles(void)
     cv_line(line_x0, (y0 + y1) / 2, line_x1, (y0 + y1) / 2, C_LINE);
 
     for (s = 0; s < m->length; s++) {
-        float g = marbles_rseq_slot(&m->gate_seq, s);
+        float g = m->viz_g[s]; /* the gate value last played on this beat */
         uint8_t subdiv = marbles_step_subdiv(g, s, m->gates);
         for (sub = 0; sub < subdiv; sub++) {
             float u_note = m->viz_u[s][sub];
@@ -1601,6 +1615,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "arp_phys_n")) *got = arp.phys_n;
     else if (!strcmp(what, "arp_direction")) *got = arp.direction;
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
+    else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys(); /* bit k: key k lit for a latched note */
     else if (!strcmp(what, "active_gate_voices")) {
         int i; *got = 0;
         for (i = 0; i < POLY; i++) if (voices[i].gate_on) (*got)++;

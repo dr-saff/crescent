@@ -11,9 +11,11 @@
 
 #define MARBLES_MAX_LEN 16
 
-/* Locked center virtual notch on DEJA VU (0..1): 46%..54% locks both sequences completely. */
-#define MARBLES_LOCK_LO 0.46f
-#define MARBLES_LOCK_HI 0.54f
+/* Locked center virtual notch on DEJA VU (0..1): 46%..54% locks both sequences completely. Half a 2% detent of
+ * margin each side: 0.5 - 2 * 0.02 rounds to 0.45999998 in float, which left the notch one detent below the
+ * centre against two above. */
+#define MARBLES_LOCK_LO 0.455f
+#define MARBLES_LOCK_HI 0.545f
 
 typedef struct {
     float loop[MARBLES_MAX_LEN]; /* uniform draws in [0, 1) */
@@ -32,10 +34,14 @@ typedef struct {
     float bias;                  /* K4: 0..1 -2 oct <- center -> +2 oct */
     uint32_t rng;                /* xorshift32 state, must be nonzero */
 
+    uint8_t beat;                /* metric position 0..length-1: +1 every base step, whatever DEJA VU does to
+                                  * gate_seq's playback index (a mutation resets that index to length-1, a shuffle
+                                  * jumps it; feeding it to the metric tiers parked DEJA VU 0% on one offbeat) */
     uint8_t cur_subdiv;          /* 0..4 triggers scheduled in the current base step */
     uint8_t cur_sub_idx;         /* next sub-pulse index to fire (0..cur_subdiv) */
     float gate_samples_left;     /* remaining samples before note-off of the active mono note */
-    float viz_u[MARBLES_MAX_LEN][4]; /* per-(step,sub) displayed note uniform: updates calmly as playhead fires */
+    float viz_u[MARBLES_MAX_LEN][4]; /* per-(beat,sub) displayed note uniform: updates calmly as playhead fires */
+    float viz_g[MARBLES_MAX_LEN];    /* per-beat gate uniform last played there: what the screen's rhythm shows */
     uint8_t last_fire_step;      /* gate step index of most recently fired marble (0..15, 0xFF=none) */
     uint8_t last_fire_sub;       /* sub-pulse index of most recently fired marble (0..3) */
     uint8_t started;             /* 0 until the first step has been entered */
@@ -264,9 +270,12 @@ static inline void marbles_init(marbles_t *m, uint32_t seed)
     m->bias = 0.50f;    /* centered */
     marbles_rseq_init(&m->gate_seq, m->length, &m->rng);
     marbles_rseq_init(&m->note_seq, m->length, &m->rng);
-    for (s = 0; s < MARBLES_MAX_LEN; s++)
+    for (s = 0; s < MARBLES_MAX_LEN; s++) {
         for (sub = 0; sub < 4; sub++)
             m->viz_u[s][sub] = m->note_seq.loop[(s + sub) % MARBLES_MAX_LEN];
+        m->viz_g[s] = marbles_rseq_slot(&m->gate_seq, (uint8_t)s);
+    }
+    m->beat = (uint8_t)(m->length - 1); /* the first base step lands on beat 0, as the sequences' own step */
     m->cur_subdiv = 0;
     m->cur_sub_idx = 0;
     m->gate_samples_left = 0.0f;
@@ -282,6 +291,8 @@ static inline void marbles_set_length(marbles_t *m, uint8_t length)
     m->length = length;
     marbles_rseq_set_length(&m->gate_seq, length);
     marbles_rseq_set_length(&m->note_seq, length);
+    if (m->beat >= length)
+        m->beat = (uint8_t)(m->beat % length);
     if (m->last_fire_step != 0xFFu && m->last_fire_step >= length)
         m->last_fire_step = 0xFFu;
 }
