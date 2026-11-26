@@ -672,15 +672,15 @@ static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
  * column positions, select_knob()/select_pct()/select_num() resolve SELECT's fixed top-left position -- same
  * three-way API, two different places on screen. */
 #define KNOB_R 18
-#define KNOB_CY 168
+#define KNOB_CY 184 /* low: the value text ends ~5 px above the screen's bottom edge */
 #define SELECT_CX 26
-#define SELECT_CY 32
+#define SELECT_CY 26
 #define SELECT_R 16
 /* Where a screen's own content (visualization, or GLO's value readout) starts: below SELECT's dial/label/
- * value, above the K1-4 row (which starts at KNOB_CY - KNOB_R = 150). Shared so every screen's viz box lines
+ * value, above the K1-4 row (which starts at KNOB_CY - KNOB_R = 166). Shared so every screen's viz box lines
  * up at the same height. */
-#define CONTENT_Y0 84
-#define CONTENT_Y1 148
+#define CONTENT_Y0 78
+#define CONTENT_Y1 162
 
 static void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, const char *valtext)
 {
@@ -742,21 +742,16 @@ static void select_num(const char *label, float value01, float lo, float hi, con
     knob_num_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, lo, hi, unit);
 }
 
-/* Top-right now (was top-left): SELECT's new dial occupies the top-left corner on every screen instead. */
-static void title(const char *sub)
+/* Top-right: what ALGORITHM has picked on this screen (MARBLES, SAWX, STEP...), or nothing on a screen without
+ * one (HOME, ENV, EDIT) -- the screen's own name is not shown (the user's call). For PARAM_POPUP_MS after a knob
+ * turn, the full name of that knob takes the place instead. */
+static void title(const char *algo)
 {
     if (last_param_at && plat_ms() - last_param_at < PARAM_POPUP_MS) {
         cv_text(232 - text_w(&FONT_B, last_param_name), 6, &FONT_B, last_param_name, CR_YELLOW);
         return;
     }
-    if (sub) {
-        int32_t x = 232 - (text_w(&FONT_B, SCR_NAMES[screen]) + 14 + text_w(&FONT_B, sub));
-        x = cv_text(x, 6, &FONT_B, SCR_NAMES[screen], CR_WHITE);
-        cv_text(x + 6, 6, &FONT_XS, "/", C_DIM);
-        cv_text(x + 14, 6, &FONT_B, sub, CR_YELLOW);
-    } else {
-        cv_text(232 - text_w(&FONT_B, SCR_NAMES[screen]), 6, &FONT_B, SCR_NAMES[screen], CR_WHITE);
-    }
+    if (algo) cv_text(232 - text_w(&FONT_B, algo), 6, &FONT_B, algo, CR_YELLOW);
 }
 
 /* Every option in a named-choice list (mode, algorithm, direction...), the current one highlighted (filled,
@@ -779,9 +774,6 @@ static void list_options(int32_t x, int32_t w, int32_t y, const char *const *nam
     }
 }
 
-/* The collapsed state of any list control: once its fullscreen window has passed, just its current choice's
- * name, small, where the list used to start -- freeing the rest of the screen for knobs/visualizations. */
-static void list_label(int32_t x, int32_t y, const char *name) { cv_text(x, y, &FONT_S, name, CR_YELLOW); }
 
 /* Whichever list was most recently touched (hot_list), fullscreen, for as long as touch_is_list stays set --
  * see touch_list. draw() calls this instead of the screen's own draw_xxx_screen while that's true. */
@@ -807,8 +799,7 @@ static void draw_hot_list(void)
 static void draw_seq_screen(void)
 {
     int32_t i;
-    title(0);
-    list_label(124, 36, SEQMODE_NAMES[seq.mode]); /* ALGORITHM's collapsed state */
+    title(SEQMODE_NAMES[seq.mode]);
     if (seq.mode == SEQ_KEYS) {
         knob(3, "HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
         return;
@@ -819,9 +810,9 @@ static void draw_seq_screen(void)
         select_knob("STEP", (float)seq.edit_step / (float)(NSTEPS - 1), t);
     }
     knob_num(0, "LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
-    if (seq.recording) cv_text(124, 56, &FONT_XS, "REC", CR_GREEN);
+    if (seq.recording) cv_text(56, 8, &FONT_B, "REC", CR_GREEN); /* top, between SELECT's dial and the title */
     for (i = 0; i < seq.length; i++) {
-        int32_t bx = SEQ_CELL_X0 + i * SEQ_CELL_W, by = CONTENT_Y0 + 6, bw = SEQ_CELL_W - 2, bh = 48;
+        int32_t bx = SEQ_CELL_X0 + i * SEQ_CELL_W, by = CONTENT_Y0 + 8, bw = SEQ_CELL_W - 2, bh = 66;
         int play = (uint8_t)i == seq.playhead && seq.running;
         int8_t note = seq.steps[i].note;
         if (note != NOTE_NONE) {
@@ -851,7 +842,7 @@ static float tree_randf(void)
  * fine ones dim; a branch a note just fired on turns green and shakes. No panel behind it. */
 static void draw_raintree(void)
 {
-    const float root_x = 117.0f, root_y = 239.0f, room_x = 110.0f, room_y = 180.0f;
+    const float root_x = 117.0f, root_y = 239.0f, room_x = 110.0f, room_y = 200.0f;
     float max_y = 0.05f, max_x = 0.05f, scale;
     int i;
     /* growth stops at RT_MAX_BRANCHES, usually well before the crown reaches its topology's full extent: scale the
@@ -893,7 +884,7 @@ static void draw_turing_grid(void)
 {
     const int32_t cell = 20, gap = 4, cols = 4;
     const int32_t gw = cols * cell + (cols - 1) * gap;
-    const int32_t x0 = 120 - gw / 2 + 10, y0 = 56; /* under the mode's label, above the knob row */
+    const int32_t x0 = 120 - gw / 2 + 10, y0 = 44; /* between the title and the knob row */
     int L = arp.tm.length ? arp.tm.length : 1, j;
     int head = arp.tm_pos % L;
     for (j = 0; j < L; j++) {
@@ -997,8 +988,7 @@ static void draw_marbles(void)
 
 static void draw_arp_screen(void)
 {
-    title(0);
-    list_label(124, 36, ARPMODE_NAMES[arp.mode]); /* ALGORITHM's collapsed state: it picks the sub-mode now */
+    title(ARPMODE_NAMES[arp.mode]);
     if (arp.mode == ARP_ARPEGGIATE) {
         select_knob("HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
         draw_arp_score();
@@ -1132,8 +1122,7 @@ static void draw_sel_waveform(void)
 static void draw_sel_screen(void)
 {
     int32_t i;
-    title(0);
-    list_label(124, 36, OSC_NAMES[patch.osc_algo]); /* ALGORITHM's collapsed state */
+    title(OSC_NAMES[patch.osc_algo]);
     /* SELECT = AUX mix, Plaits engines only; deliberately inert (no dial at all) for the three stand-ins,
      * which have no aux signal -- the user wants to decide separately what goes there later (docs/ALPHA.md) */
     if (osc_is_plaits(patch.osc_algo)) select_pct("AUX MIX", patch.osc_aux_mix);
@@ -1408,9 +1397,8 @@ static void draw_lfo_waveform(void)
 static void draw_lfo_screen(void)
 {
     char t[16];
-    title(0);
+    title(LFOSHAPE_NAMES[patch.lfo_shape]);
     select_pct("DEPTH", patch.lfo_depth);
-    list_label(124, 36, LFOSHAPE_NAMES[patch.lfo_shape]); /* ALGORITHM's collapsed state */
     draw_lfo_waveform();
     if (patch.lfo_shape == LFO_ASR) {
         /* K1-4 taken over for Attack/Sustain/Release/Slope; RATE/DESTINATION sit out this shape entirely
@@ -1431,9 +1419,8 @@ static void draw_lfo_screen(void)
 static void draw_fx_screen(void)
 {
     int32_t i;
-    title(0);
+    title(FX_NAMES[patch.fx_algo]);
     select_pct("MIX", patch.fx_mix);
-    list_label(124, 36, FX_NAMES[patch.fx_algo]); /* ALGORITHM's collapsed state */
     for (i = 0; i < 3; i++)
         if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
     knob_pct(3, "VERB", patch.fx_k[3]); /* always present, independent of fx_algo: see fx.c's fx_reverb_send */
@@ -1446,10 +1433,7 @@ static void draw_fx_screen(void)
 static void draw_glo_screen(void)
 {
     char t[20];
-    title(0);
-    /* SELECT keeps its existing job (picks the row) -- just the same top-left dial treatment every other
-     * screen's SELECT now gets, in place of the old list_label (docs/ALPHA.md). */
-    list_label(124, 36, GLO_NAMES[glo_item]); /* ALGORITHM's collapsed state: it picks the setting */
+    title(GLO_NAMES[glo_item]); /* ALGORITHM picks the setting; SELECT edits it */
     cv_text(8, CONTENT_Y0, &FONT_XS, "TURN SELECT TO EDIT", C_GRAY);
     if (glo_item == GLO_TEMPO) {
         itoa_dec((int32_t)patch.tempo_bpm, t);
@@ -1490,7 +1474,7 @@ static void draw_home_screen(void)
  * on host, web and device for BOOT_SPLASH_MS before the normal HOME screen takes over. */
 static void draw_boot_splash(void)
 {
-    int32_t ox = (240 - CRESCENT_LOGO_W) / 2, oy = (240 - CRESCENT_LOGO_H) / 2 - 10, x, y;
+    int32_t ox = (240 - CRESCENT_LOGO_W) / 2, oy = (240 - CRESCENT_LOGO_H - 30) / 2, x, y; /* logo + 6 + name (24) */
     for (y = 0; y < CRESCENT_LOGO_H; y++)
         for (x = 0; x < CRESCENT_LOGO_W; x++) {
             int32_t idx = y * CRESCENT_LOGO_W + x;
@@ -1498,7 +1482,7 @@ static void draw_boot_splash(void)
                 already cleared to C_BLACK (cv_begin, below) before this runs */
                 cv_pset(ox + x, oy + y, CR_YELLOW);
         }
-    cv_text((240 - text_w(&FONT_M, APP_NAME)) / 2, oy + CRESCENT_LOGO_H + 10, &FONT_M, APP_NAME, CR_YELLOW);
+    cv_text((240 - text_w(&FONT_M, APP_NAME)) / 2, oy + CRESCENT_LOGO_H + 6, &FONT_M, APP_NAME, CR_YELLOW);
 }
 
 static void draw(void)
