@@ -57,7 +57,8 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 1. The FX run on the second core (`cpu2 = true`, `cpu2_fallback`; app.c's `fx_job`), one block behind (+5.8 ms):
    CLOUD with the LFO on its knobs, or RAINTREE keeping all voices busy, overran one core (PEAK 97 %, late
-   blocks). HOME shows "FX (CORE 2)" or "FX (1 CORE)". To check on the device: PEAK/LATE with CLOUD + RAINTREE.
+   blocks). HOME shows "FX (CORE 2)" or "FX (1 CORE)". On the device (6a7c542+), RAINTREE + CLOUD + the LFO on CLOUD:
+   CPU ~70s %, PEAK 79 %, LATE 0, VOICES 50-70 %, FX 20 % (on core 2). The voices now set the ceiling.
 2. User to try on hardware: TURING (RANGE/ACCENT/LEGATO), MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, the Clouds
    reverb, the STEP sequencer, RAINTREE (latching; CENTRE/SPREAD over +-2 octaves; a new tree from a fresh seed on every pick, grown on screen).
 3. LFO, every shape: SELECT = DEST, K4 = DEPTH (MARBLES: DEPTH is its SPREAD). ASR: SLOPE left the panel.
