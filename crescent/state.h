@@ -101,9 +101,12 @@ typedef struct {
 } voice_t;
 
 /* ------------------------------------------------------------------ sequencer --- */
+#define STEP_NOTES 4           /* a step holds a chord: the arp's input, as keys held would be */
 typedef struct {
-    int8_t note;               /* NOTE_NONE: empty step */
+    int8_t notes[STEP_NOTES];  /* NOTE_NONE: unused slots; all NOTE_NONE: an empty step */
 } step_t;
+/* STEP's K2 RATE: how long each step lasts, in quarter notes (seq.c SEQ_RATE_QN): 1/16 .. 8 bars */
+enum { SEQRATE_16, SEQRATE_8, SEQRATE_4, SEQRATE_2, SEQRATE_1BAR, SEQRATE_2BAR, SEQRATE_4BAR, SEQRATE_8BAR, N_SEQRATE };
 
 typedef struct {
     uint8_t mode;                      /* SEQ_* */
@@ -116,8 +119,9 @@ typedef struct {
     uint8_t playhead;          /* STEP: which step is current while playing */
     uint8_t running;           /* STEP: PLAY/STOP */
     uint8_t recording;         /* STEP: REC toggled on */
-    int8_t playing_note;       /* STEP: the note currently sounding from the playhead, NOTE_NONE if none */
-    float clock_phase;         /* 0..1 of one 1/16-note step, sample-accurate (seq.c) */
+    int8_t playing[STEP_NOTES]; /* STEP: the notes sounding from the playhead's step (NOTE_NONE: none) */
+    uint8_t rate;              /* STEP: SEQRATE_*, each step's length */
+    float clock_phase;         /* 0..1 of one step, sample-accurate (seq.c) */
     step_t steps[NSTEPS];
 } seq_t;
 

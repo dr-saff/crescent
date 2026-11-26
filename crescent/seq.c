@@ -2,6 +2,40 @@
  * Copyright (C) 2026 the Crescent project */
 #include "seq.h"
 
+/* STEP's RATE in quarter notes: 1/16, 1/8, 1/4, 1/2, 1 bar, 2, 4, 8 bars (4/4) */
+const float SEQ_RATE_QN[N_SEQRATE] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f};
+const char *const SEQ_RATE_NAMES[N_SEQRATE] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
+
+int step_first(const step_t *st)       /* the step's first note, or NOTE_NONE (the tests' seq_cursor_note) */
+{
+    int i;
+    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] != NOTE_NONE) return st->notes[i];
+    return NOTE_NONE;
+}
+
+/* a note into the step, or out of it if there: a chord is entered a key at a time; full, the oldest goes */
+static void step_toggle(step_t *st, int8_t note)
+{
+    int i;
+    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == note) { st->notes[i] = NOTE_NONE; return; }
+    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == NOTE_NONE) { st->notes[i] = note; return; }
+    for (i = 1; i < STEP_NOTES; i++) st->notes[i - 1] = st->notes[i];
+    st->notes[STEP_NOTES - 1] = note;
+}
+static void step_add(step_t *st, int8_t note)  /* REC: in, never out */
+{
+    int i;
+    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == note) return;
+    step_toggle(st, note);
+}
+
+static void playing_off(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
+{
+    int i;
+    for (i = 0; i < STEP_NOTES; i++)
+        if (s->playing[i] != NOTE_NONE) { arp_note_in(a, v, s->playing[i], 0, now_ms); s->playing[i] = NOTE_NONE; }
+}
+
 void seq_init(seq_t *s)
 {
     int i;
@@ -14,9 +48,10 @@ void seq_init(seq_t *s)
     s->playhead = 0;
     s->running = 0;
     s->recording = 0;
-    s->playing_note = NOTE_NONE;
+    for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
+    s->rate = SEQRATE_16;
     s->clock_phase = 0.0f;
-    for (i = 0; i < NSTEPS; i++) s->steps[i].note = NOTE_NONE;
+    for (i = 0; i < NSTEPS; i++) { int j; for (j = 0; j < STEP_NOTES; j++) s->steps[i].notes[j] = NOTE_NONE; }
 }
 
 void seq_set_mode(seq_t *s, uint8_t mode) { s->mode = mode % N_SEQMODE; }
@@ -75,21 +110,22 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
 
     /* STEP mode. Every key sounds while held (through the arp, as KEYS mode would), so entering and recording
      * steps is heard, and playing along over a running pattern works. Then, on the press:
-     *   stopped:        the step under the cursor (SELECT) gets this note -- or is cleared, if it already had it
-     *   running + REC:  the nearest step gets it: this one in its first half, the next one in its second half
-     *                   (quantized, no micro-timing); a note written to the step now sounding is the one heard
+     *   stopped:        the note goes into the step under the cursor (SELECT), or out of it if it was there: a
+     *                   chord is entered a key at a time (STEP_NOTES at most)
+     *   running + REC:  the note joins the nearest step: this one in its first half, the next one in its second
+     *                   half (quantized, no micro-timing)
      *   running only:   just played along, nothing written */
     arp_note_in(a, v, note, on, now_ms);
     if (!on)
         return;
     if (!s->running) {
-        step_t *st = &s->steps[s->edit_step];
-        st->note = st->note == note ? NOTE_NONE : note;
+        step_toggle(&s->steps[s->edit_step], note);
     } else if (s->recording) {
         uint8_t q = s->clock_phase < 0.5f ? s->playhead : (uint8_t)((s->playhead + 1) % s->length);
-        s->steps[q].note = note;
-        if (q == s->playhead) s->playing_note = NOTE_NONE; /* the held key is this step's sound: the step's own
-            note-off must not cut it, the key's release does */
+        int i;
+        step_add(&s->steps[q], note);
+        if (q == s->playhead) /* the held key is this note's sound now: the step's own note-off must not cut it */
+            for (i = 0; i < STEP_NOTES; i++) if (s->playing[i] == note) s->playing[i] = NOTE_NONE;
     }
 }
 
@@ -101,7 +137,7 @@ void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
         s->playhead = (uint8_t)(s->length - 1);
         s->clock_phase = 1.0f;
     } else {
-        if (s->playing_note != NOTE_NONE) { arp_note_in(a, v, s->playing_note, 0, 0); s->playing_note = NOTE_NONE; }
+        playing_off(s, a, v, 0);
         s->clock_phase = 0.0f;
         s->playhead = 0;
     }
@@ -114,17 +150,20 @@ void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint
     float samples_per_step;
     if (s->mode != SEQ_STEP || !s->running)
         return;
-    samples_per_step = 0.25f * 60.0f / p->tempo_bpm * 44100.0f; /* 1/16-note steps */
+    samples_per_step = SEQ_RATE_QN[s->rate % N_SEQRATE] * 60.0f / p->tempo_bpm * 44100.0f; /* RATE */
     if (samples_per_step < 1.0f) samples_per_step = 1.0f;
 
     s->clock_phase += 1.0f / samples_per_step;
     if (s->clock_phase >= 1.0f) {
         s->clock_phase -= 1.0f;
-        if (s->playing_note != NOTE_NONE) { arp_note_in(a, v, s->playing_note, 0, now_ms); s->playing_note = NOTE_NONE; }
+        int i;
+        playing_off(s, a, v, now_ms);
         s->playhead = (uint8_t)((s->playhead + 1) % s->length);
-        if (s->steps[s->playhead].note != NOTE_NONE) {
-            arp_note_in(a, v, s->steps[s->playhead].note, 1, now_ms);
-            s->playing_note = s->steps[s->playhead].note;
+        for (i = 0; i < STEP_NOTES; i++) { /* the step's chord, held through the step: the arp's input */
+            int8_t n = s->steps[s->playhead].notes[i];
+            if (n == NOTE_NONE) continue;
+            arp_note_in(a, v, n, 1, now_ms);
+            s->playing[i] = n;
         }
     }
 }

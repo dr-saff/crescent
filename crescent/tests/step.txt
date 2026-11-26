@@ -38,3 +38,23 @@ expect seq_cursor_note 62
 turn SELECT -1
 wait 30
 expect seq_cursor_note -1
+
+# A step holds a chord (the arp's input): keys toggle their notes into the cursor's step; RATE sets each step's length
+turn SELECT 3
+wait 30
+tapkey 0
+tapkey 4
+tapkey 7
+wait 30
+expect seq_cursor_notes 3
+tapkey 4
+wait 30
+expect seq_cursor_notes 2
+turn K2 2
+wait 30
+shot step_chord.png
+tap PLAY
+wait 2000
+expect seq_running 1
+shot step_playing.png
+tap PLAY

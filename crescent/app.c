@@ -300,6 +300,7 @@ static int input_seq(uint32_t k, int32_t e)
     } else if (seq.mode == SEQ_STEP) {
         if (k == EN_SELECT) { seq_set_edit_step(&seq, (int)e); touch_param("STEP"); }
         else if (k == EN_K1) { seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS)); touch_param("LENGTH"); }
+        else if (k == EN_K2) { seq.rate = (uint8_t)clampi(seq.rate + e, 0, N_SEQRATE - 1); touch_param("RATE"); }
     } else if (k == EN_K4) {
         uint32_t f = plat_lock();
         seq.chord_hold = (uint8_t)!seq.chord_hold;
@@ -1021,15 +1022,21 @@ static void draw_seq_screen(void)
         select_knob("STEP", (float)seq.edit_step / (float)(NSTEPS - 1), t);
     }
     knob_num(0, "LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
+    knob(1, "RATE", (float)seq.rate / (float)(N_SEQRATE - 1), SEQ_RATE_NAMES[seq.rate % N_SEQRATE]);
     if (seq.recording) cv_text(56, 8, &FONT_B, "REC", CR_GREEN); /* top, between SELECT's dial and the title */
     for (i = 0; i < seq.length; i++) {
         int32_t bx = SEQ_CELL_X0 + i * SEQ_CELL_W, by = CONTENT_Y0 + 8, bw = SEQ_CELL_W - 2, bh = 66;
         int play = (uint8_t)i == seq.playhead && seq.running;
-        int8_t note = seq.steps[i].note;
-        if (note != NOTE_NONE) {
-            int32_t mark_y = by + 2 + (int32_t)((1.0f - (float)(note % 24) / 23.0f) * (float)(bh - 6));
+        const step_t *st = &seq.steps[i];
+        if (step_first(st) != NOTE_NONE) { /* filled, a black mark per note of its chord (pitch, two octaves) */
+            int j;
             cv_rect(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW);
-            cv_rect(bx + 2, mark_y, bw - 4, 2, C_BLACK);
+            for (j = 0; j < STEP_NOTES; j++) {
+                int8_t note = st->notes[j];
+                if (note == NOTE_NONE) continue;
+                cv_rect(bx + 2, by + 2 + (int32_t)((1.0f - (float)(note % 24) / 23.0f) * (float)(bh - 6)), bw - 4, 2,
+                        C_BLACK);
+            }
         } else {
             outline(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW_DIM);
         }
@@ -1927,6 +1934,7 @@ void app_frame(void)
         ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
          (screen == SCR_SEL && sel_preview_dirty) || /* a preview that found every voice busy retries */
          screen == SCR_HOME ||                        /* the live CPU / late readout */
+         (screen == SCR_SEQ && seq.running) ||        /* STEP's playhead moving */
          (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
          (patch.lfo_dest != LFODEST_NONE && /* the LFO's dot moving on a knob */
           (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
@@ -2012,7 +2020,8 @@ int app_expect(const char *what, int *got)
     }
     else if (!strcmp(what, "seq_length")) *got = seq.length;
     else if (!strcmp(what, "seq_edit_step")) *got = seq.edit_step;
-    else if (!strcmp(what, "seq_cursor_note")) *got = seq.steps[seq.edit_step].note;
+    else if (!strcmp(what, "seq_cursor_note")) *got = step_first(&seq.steps[seq.edit_step]);
+    else if (!strcmp(what, "seq_cursor_notes")) { int j; *got = 0; for (j = 0; j < STEP_NOTES; j++) *got += seq.steps[seq.edit_step].notes[j] != NOTE_NONE; }
     else if (!strcmp(what, "seq_playhead")) *got = seq.playhead;
     else if (!strcmp(what, "arp_mode")) *got = arp.mode;
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;

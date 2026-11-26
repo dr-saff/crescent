@@ -23,4 +23,7 @@ void seq_toggle_rec(seq_t *s);
 void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms);
 
 /* Advances the STEP playhead by one sample (a no-op unless running). Call once per sample, every sample. */
+extern const float SEQ_RATE_QN[N_SEQRATE];
+extern const char *const SEQ_RATE_NAMES[N_SEQRATE];
+int step_first(const step_t *st);
 void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms);
