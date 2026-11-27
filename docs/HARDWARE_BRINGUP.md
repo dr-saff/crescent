@@ -307,6 +307,14 @@ Found on hardware, not on host/web:
     optocoupler never lights, as expected with the pulse on the tip and the ring grounded (Type A wants ring -> tip).
     Next: a Type A <-> Type B MIDI adapter (it swaps tip and ring: the pulse on the ring, ground on the tip) or a
     ring-hot cable, then try again.
+  - *Works (2026-11-27)* from a Bastl Kastle 2: its patch bay's + (logic high, ~5 V through a resistor) patched to
+    SYNC OUT R (the SYNC OUT jack's ring), a stereo TRS cable to the FM-1. The ring sits high, the tip carries the
+    clock: the optocoupler lights between pulses, the line goes low at each pulse's end. GLO CLOCK SYNC follows the
+    tempo. The edge counted is the pulse's end (a few ms late): count the line's rising edge instead before locking
+    the steps to the pulses. A plain mono cable can never work (the pulse on the tip, the ring grounded).
+  - *Clock OUT of the jack: impossible, whatever the cable.* The jack's contacts reach only the optocoupler's LED
+    (and its resistor and diode); the chip sees the other, isolated side (PH8). Nothing the firmware does puts a
+    voltage on tip or ring. Clock out would have to be USB MIDI clock or a pulse on one channel of the audio out.
 
 Still to check:
 
