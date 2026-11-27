@@ -185,7 +185,7 @@ float fx_density_hz(float k3)
     return 0.5f * fm_exp2f((d - 0.04f) / 0.96f * 8.0f);                       /* 0.5 .. 128 Hz */
 }
 
-static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
+static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in, float *wet_aud)
 {
     float size_s = fx_cloud_size_s(p->fx_k[1]);
     float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~1.7 s ago */
@@ -198,7 +198,8 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
         float dmix = (tex - 0.75f) * 4.0f;
         wet += (fx_diffuse(fx, wet) - wet) * dmix;
     }
-    return in * (1.0f - mix) + wet * mix;
+    *wet_aud = wet * mix;
+    return in * (1.0f - mix) + *wet_aud;
 }
 
 /* Beads-in-spirit (the module's manual's controls, PITCH left out for now): K1 TIME how far back the grains read
@@ -210,7 +211,7 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in)
 float fx_beads_time_s(float k1) { return 0.01f * fm_exp2f(k1 * 7.45f); }        /* 10 ms .. ~1.75 s; noon ~130 ms */
 float fx_beads_size_s(float k2) { return 0.03f * fm_exp2f(k2 / FX_BEADS_DELAY_K * 5.8f); } /* 30 ms .. ~1.67 s */
 
-static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
+static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in, float *wet_aud)
 {
     float back = fx_beads_time_s(p->fx_k[0]) * 44100.0f, mix = p->fx_mix, wet;
     if (back > (float)(FX_GRAIN_BUF_LEN - 4)) back = (float)(FX_GRAIN_BUF_LEN - 4);
@@ -225,7 +226,8 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in)
                               fx_density_hz(p->fx_k[2]), 1.0f, 0.0f, 0.0f, p->fx_k[2] > 0.5f, 1.0f) * 0.7f;
         fx->grain_fb = wet;
     }
-    return in * (1.0f - mix) + wet * mix;
+    *wet_aud = wet * mix;
+    return in * (1.0f - mix) + *wet_aud;
 }
 
 /* K4, always present regardless of FX_ALGORITHM: the one-knob reverb send of Mutable Instruments Clouds, applied
@@ -239,22 +241,35 @@ static float fx_reverb_send(fx_state_t *fx, float send01, float in)
     return fx_clouds(fx, in);
 }
 
+static inline void fx_env_step(float *env, float mag, float atk, float rel)
+{
+    float e = *env + (mag - *env) * (mag > *env ? atk : rel);
+    if (e < 1e-5f) e = 0.0f;
+    *env = e;
+}
+
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)
 {
-    float out, ai = fm_fabsf(in), ao;
+    float out, wet_aud = 0.0f, ai = fm_fabsf(in);
     (void)sample_rate;
-    fx->env_in += (ai - fx->env_in) * (ai > fx->env_in ? 0.015f : 0.00018f);
+    fx_env_step(&fx->env_in, ai, 0.015f, 0.00022f);
     switch (p->fx_algo) {
     case FX_REVERB:
         out = fx_reverb(fx, p, in, p->reverb_send); /* GLO REVERB folded into this one pass */
-        ao = fm_fabsf(out);
-        fx->env_wet += (ao - fx->env_wet) * (ao > fx->env_wet ? 0.012f : 0.00009f);
+        fx_env_step(&fx->env_wet, fm_fabsf(out), 0.012f, 0.00010f);
         return out;
-    case FX_GRAIN_CLOUD: out = fx_grain_cloud(fx, p, in); break;
-    case FX_GRAIN_BEADS: out = fx_grain_beads(fx, p, in); break;
-    default: out = fx_clip(p, in); break;
+    case FX_GRAIN_CLOUD:
+        out = fx_grain_cloud(fx, p, in, &wet_aud);
+        fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+        break;
+    case FX_GRAIN_BEADS:
+        out = fx_grain_beads(fx, p, in, &wet_aud);
+        fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+        break;
+    default:
+        out = fx_clip(p, in);
+        fx_env_step(&fx->env_wet, fm_fabsf(out), 0.014f, 0.00018f);
+        break;
     }
-    ao = fm_fabsf(out);
-    fx->env_wet += (ao - fx->env_wet) * (ao > fx->env_wet ? 0.012f : 0.00009f);
     return fx_reverb_send(fx, p->reverb_send, out); /* GLO REVERB, after every algorithm */
 }
