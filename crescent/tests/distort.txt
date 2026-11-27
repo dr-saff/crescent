@@ -1,0 +1,113 @@
+# FX_DISTORT: Dreadbox Typhon / Sinevibes FX1 distortion + bitcrush suite (ALGORITHM switches between all 6 modes).
+wait 2100
+tap FX
+wait 30
+expect fx_algo 0
+expect fx_dist_type 0
+
+# Wet 90%, DRIVE 70%, LEVEL 80%, TONE FLAT (50%)
+turn SELECT -60
+turn SELECT 45
+turn K1 -110
+turn K1 70
+turn K2 -110
+turn K2 80
+turn K3 -110
+turn K3 50
+wait 1600
+
+# 0: S-CURVE
+peakreset
+key 12 down
+wait 200
+shot distort_0_scurve.png
+key 12 up
+wait 160
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# 1: HARD CLIP (also capture top-left ALGORITHM popup dial right after turning ALGO)
+turn ALGO 1
+expect fx_dist_type 1
+wait 60
+shot distort_1_hard_popup.png
+wait 1550
+peakreset
+key 12 down
+wait 200
+shot distort_1_hard.png
+key 12 up
+wait 160
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# 2: FOLDBACK
+turn ALGO 1
+expect fx_dist_type 2
+wait 1550
+peakreset
+key 12 down
+wait 200
+shot distort_2_foldback.png
+key 12 up
+wait 160
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# 3: TRI CLIP (with pre-HPF engaged: TONE 75%)
+turn ALGO 1
+expect fx_dist_type 3
+turn K3 25
+wait 1550
+peakreset
+key 12 down
+wait 200
+shot distort_3_triclip.png
+key 12 up
+wait 160
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# 4: SHRED (with post-LPF smoothing: TONE 25%)
+turn ALGO 1
+expect fx_dist_type 4
+turn K3 -50
+wait 1550
+peakreset
+key 12 down
+wait 200
+shot distort_4_shred.png
+key 12 up
+wait 160
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# 5: BITCRUSH (RATE 60%, LEVEL 85%, BITS 75%, TONE FLAT 50%)
+turn ALGO 1
+expect fx_dist_type 5
+turn K1 -110
+turn K1 60
+turn K2 -110
+turn K2 85
+turn K3 -110
+turn K3 75
+turn K4 -110
+turn K4 50
+wait 1550
+peakreset
+key 12 down
+wait 200
+shot distort_5_bitcrush.png
+key 12 up
+wait 160
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Persistence across SAVE + reboot
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 2100
+expect fx_algo 0
+expect fx_dist_type 5

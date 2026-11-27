@@ -22,15 +22,148 @@ void fx_init(fx_state_t *fx)
     fx->env_wet = 0.0f;
     fx->grain_spawn_count = 0;
     fx->last_grain = 0;
+    fx->dist_hp1 = 0.0f;
+    fx->dist_hp2 = 0.0f;
+    fx->dist_lp = 0.0f;
+    fx->crush_phase = 0.0f;
+    fx->crush_hold = 0.0f;
 }
 
-static float fx_clip(const patch_t *p, float in)
+/* Dreadbox Typhon / Sinevibes FX1-inspired Distortion & Bit Crush suite:
+ *   0 S-CURVE   : smooth hyperbolic soft-saturation (default, backwards-compatible with old CLIP)
+ *   1 HARD CLIP : sharp brickwall clipping
+ *   2 FOLDBACK  : continuous multi-stage triangle wavefolder
+ *   3 TRI CLIP  : piecewise triangular peak reflection back toward zero (hollow, reedy PWM-like bite)
+ *   4 SHRED     : aggressive sawtooth-wrap wave-tearing distortion (even+odd jagged harmonics)
+ *   5 BITCRUSH  : sample-rate decimation (K1 RATE) + bit-depth quantization (K3 BITS) */
+float fx_crush_rate_hz(float k0)
 {
-    float drive = 1.0f + p->fx_k[0] * 15.0f;
+    if (k0 < 0.01f) return 44100.0f;
+    return 44100.0f * fm_exp2f(-k0 * 7.1f); /* 44.1 kHz down to ~322 Hz */
+}
+
+float fx_crush_bits(float k2)
+{
+    if (k2 < 0.01f) return 16.0f;
+    return 16.0f * fm_exp2f(-k2 * 3.4f); /* 16b -> ~9b @25% -> ~5b @50% -> ~2.7b @75% -> 1.5b @100% */
+}
+
+/* Bipolar tone filter: < 0.45 post-LPF (420 Hz .. 17.7 kHz), 0.45..0.55 flat bypass, > 0.55 pre-HPF (30 Hz .. 2.7 kHz) */
+float fx_dist_tone_hz(float tone, int *is_hp)
+{
+    if (tone < 0.45f) {
+        if (is_hp) *is_hp = 0;
+        return 420.0f * fm_exp2f((tone / 0.45f) * 5.4f);
+    }
+    if (tone > 0.55f) {
+        if (is_hp) *is_hp = 1;
+        return 30.0f * fm_exp2f(((tone - 0.55f) / 0.45f) * 6.5f);
+    }
+    if (is_hp) *is_hp = 0;
+    return 0.0f;
+}
+
+float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2)
+{
+    switch (dist_type) {
+    case DIST_HARD: {
+        float drive = 1.0f + k0 * 18.0f;
+        return fm_clampf(x * drive, -1.0f, 1.0f);
+    }
+    case DIST_FOLD: {
+        /* Continuous symmetric triangle wavefolder: unity slope inside [-1, 1], clean folds beyond */
+        float v = x * (1.0f + k0 * 9.0f);
+        float t = (v + 1.0f) * 0.25f;
+        t -= fm_floorf(t);
+        return 1.0f - 4.0f * fm_fabsf(t - 0.5f);
+    }
+    case DIST_TRI: {
+        /* Triangle clipping: linear to +-1, reflects linearly back to 0 across 1..2, clamps at 0 beyond */
+        float v = x * (1.0f + k0 * 11.0f);
+        float av = fm_fabsf(v);
+        if (av <= 1.0f) return v;
+        if (av < 2.0f) return v > 0.0f ? (2.0f - av) : (av - 2.0f);
+        return 0.0f;
+    }
+    case DIST_SHRED: {
+        /* Sinevibes-inspired jagged sawtooth-wrap wave shredder (clean at 0, violent teeth past 0.65) */
+        float v = x * (1.0f + k0 * 16.0f);
+        float av = fm_fabsf(v);
+        if (av <= 0.65f) return v;
+        {
+            float w = v * 0.5f + 0.5f;
+            float saw = 2.0f * (w - fm_floorf(w)) - 1.0f;
+            float blend = fm_clampf((av - 0.65f) * 1.4f, 0.0f, 1.0f);
+            return fm_tanhf(v) * (1.0f - 0.72f * blend) + saw * (0.72f * blend);
+        }
+    }
+    case DIST_CRUSH: {
+        if (k2 < 0.01f) return fm_clampf(x, -1.0f, 1.0f);
+        {
+            float levels = fm_exp2f(fx_crush_bits(k2) - 1.0f);
+            return fm_clampf(fm_floorf(x * levels + 0.5f) / levels, -1.0f, 1.0f);
+        }
+    }
+    default: { /* DIST_SCURVE */
+        float drive = 1.0f + k0 * 15.0f;
+        return fm_tanhf(x * drive);
+    }
+    }
+}
+
+int fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2)
+{
+    float ax = fm_fabsf(x);
+    switch (dist_type) {
+    case DIST_HARD:  return ax * (1.0f + k0 * 18.0f) >= 0.98f;
+    case DIST_FOLD:  return ax * (1.0f + k0 * 9.0f) > 1.0f;
+    case DIST_TRI:   return ax * (1.0f + k0 * 11.0f) > 1.0f;
+    case DIST_SHRED: return ax * (1.0f + k0 * 16.0f) > 0.65f;
+    case DIST_CRUSH: return k0 >= 0.02f || k2 >= 0.02f;
+    default:         return ax * (1.0f + k0 * 15.0f) > 1.15f;
+    }
+}
+
+static float fx_distort(fx_state_t *fx, const patch_t *p, float in)
+{
+    uint8_t dt = p->fx_dist_type < N_DIST ? p->fx_dist_type : DIST_SCURVE;
+    float tone = (dt == DIST_CRUSH) ? p->fx_k[3] : p->fx_k[2];
+    int is_hp = 0;
+    float fc = fx_dist_tone_hz(tone, &is_hp);
+    float x = in, wet;
     float level = p->fx_k[1];
     float mix = p->fx_mix;
-    float wet = fm_tanhf(in * drive) * level;
-    return in * (1.0f - mix) + wet * mix; /* K4 = mix, same as every other FX algorithm */
+
+    /* Pre-distortion 2-pole HPF (Typhon FX1 style) when TONE > 55% */
+    if (is_hp && fc > 0.0f) {
+        float a = fc / (fc + 7018.7f); /* 44100 / (2*pi) */
+        fx->dist_hp1 += a * (x - fx->dist_hp1);
+        x -= fx->dist_hp1;
+        fx->dist_hp2 += a * (x - fx->dist_hp2);
+        x -= fx->dist_hp2;
+    }
+
+    if (dt == DIST_CRUSH) {
+        float step = p->fx_k[0] < 0.01f ? 1.0f : (fx_crush_rate_hz(p->fx_k[0]) * (1.0f / 44100.0f));
+        fx->crush_phase += step;
+        if (fx->crush_phase >= 1.0f) {
+            fx->crush_phase -= 1.0f;
+            if (fx->crush_phase >= 1.0f) fx->crush_phase = 0.0f;
+            fx->crush_hold = fx_dist_shape(DIST_CRUSH, x, p->fx_k[0], p->fx_k[2]);
+        }
+        wet = fx->crush_hold;
+    } else {
+        wet = fx_dist_shape(dt, x, p->fx_k[0], p->fx_k[2]);
+    }
+
+    /* Post-distortion 1-pole LPF when TONE < 45% */
+    if (!is_hp && fc > 0.0f) {
+        float a = fc / (fc + 7018.7f);
+        fx->dist_lp += a * (wet - fx->dist_lp);
+        wet = fx->dist_lp;
+    }
+
+    return in * (1.0f - mix) + wet * level * mix;
 }
 
 /* One mono sample through the shared Clouds reverb (stereo inside; its two tank outputs averaged back to mono,
@@ -267,7 +400,7 @@ float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)
         fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
         break;
     default:
-        out = fx_clip(p, in);
+        out = fx_distort(fx, p, in);
         fx_env_step(&fx->env_wet, fm_fabsf(out), 0.014f, 0.00018f);
         break;
     }

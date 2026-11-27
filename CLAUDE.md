@@ -11,11 +11,11 @@ real hardware showed. This file is the handoff between sessions and machines: up
   (off/ARP/TURING/RAINTREE/MARBLES/DRONE; `docs/MARBLES.md`; DRONE holds the newest
   held note, 3 in POLY x3, and adds a second MARBLES modulator: SELECT DEST, K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH), SEL (oscillator: 3 own + 24 Plaits engines), ENV, EDIT (filter), LFO (TRI/SQUARE/TURING/MARBLES/ASR;
   K4 = DEST; TURING/MARBLES are tempo-locked stepped versions of the arps),
-  FX (CLIP, REVERB, CLOUDS, BEADS: Clouds/Beads-style granular; the Clouds reverb send is GLO REVERB), GLO (REVERB, VOICES:
+  FX (DISTORT [6 Typhon FX1 distortion/bitcrush modes on ALGORITHM], REVERB, CLOUDS, BEADS: Clouds/Beads-style granular; the Clouds reverb send is GLO REVERB), GLO (REVERB, VOICES:
   POLY x3 / MONO / UNISON x2 / UNISON x3).
 - UI rules the user set:
   - **PRESET always picks from a menu** (a full-height list while turning, then a label): each screen's type, what
-    ALGORITHM did until the redesign's first step. ALGORITHM does nothing for now (docs/UI_REDESIGN.md).
+    ALGORITHM did until the redesign's first step. ALGORITHM holds per-screen secondary settings (e.g. DISTORT's 6 curves; docs/UI_REDESIGN.md).
   - SELECT and ALGORITHM are hidden: a dial top left only while turned.
   - K1-K4 are Digitakt-style dials, each with its name and value underneath.
   - **No grey backgrounds**: outlines instead.
@@ -31,7 +31,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - Device: `.venv/bin/python tools/build.py crescent`
   - Simulator: `tools/build.py crescent --host`
   - Browser emulator: `tools/build.py crescent --web`
-- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,step,reverb,marbles,turing,voices,lfo,drone,filter,fx_viz,sync,sampler,preset,modpreview,noisepreview}.txt OUTDIR` (all must pass).
+- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,distort,step,reverb,marbles,turing,voices,lfo,drone,filter,fx_viz,sync,sampler,preset,modpreview,noisepreview}.txt OUTDIR` (all must pass).
 - Flash: `.venv/bin/python tools/fm1_install.py crescent/build/crescent.fwsc --yes`. `--info` shows what runs:
   identity `FM-1_9000`. macOS may show the MIDI port under an old cached name ("Mutable Dreams FM-1").
   Rescue: hold OCT- at power-on.

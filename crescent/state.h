@@ -64,9 +64,12 @@ enum { LFODIV_16TH, LFODIV_8TH, LFODIV_4TH, LFODIV_HALF, LFODIV_1BAR, LFODIV_2BA
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
 enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4,
        LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4, N_LFODEST };
-enum { FX_CLIP, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
+enum { FX_DISTORT, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
     stereo buffer was 344.5 KiB, the single largest contributor to a real-device link overflow; see
     docs/HARDWARE_BRINGUP.md Phase 2). Revisit once there's RAM to spare. */
+/* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
+ * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
+enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
 /* EXTERNAL: MIDI clock (not followed yet); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a
  * quarter note (a pulse a 1/4, a 1/8 as Pocket Operators and Volcas, a 1/16, DIN sync's 24) */
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, CLOCK_SYNC24, N_CLOCKSRC };
@@ -252,6 +255,8 @@ typedef struct {
     float env_wet;                     /* live FX output/tail envelope (for FX screen visualizations) */
     uint32_t grain_spawn_count;        /* monotonic grain spawn counter (CLOUDS/BEADS UI sync) */
     uint8_t last_grain;                /* index 0..FX_N_GRAINS-1 of the most recently spawned grain */
+    float dist_hp1, dist_hp2, dist_lp; /* FX_DISTORT: 2-pole pre-HPF / 1-pole post-LPF states */
+    float crush_phase, crush_hold;     /* DIST_CRUSH: sample-rate decimation accumulator + held sample */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */
@@ -287,6 +292,7 @@ typedef struct {
                                         * old lfo_mb_spread, so saved patches still load */
 
     uint8_t fx_algo;
+    uint8_t fx_dist_type;             /* DIST_* (FX_DISTORT ALGORITHM); fits in padding before fx_k so saved patches load as S-CURVE (0) */
     float fx_k[4];
     float fx_mix;                     /* 0..1, FX's SELECT: dry/wet, now uniform across all 5 algorithms
                                         * (replaces each algorithm's own fx_k[3]) */
