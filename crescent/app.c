@@ -1046,12 +1046,26 @@ static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
 /* Where a screen's own content (visualization, or GLO's value readout) starts: below SELECT's dial/label/
  * value, above the K1-4 row (which starts at KNOB_CY - KNOB_R = 166). Shared so every screen's viz box lines
  * up at the same height. */
-#define CONTENT_Y0 78
+/* SELECT's and ALGORITHM's dials are hidden (docs/UI_REDESIGN.md): shown top left only while turned, over the
+ * screen, so the visualizations take everything above the K1-K4 row (and run under the title, top right) */
+#define CONTENT_Y0 8
 #define CONTENT_Y1 162
+#define CTL_SHOW_MS 1500u   /* how long SELECT's / ALGORITHM's dial stays after a turn */
+
+/* what a screen's select_knob/_pct/_num asked for, drawn at the end of draw() if SELECT is being turned */
+static struct { uint8_t set; char label[16], val[20]; float v; } sel_pending;
+static uint8_t sel_capture;
+static void str_copy(char *d, const char *s, int n) { int i = 0; if (s) for (; s[i] && i < n - 1; i++) d[i] = s[i]; d[i] = 0; }
 
 static void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, const char *valtext)
 {
     int32_t lx = cx - text_w(&FONT_XS, label) / 2, vx = valtext ? cx - text_w(&FONT_XS, valtext) / 2 : 0;
+    if (sel_capture) { /* SELECT's: kept for the end of draw() */
+        sel_pending.set = 1; sel_pending.v = value01;
+        str_copy(sel_pending.label, label, (int)sizeof sel_pending.label);
+        str_copy(sel_pending.val, valtext, (int)sizeof sel_pending.val);
+        return;
+    }
     dial(cx, cy, r, value01);
     cv_text(lx < 2 ? 2 : lx, cy + r + 6, &FONT_XS, label, C_GRAY); /* a long name next to the edge: kept on screen */
     if (valtext) cv_text(vx < 2 ? 2 : vx, cy + r + 18, &FONT_XS, valtext, CR_WHITE);
@@ -1117,15 +1131,29 @@ static void knob_num(int32_t col, const char *label, float value01, float lo, fl
 
 static void select_knob(const char *label, float value01, const char *valtext)
 {
-    knob_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, valtext);
+    sel_capture = 1; knob_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, valtext); sel_capture = 0;
 }
 static void select_pct(const char *label, float value01)
 {
-    knob_pct_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01);
+    sel_capture = 1; knob_pct_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01); sel_capture = 0;
 }
 static void select_num(const char *label, float value01, float lo, float hi, const char *unit)
 {
-    knob_num_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, lo, hi, unit);
+    sel_capture = 1; knob_num_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, lo, hi, unit); sel_capture = 0;
+}
+static int ctl_shown(int enc, uint32_t now) { return ui_turned_at[enc] && now - ui_turned_at[enc] < CTL_SHOW_MS; }
+/* the top-left dial of whichever of SELECT / ALGORITHM was turned last, over a black patch (no grey) */
+static void draw_ctl_popup(uint32_t now)
+{
+    int sel = ctl_shown(EN_SELECT, now), alg = ctl_shown(EN_ALGO, now);
+    if (sel && alg) { if (ui_turned_at[EN_ALGO] > ui_turned_at[EN_SELECT]) sel = 0; else alg = 0; }
+    if (sel && sel_pending.set) {
+        cv_rect(0, 0, 62, 72, C_BLACK);
+        knob_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val);
+    } else if (alg) { /* nothing on ALGORITHM yet */
+        cv_rect(0, 0, 62, 72, C_BLACK);
+        knob_at(SELECT_CX, SELECT_CY, SELECT_R, "ALGORITHM", 0.0f, "-");
+    }
 }
 
 /* Top-right: what PRESET has picked on this screen (MARBLES, SAWX, STEP...), or nothing on a screen without
@@ -1179,8 +1207,6 @@ static void draw_hot_list(void)
 /* STEP: the pattern as one row of NSTEPS cells across the whole width (16 fill it; a shorter LENGTH leaves the
  * cells past it out). A step with a note is filled yellow with a dark pitch notch (2 octaves folded); an empty one
  * is an outline. The cursor (SELECT) is a white frame around its cell, the playhead green. */
-#define SEQ_CELL_W 14
-#define SEQ_CELL_X0 8
 static void draw_seq_screen(void)
 {
     int32_t i;
@@ -1196,9 +1222,14 @@ static void draw_seq_screen(void)
     }
     knob_num(0, "LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     knob(1, "RATE", (float)seq.rate / (float)(N_SEQRATE - 1), SEQ_RATE_NAMES[seq.rate % N_SEQRATE]);
-    if (seq.recording) cv_text(56, 8, &FONT_B, "REC", CR_GREEN); /* top, between SELECT's dial and the title */
+    if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_GREEN); /* top left (SELECT's dial is hidden) */
+    {   /* the cells across the width, centred: as wide as the length allows (28 px at most), from under the
+         * title to the knob row */
+        int32_t cw = (232 - 8) / seq.length, x0;
+        if (cw > 28) cw = 28;
+        x0 = 120 - (cw * seq.length) / 2;
     for (i = 0; i < seq.length; i++) {
-        int32_t bx = SEQ_CELL_X0 + i * SEQ_CELL_W, by = CONTENT_Y0 + 8, bw = SEQ_CELL_W - 2, bh = 66;
+        int32_t bx = x0 + i * cw, by = CONTENT_Y0 + 22, bw = cw - 2, bh = CONTENT_Y1 - 8 - (CONTENT_Y0 + 22);
         int play = (uint8_t)i == seq.playhead && seq.running;
         const step_t *st = &seq.steps[i];
         if (step_first(st) != NOTE_NONE) { /* filled, a black mark per note of its chord (pitch, two octaves) */
@@ -1215,6 +1246,7 @@ static void draw_seq_screen(void)
         }
         if ((uint8_t)i == seq.edit_step && !seq.running) outline(bx - 1, by - 1, bw + 2, bh + 2, CR_WHITE);
         if ((i & 3) == 0) cv_rect(bx, by + bh + 3, 2, 2, CR_YELLOW_DIM); /* beat marks */
+    }
     }
 }
 
@@ -1249,7 +1281,7 @@ static void rt_reveal_update(void)
 
 static void draw_raintree(void)
 {
-    const float root_x = 117.0f, root_y = 239.0f, room_x = 110.0f, room_y = 200.0f;
+    const float root_x = 120.0f, root_y = 239.0f, room_x = 110.0f, room_y = 228.0f;
     float max_y = 0.05f, max_x = 0.05f, scale;
     int i;
     /* growth stops at RT_MAX_BRANCHES, usually well before the crown reaches its topology's full extent: scale the
@@ -1290,10 +1322,11 @@ static void draw_raintree(void)
  * cell, a 0 an outline; cells past LENGTH are left out. Redrawn continuously while showing (app_frame). */
 static void draw_turing_grid(void)
 {
-    const int32_t cell = 20, gap = 4, cols = 4;
+    const int32_t gap = 6, cols = 4, cell = (CONTENT_Y1 - CONTENT_Y0 - 3 * gap) / 4; /* 4 rows fill the height */
     const int32_t gw = cols * cell + (cols - 1) * gap;
-    const int32_t x0 = 120 - gw / 2 + 10, y0 = 44; /* between the title and the knob row */
     int L = arp.tm.length ? arp.tm.length : 1, j;
+    int32_t rows = (L + cols - 1) / cols, gh = rows * cell + (rows - 1) * gap;
+    const int32_t x0 = 120 - gw / 2, y0 = (CONTENT_Y0 + CONTENT_Y1) / 2 - gh / 2; /* centred both ways */
     int head = arp.tm_pos % L;
     for (j = 0; j < L; j++) {
         int32_t x = x0 + (j % cols) * (cell + gap), y = y0 + (j / cols) * (cell + gap);
@@ -1360,8 +1393,8 @@ static void draw_marbles(void)
 {
     const int32_t y0 = CONTENT_Y0, y1 = CONTENT_Y1;
     const int32_t py0 = y0 + 4, py1 = y1 - 4;
-    const float step_px = 12.0f; /* 16 steps = 192 px (x = 24..216); shorter lengths stay proportionally narrow */
     const marbles_t *m = &arp.mb;
+    const float step_px = fm_clampf(216.0f / (float)(m->length ? m->length : 1), 1.0f, 27.0f); /* the width, centred */
     const float span_w = (float)m->length * step_px;
     const float x_start = 120.0f - 0.5f * span_w;
     int32_t line_x0 = (int32_t)(x_start - 4.0f), line_x1 = (int32_t)(x_start + span_w + 4.0f);
@@ -1400,12 +1433,14 @@ static void draw_drone(void)
     static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
     uint8_t L = dr_seq.length, head = dr_beat, j;
-    int32_t cy = (y0 + y1) / 2, cw = (x1 - x0) / 16, xs = 120 - (cw * L) / 2, prev_y = 0, n = 0;
+    int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0, n = 0;
     float amp = (float)(y1 - y0) / 2.0f;
     char txt[24];
     int8_t ns[3], t;
 #define DR_SWAP(a, b) if ((uint8_t)ns[a] > (uint8_t)ns[b]) { t = ns[a]; ns[a] = ns[b]; ns[b] = t; }
     if (L != arp.dr_length) L = arp.dr_length; /* the next step applies it: show it now */
+    cw = (x1 - x0) / (L ? L : 1); if (cw > 28) cw = 28; /* across the width, centred */
+    xs = 120 - (cw * L) / 2;
     cv_line(x0, cy, x1, cy, C_LINE);
     for (j = 0; j < L; j++) {
         int32_t x = xs + j * cw, y = cy - (int32_t)((marbles_shape(dr_viz[j], arp.dr_depth, 0.5f) * 2.0f - 1.0f) * amp);
@@ -1424,7 +1459,7 @@ static void draw_drone(void)
         txt[n++] = (char)('0' + (note / 12 - 1 + 10) % 10);
     }
     txt[n] = 0;
-    if (n) cv_text(120 - text_w(&FONT_B, txt) / 2, y0 - 2, &FONT_B, txt, CR_WHITE);
+    if (n) cv_text(120 - text_w(&FONT_B, txt) / 2, y0 + 18, &FONT_B, txt, CR_WHITE);
 }
 
 static void draw_arp_screen(void)
@@ -2029,9 +2064,11 @@ static void draw_lfo_steps(void)
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
     int turing = patch.lfo_shape == LFO_TURING;
     uint8_t L = turing ? lfo_tm.length : lfo_mb_seq.length, head = turing ? (uint8_t)(lfo_tm_pos % L) : lfo_mb_beat, j;
-    int32_t cy = (y0 + y1) / 2, cw = (x1 - x0) / 16, xs = 120 - (cw * L) / 2, prev_y = 0;
+    int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0;
     float amp = (float)(y1 - y0) / 2.0f;
     if (turing && L != patch.lfo_tm_length) L = patch.lfo_tm_length; /* the next step applies it: show it now */
+    cw = (x1 - x0) / (L ? L : 1); if (cw > 28) cw = 28; /* across the width, centred */
+    xs = 120 - (cw * L) / 2;
     cv_line(x0, cy, x1, cy, C_LINE);
     for (j = 0; j < L; j++) {
         float lv;
@@ -2160,6 +2197,7 @@ static void draw_cloud_knobs(void)
 #define FX_VIZ_X1 232
 #define FX_VIZ_Y0 CONTENT_Y0
 #define FX_VIZ_Y1 CONTENT_Y1
+#define FX_VS ((float)(FX_VIZ_Y1 - FX_VIZ_Y0) / 84.0f) /* the pictures' vertical sizes, made for 84 px */
 
 static void fx_pset(int32_t x, int32_t y, uint16_t c)
 {
@@ -2223,7 +2261,7 @@ static void fx_draw_ring_bead(int32_t cx, int32_t cy, int32_t r, uint16_t c)
 static void draw_fx_clip(void)
 {
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
-    const int32_t bw = 68, bh = 68;
+    const int32_t bw = 96, bh = 96;
     const int32_t bx0 = FX_VIZ_X0, by0 = cy - bh / 2;
     const int32_t bcx = bx0 + bw / 2, bcy = cy, bhalf = bw / 2 - 4;
     const int32_t wx0 = bx0 + bw + 10, wx1 = FX_VIZ_X1, ww = wx1 - wx0, wh = bh / 2 - 2;
@@ -2319,7 +2357,7 @@ static void draw_fx_clip(void)
 static void draw_fx_reverb(void)
 {
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
-    const float max_rx = 104.0f, max_ry = 34.0f;
+    const float max_rx = 104.0f, max_ry = 34.0f * FX_VS;
     float decay = fm_clampf(patch.fx_k[0] + patch.reverb_send * 0.2f, 0.0f, 1.0f);
     float damp = patch.fx_k[1];
     float mix = patch.fx_mix;
@@ -2424,7 +2462,7 @@ static void draw_fx_cloud(void)
     int32_t pos_x = FX_VIZ_X0 + 14 + (int32_t)fm_floorf(pos01 * (float)span + 0.5f);
     int32_t i, m;
     float rx = 14.0f + size01 * 42.0f;
-    float ry = (8.0f + soft * 14.0f) * (0.75f + 0.25f * size01);
+    float ry = (8.0f + soft * 14.0f) * (0.75f + 0.25f * size01) * FX_VS;
 
     /* Faint horizon rail + POSITION anchor (bright green when sound enters or grains play, dim at rest) */
     cv_line(FX_VIZ_X0, rail_y, FX_VIZ_X1, rail_y, C_LINE);
@@ -2440,7 +2478,7 @@ static void draw_fx_cloud(void)
         int32_t n_haze = 44 + (int32_t)(dens * 48.0f + diff * 130.0f);
         float swell = 1.0f + 0.22f * env_in;
         float spread_x = (rx * 1.45f + diff * 64.0f) * swell;
-        float spread_y = (ry * (is_rnd ? 1.55f : 1.05f) + diff * 15.0f) * swell;
+        float spread_y = (ry * (is_rnd ? 1.55f : 1.05f) + diff * 15.0f * FX_VS) * swell;
         for (m = 0; m < n_haze; m++) {
             uint32_t seed = (uint32_t)(m * 29 + 11);
             float nx = (fx_hashf(seed) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 1u) * soft;
@@ -2470,10 +2508,10 @@ static void draw_fx_cloud(void)
             if (tex < 0.75f) env = fm_clampf(env * (1.0f + (1.0f - soft) * 4.5f), 0.0f, 1.0f);
             gx = (float)(FX_VIZ_X0 + 14) + fm_clampf(g->pos / (float)FX_GRAIN_BUF_LEN, 0.0f, 1.0f) * (float)span;
             {
-                float alt = is_rnd ? (fx_bellf((uint32_t)(i * 53 + 19)) * 16.0f)
-                                   : (((float)(i % 3) - 1.0f) * 6.0f);
+                float alt = (is_rnd ? (fx_bellf((uint32_t)(i * 53 + 19)) * 16.0f)
+                                    : (((float)(i % 3) - 1.0f) * 6.0f)) * FX_VS;
                 /* Puffs lift upward out of the yellow cloud as each grain decays */
-                gy = (float)cy + alt - 15.0f * prog;
+                gy = (float)cy + alt - 15.0f * FX_VS * prog;
             }
             fresh = (i == (int32_t)fx.last_grain && prog < 0.55f);
             n_motes = (int32_t)((18.0f + 26.0f * dens) * env * (0.45f + 0.55f * env_wet));
@@ -2517,7 +2555,7 @@ static void beads_wire_pt(float u, float fb, float pluck_phase, float env_in, in
     /* Crisp kinetic pluck wave along the wire ONLY while new audio enters BEADS */
     float vib = (0.24f * env_in) * fm_sinf(u * 16.0f - pluck_phase * 8.5f);
     *ox = 120 + (int32_t)fm_floorf(x * 94.0f + 0.5f);
-    *oy = cy + (int32_t)fm_floorf((y + vib) * 28.0f + 0.5f);
+    *oy = cy + (int32_t)fm_floorf((y + vib) * 28.0f * FX_VS + 0.5f);
 }
 
 /* BEADS: tactile, kinetic 3D beads threaded on a sinuous folding wire (contrasting Clouds' gaseous mist).
@@ -2693,44 +2731,45 @@ static void draw_fx_screen(void)
  * knob) edits it. Drawing that value with knob_num() at column 3 used to put it exactly where a K4 dial sits
  * on every other screen, which looked like "turn K4" -- it isn't. No dial here at all now, a plain labeled
  * readout instead, with an explicit hint naming the actual control. */
+#define GLO_Y0 40 /* GLO's readout: below the title */
 static void draw_glo_screen(void)
 {
     char t[20];
     title(GLO_NAMES[glo_item]); /* PRESET picks the setting; SELECT edits it */
-    cv_text(8, CONTENT_Y0, &FONT_XS, "TURN SELECT TO EDIT", C_GRAY);
+    cv_text(8, GLO_Y0, &FONT_XS, "TURN SELECT TO EDIT", C_GRAY);
     if (glo_item == GLO_TEMPO) {
         itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
         str_append(t, " BPM");
-        cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
+        cv_text(8, GLO_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_VOICES) {
-        cv_text(8, CONTENT_Y0 + 18, &FONT_M, VMODE_NAMES[patch.voice_mode % N_VMODE], CR_YELLOW);
+        cv_text(8, GLO_Y0 + 18, &FONT_M, VMODE_NAMES[patch.voice_mode % N_VMODE], CR_YELLOW);
     } else if (glo_item == GLO_REVERB) { /* the Clouds reverb after every FX (fx.c's fx_reverb_send) */
         itoa_dec((int32_t)(patch.reverb_send * 100.0f + 0.5f), t);
         str_append(t, "%");
-        cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
+        cv_text(8, GLO_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_CLOCK) {
-        cv_text(8, CONTENT_Y0 + 18, &FONT_M, CLOCKSRC_NAMES[patch.clock_source % N_CLOCKSRC], CR_YELLOW);
+        cv_text(8, GLO_Y0 + 18, &FONT_M, CLOCKSRC_NAMES[patch.clock_source % N_CLOCKSRC], CR_YELLOW);
         /* the jack, live: what came in on it, and the tempo it makes (a probe whatever the source) */
-        cv_text(8, CONTENT_Y0 + 60, &FONT_XS, "TRS PULSES", C_GRAY);
+        cv_text(8, GLO_Y0 + 60, &FONT_XS, "TRS PULSES", C_GRAY);
         itoa_dec((int32_t)sync_seen, t);
-        cv_text(8, CONTENT_Y0 + 74, &FONT_S, t, CR_WHITE);
-        cv_text(120, CONTENT_Y0 + 60, &FONT_XS, "UART BYTES", C_GRAY);
+        cv_text(8, GLO_Y0 + 74, &FONT_S, t, CR_WHITE);
+        cv_text(120, GLO_Y0 + 60, &FONT_XS, "UART BYTES", C_GRAY);
         itoa_dec((int32_t)sync_bytes, t);
-        cv_text(120, CONTENT_Y0 + 74, &FONT_S, t, CR_WHITE);
-        cv_text(8, CONTENT_Y0 + 100, &FONT_XS, "INTERVAL", C_GRAY);
+        cv_text(120, GLO_Y0 + 74, &FONT_S, t, CR_WHITE);
+        cv_text(8, GLO_Y0 + 100, &FONT_XS, "INTERVAL", C_GRAY);
         if (sync_hz > 0.0f) { itoa_dec((int32_t)(1000.0f / sync_hz + 0.5f), t); str_append(t, " MS"); }
         else { t[0] = '-'; t[1] = 0; }
-        cv_text(8, CONTENT_Y0 + 114, &FONT_S, t, sync_hz > 0.0f ? CR_GREEN : C_GRAY);
-        cv_text(120, CONTENT_Y0 + 100, &FONT_XS, "TEMPO", C_GRAY);
+        cv_text(8, GLO_Y0 + 114, &FONT_S, t, sync_hz > 0.0f ? CR_GREEN : C_GRAY);
+        cv_text(120, GLO_Y0 + 100, &FONT_XS, "TEMPO", C_GRAY);
         itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
         str_append(t, " BPM");
-        cv_text(120, CONTENT_Y0 + 114, &FONT_S, t, CLOCKSRC_PPQN[patch.clock_source % N_CLOCKSRC] && sync_hz > 0.0f ? CR_GREEN : CR_YELLOW);
+        cv_text(120, GLO_Y0 + 114, &FONT_S, t, CLOCKSRC_PPQN[patch.clock_source % N_CLOCKSRC] && sync_hz > 0.0f ? CR_GREEN : CR_YELLOW);
     } else if (glo_item == GLO_MIDICH) {
         t[0] = 'C'; t[1] = 'H'; t[2] = ' ';
         itoa_dec(patch.midi_channel + 1, t + 3);
-        cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
+        cv_text(8, GLO_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_PANIC) {
-        cv_text(8, CONTENT_Y0 + 18, &FONT_S, "TURN SELECT", CR_YELLOW);
+        cv_text(8, GLO_Y0 + 18, &FONT_S, "TURN SELECT", CR_YELLOW);
     }
 }
 
@@ -2850,7 +2889,9 @@ static void draw(void)
         case SCR_GLO: draw_glo_screen(); break;
         default: draw_home_screen(); break;
         }
+        draw_ctl_popup(now);
     }
+    sel_pending.set = 0;
     (void)t;
     cv_blit(0, 0);
 }
@@ -2907,6 +2948,12 @@ void app_frame(void)
              (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
              ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
               (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
+    }
+    {   /* SELECT's / ALGORITHM's dial: one redraw once it goes, back to the full picture */
+        static uint8_t ctl_was;
+        uint8_t ctl = (uint8_t)(ctl_shown(EN_SELECT, now) || ctl_shown(EN_ALGO, now));
+        if (ctl_was && !ctl) ui_redraw = 1;
+        ctl_was = ctl;
     }
     {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
         static uint8_t live_was_active;

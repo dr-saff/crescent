@@ -16,7 +16,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
 - UI rules the user set:
   - **PRESET always picks from a menu** (a full-height list while turning, then a label): each screen's type, what
     ALGORITHM did until the redesign's first step. ALGORITHM does nothing for now (docs/UI_REDESIGN.md).
-  - SELECT is a knob-style control top-left.
+  - SELECT and ALGORITHM are hidden: a dial top left only while turned.
   - K1-K4 are Digitakt-style dials, each with its name and value underneath.
   - **No grey backgrounds**: outlines instead.
   - Palette: Digitakt yellow `#FFB800`, warm white, light green for "alive" things (playheads, read heads).
@@ -62,8 +62,8 @@ real hardware showed. This file is the handoff between sessions and machines: up
 ## Next
 
 1. **The UI redesign** in `docs/UI_REDESIGN.md`. Done: PRESET picks the type from a menu on every screen
-   (ALGORITHM idle). Next: SELECT and ALGORITHM as hidden setup parameters shown top left only while turned;
-   start from its open questions with the user. Remap first, new features after, one at a time.
+   (ALGORITHM idle); SELECT and ALGORITHM hidden, shown top left only while turned (app.c draw_ctl_popup), the
+   visualizations over the whole upper area. Next: give ALGORITHM its roles; start from the open questions. Remap first, new features after, one at a time.
 2. **STEP: edit the sequence while it runs** (the user's request, not started). Today, running, a key only writes
    with REC on (to the nearest step, quantized, notes added, never removed); without REC it just plays along, and
    the cursor (SELECT) and its toggle edit work only when stopped (seq.c seq_key_event). Wanted: change the pattern
