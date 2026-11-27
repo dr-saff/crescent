@@ -39,7 +39,8 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - `.venv/bin/python tools/fm1_remote.py --port FM-1 log`: crashes, supply rails, timer gaps. Its `late` is
     TIMER5's late ticks, not late audio blocks.
   - The same tool can drive the panel: tap/turn/key.
-  - `crashes`/`stats` need `crash_history`/`debug_stats = true` in `crescent/fm1.toml` (off now). `screen` is
+  - `crashes`/`stats` need `crash_history`/`debug_stats = true` in `crescent/fm1.toml` (`crash_history` is on: a
+    SIX-OP load crashed once, 2026-11-26, not reproduced; read it with `fm1_remote.py crashes --elf crescent/build/crescent.elf`). `screen` is
     empty: the app doesn't feed the screen reader.
   - Record the FM-1's audio over USB: `ffmpeg -f avfoundation -i ":CRESCENT FM-1" -t 30 out.wav`. It is taken
     after MASTER, so MASTER must be up.

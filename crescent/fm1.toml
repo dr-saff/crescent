@@ -20,6 +20,7 @@ ram_layout = "packed"
 cpu2 = true
 cpu2_fallback = true
 cpu2_stack = 4096
+crash_history = true           # crash records kept in flash (fm1_remote.py crashes): chasing a SIX-OP crash seen once
 
 # hw/trs_line.h: the TRS jack's line as a level (the analog clock input, GLO CLOCK SYNC): the app's one register
 # read outside felucca-bsp, kept apart from the register check until it is a BSP helper

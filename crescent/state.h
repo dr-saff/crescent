@@ -100,6 +100,7 @@ typedef struct {
     } plaits_storage;
     float plaits_block[PLAITS_RENDER_BLOCK];
     uint32_t plaits_block_pos;         /* next unread sample in plaits_block */
+    volatile uint8_t engine_busy;      /* 1 while voice_set_algo rebuilds its Plaits engine: the render plays silence */
     filter_multi_t filter;
     int16_t comb_mem[FILTER_COMB_LEN]; /* the filter's COMB delay line (filter.comb_buf points here) */
     envelope_adsr_t env;

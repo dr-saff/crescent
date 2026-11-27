@@ -20,6 +20,7 @@ void voice_init_all(voice_t v[POLY])
         osc_sampler_init(&v[i].sampler, 0);
         plaits_voice_init(v[i].plaits_storage.bytes);
         v[i].plaits_block_pos = PLAITS_RENDER_BLOCK; /* empty: the first render() call refills it */
+        v[i].engine_busy = 0;
         filter_multi_init(&v[i].filter, v[i].comb_mem);
         envelope_adsr_init(&v[i].env);
     }
@@ -40,9 +41,16 @@ void voice_set_algo(voice_t v[POLY], int algo)
     int i;
     if (!osc_is_plaits(algo))
         return;
+    /* Main loop, the audio render able to interrupt it at any point: an engine is freed, placement-new'd, Init,
+     * Reset and given its data (SIX-OP: a DX7 bank) -- rendered half way through, it is garbage. Each voice is
+     * marked busy meanwhile (the render plays it silent), rather than holding the lock through a slow init */
     for (i = 0; i < POLY; i++) {
+        v[i].engine_busy = 1;
+        __asm__ volatile("" ::: "memory");
         plaits_voice_set_engine(v[i].plaits_storage.bytes, osc_to_plaits_engine(algo));
         v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
+        __asm__ volatile("" ::: "memory");
+        v[i].engine_busy = 0;
     }
 }
 
@@ -277,6 +285,7 @@ static float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float 
     if (algo == OSC_HARM) return osc_harm_process(&vv->harm);
     if (algo == OSC_SAWX) return osc_sawx_process(&vv->sawx);
     if (algo == OSC_SAMPLER) return osc_sampler_process(&vv->sampler);
+    if (vv->engine_busy) return 0.0f; /* its engine half rebuilt (voice_set_algo, interrupted): not rendered */
     if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK) {
         if (mk) plaits_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2]); /* the LFO on OSC K1-3,
             once a Plaits block (24 samples); voice_apply_osc_k puts the knobs back when it leaves */
