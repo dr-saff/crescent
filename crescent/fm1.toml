@@ -21,6 +21,11 @@ cpu2 = true
 cpu2_fallback = true
 cpu2_stack = 4096
 
+# hw/trs_line.h: the TRS jack's line as a level (the analog clock input, GLO CLOCK SYNC): the app's one register
+# read outside felucca-bsp, kept apart from the register check until it is a BSP helper
+include = ["hw"]
+vendored = ["hw/"]
+
 # The update loader's screen (UPDATING, DO NOT UNPLUG, the bar) in Crescent's colours: black, warm white, the
 # Digitakt yellow, its dim shade for the empty bar (colors.h). Colours only: felucca-bsp's loader is untouched.
 loader_theme = ["#000000", "#F0E8D8", "#FFB800", "#5F4500"]   # background, text, bar, empty bar

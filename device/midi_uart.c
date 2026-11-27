@@ -142,12 +142,16 @@ static void uart_midi_poll(void) { uart_midi_take(fm1_uart1_rx_take()); }
  * counted. A pulse that lights the MIDI input's optocoupler pulls the line low (idle high: the pull-up), for as long as
  * it lasts; the UART sees it as a zero byte or a break, which the parser drops. Two ticks low (0.2 ms) make an edge,
  * two high rearm it: a glitch of one tick is not counted. */
-#define TRS_PH_IN (*(volatile uint32_t *)0x501C4u)   /* PORTH IN (OUT, IN, DIR, DIE, PU, PD: DIR is 0x501C8) */
+#if __has_include("trs_line.h")
+#include "trs_line.h"
+#else
+static inline uint32_t trs_line_low(void) { return 0; }   /* an app without it: no clock input, no pulses */
+#endif
 static volatile uint32_t trs_edges, trs_edge_t;
 static uint8_t trs_run, trs_low;
 static void trs_clock_sample(uint32_t now)
 {
-    uint32_t low = !((TRS_PH_IN >> 8) & 1u);
+    uint32_t low = trs_line_low();                 /* PH8's level: the app's (hw/trs_line.h) */
     if (low == trs_low) { trs_run = 0; return; }
     if (++trs_run < 2u) return;
     trs_run = 0;
