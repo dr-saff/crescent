@@ -1725,14 +1725,25 @@ static void draw_sel_sampler(void)
         cv_line(px, ya, px, yb, col);
     }
 
-    /* Crossfade overlap accent bars at both ends of the loop (K4 XFADE) */
+    /* The crossfade (K4 XFADE), as the OP-1 field draws it: a triangle at each end of the loop, its slope the
+     * gain. [L.END - XF, L.END) fades out (1 -> 0) while [L.START, L.START + XF) fades in (0 -> 1): the fade-in
+     * rises from L.START's foot, the fade-out falls to L.END's. Outlines and a dotted inside, no fill */
     if (x_xf >= 2) {
         int32_t x_a1 = x_ls + x_xf <= x_le ? x_ls + x_xf : x_le;
         int32_t x_b0 = x_le - x_xf >= x_ls ? x_le - x_xf : x_ls;
-        cv_line(x_ls, y0 - 3, x_a1, y0 - 3, CR_GREEN_DIM);
-        cv_line(x_b0, y0 - 3, x_le, y0 - 3, CR_GREEN_DIM);
-        cv_line(x_ls, y1 + 3, x_a1, y1 + 3, CR_GREEN_DIM);
-        cv_line(x_b0, y1 + 3, x_le, y1 + 3, CR_GREEN_DIM);
+        int32_t x, y;
+        for (x = x_ls; x <= x_a1; x += 3) {          /* fade-in: under the rising line */
+            int32_t top = y1 - (int32_t)((float)(x - x_ls) / (float)(x_a1 - x_ls) * (float)(y1 - y0));
+            for (y = y1 - 2; y > top; y -= 3) cv_pset(x, y, CR_GREEN_DIM);
+        }
+        for (x = x_le; x >= x_b0; x -= 3) {          /* fade-out: under the falling line */
+            int32_t top = y1 - (int32_t)((float)(x_le - x) / (float)(x_le - x_b0) * (float)(y1 - y0));
+            for (y = y1 - 2; y > top; y -= 3) cv_pset(x, y, CR_GREEN_DIM);
+        }
+        cv_line(x_ls, y1, x_a1, y0, CR_GREEN);         /* the gains */
+        cv_line(x_b0, y0, x_le, y1, CR_GREEN);
+        cv_line(x_a1, y0, x_a1, y1, CR_GREEN_DIM);     /* the fades' far edges */
+        cv_line(x_b0, y0, x_b0, y1, CR_GREEN_DIM);
     }
 
     /* Loop bracket [L.START .. L.END] */
