@@ -22,6 +22,7 @@ typedef struct {
     uint8_t write_head;          /* circular write index into loop[] */
     uint8_t step;                /* playback index in 0..length-1 */
     uint8_t length;              /* active loop length, 1..16 */
+    uint32_t written;            /* values written since init: where each one sits on screen (marbles_rseq_cell) */
 } marbles_rseq_t;
 
 typedef struct {
@@ -76,6 +77,7 @@ static inline void marbles_rseq_init(marbles_rseq_t *s, uint8_t length, uint32_t
     for (i = 0; i < MARBLES_MAX_LEN; i++)
         s->loop[i] = marbles__randf(rng);
     s->write_head = 0;
+    s->written = 0;
     s->length = length;
     s->step = (uint8_t)(length - 1); /* first advance lands cleanly on step 0 */
 }
@@ -94,6 +96,14 @@ static inline float marbles_rseq_slot(const marbles_rseq_t *s, uint8_t idx)
 {
     uint32_t pos = (uint32_t)s->write_head + MARBLES_MAX_LEN - (uint32_t)s->length + (uint32_t)(idx % s->length);
     return s->loop[pos % MARBLES_MAX_LEN];
+}
+
+/* The screen cell (0..length-1) of slot `idx`: fixed for a value as long as it is in the loop, so a mutation
+ * rewrites one cell in place (the new value takes the dropped one's cell) and the read head steps (locked) or
+ * jumps (shuffle) over a layout that never moves. */
+static inline uint8_t marbles_rseq_cell(const marbles_rseq_t *s, uint8_t idx)
+{
+    return (uint8_t)((s->written + (uint32_t)idx) % (uint32_t)(s->length ? s->length : 1u));
 }
 
 /* Advance one step with Marbles' Deja Vu law:
@@ -118,6 +128,7 @@ static inline float marbles_rseq_next(marbles_rseq_t *s, float deja_vu, uint32_t
     if (mutate && deja_vu < 0.5f) {
         s->loop[s->write_head] = marbles__randf(rng);
         s->write_head = (uint8_t)((s->write_head + 1u) % MARBLES_MAX_LEN);
+        s->written++;
         s->step = (uint8_t)(s->length - 1u);
     } else if (mutate && deja_vu > 0.5f) {
         uint8_t j = (uint8_t)(marbles__randf(rng) * (float)s->length);

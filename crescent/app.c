@@ -78,7 +78,6 @@ static uint8_t lfo_tm_pos;   /* TURING: steps so far mod length, for the drawing
 static marbles_rseq_t lfo_mb_seq; /* MARBLES: a Deja Vu loop of uniforms */
 static uint32_t lfo_mb_rng = 0x4C464F4Du;
 static uint8_t lfo_mb_beat;  /* MARBLES: cell of the last step, for the drawing */
-static float lfo_mb_viz[MARBLES_MAX_LEN]; /* MARBLES: the uniform last played in each cell */
 
 static uint8_t screen = SCR_HOME;
 static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this plat_ms() deadline; set properly
@@ -874,7 +873,6 @@ static void lfo_step(void)
         marbles_rseq_set_length(&lfo_mb_seq, patch.lfo_mb_length);
         u = marbles_rseq_next(&lfo_mb_seq, patch.lfo_mb_dejavu, &lfo_mb_rng);
         lfo_mb_beat = (uint8_t)((lfo_mb_beat + 1u) % lfo_mb_seq.length);
-        lfo_mb_viz[lfo_mb_beat] = u;
         lfo_step_target = marbles_shape(u, patch.lfo_depth, 0.5f) * 2.0f - 1.0f; /* DEPTH is its SPREAD */
     }
 }
@@ -909,7 +907,6 @@ static float lfo_process(void)
 static marbles_rseq_t dr_seq;
 static uint32_t dr_rng = 0x44524F4Eu;
 static uint8_t dr_beat;
-static float dr_viz[MARBLES_MAX_LEN];
 static float dr_phase, dr_target, dr_out;
 static float drone_process(void)
 {
@@ -921,7 +918,6 @@ static float drone_process(void)
         marbles_rseq_set_length(&dr_seq, arp.dr_length);
         u = marbles_rseq_next(&dr_seq, arp.dr_dejavu, &dr_rng);
         dr_beat = (uint8_t)((dr_beat + 1u) % dr_seq.length);
-        dr_viz[dr_beat] = u;
         dr_target = marbles_shape(u, arp.dr_depth, 0.5f) * 2.0f - 1.0f;
     }
     dr_out += (dr_target - dr_out) * 0.008f;
@@ -1485,7 +1481,7 @@ static void draw_marbles(void)
     if (m->deja_vu > MARBLES_LOCK_HI) { /* DEJA VU shuffles: the note loop in its order, the read head jumping */
         for (s = 0; s < m->length; s++) {
             float y_norm = marbles_shape(marbles_rseq_slot(&m->note_seq, s), m->spread, m->bias);
-            int32_t mx = (int32_t)(x_start + ((float)s + 0.5f) * step_px + 0.5f);
+            int32_t mx = (int32_t)(x_start + ((float)marbles_rseq_cell(&m->note_seq, s) + 0.5f) * step_px + 0.5f);
             int32_t my = py1 - (int32_t)(y_norm * (float)(py1 - py0) + 0.5f);
             if (s == m->note_seq.step && m->last_fire_step != 0xFFu) { have_active = 1; act_x = mx; act_y = my; }
             else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
@@ -1519,8 +1515,8 @@ static void draw_drone(void)
 {
     static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
-    int shuffle = arp.dr_dejavu > MARBLES_LOCK_HI; /* the loop in its order, the read head jumping */
-    uint8_t L = dr_seq.length, head = shuffle ? dr_seq.step : dr_beat, j;
+    /* every value in its own cell, whatever DEJA VU does (marbles_rseq_cell): the head steps or jumps over them */
+    uint8_t L = dr_seq.length, head = marbles_rseq_cell(&dr_seq, dr_seq.step), j;
     int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0, n = 0;
     float amp = (float)(y1 - y0) / 2.0f;
     char txt[24];
@@ -1531,7 +1527,10 @@ static void draw_drone(void)
     xs = 120 - (cw * L) / 2;
     cv_line(x0, cy, x1, cy, C_LINE);
     for (j = 0; j < L; j++) {
-        float u = shuffle ? marbles_rseq_slot(&dr_seq, j) : dr_viz[j];
+        uint8_t sl = 0, q;
+        float u;
+        for (q = 0; q < dr_seq.length; q++) if (marbles_rseq_cell(&dr_seq, q) == j) { sl = q; break; }
+        u = marbles_rseq_slot(&dr_seq, sl);
         int32_t x = xs + j * cw, y = cy - (int32_t)((marbles_shape(u, arp.dr_depth, 0.5f) * 2.0f - 1.0f) * amp);
         if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
         cv_rect(x, y - 1, cw, 3, j == head % L ? CR_GREEN : CR_YELLOW);
@@ -2153,9 +2152,8 @@ static void draw_lfo_steps(void)
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
     int turing = patch.lfo_shape == LFO_TURING, steps = patch.lfo_shape == LFO_STEPS;
     /* MARBLES past LOCK (DEJA VU shuffles): the loop's values stay in their order, the read head jumps among them */
-    int shuffle = !turing && !steps && patch.lfo_mb_dejavu > MARBLES_LOCK_HI;
     uint8_t L = turing ? lfo_tm.length : (steps ? patch.lfo_st_length : lfo_mb_seq.length), j;
-    uint8_t head = turing ? (uint8_t)(lfo_tm_pos % L) : (steps ? (uint8_t)(lfo_st_pos % L) : (shuffle ? lfo_mb_seq.step : lfo_mb_beat));
+    uint8_t head = turing ? (uint8_t)(lfo_tm_pos % L) : (steps ? (uint8_t)(lfo_st_pos % L) : marbles_rseq_cell(&lfo_mb_seq, lfo_mb_seq.step));
     int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0;
     float amp = (float)(y1 - y0) / 2.0f;
     if (turing && L != patch.lfo_tm_length) L = patch.lfo_tm_length; /* the next step applies it: show it now */
@@ -2167,7 +2165,11 @@ static void draw_lfo_steps(void)
         int32_t x = xs + j * cw, y;
         if (turing) lv = (lfo_tm_level(lfo_tm.shift_register, lfo_tm.length, (uint8_t)((j + L - head) % L)) * 2.0f - 1.0f) * patch.lfo_depth;
         else if (steps) lv = (float)patch.lfo_st_val[j] * 0.01f; /* the values as set: DEPTH scales them after */
-        else lv = marbles_shape(shuffle ? marbles_rseq_slot(&lfo_mb_seq, j) : lfo_mb_viz[j], patch.lfo_depth, 0.5f) * 2.0f - 1.0f;
+        else { /* MARBLES: every value in its own cell, whatever DEJA VU does (marbles_rseq_cell) */
+            uint8_t sl = 0, q;
+            for (q = 0; q < L; q++) if (marbles_rseq_cell(&lfo_mb_seq, q) == j) { sl = q; break; }
+            lv = marbles_shape(marbles_rseq_slot(&lfo_mb_seq, sl), patch.lfo_depth, 0.5f) * 2.0f - 1.0f;
+        }
         y = cy - (int32_t)(lv * amp);
         if (steps) { /* bars from the centre line, as a step sequencer's; ALGORITHM's step marked under it */
             int32_t top = y < cy ? y : cy, h = (y < cy ? cy - y : y - cy) + 1;
@@ -2968,9 +2970,14 @@ static void draw_logo_half(int32_t ox, int32_t oy);
 static void draw_glo_about(void)
 {
     static const char L1[] = "MADE BY DR. SAFF", L2[] = "github.com/Dr-Saff/crescent";
-    draw_logo_half(120 - CRESCENT_LOGO_W / 4, 12);
-    cv_text(120 - text_w(&FONT_S, L1) / 2, 118, &FONT_S, L1, CR_WHITE);
-    cv_text(120 - text_w(&FONT_XS, L2) / 2, 142, &FONT_XS, L2, CR_YELLOW);
+    int32_t ox = (240 - CRESCENT_LOGO_W) / 2, oy = 4, x, y; /* the logo at full size, the credits at the bottom */
+    for (y = 0; y < CRESCENT_LOGO_H; y++)
+        for (x = 0; x < CRESCENT_LOGO_W; x++) {
+            int32_t idx = y * CRESCENT_LOGO_W + x;
+            if (crescent_logo_bits[idx >> 3] & (0x80 >> (idx & 7))) cv_pset(ox + x, oy + y, CR_YELLOW);
+        }
+    cv_text(120 - text_w(&FONT_S, L1) / 2, 202, &FONT_S, L1, CR_WHITE);
+    cv_text(120 - text_w(&FONT_XS, L2) / 2, 224, &FONT_XS, L2, CR_YELLOW);
 }
 static void draw_glo_screen(void)
 {
@@ -3031,7 +3038,8 @@ static void draw_home_screen(void)
     static const char DIG[] = "0123456789";
     char buf[8];
     title(0);
-    draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, 30); /* the logo above, the readouts in three rows below */
+    draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, (132 - CRESCENT_LOGO_H / 2) / 2); /* the logo centred over the
+        readouts' rows (y 136 down) */
     knob_pct(3, "REVERB", patch.reverb_send);              /* K4: the global reverb send */
     u = (uint32_t)(neg ? -n : n);
     do { buf[i++] = DIG[u % 10u]; u /= 10u; } while (u);
@@ -3229,8 +3237,6 @@ void app_init(void)
     tm_init(&lfo_tm, 0x4C54524Du);
     marbles_rseq_init(&lfo_mb_seq, 8, &lfo_mb_rng);
     marbles_rseq_init(&dr_seq, 8, &dr_rng);
-    for (i = 0; i < MARBLES_MAX_LEN; i++) dr_viz[i] = marbles_rseq_slot(&dr_seq, (uint8_t)(i % 8));
-    for (i = 0; i < MARBLES_MAX_LEN; i++) lfo_mb_viz[i] = marbles_rseq_slot(&lfo_mb_seq, (uint8_t)(i % 8));
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
     settings_load();
     arp_load(); /* the ARP screen's, as SAVE left them */
