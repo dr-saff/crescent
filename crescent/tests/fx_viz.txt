@@ -77,7 +77,7 @@ turn K4 -110
 turn K4 12
 wait 1050
 key 12 down
-wait 320
+wait 700
 shot fx_viz_clouds_crisp.png
 key 12 up
 
@@ -92,7 +92,7 @@ turn K4 -110
 turn K4 92
 wait 1050
 key 12 down
-wait 360
+wait 1200
 shot fx_viz_clouds_diff.png
 key 12 up
 

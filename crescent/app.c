@@ -2322,13 +2322,13 @@ static void draw_fx_reverb(void)
 
 /* True whenever real audio is entering or coming out of the active FX (gates CLOUDS/BEADS animation). */
 static int fx_audio_active(void) { return fx.env_in > 0.002f || fx.env_wet > 0.002f; }
-static float fx_anim_t;      /* accumulated animation phase: advances ONLY while audio flows through CLOUDS/BEADS */
+static float fx_in_phase;    /* advances ONLY while new sound enters the FX (reshapes CLOUDS / plucks BEADS wire) */
+static float fx_wet_phase;   /* advances ONLY while audible wet output plays (CLOUDS dust / BEADS traveling rings) */
 static uint32_t fx_anim_ms;
 
-/* CLOUDS: organic drifting dust cloud driven by live fx.grains[].
- * POSITION anchors the cloud along the bottom timeline; SIZE widens each grain puff; DENSITY scales mote
- * thickness and REG (calm band) vs RND (billowing sky); TEXTURE feathers crisp puffs into soft bell mist and
- * blooms wide stardust diffuser haze past 75%; completely still when no audio enters or exits the FX. */
+/* CLOUDS: calm static yellow cloud body that gently reshapes ONLY when new sound comes in (env_in), while
+ * delicate ascending white/green light dust puffs appear ONLY when Clouds is actually playing audible grains
+ * (env_wet > threshold, MIX > 0, DENSITY active). Completely still when silent. */
 static void draw_fx_cloud(void)
 {
     const int32_t span = (FX_VIZ_X1 - FX_VIZ_X0) - 28;
@@ -2343,47 +2343,48 @@ static void draw_fx_cloud(void)
     float soft = fm_clampf(tex / 0.75f, 0.0f, 1.0f);
     float diff = tex > 0.75f ? (tex - 0.75f) * 4.0f : 0.0f;
     float mix = patch.fx_mix;
-    int active_audio = fx_audio_active();
-    float live = active_audio ? fm_clampf((fx.env_in + fx.env_wet) * 1.8f, 0.0f, 1.0f) : 0.0f;
-    float t = fx_anim_t;
+    float env_in = fx.env_in > 0.002f ? fm_sqrtf(fm_clampf(fx.env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
+    float env_wet = fx.env_wet > 0.003f ? fm_sqrtf(fm_clampf(fx.env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
+    int grains_audible = env_wet > 0.0f && mix > 0.01f && dens >= 0.04f;
     int32_t pos_x = FX_VIZ_X0 + 14 + (int32_t)fm_floorf(pos01 * (float)span + 0.5f);
     int32_t i, m;
     float rx = 14.0f + size01 * 42.0f;
     float ry = (8.0f + soft * 14.0f) * (0.75f + 0.25f * size01);
 
-    /* Faint horizon rail + green POSITION anchor */
+    /* Faint horizon rail + POSITION anchor (bright green when sound enters or grains play, dim at rest) */
     cv_line(FX_VIZ_X0, rail_y, FX_VIZ_X1, rail_y, C_LINE);
     for (i = -1; i <= 1; i++) {
-        uint16_t pc = active_audio ? CR_GREEN : CR_GREEN_DIM;
+        uint16_t pc = (env_in > 0.0f || grains_audible) ? CR_GREEN : CR_GREEN_DIM;
         fx_pset(pos_x + i, rail_y - 1, pc);
         fx_pset(pos_x + i, rail_y, pc);
         fx_pset(pos_x + i, rail_y + 1, pc);
     }
 
-    /* Ambient atmospheric cloud body + wide stardust diffuser haze (>75% TEXTURE) */
+    /* Static yellow cloud body + diffuser haze (>75% TEXTURE): reshapes smoothly ONLY when new sound enters */
     {
-        int32_t n_haze = 42 + (int32_t)(dens * 48.0f + diff * 130.0f);
-        float spread_x = rx * 1.45f + diff * 64.0f;
-        float spread_y = ry * (is_rnd ? 1.55f : 1.05f) + diff * 15.0f;
+        int32_t n_haze = 44 + (int32_t)(dens * 48.0f + diff * 130.0f);
+        float swell = 1.0f + 0.22f * env_in;
+        float spread_x = (rx * 1.45f + diff * 64.0f) * swell;
+        float spread_y = (ry * (is_rnd ? 1.55f : 1.05f) + diff * 15.0f) * swell;
         for (m = 0; m < n_haze; m++) {
             uint32_t seed = (uint32_t)(m * 29 + 11);
             float nx = (fx_hashf(seed) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 1u) * soft;
             float ny = (fx_hashf(seed + 2u) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
-            float spd = 1.8f + fx_hashf((uint32_t)(m * 17 + 3)) * 4.5f;
-            float drift = t * spd;
-            float ox = nx * spread_x + fm_sinf(drift * 0.28f + (float)m) * (4.0f + 4.0f * diff);
-            float oy = ny * spread_y - fm_fabsf(fm_sinf(drift * 0.14f + (float)m * 0.7f)) * (3.0f + 4.0f * live);
+            float spd = 1.4f + fx_hashf((uint32_t)(m * 17 + 3)) * 3.8f;
+            float morph = fx_in_phase * spd;
+            float ox = nx * spread_x + fm_sinf(morph * 0.36f + (float)m) * (4.0f + 4.5f * diff);
+            float oy = ny * spread_y + fm_cosf(morph * 0.26f + (float)m * 0.7f) * (2.5f + 3.0f * diff);
             float d2 = nx * nx + ny * ny;
             uint16_t col;
-            if (d2 < 0.14f && (mix > 0.25f || live > 0.12f)) col = CR_YELLOW;
-            else if (d2 < 0.45f) col = (m % 3 == 0 && diff > 0.15f) ? CR_YELLOW : CR_YELLOW_DIM;
+            if (d2 < 0.16f && (mix > 0.20f || env_in > 0.12f)) col = CR_YELLOW;
+            else if (d2 < 0.48f) col = (m % 3 == 0 && diff > 0.15f) ? CR_YELLOW : CR_YELLOW_DIM;
             else col = (m % 3 == 0) ? C_DIM : CR_YELLOW_DIM;
             fx_pset(pos_x + (int32_t)ox, cy + (int32_t)oy, col);
         }
     }
 
-    /* Live grain dust puffs: suppressed completely when no sound is entering or exiting CLOUDS */
-    if (active_audio) {
+    /* Ascending light dust puffs: ONLY appear when Clouds is actually playing audible grains */
+    if (grains_audible) {
         for (i = 0; i < FX_N_GRAINS; i++) {
             const fx_grain_t *g = &fx.grains[i];
             float prog, env, gx, gy;
@@ -2391,16 +2392,17 @@ static void draw_fx_cloud(void)
             if (g->len <= 1.0f || g->age >= g->len) continue;
             prog = fm_clampf(g->age / g->len, 0.0f, 1.0f);
             env = fm_sinf(prog * FM_PI);
-            if (tex < 0.75f) env = fm_clampf(env * (1.0f + (1.0f - soft) * 5.0f), 0.0f, 1.0f);
+            if (tex < 0.75f) env = fm_clampf(env * (1.0f + (1.0f - soft) * 4.5f), 0.0f, 1.0f);
             gx = (float)(FX_VIZ_X0 + 14) + fm_clampf(g->pos / (float)FX_GRAIN_BUF_LEN, 0.0f, 1.0f) * (float)span;
             {
-                float alt = is_rnd ? (fx_bellf((uint32_t)(i * 53 + 19)) * 19.0f)
-                                   : (((float)(i % 3) - 1.0f) * 6.5f);
-                gy = (float)cy + alt - 9.0f * prog;
+                float alt = is_rnd ? (fx_bellf((uint32_t)(i * 53 + 19)) * 16.0f)
+                                   : (((float)(i % 3) - 1.0f) * 6.0f);
+                /* Puffs lift upward out of the yellow cloud as each grain decays */
+                gy = (float)cy + alt - 15.0f * prog;
             }
             fresh = (i == (int32_t)fx.last_grain && prog < 0.55f);
-            n_motes = (int32_t)((16.0f + 22.0f * dens) * env * (0.50f + 0.50f * mix + 0.40f * live));
-            if (n_motes > 42) n_motes = 42;
+            n_motes = (int32_t)((18.0f + 26.0f * dens) * env * (0.45f + 0.55f * env_wet));
+            if (n_motes > 44) n_motes = 44;
             for (m = 0; m < n_motes; m++) {
                 uint32_t seed = (uint32_t)(i * 131 + m * 31 + 5);
                 float ux = fx_hashf(seed) * 2.0f - 1.0f;
@@ -2408,44 +2410,44 @@ static void draw_fx_cloud(void)
                 float nx = ux * (1.0f - soft) + fx_bellf(seed + 2u) * soft;
                 float ny = uy * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
                 float d2 = nx * nx + ny * ny;
-                float swirl = fm_sinf(t * 1.9f + (float)m * 0.9f) * 1.8f;
+                float swirl = fm_sinf(fx_wet_phase * 2.2f + (float)m * 0.9f) * 2.0f;
                 uint16_t col;
-                if (fresh && d2 < 0.30f)
-                    col = d2 < 0.07f ? CR_WHITE : CR_GREEN;
-                else if (d2 < 0.12f && (env > 0.65f || live > 0.12f))
+                if (fresh && d2 < 0.40f)
+                    col = d2 < 0.14f ? CR_WHITE : CR_GREEN;
+                else if (d2 < 0.34f)
                     col = CR_WHITE;
-                else if (d2 < 0.44f)
+                else if (d2 < 0.62f)
                     col = CR_YELLOW;
                 else
-                    col = (m & 1) ? CR_YELLOW_DIM : C_DIM;
-                fx_pset((int32_t)(gx + nx * rx + swirl), (int32_t)(gy + ny * ry), col);
+                    col = CR_YELLOW_DIM;
+                fx_pset((int32_t)(gx + nx * rx * 0.85f + swirl), (int32_t)(gy + ny * ry * 0.75f), col);
             }
         }
     }
 }
 
-/* Parametric sinuous wire for BEADS: gently waving straight line at FEEDBACK = 0%, smoothly folding back on
- * itself into a 3-tier serpentine snake as FEEDBACK rises toward 100% (literally folding signal back onto itself). */
-static void beads_wire_pt(float u, float fb, float t, float live, int32_t *ox, int32_t *oy)
+/* Parametric sinuous wire for BEADS: poised taut line at FEEDBACK = 0%, smoothly folding back on itself into
+ * a 3-tier serpentine snake as FEEDBACK rises toward 100%. Completely still at rest; ripples kinetically like
+ * a plucked string ONLY when sound enters (env_in). */
+static void beads_wire_pt(float u, float fb, float pluck_phase, float env_in, int32_t *ox, int32_t *oy)
 {
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     float s = 2.0f * fm_clampf(u, 0.0f, 1.0f) - 1.0f;
-    float sway = t * 1.35f;
     float x_lin = s;
-    float y_lin = 0.15f * fm_sinf(FM_PI * s + sway);
+    float y_lin = 0.12f * fm_sinf(FM_PI * s); /* poised gentle S-curve when still (zero idle sway) */
     float x_fold = -fm_sinf(1.5f * FM_PI * s);
-    float y_fold = 0.95f * s; /* monotonic top->bottom so hairpin U-turns stay open and sinuous */
+    float y_fold = 0.95f * s;                 /* monotonic top->bottom: open, round serpentine U-turns */
     float x = x_lin + (x_fold - x_lin) * fb;
     float y = y_lin + (y_fold - y_lin) * fb;
-    float vib = (0.10f * live) * fm_sinf(u * 14.0f - t * 6.5f);
+    /* Crisp kinetic pluck wave along the wire ONLY while new audio enters BEADS */
+    float vib = (0.24f * env_in) * fm_sinf(u * 16.0f - pluck_phase * 8.5f);
     *ox = 120 + (int32_t)fm_floorf(x * 94.0f + 0.5f);
     *oy = cy + (int32_t)fm_floorf((y + vib) * 28.0f + 0.5f);
 }
 
-/* BEADS: chunky 3D-shaded beads threaded on a sinuous folding wire.
- * FEEDBACK folds the wire into a snake and spawns trailing hollow echo-ring beads; TIME slides the green read
- * caret along the wire; SIZE scales bead diameter (and switches into a marching echo train in DELAY mode);
- * DENSITY sets active bead count and REG/RND spacing; completely still when no audio enters or exits BEADS. */
+/* BEADS: tactile, kinetic 3D beads threaded on a sinuous folding wire (contrasting Clouds' gaseous mist).
+ * Completely still when silent; incoming audio plucks the wire (env_in); audible granular/delay output (env_wet)
+ * pops individual chunky 3D beads sharply in place and marches hollow feedback rings along the folded snake. */
 static void draw_fx_beads(void)
 {
     float time01 = patch.fx_k[0];
@@ -2456,29 +2458,29 @@ static void draw_fx_beads(void)
     int is_rnd = dens_k > 0.5f;
     float fb = patch.fx_k[3];
     float mix = patch.fx_mix;
-    int active_audio = fx_audio_active();
-    float live = active_audio ? fm_clampf((fx.env_in + fx.env_wet) * 1.8f, 0.0f, 1.0f) : 0.0f;
-    float t = fx_anim_t;
+    float env_in = fx.env_in > 0.002f ? fm_sqrtf(fm_clampf(fx.env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
+    float env_wet = fx.env_wet > 0.003f ? fm_sqrtf(fm_clampf(fx.env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
+    int wet_audible = env_wet > 0.0f && mix > 0.01f;
     float u_time;
     int32_t i, px = 0, py = 0, tx, ty;
 
     /* Draw the sinuous wire spine in 72 smooth segments */
     {
-        uint16_t wcol = mix > 0.12f ? C_DIM : C_LINE;
+        uint16_t wcol = env_in > 0.05f ? C_GRAY : (mix > 0.12f ? C_DIM : C_LINE);
         for (i = 0; i <= 72; i++) {
             int32_t x, y;
-            beads_wire_pt((float)i / 72.0f, fb, t, live, &x, &y);
+            beads_wire_pt((float)i / 72.0f, fb, fx_in_phase, env_in, &x, &y);
             if (i > 0) cv_line(px, py, x, y, wcol);
             px = x; py = y;
         }
         /* End-cap ticks at u = 0 and u = 1 */
-        beads_wire_pt(0.0f, fb, t, live, &px, &py);
+        beads_wire_pt(0.0f, fb, fx_in_phase, env_in, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
-        beads_wire_pt(1.0f, fb, t, live, &px, &py);
+        beads_wire_pt(1.0f, fb, fx_in_phase, env_in, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
     }
 
-    /* Read anchor position along the wire (uses slewed bd_back in DELAY mode so pitch-bend slew is visible!) */
+    /* Read anchor position along the wire (uses slewed bd_back in DELAY mode so pitch-bend slew is visible) */
     if (is_delay) {
         float slew_s = fm_clampf(fx.bd_back / 44100.0f, 0.01f, 1.75f);
         float slew01 = fm_clampf(fm_log2f(slew_s / 0.01f) / 7.45f, 0.0f, 1.0f);
@@ -2487,54 +2489,62 @@ static void draw_fx_beads(void)
         u_time = 0.12f + time01 * 0.76f;
     }
 
-    /* Green caret just below the wire at TIME */
-    beads_wire_pt(u_time, fb, t, live, &tx, &ty);
-    fx_pset(tx, ty + 6, CR_GREEN);
-    fx_pset(tx - 1, ty + 7, CR_GREEN); fx_pset(tx + 1, ty + 7, CR_GREEN);
-    fx_pset(tx - 2, ty + 8, CR_GREEN_DIM); fx_pset(tx + 2, ty + 8, CR_GREEN_DIM);
+    /* TIME caret below the wire (bright green when sound enters or echoes play, dim at rest) */
+    beads_wire_pt(u_time, fb, fx_in_phase, env_in, &tx, &ty);
+    {
+        uint16_t cc = (env_in > 0.0f || wet_audible) ? CR_GREEN : CR_GREEN_DIM;
+        fx_pset(tx, ty + 6, cc);
+        fx_pset(tx - 1, ty + 7, cc); fx_pset(tx + 1, ty + 7, cc);
+        fx_pset(tx - 2, ty + 8, CR_GREEN_DIM); fx_pset(tx + 2, ty + 8, CR_GREEN_DIM);
+    }
 
     if (is_delay) {
-        /* DELAY mode: marching echo train spaced by TIME, decaying with FEEDBACK */
+        /* DELAY mode: static echo beads at TIME spacing when idle; march rhythmically along wire when sounding */
         float time_s = fm_clampf(fx.bd_back / 44100.0f, 0.02f, 1.75f);
         float step_u = 0.07f + time01 * 0.10f;
-        float march = t / (time_s + 0.12f);
+        float march = wet_audible ? (fx_wet_phase / (time_s + 0.12f)) : 0.0f;
         int32_t n_echo = 2 + (int32_t)(fb * 7.0f);
         march -= fm_floorf(march);
         for (i = n_echo; i >= 1; i--) {
             float ue = u_time + ((float)i - 1.0f + march) * step_u;
             int32_t ex, ey, er;
             while (ue > 0.96f) ue -= 0.90f;
-            beads_wire_pt(ue, fb, t, live, &ex, &ey);
+            beads_wire_pt(ue, fb, fx_in_phase, env_in, &ex, &ey);
             er = 5 - (i / 2);
             if (er < 2) er = 2;
-            if (i <= 3)
+            if (i <= 3 && wet_audible)
                 fx_draw_3d_bead(ex, ey, er, CR_YELLOW, CR_YELLOW_DIM, i <= 2);
+            else if (i <= 3)
+                fx_draw_3d_bead(ex, ey, er, CR_YELLOW_DIM, C_DIM, i == 1);
             else
-                fx_draw_ring_bead(ex, ey, er, i <= 5 ? CR_YELLOW_DIM : C_DIM);
+                fx_draw_ring_bead(ex, ey, er, (i <= 5 && wet_audible) ? CR_YELLOW_DIM : C_DIM);
         }
-        /* Lead live tap bead in CR_GREEN */
-        fx_draw_3d_bead(tx, ty, live > 0.12f ? 5 : 4, CR_GREEN, CR_GREEN_DIM, 1);
+        /* Lead tap bead: flashes bright green + swells on incoming hit, poised dim green when idle */
+        if (env_in > 0.0f || wet_audible)
+            fx_draw_3d_bead(tx, ty, env_in > 0.12f ? 5 : 4, CR_GREEN, CR_GREEN_DIM, 1);
+        else
+            fx_draw_3d_bead(tx, ty, 4, CR_GREEN_DIM, C_DIM, 1);
     } else {
-        /* Granular mode: resting necklace beads + feedback echo rings + chunky 3D live grain beads */
+        /* Granular mode: poised seated beads at rest; popping chunky 3D beads + traveling rings on audible output */
         int32_t base_r = 2 + (int32_t)fm_floorf(size01 * 3.0f + 0.5f);
-        int32_t active = 0;
+        int32_t popped = 0;
 
-        /* Trailing hollow feedback rings circulating along the folded wire */
+        /* Trailing hollow feedback rings: poised when silent, march along the folded wire while wet echoes play */
         if (fb > 0.06f) {
             int32_t n_fb = 1 + (int32_t)(fb * 6.0f);
+            float travel = fx_wet_phase * (0.14f + 0.14f * fb);
             for (i = 0; i < n_fb; i++) {
-                float drift = t * (0.10f + 0.10f * fb);
-                float uf = u_time + 0.09f + (float)i * (0.08f + 0.04f * fb) + drift * 0.14f;
+                float uf = u_time + 0.09f + (float)i * (0.08f + 0.04f * fb) + travel;
                 int32_t rx, ry, rr;
-                while (uf > 0.95f) uf -= 0.89f;
-                beads_wire_pt(uf, fb, t, live, &rx, &ry);
+                uf -= fm_floorf((uf - 0.06f) / 0.89f) * 0.89f;
+                beads_wire_pt(uf, fb, fx_in_phase, env_in, &rx, &ry);
                 rr = base_r - (i / 2);
                 if (rr < 2) rr = 2;
-                fx_draw_ring_bead(rx, ry, rr, i < 3 ? CR_YELLOW_DIM : C_DIM);
+                fx_draw_ring_bead(rx, ry, rr, (wet_audible && i < 3) ? CR_YELLOW : (i < 3 ? CR_YELLOW_DIM : C_DIM));
             }
         }
 
-        /* Subtle seated beads along the wire scaled by DENSITY so slow rates still read as a beaded wire */
+        /* Poised seated beads along the wire scaled by DENSITY (completely static when silent) */
         if (dens >= 0.04f) {
             int32_t n_seed = 2 + (int32_t)(dens * 5.0f);
             for (i = 0; i < n_seed; i++) {
@@ -2543,43 +2553,43 @@ static void draw_fx_beads(void)
                     : (((float)i - (float)(n_seed - 1) * 0.5f) * 0.085f);
                 float us = fm_clampf(u_time + off, 0.06f, 0.94f);
                 int32_t sx, sy, sr = base_r > 2 ? base_r - 1 : 2;
-                beads_wire_pt(us, fb, t, live, &sx, &sy);
-                fx_draw_3d_bead(sx, sy, sr, CR_YELLOW_DIM, C_DIM, 0);
+                beads_wire_pt(us, fb, fx_in_phase, env_in, &sx, &sy);
+                fx_draw_3d_bead(sx, sy, sr, CR_YELLOW_DIM, C_DIM, 1);
             }
         }
 
-        /* Live grain beads from fx.grains[]: only animate when audio is entering or exiting BEADS */
-        if (active_audio) {
+        /* Kinetic popping 3D grain beads: ONLY fire when Beads actually outputs audible grains (env_wet) */
+        if (wet_audible && dens >= 0.04f) {
             for (i = 0; i < FX_N_GRAINS; i++) {
                 const fx_grain_t *g = &fx.grains[i];
                 float prog, env, offset, ug;
                 int32_t bx, by, br, fresh;
                 if (g->len <= 1.0f || g->age >= g->len) continue;
-                active++;
+                popped++;
                 prog = fm_clampf(g->age / g->len, 0.0f, 1.0f);
                 env = fm_sinf(prog * FM_PI);
                 if (is_rnd)
                     offset = fx_bellf((uint32_t)(i * 71 + 13)) * (0.24f + 0.16f * fb);
                 else
                     offset = ((float)i - 3.5f) * 0.068f;
-                ug = fm_clampf(u_time + offset + (prog - 0.5f) * 0.05f, 0.05f, 0.95f);
-                beads_wire_pt(ug, fb, t, live, &bx, &by);
-                br = (int32_t)fm_floorf((float)base_r * (0.55f + 0.50f * env) + 0.5f);
+                /* Coarse quantized snap on the wire (beads stay seated and pop radially rather than drifting) */
+                ug = fm_clampf(u_time + offset, 0.05f, 0.95f);
+                beads_wire_pt(ug, fb, fx_in_phase, env_in, &bx, &by);
+                /* Sharp radial pop: swells up by +1 px at grain peak, snaps back down as it decays */
+                br = (int32_t)fm_floorf((float)base_r * (0.65f + 0.50f * env) + 0.5f);
                 if (br < 2) br = 2;
                 if (br > 5) br = 5;
-                fresh = (i == (int32_t)fx.last_grain && prog < 0.65f);
+                fresh = (i == (int32_t)fx.last_grain && prog < 0.55f);
                 if (fresh)
                     fx_draw_3d_bead(bx, by, br, CR_GREEN, CR_GREEN_DIM, 1);
-                else if (env > 0.22f)
-                    fx_draw_3d_bead(bx, by, br, CR_YELLOW, CR_YELLOW_DIM, env > 0.40f);
-                else
-                    fx_draw_3d_bead(bx, by, 2, CR_YELLOW_DIM, C_DIM, 0);
+                else if (env > 0.25f)
+                    fx_draw_3d_bead(bx, by, br, CR_YELLOW, CR_YELLOW_DIM, 1);
             }
         }
 
         /* Resting bead at TIME when DENSITY is OFF so SIZE/TIME/FEEDBACK still read clearly */
-        if (active == 0 && dens < 0.04f)
-            fx_draw_3d_bead(tx, ty, base_r, CR_YELLOW_DIM, C_DIM, 1);
+        if (popped == 0 && dens < 0.04f)
+            fx_draw_3d_bead(tx, ty, base_r, env_in > 0.0f ? CR_YELLOW : CR_YELLOW_DIM, C_DIM, 1);
     }
 }
 
@@ -2795,11 +2805,17 @@ void app_frame(void)
      * as the title popup. */
     {
         uint32_t dt_ms = fx_anim_ms ? (now - fx_anim_ms) : 0u;
+        float dt_s;
         fx_anim_ms = now;
         if (dt_ms > 100u) dt_ms = 100u;
-        if (fx_audio_active()) {
-            fx_anim_t += (float)dt_ms * 0.001f;
-            if (fx_anim_t > 60.0f) fx_anim_t -= 60.0f;
+        dt_s = (float)dt_ms * 0.001f;
+        if (fx.env_in > 0.002f) {
+            fx_in_phase += dt_s * (0.7f + 2.2f * fm_clampf(fx.env_in * 2.0f, 0.0f, 1.0f));
+            if (fx_in_phase > 60.0f) fx_in_phase -= 60.0f;
+        }
+        if (fx.env_wet > 0.002f) {
+            fx_wet_phase += dt_s * (0.7f + 1.8f * fm_clampf(fx.env_wet * 2.0f, 0.0f, 1.0f));
+            if (fx_wet_phase > 60.0f) fx_wet_phase -= 60.0f;
         }
     }
     {
