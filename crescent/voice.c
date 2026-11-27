@@ -19,7 +19,7 @@ void voice_init_all(voice_t v[POLY])
         osc_sawx_init(&v[i].sawx, (uint32_t)(i + 101));
         plaits_voice_init(v[i].plaits_storage.bytes);
         v[i].plaits_block_pos = PLAITS_RENDER_BLOCK; /* empty: the first render() call refills it */
-        filter_lp12_init(&v[i].filter);
+        filter_multi_init(&v[i].filter);
         envelope_adsr_init(&v[i].env);
     }
 }
@@ -66,6 +66,12 @@ void voice_apply_env_shape(voice_t v[POLY], const patch_t *p)
 {
     int i;
     for (i = 0; i < POLY; i++) envelope_adsr_set_shape(&v[i].env, p->env_shape);
+}
+
+void voice_set_filter_type(voice_t v[POLY], uint8_t type)
+{
+    int i;
+    for (i = 0; i < POLY; i++) filter_multi_set_type(&v[i].filter, type);
 }
 
 static void voice_freq(voice_t *vv, float note_f, float sample_rate)
@@ -229,6 +235,7 @@ void voice_all_off(voice_t v[POLY])
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
         plaits_voice_note_off(v[i].plaits_storage.bytes);
+        filter_multi_reset(&v[i].filter);
         envelope_adsr_silence(&v[i].env); /* not envelope_adsr_init: that also zeroes the coefficients this
             voice's envelope needs for every future note, not just this one's running state -- see the comment
             on envelope_adsr_silence */
@@ -302,8 +309,8 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
                + p->filter_cutoff_hz * (fm_exp2f(p->filter_keytrack * (float)(vv->note - 60) / 12.0f) - 1.0f);
         if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
             cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
-        filter_lp12_set(&vv->filter, cutoff, p->filter_reso, sample_rate);
-        filtered = filter_lp12_process(&vv->filter, raw);
+        filter_multi_set(&vv->filter, p->filter_type, cutoff, p->filter_reso, sample_rate);
+        filtered = filter_multi_process(&vv->filter, raw);
         sum += filtered * env_val * vv->vel;
     }
 

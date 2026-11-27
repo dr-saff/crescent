@@ -25,6 +25,7 @@ void voice_set_algo(voice_t v[POLY], int algo);
 void voice_apply_osc_k(voice_t v[POLY], const patch_t *p);
 void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate);
 void voice_apply_env_shape(voice_t v[POLY], const patch_t *p);
+void voice_set_filter_type(voice_t v[POLY], uint8_t type);
 
 /* note: MIDI note number. velocity01: 0..1. Steals the oldest active voice past POLY simultaneous notes.
  * Returns the voice index used. */

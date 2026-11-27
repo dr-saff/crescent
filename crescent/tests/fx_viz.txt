@@ -1,0 +1,144 @@
+# FX screen visualizations: live audio-synced screenshots across all 4 FX algorithms and key parameter extremes.
+# (K1-K4 step by 1% per turn; SELECT MIX steps by 2% per turn.)
+wait 2100
+tap FX
+wait 30
+
+# --- 1. CLIP ---
+expect fx_algo 0
+# Mild drive (idle): MIX 80%, DRIVE 15%, LEVEL 85%
+turn SELECT -60
+turn SELECT 40
+turn K1 -110
+turn K1 15
+turn K2 -110
+turn K2 85
+wait 1050
+shot fx_viz_clip_mild.png
+
+# Heavy overdrive with live note held: MIX 90%, DRIVE 75%, LEVEL 75%
+turn SELECT -60
+turn SELECT 45
+turn K1 -110
+turn K1 75
+turn K2 -110
+turn K2 75
+wait 1050
+key 12 down
+wait 180
+shot fx_viz_clip_hot.png
+key 12 up
+wait 250
+
+# --- 2. REVERB ---
+turn ALGO 1
+expect fx_algo 1
+# Small bright room, note playing: MIX 76%, DECAY 22%, DAMPING 10%
+turn SELECT -60
+turn SELECT 38
+turn K1 -110
+turn K1 22
+turn K2 -110
+turn K2 10
+wait 1050
+key 12 down
+wait 180
+shot fx_viz_reverb_bright.png
+key 12 up
+wait 200
+
+# Cavernous deeper damped space, ringing tail after note release: MIX 88%, DECAY 88%, DAMPING 65%
+turn SELECT -60
+turn SELECT 44
+turn K1 -110
+turn K1 88
+turn K2 -110
+turn K2 65
+wait 1050
+key 12 down
+wait 160
+key 12 up
+wait 240
+shot fx_viz_reverb_deep.png
+
+# --- 3. CLOUDS ---
+turn ALGO 1
+expect fx_algo 2
+# Crisp granular puffs (REG, low texture): MIX 80%, POS 25%, SIZE 32%, DENSITY 22% REG, TEXTURE 12%
+turn SELECT -60
+turn SELECT 40
+turn K1 -110
+turn K1 25
+turn K2 -110
+turn K2 32
+turn K3 -110
+turn K3 22
+turn K4 -110
+turn K4 12
+wait 1050
+key 12 down
+wait 320
+shot fx_viz_clouds_crisp.png
+key 12 up
+
+# Lush diffuser mist (RND, high texture >75% DIFF): POS 55%, SIZE 68%, DENSITY 82% RND, TEXTURE 92% DIFF
+turn K1 -110
+turn K1 55
+turn K2 -110
+turn K2 68
+turn K3 -110
+turn K3 82
+turn K4 -110
+turn K4 92
+wait 1050
+key 12 down
+wait 360
+shot fx_viz_clouds_diff.png
+key 12 up
+
+# --- 4. BEADS ---
+turn ALGO 1
+expect fx_algo 3
+# Low feedback: gently waving wire with 3D beads (REG): TIME 38%, SIZE 55%, DENSITY 20% REG, FEEDBACK 8%
+turn SELECT -60
+turn SELECT 40
+turn K1 -110
+turn K1 38
+turn K2 -110
+turn K2 55
+turn K3 -110
+turn K3 20
+turn K4 -110
+turn K4 8
+wait 1050
+key 12 down
+wait 320
+shot fx_viz_beads_straight.png
+key 12 up
+
+# High feedback: full sinuous folding snake with 3D beads + echo rings (RND): TIME 52%, SIZE 72%, DENSITY 80% RND, FEEDBACK 96%
+turn K1 -110
+turn K1 52
+turn K2 -110
+turn K2 72
+turn K3 -110
+turn K3 80
+turn K4 -110
+turn K4 96
+wait 1050
+key 12 down
+wait 360
+shot fx_viz_beads_snake.png
+key 12 up
+
+# DELAY mode (SIZE max) on folded snake: TIME 40%, SIZE DELAY, FEEDBACK 82%
+turn K1 -110
+turn K1 40
+turn K2 110
+turn K4 -110
+turn K4 82
+wait 1050
+key 12 down
+wait 280
+shot fx_viz_beads_delay.png
+key 12 up

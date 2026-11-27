@@ -1,0 +1,134 @@
+# EDIT filter types: LP 12, LP 24, BP 12, HP 12, NOTCH, COMB
+# Tests menu selection on ALGORITHM, real audio on every filter type (non-silent, non-clipping),
+# drive + resonance width on BP 12, frequency response screenshots, and SAVE/reboot persistence.
+wait 2100
+
+# Pick SAWX (rich harmonic content) and raise sustain so held notes ring cleanly through every filter
+tap SEL
+wait 30
+turn ALGO 2
+wait 1100
+tap ENV
+wait 30
+turn K3 40
+wait 30
+
+# EDIT: default is LP 12 (0)
+tap EDIT
+wait 30
+expect filter_type 0
+turn K1 -20
+turn K2 20
+wait 1050
+shot filter_lp12.png
+peakreset
+key 7 down
+wait 200
+wav filter_lp12.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# LP 24 (1) -- also screenshot the fullscreen filter menu while ALGORITHM is hot
+turn ALGO 1
+wait 100
+expect filter_type 1
+shot filter_menu.png
+wait 1000
+shot filter_lp24.png
+peakreset
+key 7 down
+wait 200
+wav filter_lp24.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# BP 12 (2) with drive + resonance (width)
+turn ALGO 1
+wait 1050
+expect filter_type 2
+turn K3 25
+turn K2 15
+wait 1050
+shot filter_bp12.png
+peakreset
+key 7 down
+wait 200
+wav filter_bp12.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn K3 -25
+turn K2 -15
+wait 30
+
+# HP 12 (3)
+turn ALGO 1
+wait 1050
+expect filter_type 3
+shot filter_hp12.png
+peakreset
+key 7 down
+wait 200
+wav filter_hp12.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# NOTCH (4)
+turn ALGO 1
+wait 1050
+expect filter_type 4
+shot filter_notch.png
+peakreset
+key 7 down
+wait 200
+wav filter_notch.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# COMB (5) -- tune cutoff down into audible comb range (~300 Hz) with resonant feedback
+turn ALGO 1
+wait 1050
+expect filter_type 5
+turn K1 -45
+turn K2 15
+wait 1050
+shot filter_comb.png
+peakreset
+key 7 down
+wait 200
+wav filter_comb.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Verify SAVE + reboot persists filter_type (COMB = 5)
+press SAVE
+wait 30
+release SAVE
+wait 30
+expect dirty 0
+reboot
+wait 2200
+expect filter_type 5

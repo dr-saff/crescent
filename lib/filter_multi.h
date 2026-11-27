@@ -1,0 +1,214 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 the Crescent project */
+/* Multi-mode voice filter for Crescent's EDIT screen:
+ *   FILTER_LP12  - 12 dB/oct TPT Cytomic state-variable low-pass (identical to lib/filter_lp12.h)
+ *   FILTER_LP24  - 24 dB/oct 4-pole zero-delay-feedback ladder low-pass with passband compensation
+ *   FILTER_BP12  - 12 dB/oct constant-peak bandpass (resonance sets Q / bandwidth; works with pre-filter drive)
+ *   FILTER_HP12  - 12 dB/oct resonant high-pass
+ *   FILTER_NOTCH - 12 dB/oct resonant notch (band-reject)
+ *   FILTER_COMB  - feedback comb filter (1024-sample 16-bit delay line = 2 KiB/voice, 43 Hz .. 18 kHz)
+ *
+ * Pure freestanding C99 + include/fastmath.h, no dynamic allocation, no lookup tables. */
+#pragma once
+#include <stdint.h>
+#include "fastmath.h"
+
+enum {
+    FILTER_LP12,
+    FILTER_LP24,
+    FILTER_BP12,
+    FILTER_HP12,
+    FILTER_NOTCH,
+    FILTER_COMB,
+    N_FILTER
+};
+
+#define FILTER_COMB_LEN  1024u
+#define FILTER_COMB_MASK (FILTER_COMB_LEN - 1u)
+#define FILTER_COMB_LP_ALPHA 0.75f
+
+typedef struct {
+    uint8_t type;
+    /* Cytomic TPT SVF state (LP12, BP12, HP12, NOTCH) */
+    float g, k, a1, a2, a3;
+    float ic1eq, ic2eq;
+    /* ZDF 4-pole ladder state (LP24) */
+    float lad_G, lad_k, lad_comp;
+    float s1, s2, s3, s4;
+    /* Feedback comb state (COMB): 2 KiB per voice (6 KiB across POLY=3) */
+    float comb_delay, comb_fb, comb_out_gain;
+    float comb_lp;
+    uint16_t comb_write;
+    int16_t comb_buf[FILTER_COMB_LEN];
+} filter_multi_t;
+
+static inline void filter_multi_reset(filter_multi_t *f)
+{
+    uint32_t i;
+    f->ic1eq = f->ic2eq = 0.0f;
+    f->s1 = f->s2 = f->s3 = f->s4 = 0.0f;
+    f->comb_lp = 0.0f;
+    f->comb_write = 0;
+    for (i = 0; i < FILTER_COMB_LEN; i++)
+        f->comb_buf[i] = 0;
+}
+
+static inline void filter_multi_init(filter_multi_t *f)
+{
+    f->type = FILTER_LP12;
+    f->g = f->k = f->a1 = f->a2 = f->a3 = 0.0f;
+    f->lad_G = f->lad_k = 0.0f;
+    f->lad_comp = 1.0f;
+    f->comb_delay = 100.0f;
+    f->comb_fb = 0.0f;
+    f->comb_out_gain = 1.0f;
+    filter_multi_reset(f);
+}
+
+static inline void filter_multi_set_type(filter_multi_t *f, uint8_t type)
+{
+    if (type >= N_FILTER) type = FILTER_LP12;
+    if (f->type != type) {
+        f->type = type;
+        filter_multi_reset(f);
+    }
+}
+
+/* Recomputes coefficients for the active filter type only (cheap per-sample under cutoff/env/LFO modulation). */
+static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutoff_hz, float resonance01, float sample_rate)
+{
+    float nyquist_guard = sample_rate * 0.49f;
+    if (type >= N_FILTER) type = FILTER_LP12;
+    if (f->type != type) {
+        f->type = type;
+        filter_multi_reset(f);
+    }
+    if (cutoff_hz < 20.0f) cutoff_hz = 20.0f;
+    if (cutoff_hz > nyquist_guard) cutoff_hz = nyquist_guard;
+    resonance01 = fm_clampf(resonance01, 0.0f, 1.0f);
+
+    if (type == FILTER_COMB) {
+        float inv = 1.0f - resonance01;
+        float d = sample_rate / cutoff_hz;
+        if (d < 2.0f) d = 2.0f;
+        if (d > (float)(FILTER_COMB_LEN - 2u)) d = (float)(FILTER_COMB_LEN - 2u);
+        f->comb_delay = d;
+        f->comb_fb = (1.0f - inv * inv) * 0.93f;       /* 0 .. 0.93: rich comb ringing by 50%, stable at 100% */
+        f->comb_out_gain = 1.0f - 0.55f * f->comb_fb;  /* keeps resonant peaks in a musical loudness range */
+        return;
+    }
+
+    if (type == FILTER_LP24) {
+        float g = fm_tanf(FM_PI * cutoff_hz / sample_rate);
+        f->lad_G = g / (1.0f + g);
+        f->lad_k = resonance01 * 3.75f;                /* 0 .. 3.75 (just shy of 4.0 self-oscillation) */
+        f->lad_comp = 1.0f + f->lad_k * 0.75f;         /* partial passband compensation keeps bass solid */
+        return;
+    }
+
+    /* TPT Cytomic SVF (LP12, BP12, HP12, NOTCH) */
+    {
+        float q = 0.5f + resonance01 * resonance01 * 19.5f; /* 0.5 .. 20 */
+        f->g = fm_tanf(FM_PI * cutoff_hz / sample_rate);
+        f->k = 1.0f / q;
+        f->a1 = 1.0f / (1.0f + f->g * (f->g + f->k));
+        f->a2 = f->g * f->a1;
+        f->a3 = f->g * f->a2;
+    }
+}
+
+static inline float filter_multi_process(filter_multi_t *f, float in)
+{
+    if (f->type == FILTER_COMB) {
+        float rpos = (float)f->comb_write - f->comb_delay;
+        uint16_t i0, i1;
+        float frac, d0, d1, delayed, y, stored;
+        int32_t q15;
+        if (rpos < 0.0f) rpos += (float)FILTER_COMB_LEN;
+        i0 = (uint16_t)rpos & FILTER_COMB_MASK;
+        i1 = (uint16_t)((i0 + 1u) & FILTER_COMB_MASK);
+        frac = rpos - (float)(int32_t)rpos;
+        d0 = (float)f->comb_buf[i0] * (1.0f / 16384.0f);
+        d1 = (float)f->comb_buf[i1] * (1.0f / 16384.0f);
+        delayed = d0 + (d1 - d0) * frac;
+        f->comb_lp = fm_flush(f->comb_lp + FILTER_COMB_LP_ALPHA * (delayed - f->comb_lp));
+        y = in + f->comb_fb * f->comb_lp;
+        stored = 2.0f * fm_tanhf(y * 0.5f); /* soft-limits feedback cleanly within (-2, 2) */
+        q15 = (int32_t)(stored * 16384.0f);
+        if (q15 > 32767) q15 = 32767;
+        if (q15 < -32768) q15 = -32768;
+        f->comb_buf[f->comb_write] = (int16_t)q15;
+        f->comb_write = (uint16_t)((f->comb_write + 1u) & FILTER_COMB_MASK);
+        return fm_flush(stored * f->comb_out_gain);
+    }
+
+    if (f->type == FILTER_LP24) {
+        float G = f->lad_G;
+        float h = 1.0f - G;
+        float G2 = G * G;
+        float G3 = G2 * G;
+        float G4 = G2 * G2;
+        float S = h * (G3 * f->s1 + G2 * f->s2 + G * f->s3 + f->s4);
+        float u = (in * f->lad_comp - f->lad_k * S) / (1.0f + f->lad_k * G4);
+        float v1, y1, v2, y2, v3, y3, v4, y4;
+        /* Gentle saturation inside the ladder core: linear at normal levels, tames high-resonance peaks */
+        u = 3.0f * fm_tanhf(u * (1.0f / 3.0f));
+        v1 = (u - f->s1) * G;  y1 = v1 + f->s1; f->s1 = y1 + v1;
+        v2 = (y1 - f->s2) * G; y2 = v2 + f->s2; f->s2 = y2 + v2;
+        v3 = (y2 - f->s3) * G; y3 = v3 + f->s3; f->s3 = y3 + v3;
+        v4 = (y3 - f->s4) * G; y4 = v4 + f->s4; f->s4 = y4 + v4;
+        return fm_flush(y4);
+    }
+
+    /* Cytomic TPT SVF: LP12, BP12, HP12, NOTCH */
+    {
+        float v3 = in - f->ic2eq;
+        float v1 = f->a1 * f->ic1eq + f->a2 * v3;
+        float v2 = f->ic2eq + f->a2 * f->ic1eq + f->a3 * v3;
+        f->ic1eq = 2.0f * v1 - f->ic1eq;
+        f->ic2eq = 2.0f * v2 - f->ic2eq;
+        if (f->type == FILTER_BP12)
+            return fm_flush(f->k * v1);              /* constant 0 dB center peak; resonance narrows bandwidth */
+        if (f->type == FILTER_HP12)
+            return fm_flush(in - f->k * v1 - v2);
+        if (f->type == FILTER_NOTCH)
+            return fm_flush(in - f->k * v1);
+        return fm_flush(v2);                         /* FILTER_LP12 */
+    }
+}
+
+/* Exact steady-state linear magnitude |H(freq_hz)| for FILTER_COMB, used by the EDIT frequency-response
+ * visualization so comb teeth render cleanly and instantaneously without settling a delay line per frequency. */
+static inline float filter_multi_comb_mag(float cutoff_hz, float resonance01, float freq_hz, float sample_rate)
+{
+    float inv, d, fb, out_gain, w, cw, sw, a, lp_den, lp_re, lp_im, wd, cd, sd, re, im, den;
+    if (cutoff_hz < 20.0f) cutoff_hz = 20.0f;
+    if (cutoff_hz > sample_rate * 0.49f) cutoff_hz = sample_rate * 0.49f;
+    resonance01 = fm_clampf(resonance01, 0.0f, 1.0f);
+    inv = 1.0f - resonance01;
+    d = sample_rate / cutoff_hz;
+    if (d < 2.0f) d = 2.0f;
+    if (d > (float)(FILTER_COMB_LEN - 2u)) d = (float)(FILTER_COMB_LEN - 2u);
+    fb = (1.0f - inv * inv) * 0.93f;
+    out_gain = 1.0f - 0.55f * fb;
+
+    /* 1-pole damping LP: H_lp(e^jw) = a / (1 - (1 - a) * e^-jw) */
+    w = FM_TWO_PI * freq_hz / sample_rate;
+    cw = fm_cosf(w);
+    sw = fm_sinf(w);
+    a = FILTER_COMB_LP_ALPHA;
+    lp_den = (1.0f - (1.0f - a) * cw) * (1.0f - (1.0f - a) * cw) + ((1.0f - a) * sw) * ((1.0f - a) * sw);
+    if (lp_den < 1e-6f) lp_den = 1e-6f;
+    lp_re = a * (1.0f - (1.0f - a) * cw) / lp_den;
+    lp_im = -a * ((1.0f - a) * sw) / lp_den;
+
+    /* Multiply by e^(-j w d) */
+    wd = w * d;
+    cd = fm_cosf(wd);
+    sd = fm_sinf(wd);
+    re = 1.0f - fb * (lp_re * cd + lp_im * sd);
+    im = -fb * (lp_im * cd - lp_re * sd);
+    den = fm_sqrtf(re * re + im * im);
+    if (den < 1e-4f) den = 1e-4f;
+    return out_gain / den;
+}

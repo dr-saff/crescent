@@ -41,6 +41,7 @@ static void patch_defaults(patch_t *p)
     p->clock_source = CLOCK_INTERNAL;
     p->midi_channel = 0;
     p->voice_mode = VMODE_POLY;
+    p->filter_type = FILTER_LP12;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -82,12 +83,13 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
 #define PARAM_POPUP_MS 950u            /* how long the full name (and a hot list) shows before the screen title
                                         * returns -- shortened from 1.5s per the user's own feel */
 
-/* A discrete-choice list (SEQ mode, ARP mode/direction/topology, SEL's 9 algorithms, LFO shape/destination, FX
- * algorithm, GLO's rows) shows fullscreen, taking over the whole draw, only while its controlling knob is the
- * most recently touched one (the exact same last_param_at/PARAM_POPUP_MS window title()'s full-name popup
- * already uses -- see touch_list below). Once that window elapses, or any other control is touched, it
- * collapses back to a small "current choice" label and the screen's normal content (knobs, visualizations). */
-enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_LFOSHAPE, LIST_FX,
+/* A discrete-choice list (SEQ mode, ARP mode/direction/topology, SEL's algorithms, EDIT's filter types, LFO
+ * shape/destination, FX algorithm, GLO's rows) shows fullscreen, taking over the whole draw, only while its
+ * controlling knob is the most recently touched one (the exact same last_param_at/PARAM_POPUP_MS window title()'s
+ * full-name popup already uses -- see touch_list below). Once that window elapses, or any other control is
+ * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
+ * visualizations). */
+enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_FILTER, LIST_LFOSHAPE, LIST_FX,
        LIST_GLO };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
@@ -105,6 +107,7 @@ static const char *const OSC_NAMES[N_OSC] = {
     "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH", "VA VCF",
     "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE", "SIX-OP 1", "SIX-OP 2", "SIX-OP 3"
 };
+static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "HP 12", "NOTCH", "COMB"};
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLES", "DRONE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
@@ -137,7 +140,9 @@ static void settings_load(void)
     if (n != (int)sizeof patch || patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
     if (patch.voice_mode >= N_VMODE) patch.voice_mode = VMODE_POLY;
+    if (patch.filter_type >= N_FILTER) patch.filter_type = FILTER_LP12;
     voice_set_mode(voices, patch.voice_mode);
+    voice_set_filter_type(voices, patch.filter_type);
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
     voice_apply_env_shape(voices, &patch);
@@ -481,6 +486,14 @@ static int input_env(uint32_t k, int32_t e)
  * cosmetic (docs/ALPHA.md). */
 static int input_edit(uint32_t k, int32_t e)
 {
+    if (k == EN_ALGO && e) {
+        uint32_t f = plat_lock();
+        patch.filter_type = (uint8_t)step_enum(patch.filter_type, e, N_FILTER);
+        voice_set_filter_type(voices, patch.filter_type);
+        plat_unlock(f);
+        touch_list("FILTER", LIST_FILTER);
+        return 1;
+    }
     if (k == EN_SELECT && e) { patch.filter_env_amt = step01(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
     if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 20.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
     if (k == EN_K2) { patch.filter_reso = step01(patch.filter_reso, e, 0.02f); touch_param("RESONANCE"); return 1; }
@@ -1070,6 +1083,7 @@ static void draw_hot_list(void)
     case LIST_ARPMODE: list_options(8, 224, 36, ARPMODE_NAMES, N_ARPMODE, arp.mode); break;
     case LIST_RTTOPO: list_options(8, 224, 36, RT_TOPOLOGY_NAMES, N_RT_TOPOLOGY, arp.rt_topology); break;
     case LIST_OSC: list_options(8, 224, 36, OSC_NAMES, N_OSC, patch.osc_algo); break;
+    case LIST_FILTER: list_options(8, 224, 36, FILTER_NAMES, N_FILTER, patch.filter_type); break;
     case LIST_LFOSHAPE: list_options(8, 224, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape); break;
     case LIST_FX: list_options(8, 224, 36, FX_NAMES, N_FX, patch.fx_algo); break;
     case LIST_GLO: list_options(8, 224, 36, GLO_NAMES, N_GLOITEM, glo_item); break;
@@ -1577,38 +1591,50 @@ static void draw_env_screen(void)
     knob_num(3, "REL", patch.env_r / 4.0f, 0, 4000, "ms");
 }
 
-/* The filter's real frequency response, measured by actually running lib/filter_lp12.h's own
- * filter_lp12_set/filter_lp12_process against a sine at each of EDIT_RESP_N log-spaced frequencies and taking
- * the settled output's peak amplitude as that frequency's gain -- not a derived/stylized curve, the genuine
- * coefficients. Cached (edit_resp_*) and only recomputed when CUTOFF/RESONANCE actually change: ~48 * ~2000+
- * filter_lp12_process calls is nothing for a one-off on a knob turn, but not worth repeating every frame. */
-#define EDIT_RESP_N 48
-static float edit_resp[EDIT_RESP_N];
+/* The filter's real frequency response, measured by running lib/filter_multi.h against a sine at each log-spaced
+ * frequency (for SVF/ladder types), or evaluated directly via filter_multi_comb_mag() over 96 points for COMB so
+ * its harmonic teeth render cleanly without needing delay-line settling per frequency. Cached and recomputed only
+ * when filter_type/CUTOFF/RESONANCE actually change; edit_preview_filter lives in PLAT_POOL (not on the stack) so
+ * its 2 KiB comb ring never touches stack depth. */
+#define EDIT_RESP_MAX 96
+static float edit_resp[EDIT_RESP_MAX];
+static int edit_resp_n = 48;
+static uint8_t edit_resp_type = 0xFFu;
 static float edit_resp_cutoff = -1.0f, edit_resp_reso = -1.0f;
+static filter_multi_t edit_preview_filter PLAT_POOL;
 
 static void edit_render_response(void)
 {
     float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
     int i;
-    for (i = 0; i < EDIT_RESP_N; i++) {
-        float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(EDIT_RESP_N - 1));
-        float dphase = FM_TWO_PI * freq / 44100.0f, phase = 0.0f, mx = 0.0f;
-        filter_lp12_t f;
-        int cycles, j;
-        filter_lp12_init(&f);
-        filter_lp12_set(&f, patch.filter_cutoff_hz, patch.filter_reso, 44100.0f);
-        for (j = 0; j < 2000; j++) { /* settle past the filter's own transient/ring before measuring */
-            filter_lp12_process(&f, fm_sinf(phase));
-            phase += dphase; if (phase > FM_TWO_PI) phase -= FM_TWO_PI;
+    if (patch.filter_type == FILTER_COMB) {
+        edit_resp_n = EDIT_RESP_MAX;
+        for (i = 0; i < edit_resp_n; i++) {
+            float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(edit_resp_n - 1));
+            edit_resp[i] = filter_multi_comb_mag(patch.filter_cutoff_hz, patch.filter_reso, freq, 44100.0f);
         }
-        cycles = (int32_t)(44100.0f / freq) + 2;
-        for (j = 0; j < cycles; j++) {
-            float o = filter_lp12_process(&f, fm_sinf(phase));
-            if (fm_fabsf(o) > mx) mx = fm_fabsf(o);
-            phase += dphase; if (phase > FM_TWO_PI) phase -= FM_TWO_PI;
+    } else {
+        edit_resp_n = 48;
+        for (i = 0; i < edit_resp_n; i++) {
+            float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(edit_resp_n - 1));
+            float dphase = FM_TWO_PI * freq / 44100.0f, phase = 0.0f, mx = 0.0f;
+            int cycles, j;
+            filter_multi_init(&edit_preview_filter);
+            filter_multi_set(&edit_preview_filter, patch.filter_type, patch.filter_cutoff_hz, patch.filter_reso, 44100.0f);
+            for (j = 0; j < 2000; j++) { /* settle past the filter's own transient/ring before measuring */
+                filter_multi_process(&edit_preview_filter, fm_sinf(phase));
+                phase += dphase; if (phase > FM_TWO_PI) phase -= FM_TWO_PI;
+            }
+            cycles = (int32_t)(44100.0f / freq) + 2;
+            for (j = 0; j < cycles; j++) {
+                float o = filter_multi_process(&edit_preview_filter, fm_sinf(phase));
+                if (fm_fabsf(o) > mx) mx = fm_fabsf(o);
+                phase += dphase; if (phase > FM_TWO_PI) phase -= FM_TWO_PI;
+            }
+            edit_resp[i] = mx;
         }
-        edit_resp[i] = mx;
     }
+    edit_resp_type = patch.filter_type;
     edit_resp_cutoff = patch.filter_cutoff_hz;
     edit_resp_reso = patch.filter_reso;
 }
@@ -1618,10 +1644,11 @@ static void draw_edit_response(void)
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
     int32_t i, px = x0, py = y1;
-    if (edit_resp_cutoff != patch.filter_cutoff_hz || edit_resp_reso != patch.filter_reso) edit_render_response();
+    if (edit_resp_type != patch.filter_type || edit_resp_cutoff != patch.filter_cutoff_hz ||
+        edit_resp_reso != patch.filter_reso) edit_render_response();
     cv_line(x0, y1, x1, y1, C_LINE);
-    for (i = 0; i < EDIT_RESP_N; i++) {
-        int32_t x = x0 + (i * (x1 - x0)) / (EDIT_RESP_N - 1);
+    for (i = 0; i < edit_resp_n; i++) {
+        int32_t x = x0 + (i * (x1 - x0)) / (edit_resp_n - 1);
         float mag = edit_resp[i] > mag_ceiling ? mag_ceiling : edit_resp[i];
         int32_t y = y1 - (int32_t)(mag / mag_ceiling * (float)(y1 - y0));
         if (i > 0) cv_line(px, py, x, y, CR_YELLOW);
@@ -1649,23 +1676,22 @@ static float edit_cutoff_at(float env01)
 }
 
 /* SEL's own oscillator preview buffer (sel_preview, kept fresh by draw_sel_screen's own dirty flag), through EDIT's
- * drive and a filter_lp12_t at the envelope-moved cutoff (edit_env_now), drawn dim behind the frequency-response
+ * drive and active filter at the envelope-moved cutoff (edit_env_now), drawn dim behind the frequency-response
  * curve -- the curve itself stays at the knob's own CUTOFF; a green mark on it shows where the envelope has moved
  * the cutoff. Run three times over (only the last pass drawn) so the filter has settled into the waveform's
- * steady state. Not cached: 360 filter samples is nothing to redo every draw. */
+ * steady state. */
 static void draw_edit_filtered_wave(float cutoff_hz)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     int32_t cy = (y0 + y1) / 2, i, pass, px = x0, py = cy;
     float amp = (float)(y1 - y0) / 2.4f, drive = 1.0f + patch.filter_drive * 11.0f;
-    filter_lp12_t f;
     if (sel_preview_dirty) sel_render_preview();
-    filter_lp12_init(&f);
-    filter_lp12_set(&f, cutoff_hz, patch.filter_reso, 44100.0f);
+    filter_multi_init(&edit_preview_filter);
+    filter_multi_set(&edit_preview_filter, patch.filter_type, cutoff_hz, patch.filter_reso, 44100.0f);
     for (pass = 0; pass < 3; pass++)
         for (i = 0; i < SEL_PREVIEW_N; i++) {
             float in = patch.filter_drive > 0.0f ? fm_tanhf(sel_preview[i] * drive) : sel_preview[i];
-            float s = filter_lp12_process(&f, in);
+            float s = filter_multi_process(&edit_preview_filter, in);
             int32_t x = x0 + (i * (x1 - x0)) / (SEL_PREVIEW_N - 1);
             int32_t y = cy - (int32_t)(fm_clampf(s, -1.5f, 1.5f) * amp);
             if (pass < 2) continue;
@@ -1688,7 +1714,7 @@ static void draw_edit_screen(void)
 {
     char t[16];
     float cutoff01 = (fm_log2f(patch.filter_cutoff_hz) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f));
-    title(0);
+    title(FILTER_NAMES[patch.filter_type]);
     select_pct("AMT", patch.filter_env_amt);
     {
         int live;
@@ -1857,11 +1883,508 @@ static void draw_cloud_knobs(void)
     knob(3, "TEXTURE", patch.fx_k[3], t);
 }
 
+/* ----------------------------------------------------------- FX visualizations --- */
+#define FX_VIZ_X0 8
+#define FX_VIZ_X1 232
+#define FX_VIZ_Y0 CONTENT_Y0
+#define FX_VIZ_Y1 CONTENT_Y1
+
+static void fx_pset(int32_t x, int32_t y, uint16_t c)
+{
+    if (x >= FX_VIZ_X0 && x <= FX_VIZ_X1 && y >= FX_VIZ_Y0 && y <= FX_VIZ_Y1)
+        cv_pset(x, y, c);
+}
+
+static uint32_t fx_hash(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
+
+static float fx_hashf(uint32_t x)
+{
+    return (float)(fx_hash(x) & 0xFFFFu) * (1.0f / 65536.0f);
+}
+
+/* Sum of two uniform hashes -> smooth triangular bell in [-1, 1] for soft cloud motes */
+static float fx_bellf(uint32_t x)
+{
+    uint32_t h = fx_hash(x);
+    float a = (float)(h & 0xFFFu) * (1.0f / 4096.0f);
+    float b = (float)((h >> 12) & 0xFFFu) * (1.0f / 4096.0f);
+    return a + b - 1.0f;
+}
+
+/* Chunky 3D-shaded circular bead (r = 2..5 px) with bottom-right crescent shadow and specular highlight */
+static void fx_draw_3d_bead(int32_t cx, int32_t cy, int32_t r, uint16_t body, uint16_t shadow, int hi)
+{
+    int32_t dx, dy, r2 = r * r + (r >= 4 ? 2 : (r >= 3 ? 1 : 0));
+    for (dy = -r; dy <= r; dy++)
+        for (dx = -r; dx <= r; dx++)
+            if (dx * dx + dy * dy <= r2) {
+                uint16_t col = (dx + dy >= (r * 3) / 4) ? shadow : body;
+                fx_pset(cx + dx, cy + dy, col);
+            }
+    if (hi && r >= 2) {
+        int32_t hx = cx - (r >= 4 ? 2 : 1), hy = cy - (r >= 4 ? 2 : 1);
+        fx_pset(hx, hy, CR_WHITE);
+        if (r >= 4) { fx_pset(hx + 1, hy, CR_WHITE); fx_pset(hx, hy + 1, CR_WHITE); }
+    }
+}
+
+static void fx_draw_ring_bead(int32_t cx, int32_t cy, int32_t r, uint16_t c)
+{
+    int32_t i, steps = r < 2 ? 8 : r * 8;
+    for (i = 0; i < steps; i++) {
+        float a = FM_TWO_PI * (float)i / (float)steps;
+        fx_pset(cx + (int32_t)fm_floorf((float)r * fm_cosf(a) + 0.5f),
+                cy + (int32_t)fm_floorf((float)r * fm_sinf(a) + 0.5f), c);
+    }
+}
+
+/* CLIP: left = true-square tanh waveshaper transfer curve with live green operating dot; right = dry (dim)
+ * vs clipped waveform with dashed LEVEL ceiling rails and green overdrive highlights along saturated crests. */
+static void draw_fx_clip(void)
+{
+    const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
+    const int32_t bw = 68, bh = 68;
+    const int32_t bx0 = FX_VIZ_X0, by0 = cy - bh / 2;
+    const int32_t bcx = bx0 + bw / 2, bcy = cy, bhalf = bw / 2 - 4;
+    const int32_t wx0 = bx0 + bw + 10, wx1 = FX_VIZ_X1, ww = wx1 - wx0, wh = bh / 2 - 2;
+    float drive = 1.0f + patch.fx_k[0] * 15.0f;
+    float level = patch.fx_k[1];
+    float mix = patch.fx_mix;
+    float live_in = fm_clampf(fx.env_in * 1.8f, 0.0f, 1.0f);
+    int32_t i, px = 0, py = 0, rail;
+    float phase, amp;
+
+    /* Left: true-square transfer curve box, axes, dotted unity reference diagonal */
+    cv_line(bx0, by0, bx0 + bw, by0, C_LINE);
+    cv_line(bx0, by0 + bh, bx0 + bw, by0 + bh, C_LINE);
+    cv_line(bx0, by0, bx0, by0 + bh, C_LINE);
+    cv_line(bx0 + bw, by0, bx0 + bw, by0 + bh, C_LINE);
+    cv_line(bx0 + 1, bcy, bx0 + bw - 1, bcy, C_LINE);
+    cv_line(bcx, by0 + 1, bcx, by0 + bh - 1, C_LINE);
+    for (i = -bhalf; i <= bhalf; i += 2)
+        fx_pset(bcx + i, bcy - i, C_DIM);
+
+    /* Transfer curve y = mix * tanh(drive * x) * level + (1 - mix) * x */
+    for (i = 0; i <= 56; i++) {
+        float x = -1.0f + 2.0f * (float)i / 56.0f;
+        float y = x * (1.0f - mix) + fm_tanhf(x * drive) * level * mix;
+        int32_t sx = bcx + (int32_t)fm_floorf(x * (float)bhalf + 0.5f);
+        int32_t sy = bcy - (int32_t)fm_floorf(fm_clampf(y, -1.0f, 1.0f) * (float)bhalf + 0.5f);
+        if (i > 0) {
+            uint16_t col = (fm_fabsf(x * drive) > 1.15f && mix > 0.05f) ? CR_GREEN : CR_YELLOW;
+            cv_line(px, py, sx, sy, col);
+        }
+        px = sx; py = sy;
+    }
+    /* Live operating-point dot riding the transfer curve with fx.env_in */
+    {
+        float dx = live_in > 0.015f ? live_in : 0.55f;
+        float dy = dx * (1.0f - mix) + fm_tanhf(dx * drive) * level * mix;
+        int32_t sx = bcx + (int32_t)fm_floorf(dx * (float)bhalf + 0.5f);
+        int32_t sy = bcy - (int32_t)fm_floorf(fm_clampf(dy, -1.0f, 1.0f) * (float)bhalf + 0.5f);
+        uint16_t dc = live_in > 0.015f ? CR_GREEN : CR_GREEN_DIM;
+        int32_t ox, oy;
+        for (oy = -1; oy <= 1; oy++)
+            for (ox = -1; ox <= 1; ox++)
+                fx_pset(sx + ox, sy + oy, dc);
+        if (live_in > 0.015f) fx_pset(sx, sy, CR_WHITE);
+    }
+
+    /* Right: zero line + dashed LEVEL ceiling rails */
+    cv_line(wx0, cy, wx1, cy, C_LINE);
+    rail = (int32_t)fm_floorf(level * (float)wh + 0.5f);
+    if (rail > 1) {
+        for (i = wx0; i <= wx1; i += 6) {
+            int32_t j;
+            for (j = 0; j < 3 && i + j <= wx1; j++) {
+                fx_pset(i + j, cy - rail, C_DIM);
+                fx_pset(i + j, cy + rail, C_DIM);
+            }
+        }
+    }
+
+    phase = live_in > 0.015f ? ((float)(plat_ms() % 4000u) * 0.001f * FM_TWO_PI * 1.25f) : 0.0f;
+    amp = live_in > 0.015f ? (0.45f + 0.55f * live_in) : 0.94f;
+
+    /* Dry reference wave (dim yellow) */
+    for (i = 0; i <= ww; i += 2) {
+        float u = (float)i / (float)ww;
+        float dry = amp * (0.76f * fm_sinf(FM_TWO_PI * 2.0f * u + phase) +
+                           0.24f * fm_sinf(FM_TWO_PI * 4.0f * u + phase));
+        int32_t sx = wx0 + i;
+        int32_t sy = cy - (int32_t)fm_floorf(fm_clampf(dry, -1.05f, 1.05f) * (float)wh + 0.5f);
+        if (i > 0) cv_line(px, py, sx, sy, CR_YELLOW_DIM);
+        px = sx; py = sy;
+    }
+
+    /* Wet clipped wave: CR_YELLOW normally, CR_GREEN wherever DRIVE pushes into overdrive */
+    for (i = 0; i <= ww; i += 2) {
+        float u = (float)i / (float)ww;
+        float dry = amp * (0.76f * fm_sinf(FM_TWO_PI * 2.0f * u + phase) +
+                           0.24f * fm_sinf(FM_TWO_PI * 4.0f * u + phase));
+        float wet = dry * (1.0f - mix) + fm_tanhf(dry * drive) * level * mix;
+        int32_t sx = wx0 + i;
+        int32_t sy = cy - (int32_t)fm_floorf(fm_clampf(wet, -1.05f, 1.05f) * (float)wh + 0.5f);
+        if (i > 0) {
+            uint16_t col = (fm_fabsf(dry * drive) > 1.15f && mix > 0.05f) ? CR_GREEN : CR_YELLOW;
+            cv_line(px, py, sx, sy, col);
+        }
+        px = sx; py = sy;
+    }
+}
+
+/* REVERB: concentric isometric acoustic ripples expanding outward from the center source.
+ * DECAY controls ring count and spatial reach; DAMPING absorbs high-frequency sparkle glints and softens
+ * outer rings; MIX scales contrast; live input/reverb-tail energy pulses the green central wavefront. */
+static void draw_fx_reverb(void)
+{
+    const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
+    const float max_rx = 104.0f, max_ry = 34.0f;
+    float decay = fm_clampf(patch.fx_k[0] + patch.reverb_send * 0.2f, 0.0f, 1.0f);
+    float damp = patch.fx_k[1];
+    float mix = patch.fx_mix;
+    float env_in = fm_clampf(fx.env_in * 2.2f, 0.0f, 1.0f);
+    float env_wet = fm_clampf(fx.env_wet * 2.4f, 0.0f, 1.0f);
+    float t = (float)(plat_ms() % 60000u) * 0.001f;
+    float reach = 0.44f + 0.56f * decay;
+    float speed = 0.22f - 0.09f * decay + 0.14f * env_wet;
+    int32_t n_rings = 3 + (int32_t)fm_floorf(decay * 5.0f + 0.5f);
+    int32_t k, i;
+
+    for (k = 0; k < n_rings; k++) {
+        float u = (float)k / (float)n_rings + t * speed;
+        float rad, rx, ry, fade;
+        int32_t steps;
+        uint16_t col;
+        u -= fm_floorf(u);
+        rad = (0.14f + 0.86f * fm_sqrtf(u)) * reach;
+        rx = rad * max_rx;
+        ry = rad * max_ry;
+        fade = (1.0f - u * (0.45f + 0.52f * damp)) * (0.28f + 0.72f * mix + 0.30f * env_wet);
+        if (fade < 0.09f) continue;
+
+        if (fade > 0.54f) col = CR_YELLOW;
+        else if (fade > 0.24f) col = CR_YELLOW_DIM;
+        else col = C_DIM;
+
+        steps = (int32_t)(26.0f + rad * (68.0f - 34.0f * damp));
+        if (steps < 20) steps = 20;
+        for (i = 0; i < steps; i++) {
+            float a = FM_TWO_PI * (float)i / (float)steps + (float)k * 0.21f;
+            int32_t px = cx + (int32_t)fm_floorf(rx * fm_cosf(a) + 0.5f);
+            int32_t py = cy + (int32_t)fm_floorf(ry * fm_sinf(a) + 0.5f);
+            fx_pset(px, py, col);
+        }
+
+        /* High-frequency air glints along inner/mid rings when damping is low (bright room) */
+        if (damp < 0.80f && u < 0.82f && mix > 0.08f) {
+            int32_t n_glint = 1 + (int32_t)((1.0f - damp) * (4.0f + 4.0f * env_wet));
+            for (i = 0; i < n_glint; i++) {
+                float a = fx_hashf((uint32_t)(k * 37 + i * 13 + 7)) * FM_TWO_PI + t * 0.35f;
+                int32_t gx = cx + (int32_t)fm_floorf((rx * 0.96f) * fm_cosf(a) + 0.5f);
+                int32_t gy = cy + (int32_t)fm_floorf((ry * 0.96f) * fm_sinf(a) + 0.5f);
+                fx_pset(gx, gy, (i < 2 && fade > 0.42f) ? CR_WHITE : CR_YELLOW);
+            }
+        }
+    }
+
+    /* Live expanding green acoustic wavefront(s) from the center source */
+    {
+        float pulse = 0.13f + 0.22f * env_wet + 0.03f * fm_sinf(t * 3.2f);
+        float rx = pulse * max_rx, ry = pulse * max_ry;
+        uint16_t wc = (env_wet > 0.03f || env_in > 0.03f) ? CR_GREEN : CR_GREEN_DIM;
+        int32_t steps = 36;
+        for (i = 0; i < steps; i++) {
+            float a = FM_TWO_PI * (float)i / (float)steps;
+            fx_pset(cx + (int32_t)fm_floorf(rx * fm_cosf(a) + 0.5f),
+                    cy + (int32_t)fm_floorf(ry * fm_sinf(a) + 0.5f), wc);
+        }
+        if (env_wet > 0.06f) {
+            float p2 = pulse * 1.75f;
+            float rx2 = p2 * max_rx, ry2 = p2 * max_ry;
+            for (i = 0; i < 40; i++) {
+                float a = FM_TWO_PI * (float)i / 40.0f;
+                fx_pset(cx + (int32_t)fm_floorf(rx2 * fm_cosf(a) + 0.5f),
+                        cy + (int32_t)fm_floorf(ry2 * fm_sinf(a) + 0.5f), CR_GREEN_DIM);
+            }
+        }
+        /* Central source diamond */
+        fx_pset(cx, cy, env_in > 0.05f ? CR_WHITE : CR_GREEN);
+        fx_pset(cx - 1, cy, CR_GREEN); fx_pset(cx + 1, cy, CR_GREEN);
+        fx_pset(cx, cy - 1, CR_GREEN); fx_pset(cx, cy + 1, CR_GREEN);
+    }
+}
+
+/* CLOUDS: organic drifting dust cloud driven by live fx.grains[].
+ * POSITION anchors the cloud along the bottom timeline; SIZE widens each grain puff; DENSITY scales mote
+ * thickness and REG (calm band) vs RND (billowing sky); TEXTURE feathers crisp puffs into soft bell mist and
+ * blooms wide stardust diffuser haze past 75%; live audio energy brightens sparkles and lifts the mist. */
+static void draw_fx_cloud(void)
+{
+    const int32_t span = (FX_VIZ_X1 - FX_VIZ_X0) - 28;
+    const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 - 2;
+    const int32_t rail_y = FX_VIZ_Y1 - 2;
+    float pos01 = patch.fx_k[0];
+    float size01 = patch.fx_k[1];
+    float dens_k = patch.fx_k[2];
+    float dens = fm_fabsf(dens_k - 0.5f) * 2.0f;
+    int is_rnd = dens_k > 0.5f;
+    float tex = patch.fx_k[3];
+    float soft = fm_clampf(tex / 0.75f, 0.0f, 1.0f);
+    float diff = tex > 0.75f ? (tex - 0.75f) * 4.0f : 0.0f;
+    float mix = patch.fx_mix;
+    float live = fm_clampf((fx.env_in + fx.env_wet) * 1.8f, 0.0f, 1.0f);
+    float t = (float)(plat_ms() % 60000u) * 0.001f;
+    int32_t pos_x = FX_VIZ_X0 + 14 + (int32_t)fm_floorf(pos01 * (float)span + 0.5f);
+    int32_t i, m;
+    float rx = 14.0f + size01 * 42.0f;
+    float ry = (8.0f + soft * 14.0f) * (0.75f + 0.25f * size01);
+
+    /* Faint horizon rail + green POSITION anchor */
+    cv_line(FX_VIZ_X0, rail_y, FX_VIZ_X1, rail_y, C_LINE);
+    for (i = -1; i <= 1; i++) {
+        fx_pset(pos_x + i, rail_y - 1, CR_GREEN);
+        fx_pset(pos_x + i, rail_y, CR_GREEN);
+        fx_pset(pos_x + i, rail_y + 1, CR_GREEN);
+    }
+
+    /* Ambient atmospheric cloud body + wide stardust diffuser haze (>75% TEXTURE) */
+    {
+        int32_t n_haze = 42 + (int32_t)(dens * 48.0f + diff * 130.0f);
+        float spread_x = rx * 1.45f + diff * 64.0f;
+        float spread_y = ry * (is_rnd ? 1.55f : 1.05f) + diff * 15.0f;
+        for (m = 0; m < n_haze; m++) {
+            uint32_t seed = (uint32_t)(m * 29 + 11);
+            float nx = (fx_hashf(seed) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 1u) * soft;
+            float ny = (fx_hashf(seed + 2u) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
+            float spd = 1.8f + fx_hashf((uint32_t)(m * 17 + 3)) * (4.5f + 6.5f * live);
+            float drift = t * spd;
+            float ox = nx * spread_x + fm_sinf(drift * 0.28f + (float)m) * (4.0f + 4.0f * diff);
+            float oy = ny * spread_y - fm_fabsf(fm_sinf(drift * 0.14f + (float)m * 0.7f)) * (3.0f + 4.0f * live);
+            float d2 = nx * nx + ny * ny;
+            uint16_t col;
+            if (d2 < 0.14f && (mix > 0.25f || live > 0.12f)) col = CR_YELLOW;
+            else if (d2 < 0.45f) col = (m % 3 == 0 && diff > 0.15f) ? CR_YELLOW : CR_YELLOW_DIM;
+            else col = (m % 3 == 0) ? C_DIM : CR_YELLOW_DIM;
+            fx_pset(pos_x + (int32_t)ox, cy + (int32_t)oy, col);
+        }
+    }
+
+    /* Live grain dust puffs from fx.grains[0..FX_N_GRAINS-1] */
+    for (i = 0; i < FX_N_GRAINS; i++) {
+        const fx_grain_t *g = &fx.grains[i];
+        float prog, env, gx, gy;
+        int32_t n_motes, fresh;
+        if (g->len <= 1.0f || g->age >= g->len) continue;
+        prog = fm_clampf(g->age / g->len, 0.0f, 1.0f);
+        env = fm_sinf(prog * FM_PI);
+        if (tex < 0.75f) env = fm_clampf(env * (1.0f + (1.0f - soft) * 5.0f), 0.0f, 1.0f);
+        gx = (float)(FX_VIZ_X0 + 14) + fm_clampf(g->pos / (float)FX_GRAIN_BUF_LEN, 0.0f, 1.0f) * (float)span;
+        {
+            float alt = is_rnd ? (fx_bellf((uint32_t)(i * 53 + 19)) * 19.0f)
+                               : (((float)(i % 3) - 1.0f) * 6.5f);
+            gy = (float)cy + alt - 9.0f * prog;
+        }
+        fresh = (i == (int32_t)fx.last_grain && prog < 0.55f);
+        n_motes = (int32_t)((16.0f + 22.0f * dens) * env * (0.50f + 0.50f * mix + 0.40f * live));
+        if (n_motes > 42) n_motes = 42;
+        for (m = 0; m < n_motes; m++) {
+            uint32_t seed = (uint32_t)(i * 131 + m * 31 + 5);
+            float ux = fx_hashf(seed) * 2.0f - 1.0f;
+            float uy = fx_hashf(seed + 1u) * 2.0f - 1.0f;
+            float nx = ux * (1.0f - soft) + fx_bellf(seed + 2u) * soft;
+            float ny = uy * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
+            float d2 = nx * nx + ny * ny;
+            float swirl = fm_sinf(t * 1.9f + (float)m * 0.9f) * 1.8f;
+            uint16_t col;
+            if (fresh && d2 < 0.30f)
+                col = d2 < 0.07f ? CR_WHITE : CR_GREEN;
+            else if (d2 < 0.12f && (env > 0.65f || live > 0.12f))
+                col = CR_WHITE;
+            else if (d2 < 0.44f)
+                col = CR_YELLOW;
+            else
+                col = (m & 1) ? CR_YELLOW_DIM : C_DIM;
+            fx_pset((int32_t)(gx + nx * rx + swirl), (int32_t)(gy + ny * ry), col);
+        }
+    }
+}
+
+/* Parametric sinuous wire for BEADS: gently waving straight line at FEEDBACK = 0%, smoothly folding back on
+ * itself into a 3-tier serpentine snake as FEEDBACK rises toward 100% (literally folding signal back onto itself). */
+static void beads_wire_pt(float u, float fb, float t, float live, int32_t *ox, int32_t *oy)
+{
+    const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
+    float s = 2.0f * fm_clampf(u, 0.0f, 1.0f) - 1.0f;
+    float sway = t * 1.35f;
+    float x_lin = s;
+    float y_lin = 0.15f * fm_sinf(FM_PI * s + sway);
+    float x_fold = -fm_sinf(1.5f * FM_PI * s);
+    float y_fold = 0.95f * s; /* monotonic top->bottom so hairpin U-turns stay open and sinuous */
+    float x = x_lin + (x_fold - x_lin) * fb;
+    float y = y_lin + (y_fold - y_lin) * fb;
+    float vib = (0.03f + 0.08f * live) * fm_sinf(u * 14.0f - t * 6.5f);
+    *ox = 120 + (int32_t)fm_floorf(x * 94.0f + 0.5f);
+    *oy = cy + (int32_t)fm_floorf((y + vib) * 28.0f + 0.5f);
+}
+
+/* BEADS: chunky 3D-shaded beads threaded on a sinuous folding wire.
+ * FEEDBACK folds the wire into a snake and spawns trailing hollow echo-ring beads; TIME slides the green read
+ * caret along the wire; SIZE scales bead diameter (and switches into a marching echo train in DELAY mode);
+ * DENSITY sets active bead count and REG/RND spacing; live fx.grains[] swell/shrink each bead in real time. */
+static void draw_fx_beads(void)
+{
+    float time01 = patch.fx_k[0];
+    float size01 = patch.fx_k[1];
+    int is_delay = size01 >= FX_BEADS_DELAY_K;
+    float dens_k = patch.fx_k[2];
+    float dens = fm_fabsf(dens_k - 0.5f) * 2.0f;
+    int is_rnd = dens_k > 0.5f;
+    float fb = patch.fx_k[3];
+    float mix = patch.fx_mix;
+    float live = fm_clampf((fx.env_in + fx.env_wet) * 1.8f, 0.0f, 1.0f);
+    float t = (float)(plat_ms() % 60000u) * 0.001f;
+    float u_time;
+    int32_t i, px = 0, py = 0, tx, ty;
+
+    /* Draw the sinuous wire spine in 72 smooth segments */
+    {
+        uint16_t wcol = mix > 0.12f ? C_DIM : C_LINE;
+        for (i = 0; i <= 72; i++) {
+            int32_t x, y;
+            beads_wire_pt((float)i / 72.0f, fb, t, live, &x, &y);
+            if (i > 0) cv_line(px, py, x, y, wcol);
+            px = x; py = y;
+        }
+        /* End-cap ticks at u = 0 and u = 1 */
+        beads_wire_pt(0.0f, fb, t, live, &px, &py);
+        cv_line(px, py - 2, px, py + 2, C_GRAY);
+        beads_wire_pt(1.0f, fb, t, live, &px, &py);
+        cv_line(px, py - 2, px, py + 2, C_GRAY);
+    }
+
+    /* Read anchor position along the wire (uses slewed bd_back in DELAY mode so pitch-bend slew is visible!) */
+    if (is_delay) {
+        float slew_s = fm_clampf(fx.bd_back / 44100.0f, 0.01f, 1.75f);
+        float slew01 = fm_clampf(fm_log2f(slew_s / 0.01f) / 7.45f, 0.0f, 1.0f);
+        u_time = 0.12f + slew01 * 0.76f;
+    } else {
+        u_time = 0.12f + time01 * 0.76f;
+    }
+
+    /* Green caret just below the wire at TIME */
+    beads_wire_pt(u_time, fb, t, live, &tx, &ty);
+    fx_pset(tx, ty + 6, CR_GREEN);
+    fx_pset(tx - 1, ty + 7, CR_GREEN); fx_pset(tx + 1, ty + 7, CR_GREEN);
+    fx_pset(tx - 2, ty + 8, CR_GREEN_DIM); fx_pset(tx + 2, ty + 8, CR_GREEN_DIM);
+
+    if (is_delay) {
+        /* DELAY mode: marching echo train spaced by TIME, decaying with FEEDBACK */
+        float time_s = fm_clampf(fx.bd_back / 44100.0f, 0.02f, 1.75f);
+        float step_u = 0.07f + time01 * 0.10f;
+        float march = t / (time_s + 0.12f);
+        int32_t n_echo = 2 + (int32_t)(fb * 7.0f);
+        march -= fm_floorf(march);
+        for (i = n_echo; i >= 1; i--) {
+            float ue = u_time + ((float)i - 1.0f + march) * step_u;
+            int32_t ex, ey, er;
+            while (ue > 0.96f) ue -= 0.90f;
+            beads_wire_pt(ue, fb, t, live, &ex, &ey);
+            er = 5 - (i / 2);
+            if (er < 2) er = 2;
+            if (i <= 3)
+                fx_draw_3d_bead(ex, ey, er, CR_YELLOW, CR_YELLOW_DIM, i <= 2);
+            else
+                fx_draw_ring_bead(ex, ey, er, i <= 5 ? CR_YELLOW_DIM : C_DIM);
+        }
+        /* Lead live tap bead in CR_GREEN */
+        fx_draw_3d_bead(tx, ty, live > 0.12f ? 5 : 4, CR_GREEN, CR_GREEN_DIM, 1);
+    } else {
+        /* Granular mode: resting necklace beads + feedback echo rings + chunky 3D live grain beads */
+        int32_t base_r = 2 + (int32_t)fm_floorf(size01 * 3.0f + 0.5f);
+        int32_t active = 0;
+
+        /* Trailing hollow feedback rings circulating along the folded wire */
+        if (fb > 0.06f) {
+            int32_t n_fb = 1 + (int32_t)(fb * 6.0f);
+            for (i = 0; i < n_fb; i++) {
+                float drift = t * (0.10f + 0.10f * fb);
+                float uf = u_time + 0.09f + (float)i * (0.08f + 0.04f * fb) + drift * 0.14f;
+                int32_t rx, ry, rr;
+                while (uf > 0.95f) uf -= 0.89f;
+                beads_wire_pt(uf, fb, t, live, &rx, &ry);
+                rr = base_r - (i / 2);
+                if (rr < 2) rr = 2;
+                fx_draw_ring_bead(rx, ry, rr, i < 3 ? CR_YELLOW_DIM : C_DIM);
+            }
+        }
+
+        /* Subtle seated beads along the wire scaled by DENSITY so slow rates still read as a beaded wire */
+        if (dens >= 0.04f) {
+            int32_t n_seed = 2 + (int32_t)(dens * 5.0f);
+            for (i = 0; i < n_seed; i++) {
+                float off = is_rnd
+                    ? fx_bellf((uint32_t)(i * 67 + 23)) * (0.28f + 0.14f * fb)
+                    : (((float)i - (float)(n_seed - 1) * 0.5f) * 0.085f);
+                float us = fm_clampf(u_time + off, 0.06f, 0.94f);
+                int32_t sx, sy, sr = base_r > 2 ? base_r - 1 : 2;
+                beads_wire_pt(us, fb, t, live, &sx, &sy);
+                fx_draw_3d_bead(sx, sy, sr, CR_YELLOW_DIM, C_DIM, 0);
+            }
+        }
+
+        /* Live grain beads from fx.grains[] swelling and lighting up in real time */
+        for (i = 0; i < FX_N_GRAINS; i++) {
+            const fx_grain_t *g = &fx.grains[i];
+            float prog, env, offset, ug;
+            int32_t bx, by, br, fresh;
+            if (g->len <= 1.0f || g->age >= g->len) continue;
+            active++;
+            prog = fm_clampf(g->age / g->len, 0.0f, 1.0f);
+            env = fm_sinf(prog * FM_PI);
+            if (is_rnd)
+                offset = fx_bellf((uint32_t)(i * 71 + 13)) * (0.24f + 0.16f * fb);
+            else
+                offset = ((float)i - 3.5f) * 0.068f;
+            ug = fm_clampf(u_time + offset + (prog - 0.5f) * 0.05f, 0.05f, 0.95f);
+            beads_wire_pt(ug, fb, t, live, &bx, &by);
+            br = (int32_t)fm_floorf((float)base_r * (0.55f + 0.50f * env) + 0.5f);
+            if (br < 2) br = 2;
+            if (br > 5) br = 5;
+            fresh = (i == (int32_t)fx.last_grain && prog < 0.65f);
+            if (fresh)
+                fx_draw_3d_bead(bx, by, br, CR_GREEN, CR_GREEN_DIM, 1);
+            else if (env > 0.22f)
+                fx_draw_3d_bead(bx, by, br, CR_YELLOW, CR_YELLOW_DIM, env > 0.40f);
+            else
+                fx_draw_3d_bead(bx, by, 2, CR_YELLOW_DIM, C_DIM, 0);
+        }
+
+        /* Resting bead at TIME when DENSITY is OFF so SIZE/TIME/FEEDBACK still read clearly */
+        if (active == 0 && dens < 0.04f)
+            fx_draw_3d_bead(tx, ty, base_r, CR_YELLOW_DIM, C_DIM, 1);
+    }
+}
+
 static void draw_fx_screen(void)
 {
     int32_t i;
     title(FX_NAMES[patch.fx_algo]);
     select_pct("MIX", patch.fx_mix);
+    switch (patch.fx_algo) {
+    case FX_REVERB: draw_fx_reverb(); break;
+    case FX_GRAIN_CLOUD: draw_fx_cloud(); break;
+    case FX_GRAIN_BEADS: draw_fx_beads(); break;
+    default: draw_fx_clip(); break;
+    }
     if (patch.fx_algo == FX_GRAIN_BEADS) draw_beads_knobs();
     else if (patch.fx_algo == FX_GRAIN_CLOUD) draw_cloud_knobs();
     else
@@ -2047,12 +2570,13 @@ void app_frame(void)
      * as the title popup. */
     screen_animating = !(boot_splash_until && now < boot_splash_until) &&
         ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
+         screen == SCR_FX ||                          /* live audio/grain FX visualizations */
          (screen == SCR_SEL && sel_preview_dirty) || /* a preview that found every voice busy retries */
          screen == SCR_HOME ||                        /* the live CPU / late readout */
          (screen == SCR_SEQ && seq.running) ||        /* STEP's playhead moving */
          (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
          ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
-          (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
+          (screen == SCR_SEL || screen == SCR_EDIT)));
     {   /* ...and one redraw more once the last note has gone quiet: back to the idle (attack-peak) picture */
         static uint8_t edit_was_live;
         uint8_t live = screen == SCR_EDIT && voice_any_active(voices);
@@ -2109,6 +2633,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "osc_algo")) *got = patch.osc_algo;
     else if (!strcmp(what, "fx_algo")) *got = patch.fx_algo;
     else if (!strcmp(what, "osc_aux_mix_pct")) *got = (int)(patch.osc_aux_mix * 100.0f + 0.5f);
+    else if (!strcmp(what, "filter_type")) *got = patch.filter_type;
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
     else if (!strcmp(what, "arp_hold")) *got = arp.hold;
     else if (!strcmp(what, "arp_held_n")) *got = arp.held_n;

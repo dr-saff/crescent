@@ -8,7 +8,7 @@
 #include "osc_bass.h"
 #include "osc_harm.h"
 #include "osc_sawx.h"
-#include "filter_lp12.h"
+#include "filter_multi.h"
 #include "envelope_adsr.h"
 #include "turing_machine.h"
 #include "marbles_seq.h"
@@ -97,7 +97,7 @@ typedef struct {
     } plaits_storage;
     float plaits_block[PLAITS_RENDER_BLOCK];
     uint32_t plaits_block_pos;         /* next unread sample in plaits_block */
-    filter_lp12_t filter;
+    filter_multi_t filter;
     envelope_adsr_t env;
 } voice_t;
 
@@ -243,6 +243,10 @@ typedef struct {
     float grain_gain;                  /* the grains' output level, eased toward 1/sqrt(their overlap) */
     int16_t diff_buf[FX_DIFF_LEN];     /* CLOUD TEXTURE's diffuser: four allpasses end to end, 16-bit */
     uint16_t diff_pos[4];
+    float env_in;                      /* live input amplitude envelope (for FX screen visualizations) */
+    float env_wet;                     /* live FX output/tail envelope (for FX screen visualizations) */
+    uint32_t grain_spawn_count;        /* monotonic grain spawn counter (CLOUDS/BEADS UI sync) */
+    uint8_t last_grain;                /* index 0..FX_N_GRAINS-1 of the most recently spawned grain */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */
@@ -285,6 +289,7 @@ typedef struct {
     uint8_t clock_source;             /* CLOCK_* */
     uint8_t midi_channel;             /* 0..15 */
     uint8_t voice_mode;               /* VMODE_* (GLO VOICES) */
+    uint8_t filter_type;              /* FILTER_* (EDIT ALGORITHM); fits in tail padding so saved patches still load as LP 12 (0) */
 } patch_t;
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

@@ -18,6 +18,10 @@ void fx_init(fx_state_t *fx)
     fx->grain_gain = 1.0f;
     for (j = 0; j < FX_DIFF_LEN; j++) fx->diff_buf[j] = 0;
     for (i = 0; i < 4; i++) fx->diff_pos[i] = 0;
+    fx->env_in = 0.0f;
+    fx->env_wet = 0.0f;
+    fx->grain_spawn_count = 0;
+    fx->last_grain = 0;
 }
 
 static float fx_clip(const patch_t *p, float in)
@@ -111,6 +115,8 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
                 g->age = 0.0f;
                 g->wc = 1.0f; g->ws = 0.0f;
                 g->rc = fm_cosf(FM_TWO_PI / g->len); g->rs = fm_sinf(FM_TWO_PI / g->len);
+                fx->last_grain = (uint8_t)i;
+                fx->grain_spawn_count++;
             }
             break;
         }
@@ -235,13 +241,20 @@ static float fx_reverb_send(fx_state_t *fx, float send01, float in)
 
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)
 {
-    float out;
+    float out, ai = fm_fabsf(in), ao;
     (void)sample_rate;
+    fx->env_in += (ai - fx->env_in) * (ai > fx->env_in ? 0.015f : 0.00018f);
     switch (p->fx_algo) {
-    case FX_REVERB: return fx_reverb(fx, p, in, p->reverb_send); /* GLO REVERB folded into this one pass */
+    case FX_REVERB:
+        out = fx_reverb(fx, p, in, p->reverb_send); /* GLO REVERB folded into this one pass */
+        ao = fm_fabsf(out);
+        fx->env_wet += (ao - fx->env_wet) * (ao > fx->env_wet ? 0.012f : 0.00009f);
+        return out;
     case FX_GRAIN_CLOUD: out = fx_grain_cloud(fx, p, in); break;
     case FX_GRAIN_BEADS: out = fx_grain_beads(fx, p, in); break;
     default: out = fx_clip(p, in); break;
     }
+    ao = fm_fabsf(out);
+    fx->env_wet += (ao - fx->env_wet) * (ao > fx->env_wet ? 0.012f : 0.00009f);
     return fx_reverb_send(fx, p->reverb_send, out); /* GLO REVERB, after every algorithm */
 }
