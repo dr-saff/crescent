@@ -1,0 +1,61 @@
+# DRONE: the ARP holds the newest held note (3 in POLY x3) for as long as it is latched, and a second MARBLES
+# modulator (SELECT DEST, K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH) moves its destination.
+wait 2500
+tap ARP
+turn ALGO 5
+wait 300
+expect arp_mode 5
+expect drone_dest 1
+
+# POLY x3 (the default): a chord, released, stays held: three notes
+key 0 down
+key 4 down
+key 7 down
+wait 100
+key 0 up
+key 4 up
+key 7 up
+wait 500
+expect drone_notes 3
+expect active_voices 3
+shot drone_poly.png
+
+# a fresh press replaces them: one key, one note
+tapkey 2
+wait 300
+expect drone_notes 1
+expect drone_note0 55
+
+# the modulator moves (1/16 steps, full depth, no deja vu lock)
+turn K1 -10
+turn K4 20
+turn K2 -50
+expect drone_mark 0
+wait 1500
+expect drone_diff_pmil >50
+turn SELECT 5
+expect drone_dest 6
+wait 300
+shot drone_fx.png
+
+# MONO: one note even from a chord
+turn SELECT -5
+tap GLO
+turn ALGO 2
+wait 50
+turn SELECT 1
+wait 100
+tap ARP
+key 0 down
+key 4 down
+wait 100
+key 0 up
+key 4 up
+wait 300
+expect drone_notes 1
+
+# another algorithm lets the drone go
+turn ALGO -1
+wait 300
+expect arp_mode 4
+expect drone_notes 0

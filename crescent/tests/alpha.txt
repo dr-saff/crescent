@@ -739,9 +739,9 @@ key 2 up
 key 4 up
 wait 30
 
-# ARPEGGIATE: SELECT is HOLD (smart hold ON by default); K4 is DIRECTION. From RAINTREE (3), turn +3 wraps
-# through MARBLES (4) and DISABLED (0) to ARPEGGIATE (1).
-turn ALGO 3
+# ARPEGGIATE: SELECT is HOLD (smart hold ON by default); K4 is DIRECTION. From RAINTREE (3), turn +4 wraps
+# through MARBLES (4), DRONE (5) and DISABLED (0) to ARPEGGIATE (1).
+turn ALGO 4
 wait 1550
 expect arp_mode 1
 expect arp_hold 1
@@ -858,7 +858,7 @@ turn K2 -20
 wait 400
 shot arp_marbles_mutate.png
 
-turn ALGO 1
+turn ALGO 2
 wait 30
 expect arp_mode 0
 

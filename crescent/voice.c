@@ -258,21 +258,24 @@ static float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float 
     return vv->plaits_block[vv->plaits_block_pos++];
 }
 
-float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, float lfo_value)
+static int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4; }
+
+/* m: this sample's modulation (the LFO, DRONE's modulator), depth in (app.c); each adds to its destination */
+float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, const mod_t *m)
 {
-    int i;
+    static uint8_t osc_was_mod; /* the stand-ins' knobs back to the patch's once nothing modulates them */
+    int i, j;
     float sum = 0.0f;
-    float lfo_cutoff_hz = p->lfo_dest == LFODEST_CUTOFF ? lfo_value * 6000.0f /* lfo_value has the depth in (app.c lfo_process) */ : 0.0f;
+    float lfo_cutoff_hz = mod_at(m, LFODEST_CUTOFF) * 6000.0f;
     float mk[4], aux_mix = p->osc_aux_mix;
     const float *pmk = 0;
     int plaits = osc_is_plaits(p->osc_algo);
-    if (plaits && p->lfo_dest >= LFODEST_OSCK1 && p->lfo_dest <= LFODEST_OSCK4) {
-        /* Plaits: K1-3 TIMBRE/MORPH/HARMONICS, K4 its AUX mix. Was left out: the LFO on OSC did nothing to them */
-        int slot = p->lfo_dest - LFODEST_OSCK1;
+    int osc_mod = osc_dest(m->dest[0]) || osc_dest(m->dest[1]);
+    if (osc_mod) {
+        /* Plaits: K1-3 TIMBRE/MORPH/HARMONICS, K4 its AUX mix; the stand-ins: their own three (below) */
         mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2]; mk[3] = p->osc_aux_mix;
-        mk[slot] = fm_clampf(mk[slot] + lfo_value, 0.0f, 1.0f);
-        aux_mix = mk[3];
-        pmk = mk;
+        for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
+        if (plaits) { aux_mix = mk[3]; pmk = mk; }
     }
     for (i = 0; i < POLY; i++) {
         voice_t *vv = &v[i];
@@ -304,12 +307,10 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
         sum += filtered * env_val * vv->vel;
     }
 
-    if (!osc_is_plaits(p->osc_algo) && p->lfo_dest >= LFODEST_OSCK1 && p->lfo_dest <= LFODEST_OSCK4) {
-        int slot = p->lfo_dest - LFODEST_OSCK1;
-        float k[4];
-        int j;
-        for (j = 0; j < 4; j++) k[j] = p->osc_k[j];
-        k[slot] = fm_clampf(k[slot] + lfo_value, 0.0f, 1.0f);
+    if (!plaits && !osc_mod && osc_was_mod) voice_apply_osc_k(v, p);
+    osc_was_mod = (uint8_t)osc_mod;
+    if (!plaits && osc_mod) {
+        float *k = mk; /* the stand-ins read K1-K3 */
         for (i = 0; i < POLY; i++) {
             if (p->osc_algo == OSC_BASS) {
                 osc_bass_set_saturate(&v[i].bass, k[0]);

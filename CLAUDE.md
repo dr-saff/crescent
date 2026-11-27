@@ -8,7 +8,8 @@ real hardware showed. This file is the handoff between sessions and machines: up
 ## The synth (the user's design)
 
 - A single-part synth with an OP-1-style modal UI: one screen per button. SEQ (KEYS/STEP), ARP
-  (off/ARP/TURING/RAINTREE/MARBLES; `docs/MARBLES.md`), SEL (oscillator: 3 own + 24 Plaits engines), ENV, EDIT (filter), LFO (TRI/SQUARE/TURING/MARBLES/ASR;
+  (off/ARP/TURING/RAINTREE/MARBLES/DRONE; `docs/MARBLES.md`; DRONE holds the newest
+  held note, 3 in POLY x3, and adds a second MARBLES modulator: SELECT DEST, K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH), SEL (oscillator: 3 own + 24 Plaits engines), ENV, EDIT (filter), LFO (TRI/SQUARE/TURING/MARBLES/ASR;
   K4 = DEST; TURING/MARBLES are tempo-locked stepped versions of the arps),
   FX (CLIP, REVERB, CLOUDS, BEADS: Clouds/Beads-style granular; the Clouds reverb send is GLO REVERB), GLO (REVERB, VOICES:
   POLY x3 / MONO / UNISON x2 / UNISON x3).
@@ -29,7 +30,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - Device: `.venv/bin/python tools/build.py crescent`
   - Simulator: `tools/build.py crescent --host`
   - Browser emulator: `tools/build.py crescent --web`
-- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,step,reverb,marbles,turing,voices,lfo}.txt OUTDIR` (all must pass).
+- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,step,reverb,marbles,turing,voices,lfo,drone}.txt OUTDIR` (all must pass).
 - Flash: `.venv/bin/python tools/fm1_install.py crescent/build/crescent.fwsc --yes`. `--info` shows what runs:
   identity `FM-1_9000`. macOS may show the MIDI port under an old cached name ("Mutable Dreams FM-1").
   Rescue: hold OCT- at power-on.
@@ -66,6 +67,6 @@ real hardware showed. This file is the handoff between sessions and machines: up
    the cursor (SELECT) and its toggle edit work only when stopped (seq.c seq_key_event). Wanted: change the pattern
    live: e.g. the cursor's step editable while running (toggle notes in/out, clear a step), the cursor shown on the
    grid while it plays. Decide with the user how it reads against REC's live recording.
-3. User to try on hardware: MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, CLOUDS (TEXTURE), BEADS (delay mode).
+3. User to try on hardware: DRONE, MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, CLOUDS (TEXTURE), BEADS (delay mode).
 4. The watcher's 17 ms TIMER5 gaps were each seen right after a flash: likely the boot. Unconfirmed.
 5. Possible debug improvements: a `speak()` so `fm1_remote screen` works; screen mirroring if the RAM allows.

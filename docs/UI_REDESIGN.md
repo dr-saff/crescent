@@ -37,13 +37,15 @@ what the screen is; on HOME, what the whole synth is.
   - SELECT moves the step cursor. It shows on the grid, so it needs no popup.
   - ALGORITHM DIRECTION *(new)*: forward, backward, ping-pong, random.
 
-### ARP (PRESET: OFF / ARP / TURING / MARBLES / RAINTREE)
+### ARP (PRESET: OFF / ARP / TURING / MARBLES / RAINTREE / DRONE)
 
 - ARP: K1 RATE, K2 OCTAVES, K3 GATE, K4 DIRECTION. SELECT HOLD. ALGORITHM SWING *(new)*.
 - TURING: K1 PROB, K2 RANGE, K3 ACCENT, K4 LEGATO. SELECT LENGTH. ALGORITHM RATE (1/16 .. 1 bar): the
   "TURING-8th" variant, without a second algorithm.
 - MARBLES: K1 RATE, K2 DEJA VU, K3 SPREAD, K4 BIAS. SELECT LENGTH. ALGORITHM JITTER *(new: the module's timing
   looseness, strict grid to drunk)*; or STEPS (how firmly notes snap to the held chord).
+- DRONE (added after this proposal): K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH, SELECT DEST already; ALGORITHM
+  could take SMOOTH (steps to glides, as the module's STEPS knob) or its own second destination.
 - RAINTREE: K1 SPEED, K2 CENTRE, K3 SPREAD, K4 BEND. SELECT TREE. ALGORITHM GROW: each click grows a new tree
   of the same type from a fresh seed.
 

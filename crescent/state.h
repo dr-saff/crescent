@@ -25,7 +25,7 @@
 enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, N_SCREEN };
 
 enum { SEQ_KEYS, SEQ_STEP, N_SEQMODE };
-enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, N_ARPMODE };
+enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, N_ARPMODE };
 /* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
  * (not real MIDI/MPE -- see docs/ALPHA.md for exactly what changed). ALGORITHM both picks and (re)grows one of
  * six starter topologies; K1-4 are Speed, Centre, Spread, Bend, exactly as the doc's section 2. */
@@ -182,7 +182,26 @@ typedef struct {
 
     float clock_phase;         /* 0..1 of one subdivision tick, sample-accurate (arp.c) */
     uint8_t gate_open;         /* 1 between a tick's note-on and its gate_len-scheduled note-off */
+
+    /* DRONE: the held notes, sustained (1, or 3 in POLY x3), and a second MARBLES-style modulator (app.c) */
+    int8_t dr_notes[3];        /* sounding (NOTE_NONE: none) */
+    uint8_t dr_div;            /* K1 RATE: LFODIV_* */
+    uint8_t dr_length;         /* K3 LENGTH: 1..16 */
+    uint8_t dr_dest;           /* SELECT: LFODEST_*, the LFO's own list */
+    float dr_dejavu;           /* K2 DEJA VU */
+    float dr_depth;            /* K4 DEPTH (its SPREAD too, as the LFO's MARBLES) */
 } arp_t;
+
+/* A sample's modulation: up to two sources (the LFO, the DRONE's modulator), each with its destination
+ * (LFODEST_*) and its value, depth in; voice.c and the FX add the sum of those aimed at a knob */
+typedef struct {
+    uint8_t dest[2];
+    float v[2];
+} mod_t;
+static inline float mod_at(const mod_t *m, uint8_t dest)
+{
+    return (m->dest[0] == dest ? m->v[0] : 0.0f) + (m->dest[1] == dest ? m->v[1] : 0.0f);
+}
 
 /* ------------------------------------------------------------------------- fx --- */
 /* FX_GRAIN_CLOUD and FX_GRAIN_BEADS (crescent/fx.c): both read a shared circular capture buffer through a

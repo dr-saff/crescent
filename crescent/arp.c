@@ -37,11 +37,50 @@ void arp_init(arp_t *a)
     a->sounding_note = NOTE_NONE;
     a->clock_phase = 0.0f;
     a->gate_open = 0;
+    for (i = 0; i < 3; i++) a->dr_notes[i] = NOTE_NONE;
+    a->dr_div = LFODIV_1BAR;
+    a->dr_length = 8;
+    a->dr_dest = LFODEST_CUTOFF;
+    a->dr_dejavu = 0.5f;
+    a->dr_depth = 0.3f;
+}
+
+static void drone_release(arp_t *a, voice_t v[POLY])
+{
+    int i;
+    for (i = 0; i < 3; i++)
+        if (a->dr_notes[i] != NOTE_NONE) { voice_note_off(v, a->dr_notes[i]); a->dr_notes[i] = NOTE_NONE; }
+}
+
+/* DRONE: the newest held notes (latched, as every algorithm but ARP's), sustained for as long as they are held:
+ * 3 in POLY x3, else 1. A fresh press (or the sequencer's next step) replaces them; what changes is retriggered,
+ * what stays keeps sounding. Its modulator is app.c's (drone_process). Checked every 32 samples (0.7 ms). */
+static void arp_drone_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
+{
+    int8_t want[3];
+    int n = p->voice_mode == VMODE_POLY ? 3 : 1, k = 0, i, j;
+    a->clock_phase += 1.0f / 32.0f;
+    if (a->clock_phase < 1.0f) return;
+    a->clock_phase -= 1.0f;
+    for (i = ARP_MAX_HELD - 1; i >= 0 && k < n; i--)
+        if (a->held[i] != NOTE_NONE) want[k++] = a->held[i];
+    for (i = 0; i < 3; i++) {                     /* out: what is no longer wanted */
+        int8_t s = a->dr_notes[i];
+        if (s == NOTE_NONE) continue;
+        for (j = 0; j < k; j++) if (want[j] == s) break;
+        if (j == k) { voice_note_off(v, s); a->dr_notes[i] = NOTE_NONE; }
+    }
+    for (j = 0; j < k; j++) {                     /* in: what is wanted and not sounding yet */
+        for (i = 0; i < 3; i++) if (a->dr_notes[i] == want[j]) break;
+        if (i < 3) continue;
+        for (i = 0; i < 3; i++)
+            if (a->dr_notes[i] == NOTE_NONE) { voice_note_on(v, want[j], 1.0f, now_ms); a->dr_notes[i] = want[j]; break; }
+    }
 }
 
 static int arp_is_holding(const arp_t *a)
 {
-    if (a->mode == ARP_MARBLES || a->mode == ARP_TURING || a->mode == ARP_RAINTREE)
+    if (a->mode == ARP_MARBLES || a->mode == ARP_TURING || a->mode == ARP_RAINTREE || a->mode == ARP_DRONE)
         return 1; /* always: a fresh press replaces the set (RAINTREE too: it rains on after release, keys lit) */
     if (a->mode == ARP_ARPEGGIATE) return a->hold != 0;
     return 0;
@@ -118,6 +157,7 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
+    drone_release(a, v);
     a->gate_open = 0;
     a->tm_tie = 0;
     a->clock_phase = 0.0f;
@@ -167,6 +207,7 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
+    drone_release(a, v);
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
     a->phys_n = 0;
@@ -658,6 +699,7 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
         return;
     if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms); return; }
     if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms); return; }
+    if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
     /* TURING: fixed 1/16 and half-step gates, not ARP's SUBDIV/GATE (set on another sub-mode's screen) */
     samples_per_tick = SUBDIV_QN[a->mode == ARP_TURING ? 2 : a->subdiv] * 60.0f / p->tempo_bpm * 44100.0f;
     if (samples_per_tick < 1.0f) samples_per_tick = 1.0f;

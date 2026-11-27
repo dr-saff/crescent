@@ -57,6 +57,7 @@ static fx_state_t fx PLAT_POOL;
 static float lfo_phase;    /* 0..1 turns */
 static float lfo_asr_t;    /* LFO_ASR: seconds into the attack + hold + release loop */
 static float lfo_last, lfo_mark; /* test hooks: the last output (app_render), and one kept by "lfo_mark" */
+static mod_t mod_last; /* the last sample's modulation, both sources (the knobs' green dots) */
 static float lfo_step_phase; /* TURING/MARBLES: 0..1 of one LFO_DIV step */
 static float lfo_step_target, lfo_step_out; /* the stepped value (-1..1, before depth), and it slewed ~3 ms */
 static tm_t lfo_tm;          /* TURING: its own register, apart from the arp's */
@@ -104,7 +105,7 @@ static const char *const OSC_NAMES[N_OSC] = {
     "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH", "VA VCF",
     "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE", "SIX-OP 1", "SIX-OP 2", "SIX-OP 3"
 };
-static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLES"};
+static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLES", "DRONE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
@@ -166,7 +167,11 @@ typedef struct {
     float gate_len, tm_accent, tm_legato, tm_prob;
     float mb_gates, mb_deja_vu, mb_spread, mb_bias;
     float rt_speed, rt_centre, rt_spread, rt_bend;
+    /* DRONE's (added after the first saves: a save without them loads, DRONE at its defaults) */
+    uint8_t dr_div, dr_length, dr_dest, pad3;
+    float dr_dejavu, dr_depth;
 } arp_saved_t;
+#define ARP_SAVED_V1 ((int)__builtin_offsetof(arp_saved_t, dr_div)) /* a save from before DRONE */
 
 static int arp_save(void)
 {
@@ -182,14 +187,24 @@ static int arp_save(void)
     s.mb_spread = arp.mb.spread; s.mb_bias = arp.mb.bias;
     s.rt_topology = arp.rt_topology; s.rt_speed = arp.rt_speed; s.rt_centre = arp.rt_centre;
     s.rt_spread = arp.rt_spread; s.rt_bend = arp.rt_bend;
+    s.dr_div = arp.dr_div; s.dr_length = arp.dr_length; s.dr_dest = arp.dr_dest;
+    s.dr_dejavu = arp.dr_dejavu; s.dr_depth = arp.dr_depth;
     return plat_store_save(OBJ_ARP, &s, sizeof s);
 }
 
 static void arp_load(void)
 {
     arp_saved_t s;
-    if (plat_store_load(OBJ_ARP, &s, sizeof s) != (int)sizeof s || s.magic != ARP_SAVED_MAGIC) return; /* none: the
+    int got = plat_store_load(OBJ_ARP, &s, sizeof s);
+    if ((got != (int)sizeof s && got != ARP_SAVED_V1) || s.magic != ARP_SAVED_MAGIC) return; /* none: the
         defaults arp_init set */
+    if (got == (int)sizeof s) {
+        arp.dr_div = (uint8_t)(s.dr_div < N_LFODIV ? s.dr_div : LFODIV_1BAR);
+        arp.dr_length = (uint8_t)clampi(s.dr_length, 1, MARBLES_MAX_LEN);
+        arp.dr_dest = (uint8_t)(s.dr_dest < N_LFODEST ? s.dr_dest : LFODEST_CUTOFF);
+        arp.dr_dejavu = fm_clampf(s.dr_dejavu, 0.0f, 1.0f);
+        arp.dr_depth = fm_clampf(s.dr_depth, 0.0f, 1.0f);
+    }
     arp.direction = (uint8_t)(s.direction < N_ARPDIR ? s.direction : 0);
     arp.subdiv = (uint8_t)(s.subdiv < N_ARPSUBDIV ? s.subdiv : 2);
     arp.octaves = (uint8_t)clampi(s.octaves, 1, 4);
@@ -341,6 +356,12 @@ static int input_arp(uint32_t k, int32_t e)
             arp_raintree_grow(&arp, topo); /* a new tree from a fresh seed, every pick */
             rt_grow_t0 = 0;
             touch_param("TREE"); /* a dial, not a menu: menus are ALGORITHM's, and ALGORITHM picks the arp mode */
+        } else if (arp.mode == ARP_DRONE) {
+            uint32_t f = plat_lock();
+            arp.dr_dest = (uint8_t)step_enum(arp.dr_dest, e, N_LFODEST);
+            voice_apply_osc_k(voices, &patch); /* the knobs' own values back, wherever it pointed before */
+            plat_unlock(f);
+            touch_param("DESTINATION");
         } else if (arp.mode == ARP_MARBLES) {
             uint32_t f = plat_lock();
             marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)arp.mb.length + e, 1, MARBLES_MAX_LEN));
@@ -369,6 +390,12 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K2) { arp.mb.deja_vu = step01(arp.mb.deja_vu, e, 0.02f); touch_param("DEJA VU"); }
         else if (k == EN_K3) { arp.mb.spread = step01(arp.mb.spread, e, 0.02f); touch_param("SPREAD"); }
         else if (k == EN_K4) { arp.mb.bias = step01(arp.mb.bias, e, 0.02f); touch_param("BIAS"); }
+    } else if (arp.mode == ARP_DRONE) { /* the LFO's MARBLES, a second one: SELECT DEST, K1 RATE, K2 DEJA VU,
+                                         * K3 LENGTH, K4 DEPTH (its SPREAD) */
+        if (k == EN_K1 && e) { arp.dr_div = (uint8_t)clampi(arp.dr_div + e, 0, N_LFODIV - 1); touch_param("RATE"); }
+        else if (k == EN_K2) { arp.dr_dejavu = step01(arp.dr_dejavu, e, 0.02f); touch_param("DEJA VU"); }
+        else if (k == EN_K3) { arp.dr_length = (uint8_t)clampi(arp.dr_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); }
+        else if (k == EN_K4) { arp.dr_depth = step01(arp.dr_depth, e, 0.02f); touch_param("DEPTH"); }
     }
     return 0;
 }
@@ -719,6 +746,30 @@ static float lfo_process(void)
     return v * patch.lfo_depth;
 }
 
+/* DRONE's modulator: the LFO's MARBLES, a second one, on the ARP screen (arp.dr_*): a step every RATE, a Deja Vu
+ * loop of LENGTH uniforms shaped by DEPTH (its SPREAD), slewed ~3 ms. Runs only while the ARP is on DRONE. */
+static marbles_rseq_t dr_seq;
+static uint32_t dr_rng = 0x44524F4Eu;
+static uint8_t dr_beat;
+static float dr_viz[MARBLES_MAX_LEN];
+static float dr_phase, dr_target, dr_out;
+static float drone_process(void)
+{
+    float spstep = LFODIV_QN[arp.dr_div % N_LFODIV] * 60.0f / patch.tempo_bpm * 44100.0f;
+    dr_phase += 1.0f / spstep;
+    if (dr_phase >= 1.0f) {
+        float u;
+        dr_phase -= 1.0f;
+        marbles_rseq_set_length(&dr_seq, arp.dr_length);
+        u = marbles_rseq_next(&dr_seq, arp.dr_dejavu, &dr_rng);
+        dr_beat = (uint8_t)((dr_beat + 1u) % dr_seq.length);
+        dr_viz[dr_beat] = u;
+        dr_target = marbles_shape(u, arp.dr_depth, 0.5f) * 2.0f - 1.0f;
+    }
+    dr_out += (dr_target - dr_out) * 0.008f;
+    return dr_out;
+}
+
 /* Where the render's time goes, as % of a block's budget, smoothed over ~16 blocks: HOME shows them beside the
  * platform's total (plat_cpu_pct). Two tick reads around each part, per sample: a register read each on the device. */
 static uint32_t prof_voice_q8, prof_fx_q8; /* % x 256 */
@@ -731,6 +782,9 @@ static uint32_t prof_voice_q8, prof_fx_q8; /* % x 256 */
 #define FX_BLOCK_MAX 256u
 static float fx_dry[2][FX_BLOCK_MAX], fx_lfo[2][FX_BLOCK_MAX], fx_wet[FX_BLOCK_MAX];
 static patch_t fx_job_patch;      /* the patch as the block handed over was rendered */
+/* DRONE's modulator for the FX: slow (a step a beat at least, slewed), so a value at each end of the block, ramped */
+static float fx_dr0[2], fx_dr1[2];
+static uint8_t fx_dr_dest[2];
 static uint32_t fx_job_n, fx_job_ticks;
 static uint8_t fx_cur, fx_two_cores;
 
@@ -738,14 +792,21 @@ static void fx_job(uint32_t which)
 {
     uint32_t i, t0 = plat_ticks24();
     const float *dry = fx_dry[which], *lfo = fx_lfo[which];
-    int slot = -1;
-    float base = 0.0f;
+    int sl = -1, sd = -1;
+    float bl = 0.0f, bd = 0.0f, d0 = fx_dr0[which], dd = 0.0f;
     if (fx_job_patch.lfo_dest >= LFODEST_FXK1 && fx_job_patch.lfo_dest <= LFODEST_FXK4) {
-        slot = fx_job_patch.lfo_dest - LFODEST_FXK1;
-        base = fx_job_patch.fx_k[slot];
+        sl = fx_job_patch.lfo_dest - LFODEST_FXK1;
+        bl = fx_job_patch.fx_k[sl];
     }
-    for (i = 0; i < fx_job_n; i++) {
-        if (slot >= 0) fx_job_patch.fx_k[slot] = fm_clampf(base + lfo[i], 0.0f, 1.0f); /* lfo has the depth in */
+    if (fx_dr_dest[which] >= LFODEST_FXK1 && fx_dr_dest[which] <= LFODEST_FXK4) {
+        sd = fx_dr_dest[which] - LFODEST_FXK1;
+        bd = fx_job_patch.fx_k[sd];
+        if (fx_job_n) dd = (fx_dr1[which] - d0) / (float)fx_job_n;
+    }
+    for (i = 0; i < fx_job_n; i++) { /* lfo, the drone's: depth in */
+        float dv = d0 + dd * (float)i;
+        if (sl >= 0) fx_job_patch.fx_k[sl] = fm_clampf(bl + lfo[i] + (sd == sl ? dv : 0.0f), 0.0f, 1.0f);
+        if (sd >= 0 && sd != sl) fx_job_patch.fx_k[sd] = fm_clampf(bd + dv, 0.0f, 1.0f);
         fx_wet[i] = fx_process(&fx, &fx_job_patch, dry[i], 44100.0f);
     }
     fx_job_ticks = plat_ticks24() - t0;
@@ -762,16 +823,24 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     fx_job_patch = patch;
     fx_job_n = n;
     handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
+    fx_dr_dest[fx_cur] = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
     for (i = 0; i < n; i++) {
-        float lfo_v = lfo_process();
-        lfo_last = lfo_v;
+        mod_t m;
+        m.dest[0] = patch.lfo_dest;
+        m.v[0] = lfo_process();
+        m.dest[1] = fx_dr_dest[fx_cur];
+        m.v[1] = m.dest[1] != LFODEST_NONE ? drone_process() : 0.0f;
+        lfo_last = m.v[0];
+        mod_last = m;
+        if (i == 0) fx_dr0[fx_cur] = m.v[1];
         seq_tick_sample(&seq, &arp, voices, &patch, plat_ms());
         arp_tick_sample(&arp, voices, &patch, plat_ms());
         t = plat_ticks24();
-        fx_dry[fx_cur][i] = voice_render_sample(voices, &patch, 44100.0f, lfo_v);
+        fx_dry[fx_cur][i] = voice_render_sample(voices, &patch, 44100.0f, &m);
         tv += plat_ticks24() - t;
-        fx_lfo[fx_cur][i] = lfo_v;
+        fx_lfo[fx_cur][i] = m.v[0];
     }
+    fx_dr1[fx_cur] = mod_last.v[1];
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
     for (i = 0; i < n; i++) {
         float s = fm_clampf(fx_wet[i] * gain, -1.0f, 1.0f);
@@ -904,7 +973,12 @@ static void mod_dot_at(int32_t cx, int32_t cy, int32_t r, float value01)
 }
 static void mod_dot(int32_t col, float value01) { mod_dot_at(knob_col_cx(col), KNOB_CY, KNOB_R, value01); }
 /* the LFO adds lfo_last (its depth in) to the knob in that slot; 1: it modulates that destination now */
-static int lfo_mods(uint8_t dest) { return patch.lfo_dest == dest && fm_fabsf(lfo_last) > 1e-4f; }
+static int lfo_mods(uint8_t dest)
+{
+    return (mod_last.dest[0] == dest && fm_fabsf(mod_last.v[0]) > 1e-4f) ||
+           (mod_last.dest[1] == dest && fm_fabsf(mod_last.v[1]) > 1e-4f);
+}
+static float mod_now(uint8_t dest) { return mod_at(&mod_last, dest); } /* both sources' sum there */
 
 static void knob(int32_t col, const char *label, float value01, const char *valtext)
 {
@@ -1221,6 +1295,39 @@ static void draw_marbles(void)
         draw_marble_dot(act_x, act_y, CR_GREEN, CR_GREEN_DIM);
 }
 
+/* DRONE: the notes it holds (big, in the middle) over its modulator's steps, as the LFO's MARBLES draws them */
+static void draw_drone(void)
+{
+    static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
+    uint8_t L = dr_seq.length, head = dr_beat, j;
+    int32_t cy = (y0 + y1) / 2, cw = (x1 - x0) / 16, xs = 120 - (cw * L) / 2, prev_y = 0, n = 0;
+    float amp = (float)(y1 - y0) / 2.0f;
+    char txt[24];
+    int8_t ns[3], t;
+#define DR_SWAP(a, b) if ((uint8_t)ns[a] > (uint8_t)ns[b]) { t = ns[a]; ns[a] = ns[b]; ns[b] = t; }
+    if (L != arp.dr_length) L = arp.dr_length; /* the next step applies it: show it now */
+    cv_line(x0, cy, x1, cy, C_LINE);
+    for (j = 0; j < L; j++) {
+        int32_t x = xs + j * cw, y = cy - (int32_t)((marbles_shape(dr_viz[j], arp.dr_depth, 0.5f) * 2.0f - 1.0f) * amp);
+        if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
+        cv_rect(x, y - 1, cw, 3, j == head % L ? CR_GREEN : CR_YELLOW);
+        prev_y = y;
+    }
+    ns[0] = arp.dr_notes[0]; ns[1] = arp.dr_notes[1]; ns[2] = arp.dr_notes[2];
+    DR_SWAP(0, 1); DR_SWAP(1, 2); DR_SWAP(0, 1); /* lowest first, the empty (-1 as 255) last */
+    for (j = 0; j < 3; j++) {
+        int8_t note = ns[j];
+        const char *nm;
+        if (note == NOTE_NONE) continue;
+        if (n) txt[n++] = ' ';
+        for (nm = NN[note % 12]; *nm; nm++) txt[n++] = *nm;
+        txt[n++] = (char)('0' + (note / 12 - 1 + 10) % 10);
+    }
+    txt[n] = 0;
+    if (n) cv_text(120 - text_w(&FONT_B, txt) / 2, y0 - 2, &FONT_B, txt, CR_WHITE);
+}
+
 static void draw_arp_screen(void)
 {
     title(ARPMODE_NAMES[arp.mode]);
@@ -1260,6 +1367,14 @@ static void draw_arp_screen(void)
             knob_pct(1, "DEJA VU", arp.mb.deja_vu);
         knob_pct(2, "SPREAD", arp.mb.spread);
         knob_pct(3, "BIAS", arp.mb.bias);
+    } else if (arp.mode == ARP_DRONE) {
+        select_knob("DEST", (float)arp.dr_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[arp.dr_dest]);
+        draw_drone();
+        knob(0, "RATE", (float)arp.dr_div / (float)(N_LFODIV - 1), LFODIV_NAMES[arp.dr_div % N_LFODIV]);
+        if (marbles_is_locked(arp.dr_dejavu)) knob(1, "DEJA VU", arp.dr_dejavu, "LOCK");
+        else knob_pct(1, "DEJA VU", arp.dr_dejavu);
+        knob_num(2, "LENGTH", (float)(arp.dr_length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
+        knob_pct(3, "DEPTH", arp.dr_depth);
     }
 }
 
@@ -1386,12 +1501,12 @@ static void draw_sel_screen(void)
     for (i = 0; i < 4; i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
             knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
-            if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, patch.osc_k[i] + lfo_last);
+            if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, patch.osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)));
         }
     /* Plaits: K4 is its AUX MIX (osc_aux_mix; the LFO's OSC K4 too, voice.c) */
     if (osc_is_plaits(patch.osc_algo)) {
         knob_pct(3, "AUX", patch.osc_aux_mix);
-        if (lfo_mods(LFODEST_OSCK4)) mod_dot(3, patch.osc_aux_mix + lfo_last);
+        if (lfo_mods(LFODEST_OSCK4)) mod_dot(3, patch.osc_aux_mix + mod_now(LFODEST_OSCK4));
     }
 }
 
@@ -1586,7 +1701,7 @@ static void draw_edit_screen(void)
     str_append(t, "Hz"); /* t is 16 bytes; filter_cutoff_hz is clamped under 18000, so this always fits */
     knob(0, "CUT", cutoff01, t);
     if (lfo_mods(LFODEST_CUTOFF)) { /* voice.c adds lfo x 6000 Hz to the cutoff */
-        float c = fm_clampf(patch.filter_cutoff_hz + lfo_last * 6000.0f, 20.0f, 18000.0f);
+        float c = fm_clampf(patch.filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 20.0f, 18000.0f);
         mod_dot(0, (fm_log2f(c) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f)));
     }
     knob_pct(1, "RES", patch.filter_reso);
@@ -1754,7 +1869,7 @@ static void draw_fx_screen(void)
             if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
     for (i = 0; i < 4; i++)
         if (FX_K_LABELS[patch.fx_algo][i][0] && lfo_mods((uint8_t)(LFODEST_FXK1 + i)))
-            mod_dot((int32_t)i, patch.fx_k[i] + lfo_last);
+            mod_dot((int32_t)i, patch.fx_k[i] + mod_now((uint8_t)(LFODEST_FXK1 + i)));
 }
 
 /* GLO is the one screen allowed to be menu-like (docs/ALPHA.md): SELECT picks the row, ALGORITHM (not a K
@@ -1936,7 +2051,7 @@ void app_frame(void)
          screen == SCR_HOME ||                        /* the live CPU / late readout */
          (screen == SCR_SEQ && seq.running) ||        /* STEP's playhead moving */
          (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
-         (patch.lfo_dest != LFODEST_NONE && /* the LFO's dot moving on a knob */
+         ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
           (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
     {   /* ...and one redraw more once the last note has gone quiet: back to the idle (attack-peak) picture */
         static uint8_t edit_was_live;
@@ -1974,6 +2089,8 @@ void app_init(void)
     fx_init(&fx);
     tm_init(&lfo_tm, 0x4C54524Du);
     marbles_rseq_init(&lfo_mb_seq, 8, &lfo_mb_rng);
+    marbles_rseq_init(&dr_seq, 8, &dr_rng);
+    for (i = 0; i < MARBLES_MAX_LEN; i++) dr_viz[i] = marbles_rseq_slot(&dr_seq, (uint8_t)(i % 8));
     for (i = 0; i < MARBLES_MAX_LEN; i++) lfo_mb_viz[i] = marbles_rseq_slot(&lfo_mb_seq, (uint8_t)(i % 8));
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
     settings_load();
@@ -2000,6 +2117,12 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
+    else if (!strcmp(what, "drone_notes")) { int j; *got = 0; for (j = 0; j < 3; j++) *got += arp.dr_notes[j] != NOTE_NONE; }
+    else if (!strcmp(what, "drone_note0")) *got = arp.dr_notes[0];
+    else if (!strcmp(what, "drone_dest")) *got = arp.dr_dest;
+    else if (!strcmp(what, "drone_mark")) { lfo_mark = mod_last.v[1]; *got = 0; }
+    else if (!strcmp(what, "drone_diff_pmil")) *got = (int)(fm_fabsf(mod_last.v[1] - lfo_mark) * 1000.0f + 0.5f);
+    else if (!strcmp(what, "active_voices")) { int j; *got = 0; for (j = 0; j < POLY; j++) *got += voices[j].note != NOTE_NONE; }
     else if (!strcmp(what, "accent_max_pct")) { int j; *got = 0; for (j = 0; j < POLY; j++) if (voices[j].accent * 100.0f > (float)*got) *got = (int)(voices[j].accent * 100.0f + 0.5f); }
     else if (!strcmp(what, "voice_mode")) *got = patch.voice_mode;
     else if (!strcmp(what, "glo_item")) *got = glo_item;
