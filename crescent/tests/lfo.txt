@@ -6,10 +6,10 @@ turn PRESET 2
 wait 1200
 expect lfo_shape 2
 
-# TURING: SELECT DEST -> CUTOFF; K1 PROB 0% (locked); K3 RATE 1/4 -> 1/16; LENGTH 8: the loop is 8 x 125 ms = 1 s.
+# TURING: SELECT DEST -> CUTOFF; K2 PROB 0% (locked); K1 RATE 1/4 -> 1/16; LENGTH 8: the loop is 8 x 125 ms = 1 s.
 turn SELECT 1
-turn K1 -20
-turn K3 -2
+turn K2 -20
+turn K1 -2
 wait 1500
 expect lfo_out_pct >-31
 expect lfo_out_pct <31

@@ -8,11 +8,17 @@ real hardware showed. This file is the handoff between sessions and machines: up
 ## The synth (the user's design)
 
 - A single-part synth with an OP-1-style modal UI: one screen per button. SEQ (KEYS/STEP), ARP
-  (off/ARP/TURING/RAINTREE/MARBLES/DRONE; `docs/MARBLES.md`; DRONE holds the newest
-  held note, 3 in POLY x3, and adds a second MARBLES modulator: SELECT DEST, K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH), SEL (oscillator: 3 own + 24 Plaits engines), ENV, EDIT (filter), LFO (TRI/SQUARE/TURING/MARBLES/ASR;
-  K4 = DEST; TURING/MARBLES are tempo-locked stepped versions of the arps),
-  FX (DISTORT [6 Typhon FX1 distortion/bitcrush modes on ALGORITHM], REVERB, CLOUDS, BEADS: Clouds/Beads-style granular; the Clouds reverb send is GLO REVERB), GLO (REVERB, VOICES:
-  POLY x3 / MONO / UNISON x2 / UNISON x3).
+  (off/ARP/TURING/RAINTREE/MARBLES/DRONE; `docs/MARBLES.md`; DRONE holds the newest held note, 3 in POLY x3, and
+  adds a second MARBLES modulator), SEL (oscillator: 3 own + 24 Plaits engines + SAMPLER), ENV, EDIT (filter), LFO
+  (TRI/SQUARE/TURING/MARBLES/ASR/STEPS; SELECT = DEST, K4 = DEPTH; TURING/MARBLES are tempo-locked stepped versions
+  of the arps; STEPS: up to 16 levels set by hand, ALGORITHM picks the step, K2 its value), FX (DISTORT [6 modes on
+  ALGORITHM], REVERB [DECAY, HI DAMP, LO DAMP, WIDTH], CLOUDS, BEADS, PING PONG; SELECT = MIX; stereo out), HOME
+  (K4 = the global Clouds reverb send), GLO (a list always on screen, PRESET the cursor, SELECT or K4 the value:
+  ABOUT, CLOCK, MIDI CH, PANIC, TEMPO, VOICES).
+- Knob layout of the stepped/random ones (TURING, MARBLES, DRONE, LFO TURING/MARBLES/STEPS): K1 the rate (arp
+  TURING: ACCENT; arp MARBLES: GATES), K2 the randomness (PROB, DEJA VU; STEPS: VALUE), K3 LENGTH, K4 the amount
+  (DEPTH, RANGE, SPREAD); SELECT the rest (DEST; arp TURING LEGATO, arp MARBLES BIAS).
+- DEJA VU past LOCK (shuffle): the loop is drawn in its own order and the read head jumps among the values.
 - UI rules the user set:
   - **PRESET always picks from a menu** (a full-height list while turning, then a label): each screen's type, what
     ALGORITHM did until the redesign's first step. ALGORITHM holds per-screen secondary settings (e.g. DISTORT's 6 curves; docs/UI_REDESIGN.md).

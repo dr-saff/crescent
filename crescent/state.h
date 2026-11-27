@@ -57,14 +57,15 @@ static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRT
  * Release/Slope while it's selected; see docs/ALPHA.md). */
 /* TURING and MARBLES: the arps' generators as stepped modulation, one step per LFO_DIV of the tempo. MARBLES took
  * RANDOM's place: with DEJA VU fully right and SPREAD at 50% it is a plain sample & hold. */
-enum { LFO_TRIANGLE, LFO_SQUARE, LFO_TURING, LFO_MARBLES, LFO_ASR, N_LFOSHAPE };
+enum { LFO_TRIANGLE, LFO_SQUARE, LFO_TURING, LFO_MARBLES, LFO_ASR, LFO_STEPS, N_LFOSHAPE };
+#define LFO_STEPS_MAX 16
 enum { LFODIV_16TH, LFODIV_8TH, LFODIV_4TH, LFODIV_HALF, LFODIV_1BAR, LFODIV_2BAR, LFODIV_4BAR, N_LFODIV };
 /* LFODEST_ALGO (the spec's "ALGORITHM" destination) is reinterpreted as filter cutoff: modulating which
  * oscillator algorithm is selected isn't a continuous, modulatable thing. LFODEST_SELECT (the spec's "SELECT")
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
 enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4,
        LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4, N_LFODEST };
-enum { FX_DISTORT, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
+enum { FX_DISTORT, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, FX_PINGPONG, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
     stereo buffer was 344.5 KiB, the single largest contributor to a real-device link overflow; see
     docs/HARDWARE_BRINGUP.md Phase 2). Revisit once there's RAM to spare. */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
@@ -257,6 +258,10 @@ typedef struct {
     uint8_t last_grain;                /* index 0..FX_N_GRAINS-1 of the most recently spawned grain */
     float dist_hp1, dist_hp2, dist_lp; /* FX_DISTORT: 2-pole pre-HPF / 1-pole post-LPF states */
     float crush_phase, crush_hold;     /* DIST_CRUSH: sample-rate decimation accumulator + held sample */
+    float rv_lc[2];                    /* FX_REVERB's LO DAMP: the tail's one-pole low-pass, L and R (subtracted) */
+    float pp_back, pp_lp[2];           /* FX_PINGPONG: the slewed delay time (samples), the loop's TONE, L and R */
+    uint32_t pp_write;                 /* FX_PINGPONG: the write index into each half of grain_buf (L, then R) */
+    uint8_t last_algo;                 /* the algorithm last run: a change clears the shared ring */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */
@@ -302,6 +307,10 @@ typedef struct {
     uint8_t midi_channel;             /* 0..15 */
     uint8_t voice_mode;               /* VMODE_* (GLO VOICES) */
     uint8_t filter_type;              /* FILTER_* (EDIT ALGORITHM); fits in tail padding so saved patches still load as LP 12 (0) */
+    /* added 2026-11-27: a patch saved before (PATCH_SIZE_V1 bytes) loads, these set to their defaults */
+    int8_t lfo_st_val[LFO_STEPS_MAX]; /* LFO STEPS: each step's level, -100..100 % */
+    uint8_t lfo_st_length;            /* LFO STEPS: 1..16 */
 } patch_t;
+#define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

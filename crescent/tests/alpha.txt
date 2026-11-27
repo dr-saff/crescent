@@ -185,11 +185,10 @@ wait 30
 # (the default algorithm) and then on CLOUD (a different one, as asked -- DELAY was dropped for RAM,
 # docs/HARDWARE_BRINGUP.md Phase 2, and REVERB itself is a bad choice here since its own DECAY knob would
 # confound "send off" with "algorithm's own reverb off").
-tap GLO
-expect glo_item 3
-turn SELECT 50
+tap HOME
+turn K4 50
 expect reverb_pct 100
-shot glo_reverb.png
+shot home_reverb.png
 tap FX
 wait 30
 key 7 down
@@ -201,8 +200,8 @@ wav reverb_tail_on.wav
 wait 500
 wavstop
 expect peak_db_min -40
-tap GLO
-turn SELECT -50
+tap HOME
+turn K4 -50
 expect reverb_pct 0
 tap FX
 wait 30
@@ -219,8 +218,8 @@ expect peak_db_max -60
 turn PRESET 2
 wait 1550
 expect fx_algo 2
-tap GLO
-turn SELECT 50
+tap HOME
+turn K4 50
 tap FX
 wait 30
 key 7 down
@@ -232,8 +231,8 @@ wav reverb_tail_cloud.wav
 wait 500
 wavstop
 expect peak_db_min -50
-tap GLO
-turn SELECT -50
+tap HOME
+turn K4 -50
 tap FX
 wait 30
 turn PRESET -2
@@ -284,20 +283,23 @@ expect peak_db_min -40
 
 tap FX
 wait 30
-turn PRESET 1
+turn PRESET 2
 wait 30
 expect fx_algo 0
 
 tap GLO
 wait 1600
-expect glo_item 3
-shot glo_reverb_default.png
+expect glo_item 4
+shot glo_tempo_default.png
 
-# GLO: PRESET picks the setting (a menu, alphabetical, opening on REVERB), SELECT edits it
+# GLO: the list always on, PRESET moves the cursor (opening on TEMPO), SELECT or K4 edits
 turn PRESET 1
 wait 1550
-shot glo_tempo.png
+shot glo_voices.png
 turn PRESET 2
+wait 1550
+shot glo_about.png
+turn PRESET 1
 wait 1550
 shot glo_clock.png
 turn PRESET 1
@@ -838,8 +840,8 @@ wavstop
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Exercise SELECT (length), K1 (dense clusters), K3 (bimodal spread), K4 (high bias), and K2 (deja vu mutate).
-turn SELECT 4
+# Exercise K3 (length), K1 (dense clusters), K4 (bimodal spread), SELECT (high bias), and K2 (deja vu mutate).
+turn K3 4
 wait 30
 expect mb_length 12
 turn K1 20
@@ -849,9 +851,9 @@ turn K1 -40
 wait 400
 shot arp_marbles_sparse.png
 turn K1 20
-turn K3 35
+turn K4 35
 wait 30
-turn K4 15
+turn SELECT 15
 wait 400
 shot arp_marbles_spread_bias.png
 turn K2 -20
@@ -927,7 +929,7 @@ expect seq_mode 0
 tap ARP
 turn PRESET 2
 wait 1600
-turn K2 1
+turn K4 1
 expect tm_range 3
 tap SEL
 wait 30

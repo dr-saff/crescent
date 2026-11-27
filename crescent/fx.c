@@ -15,6 +15,8 @@ void fx_init(fx_state_t *fx)
     fx->grain_rng = 0x6752414Eu; /* "GRAN", any nonzero seed */
     fx->grain_fb = 0.0f;
     fx->bd_back = 44100.0f;
+    fx->pp_back = 22050.0f; fx->pp_write = 0; fx->pp_lp[0] = fx->pp_lp[1] = 0.0f;
+    fx->rv_lc[0] = fx->rv_lc[1] = 0.0f; fx->last_algo = 0;
     fx->grain_gain = 1.0f;
     for (j = 0; j < FX_DIFF_LEN; j++) fx->diff_buf[j] = 0;
     for (i = 0; i < 4; i++) fx->diff_pos[i] = 0;
@@ -168,23 +170,86 @@ static float fx_distort(fx_state_t *fx, const patch_t *p, float in)
 
 /* One mono sample through the shared Clouds reverb (stereo inside; its two tank outputs averaged back to mono,
  * as this chain is mono after the voices). Clouds crossfades dry to wet itself by `amount`. */
-static float fx_clouds(fx_state_t *fx, float in)
-{
-    float l = in, r = in;
-    clouds_reverb_process(&fx->reverb, &l, &r);
-    return (l + r) * 0.5f;
-}
 
 /* FX_REVERB, Clouds' reverb with its controls laid out on the knobs: K1 DECAY -> time (Clouds' own one-knob range,
  * 0.35..0.98), K2 DAMPING -> its in-loop low-pass (Clouds' feedback-driven 0.6..0.97, reversed: more damping is
  * darker), SELECT's MIX -> amount. send01 is K4's always-on send (fx_reverb_send below), folded into this one
  * pass's time rather than a second pass of the same instance. */
-static float fx_reverb(fx_state_t *fx, const patch_t *p, float in, float send01)
+static float fx_reverb(fx_state_t *fx, const patch_t *p, float in, float send01, float *r_out)
 {
+    /* K1 DECAY, K2 HI DAMP (the loop's low-pass), K3 LO DAMP (a low cut on the tail, 10 Hz .. 1.3 kHz), K4 WIDTH
+     * (the tail's side: 0 mono, 50 % as it comes, 100 % twice as wide); fully wet out of Clouds, mixed here */
     float time = fm_clampf(0.35f + 0.63f * p->fx_k[0] + send01 * 0.2f, 0.0f, 0.98f);
     float lp = 0.97f - 0.37f * p->fx_k[1];
-    clouds_reverb_set(&fx->reverb, p->fx_mix, time, 0.7f, lp, 0.4f); /* 2x Clouds' 0.2: fully wet matches dry's level */
-    return fx_clouds(fx, in);
+    float fc = 10.0f * fm_exp2f(7.0f * fm_clampf(p->fx_k[2], 0.0f, 1.0f));
+    float c = fm_clampf(FM_TWO_PI * fc / 44100.0f, 0.0f, 1.0f), w = 2.0f * fm_clampf(p->fx_k[3], 0.0f, 1.0f);
+    float l = in, r = in, m, sd, mix = p->fx_mix;
+    clouds_reverb_set(&fx->reverb, 1.0f, time, 0.7f, lp, 0.4f); /* 2x Clouds' 0.2: fully wet matches dry's level */
+    clouds_reverb_process(&fx->reverb, &l, &r);
+    fx->rv_lc[0] += c * (l - fx->rv_lc[0]); l -= fx->rv_lc[0];
+    fx->rv_lc[1] += c * (r - fx->rv_lc[1]); r -= fx->rv_lc[1];
+    m = 0.5f * (l + r); sd = 0.5f * (l - r) * w;
+    l = m + sd; r = m - sd;
+    *r_out = in + (r - in) * mix;
+    return in + (l - in) * mix;
+}
+
+/* ------------------------------------------------------------------------------- ping-pong delay --- */
+/* Two delay lines in grain_buf's halves (0.9 s each), each feeding the other: an echo crosses sides every repeat.
+ * K1 TIME (a note value at the tempo), K2 FEEDBACK, K3 TONE (a low-pass in the loop), K4 WIDTH (0: the input into
+ * both lines, a plain delay; 100 %: into the left only, the echoes bouncing). SELECT's MIX, as every FX. */
+#define FX_PP_LEN (FX_GRAIN_BUF_LEN / 2)
+const char *const FX_PP_TIME_NAMES[FX_PP_N_TIMES] = {"1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T",
+                                                     "1/8D", "1/4", "1/4D", "1/2"};
+static const float FX_PP_QN[FX_PP_N_TIMES] = {0.125f, 0.16667f, 0.25f, 0.33333f, 0.375f, 0.5f, 0.66667f, 0.75f,
+                                              1.0f, 1.5f, 2.0f};
+int fx_pp_time_idx(float k1)
+{
+    int i = (int)(fm_clampf(k1, 0.0f, 1.0f) * (float)(FX_PP_N_TIMES - 1) + 0.5f);
+    return i < 0 ? 0 : (i >= FX_PP_N_TIMES ? FX_PP_N_TIMES - 1 : i);
+}
+float fx_pp_time_s(float k1, float bpm)
+{
+    float t = FX_PP_QN[fx_pp_time_idx(k1)] * 60.0f / (bpm > 20.0f ? bpm : 20.0f);
+    return fm_clampf(t, 0.002f, (float)(FX_PP_LEN - 4) / 44100.0f);
+}
+static float fx_pp_read(const int16_t *buf, uint32_t write, float back)
+{
+    float pos = (float)write - back, frac;
+    int32_t i0, i1;
+    if (pos < 0.0f) pos += (float)FX_PP_LEN;
+    i0 = (int32_t)pos;
+    if (i0 >= FX_PP_LEN) i0 -= FX_PP_LEN;
+    frac = pos - (float)i0;
+    if (frac < 0.0f || frac >= 1.0f) frac = 0.0f;
+    i1 = i0 + 1 == FX_PP_LEN ? 0 : i0 + 1;
+    return ((float)buf[i0] * (1.0f - frac) + (float)buf[i1] * frac) * (1.0f / 32767.0f);
+}
+static int16_t fx_pp_sat(float x)
+{
+    x = fm_clampf(x, -3.0f, 3.0f);
+    x = x * (27.0f + x * x) / (27.0f + 9.0f * x * x); /* tanh, near enough */
+    return (int16_t)(x * 32767.0f);
+}
+static float fx_pingpong(fx_state_t *fx, const patch_t *p, float in, float *r_out, float *wet_aud)
+{
+    int16_t *bl = fx->grain_buf, *br = fx->grain_buf + FX_PP_LEN;
+    float target = fx_pp_time_s(p->fx_k[0], p->tempo_bpm) * 44100.0f;
+    float fb = 0.95f * fm_clampf(p->fx_k[1], 0.0f, 1.0f);
+    float tone = fm_clampf(p->fx_k[2], 0.0f, 1.0f), c = 0.06f + 0.94f * tone * tone;
+    float width = fm_clampf(p->fx_k[3], 0.0f, 1.0f), mix = p->fx_mix;
+    float dl, dr;
+    fx->pp_back += (target - fx->pp_back) * 0.0004f; /* a new time glides there (no click), as a tape would */
+    dl = fx_pp_read(bl, fx->pp_write, fx->pp_back);
+    dr = fx_pp_read(br, fx->pp_write, fx->pp_back);
+    fx->pp_lp[0] += c * (dl - fx->pp_lp[0]);
+    fx->pp_lp[1] += c * (dr - fx->pp_lp[1]);
+    bl[fx->pp_write] = fx_pp_sat(in * (0.5f + 0.5f * width) + fb * fx->pp_lp[1]);
+    br[fx->pp_write] = fx_pp_sat(in * (0.5f - 0.5f * width) + fb * fx->pp_lp[0]);
+    if (++fx->pp_write >= FX_PP_LEN) fx->pp_write = 0;
+    *wet_aud = fm_fabsf(fx->pp_lp[0]) + fm_fabsf(fx->pp_lp[1]);
+    *r_out = in + (fx->pp_lp[1] - in) * mix;
+    return in + (fx->pp_lp[0] - in) * mix;
 }
 
 /* ------------------------------------------------------------- granular (Clouds/Beads in spirit) --- */
@@ -367,11 +432,11 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in, float *w
  * in series after whichever algorithm just ran. The knob maps exactly as Clouds' own REVERB knob does
  * (clouds/dsp/granular_processor.cc: amount = r * 0.54, time = 0.35 + 0.63 * r, diffusion 0.7, input gain 0.2),
  * the lp at Clouds' value for a mid FEEDBACK (0.6 + 0.37 * 0.5): the mapping VCV Rack's Clouds also plays. */
-static float fx_reverb_send(fx_state_t *fx, float send01, float in)
+static void fx_reverb_send(fx_state_t *fx, float send01, float *l, float *r)
 {
-    if (send01 <= 0.001f) return in; /* bypassed: no DSP cost when the send is fully off */
+    if (send01 <= 0.001f) return; /* bypassed: no DSP cost when the send is fully off */
     clouds_reverb_set(&fx->reverb, send01 * 0.54f, 0.35f + 0.63f * send01, 0.7f, 0.785f, 0.2f);
-    return fx_clouds(fx, in);
+    clouds_reverb_process(&fx->reverb, l, r);
 }
 
 static inline void fx_env_step(float *env, float mag, float atk, float rel)
@@ -381,28 +446,44 @@ static inline void fx_env_step(float *env, float mag, float atk, float rel)
     *env = e;
 }
 
-float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate)
+float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, float *out_r)
 {
-    float out, wet_aud = 0.0f, ai = fm_fabsf(in);
+    float out, r, wet_aud = 0.0f, ai = fm_fabsf(in);
     (void)sample_rate;
+    if (p->fx_algo != fx->last_algo) { /* the ring is shared: what one left would play out of the other */
+        uint32_t j;
+        for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0;
+        fx->pp_back = fx_pp_time_s(p->fx_k[0], p->tempo_bpm) * 44100.0f;
+        fx->pp_lp[0] = fx->pp_lp[1] = 0.0f;
+        fx->last_algo = p->fx_algo;
+    }
     fx_env_step(&fx->env_in, ai, 0.015f, 0.00022f);
     switch (p->fx_algo) {
     case FX_REVERB:
-        out = fx_reverb(fx, p, in, p->reverb_send); /* GLO REVERB folded into this one pass */
-        fx_env_step(&fx->env_wet, fm_fabsf(out), 0.012f, 0.00010f);
+        out = fx_reverb(fx, p, in, p->reverb_send, out_r); /* HOME's reverb send folded into this one pass */
+        fx_env_step(&fx->env_wet, 0.5f * (fm_fabsf(out) + fm_fabsf(*out_r)), 0.012f, 0.00010f);
         return out;
     case FX_GRAIN_CLOUD:
         out = fx_grain_cloud(fx, p, in, &wet_aud);
+        r = out;
         fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
         break;
     case FX_GRAIN_BEADS:
         out = fx_grain_beads(fx, p, in, &wet_aud);
+        r = out;
         fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+        break;
+    case FX_PINGPONG:
+        out = fx_pingpong(fx, p, in, &r, &wet_aud);
+        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00012f);
         break;
     default:
         out = fx_distort(fx, p, in);
+        r = out;
         fx_env_step(&fx->env_wet, fm_fabsf(out), 0.014f, 0.00018f);
         break;
     }
-    return fx_reverb_send(fx, p->reverb_send, out); /* GLO REVERB, after every algorithm */
+    fx_reverb_send(fx, p->reverb_send, &out, &r); /* HOME's reverb, after every algorithm */
+    *out_r = r;
+    return out;
 }

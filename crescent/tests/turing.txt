@@ -1,4 +1,4 @@
-# TURING: hold always on; K2 RANGE (octaves), K3 ACCENT (depth), K4 LEGATO (tied notes glide, no new attack).
+# TURING: hold always on; K4 RANGE (octaves), K1 ACCENT (depth), SELECT LEGATO (tied notes glide, no new attack).
 wait 2500
 tap ARP
 turn PRESET 2
@@ -21,10 +21,10 @@ peakreset
 wait 2000
 expect peak_db_min -40
 
-# K2: 1..4 octaves, clamped.
-turn K2 5
+# K4: 1..4 octaves, clamped.
+turn K4 5
 expect tm_range 4
-turn K2 -1
+turn K4 -1
 expect tm_range 3
 
 # LEGATO 0%: every played step is an attack. Count over 4 s at 120 BPM (32 sixteenths).
@@ -32,7 +32,7 @@ expect attacks_mark 0
 wait 4000
 expect attacks_since >5
 # LEGATO 100%: every note ties into the next: no new attack at all after the first.
-turn K4 50
+turn SELECT 50
 expect tm_legato_pct 100
 wait 600
 expect attacks_mark 0
@@ -42,7 +42,7 @@ expect any_voice_active 1
 expect peak_db_min -60
 
 # ACCENT 100%: accented notes take it (opening and driving the filter, voice.c); the others none.
-turn K4 -50
-turn K3 30
+turn SELECT -50
+turn K1 30
 wait 3000
 expect accent_max_pct 100
