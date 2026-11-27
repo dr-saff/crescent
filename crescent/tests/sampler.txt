@@ -1,0 +1,93 @@
+# OSC_SAMPLER: built-in multi-sample sustaining bank, fine START/L.START/L.END/XFADE controls,
+# zero-crossing snap + self-loop crossfade, live green playhead, and SAVE persistence.
+wait 2100
+
+# Set ADSR sustain high so notes sustain smoothly across multiple loop wraps
+tap ENV
+wait 30
+turn K3 40
+wait 30
+
+# Select SAMPLER on SEL (last entry in N_OSC -> turn ALGO -1)
+tap SEL
+wait 30
+turn ALGO -1
+wait 1550
+expect osc_algo 27
+expect sampler_inst 0
+expect sampler_n_inst 6
+expect sampler_bank_user 0
+shot sampler_epiano_idle.png
+
+# Play sustained C4 note on multi-sampled E.PIANO (>800ms -> crosses loop wrap cleanly)
+peakreset
+key 12 down
+wav sampler_epiano.wav
+wait 450
+shot sampler_epiano_live.png
+wait 450
+wavstop
+key 12 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 400
+
+# Play multi-octave chord (C3 + C4 + G4) across E.PIANO keyzones
+peakreset
+key 0 down
+key 12 down
+key 19 down
+wav sampler_chord.wav
+wait 350
+shot sampler_chord_live.png
+wait 450
+wavstop
+key 0 up
+key 12 up
+key 19 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 400
+
+# Switch through instruments with SELECT (0->1 ORGAN, 2 FLUTE, 3 CHOIR, 4 STRINGS, 5 KALIMBA)
+turn SELECT 3
+wait 1550
+expect sampler_inst 3
+peakreset
+key 12 down
+wav sampler_choir.wav
+wait 380
+shot sampler_choir_live.png
+wait 420
+wavstop
+key 12 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 400
+
+# Fine loop manipulation: move START, tighten L.START / L.END, widen XFADE
+turn K1 15
+turn K2 20
+turn K3 -30
+turn K4 35
+wait 1550
+peakreset
+key 12 down
+wav sampler_tight_loop.wav
+wait 350
+shot sampler_tight_loop.png
+wait 350
+wavstop
+key 12 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 350
+
+# Confirm SAVE + reboot preserves OSC_SAMPLER and sampler_inst
+tap SAVE
+wait 100
+expect dirty 0
+reboot
+wait 2100
+expect osc_algo 27
+expect sampler_inst 3

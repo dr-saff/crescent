@@ -8,6 +8,7 @@
 #include "osc_bass.h"
 #include "osc_harm.h"
 #include "osc_sawx.h"
+#include "osc_sampler.h"
 #include "filter_multi.h"
 #include "envelope_adsr.h"
 #include "turing_machine.h"
@@ -36,10 +37,8 @@ enum { RT_BROAD_OAK, RT_TALL_CONIFER, RT_WEEPING_WILLOW, RT_DESERT_SCRUB, RT_LIG
 enum { ARPDIR_UP, ARPDIR_DOWN, ARPDIR_ASPLAYED, ARPDIR_RANDOM, N_ARPDIR };
 #define N_ARPSUBDIV 4                      /* 1/4, 1/8, 1/16, 1/8T: arp.c's SUBDIV_TICKS */
 
-/* SEL: ALGORITHM cycles nine engines: three original oscillators (osc_bass/osc_harm/osc_sawx, lib/osc_*.h) and
- * six real Mutable Instruments Plaits engines (lib/plaits_voice.h, PLAITS_*, wired in alongside the stand-ins,
- * not instead of them). K1-4 map to whichever is selected: the three stand-ins' own existing setters, or
- * Plaits' timbre/morph/harmonics (K1-3; K4 unused) for a PLAITS_* slot. See docs/ALPHA.md. */
+/* SEL: ALGORITHM cycles engines: three original oscillators (osc_bass/osc_harm/osc_sawx, lib/osc_*.h),
+ * 24 real Mutable Instruments Plaits engines (lib/plaits_voice.h), and OSC_SAMPLER (lib/osc_sampler.h). */
 enum { OSC_BASS, OSC_HARM, OSC_SAWX,
        OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_GRAIN, OSC_PLAITS_WAVETABLE, OSC_PLAITS_STRING,
@@ -49,8 +48,9 @@ enum { OSC_BASS, OSC_HARM, OSC_SAWX,
        OSC_PLAITS_SPEECH, OSC_PLAITS_VIRTUAL_ANALOG_VCF, OSC_PLAITS_PHASE_DISTORTION,
        OSC_PLAITS_WAVE_TERRAIN, OSC_PLAITS_STRING_MACHINE, OSC_PLAITS_CHIPTUNE,
        OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
+       OSC_SAMPLER,
        N_OSC };
-static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG; }
+static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG && algo <= OSC_PLAITS_SIX_OP_3; }
 static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRTUAL_ANALOG; }
 
 /* LFO_ASR: a free-running, self-looping ASR envelope used as an LFO shape (K1-4 remap to Attack/Sustain/
@@ -84,6 +84,7 @@ typedef struct {
     osc_bass_t bass;
     osc_harm_t harm;
     osc_sawx_t sawx;
+    osc_sampler_t sampler;
     /* a union with max_align_t, not a GNU `__attribute__((aligned))` on the array itself: that attribute's
      * propagation to the *enclosing* struct's own alignment turned out to disagree between this file's two
      * translation units (voice.c's own compile vs. app.c's, folded into host/plat_host.c's unity build) --
@@ -257,6 +258,7 @@ typedef struct {
 typedef struct {
     uint32_t magic;
     uint8_t osc_algo;                 /* OSC_* */
+    uint8_t sampler_inst;             /* OSC_SAMPLER SELECT: instrument index in bank (fits in alignment padding) */
     float osc_k[4];                   /* 0..1, meaning depends on osc_algo (see screen.c's OSC_LABELS) */
     float osc_aux_mix;                /* 0..1, SEL's SELECT, Plaits engines only: how much of Engine::Render()'s
                                         * second ("aux") output blends into the voice, 0 = out only. Inert for

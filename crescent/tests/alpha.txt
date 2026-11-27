@@ -33,7 +33,7 @@ shot sel_wave_sawx.png
 turn K3 30
 wait 30
 shot sel_wave_sawx_noisy.png
-turn ALGO 25
+turn ALGO 26
 wait 1550
 expect osc_algo 0
 

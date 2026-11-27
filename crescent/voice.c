@@ -17,10 +17,21 @@ void voice_init_all(voice_t v[POLY])
         osc_bass_init(&v[i].bass, (uint32_t)(i + 1));
         osc_harm_init(&v[i].harm);
         osc_sawx_init(&v[i].sawx, (uint32_t)(i + 101));
+        osc_sampler_init(&v[i].sampler, 0);
         plaits_voice_init(v[i].plaits_storage.bytes);
         v[i].plaits_block_pos = PLAITS_RENDER_BLOCK; /* empty: the first render() call refills it */
         filter_multi_init(&v[i].filter, v[i].comb_mem);
         envelope_adsr_init(&v[i].env);
+    }
+}
+
+void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank)
+{
+    int i;
+    for (i = 0; i < POLY; i++) {
+        v[i].sampler.bank = bank;
+        v[i].sampler.zone = 0;
+        v[i].sampler.active = 0;
     }
 }
 
@@ -41,6 +52,11 @@ void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
     for (i = 0; i < POLY; i++) {
         if (osc_is_plaits(p->osc_algo)) {
             plaits_voice_set_params(v[i].plaits_storage.bytes, p->osc_k[0], p->osc_k[1], p->osc_k[2]);
+            continue;
+        }
+        if (p->osc_algo == OSC_SAMPLER) {
+            osc_sampler_set_params(&v[i].sampler, p->sampler_inst,
+                                   p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
             continue;
         }
         osc_bass_set_saturate(&v[i].bass, p->osc_k[0]);
@@ -80,6 +96,7 @@ static void voice_freq(voice_t *vv, float note_f, float sample_rate)
     osc_bass_set_freq(&vv->bass, hz, sample_rate);
     osc_harm_set_freq(&vv->harm, hz, sample_rate);
     osc_sawx_set_freq(&vv->sawx, hz, sample_rate);
+    osc_sampler_set_pitch(&vv->sampler, note_f, sample_rate);
 }
 
 /* ------------------------------------------------------------ mono / unison --- */
@@ -130,6 +147,7 @@ static void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int 
             vv->gate_on = 1;
             vv->age = now_ms;
             plaits_voice_note_on(vv->plaits_storage.bytes, note_f);
+            osc_sampler_note_on(&vv->sampler, note_f, 44100.0f);
             envelope_adsr_gate_on(&vv->env);
         } else {
             plaits_voice_set_note(vv->plaits_storage.bytes, note_f);
@@ -180,6 +198,7 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     voice_attacks++;
     voice_freq(&v[i], note_f, 44100.0f);
     plaits_voice_note_on(v[i].plaits_storage.bytes, note_f);
+    osc_sampler_note_on(&v[i].sampler, note_f, 44100.0f);
     envelope_adsr_gate_on(&v[i].env);
     return i;
 }
@@ -234,6 +253,7 @@ void voice_all_off(voice_t v[POLY])
     for (i = 0; i < POLY; i++) {
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
+        v[i].sampler.active = 0;
         plaits_voice_note_off(v[i].plaits_storage.bytes);
         filter_multi_reset(&v[i].filter);
         envelope_adsr_silence(&v[i].env); /* not envelope_adsr_init: that also zeroes the coefficients this
@@ -256,6 +276,7 @@ static float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float 
     if (algo == OSC_BASS) return osc_bass_process(&vv->bass);
     if (algo == OSC_HARM) return osc_harm_process(&vv->harm);
     if (algo == OSC_SAWX) return osc_sawx_process(&vv->sawx);
+    if (algo == OSC_SAMPLER) return osc_sampler_process(&vv->sampler);
     if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK) {
         if (mk) plaits_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2]); /* the LFO on OSC K1-3,
             once a Plaits block (24 samples); voice_apply_osc_k puts the knobs back when it leaves */
@@ -271,6 +292,7 @@ static int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4
 float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, const mod_t *m)
 {
     static uint8_t osc_was_mod; /* the stand-ins' knobs back to the patch's once nothing modulates them */
+    static uint8_t sampler_mod_div;
     int i, j;
     float sum = 0.0f;
     float lfo_cutoff_hz = mod_at(m, LFODEST_CUTOFF) * 6000.0f;
@@ -279,8 +301,9 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
     int plaits = osc_is_plaits(p->osc_algo);
     int osc_mod = osc_dest(m->dest[0]) || osc_dest(m->dest[1]);
     if (osc_mod) {
-        /* Plaits: K1-3 TIMBRE/MORPH/HARMONICS, K4 its AUX mix; the stand-ins: their own three (below) */
-        mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2]; mk[3] = p->osc_aux_mix;
+        /* Plaits: K1-3 TIMBRE/MORPH/HARMONICS, K4 its AUX mix; stand-ins & sampler: K1-K4 */
+        mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2];
+        mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
         for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
         if (plaits) { aux_mix = mk[3]; pmk = mk; }
     }
@@ -317,19 +340,28 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
     if (!plaits && !osc_mod && osc_was_mod) voice_apply_osc_k(v, p);
     osc_was_mod = (uint8_t)osc_mod;
     if (!plaits && osc_mod) {
-        float *k = mk; /* the stand-ins read K1-K3 */
-        for (i = 0; i < POLY; i++) {
-            if (p->osc_algo == OSC_BASS) {
-                osc_bass_set_saturate(&v[i].bass, k[0]);
-                osc_bass_set_fold(&v[i].bass, k[1]);
-                osc_bass_set_noise(&v[i].bass, k[2]);
-            } else if (p->osc_algo == OSC_HARM) {
-                osc_harm_set_brightness(&v[i].harm, k[0]);
-                osc_harm_set_rectify(&v[i].harm, k[1]);
-            } else {
-                osc_sawx_set_shape(&v[i].sawx, k[0]);
-                osc_sawx_set_saw_mod(&v[i].sawx, k[1]);
-                osc_sawx_set_noise(&v[i].sawx, k[2]);
+        float *k = mk;
+        if (p->osc_algo == OSC_SAMPLER) {
+            /* Update loop points at control rate (~1.4 kHz) so zero-crossing snap never runs per sample */
+            if (++sampler_mod_div >= 32u) {
+                sampler_mod_div = 0;
+                for (i = 0; i < POLY; i++)
+                    osc_sampler_set_params(&v[i].sampler, p->sampler_inst, k[0], k[1], k[2], k[3]);
+            }
+        } else {
+            for (i = 0; i < POLY; i++) {
+                if (p->osc_algo == OSC_BASS) {
+                    osc_bass_set_saturate(&v[i].bass, k[0]);
+                    osc_bass_set_fold(&v[i].bass, k[1]);
+                    osc_bass_set_noise(&v[i].bass, k[2]);
+                } else if (p->osc_algo == OSC_HARM) {
+                    osc_harm_set_brightness(&v[i].harm, k[0]);
+                    osc_harm_set_rectify(&v[i].harm, k[1]);
+                } else {
+                    osc_sawx_set_shape(&v[i].sawx, k[0]);
+                    osc_sawx_set_saw_mod(&v[i].sawx, k[1]);
+                    osc_sawx_set_noise(&v[i].sawx, k[2]);
+                }
             }
         }
     }
