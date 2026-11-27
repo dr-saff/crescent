@@ -219,6 +219,9 @@ void fm1_timer5_irq(void)
         }
 #endif
         t5_prev = now;
+#if FM1B_TRS
+        trs_clock_sample(now);                      /* the jack as an analog clock: its pulses counted */
+#endif
     }
     fm1b_dbg.timer_irqs++;
     if (fm1b_dbg.in_audio)

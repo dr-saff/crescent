@@ -67,7 +67,9 @@ enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3
 enum { FX_CLIP, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
     stereo buffer was 344.5 KiB, the single largest contributor to a real-device link overflow; see
     docs/HARDWARE_BRINGUP.md Phase 2). Revisit once there's RAM to spare. */
-enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, N_CLOCKSRC };
+/* EXTERNAL: MIDI clock (not followed yet); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a
+ * quarter note (a pulse a 1/4, a 1/8 as Pocket Operators and Volcas, a 1/16, DIN sync's 24) */
+enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, CLOCK_SYNC24, N_CLOCKSRC };
 /* GLO VOICES. POLY first: 0 is what an older saved patch has in this byte (the struct's tail padding). MONO and
  * UNISON play every note on 1/2/3 detuned voices together, last-note priority, returning to a note still held. */
 enum { VMODE_POLY, VMODE_MONO, VMODE_UNI2, VMODE_UNI3, N_VMODE };

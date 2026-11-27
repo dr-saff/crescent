@@ -360,6 +360,23 @@ uint32_t plat_midi_in_t24(void) { return midi_in_t_last; }
 uint32_t plat_midi_in_t24(void) { return fm1_ticks(); }   /* (no stamps: now, called where plat_midi_in is) */
 #define MIDI_IN_T(t) ((void)0)
 #endif
+#if FM1B_TRS
+uint32_t plat_trs_clock(uint32_t *last_t24, uint32_t *uart_bytes)
+{
+    uint32_t f = plat_lock(), n = trs_edges;
+    if (last_t24) *last_t24 = trs_edge_t;
+    if (uart_bytes) *uart_bytes = um.bytes;
+    plat_unlock(f);
+    return n;
+}
+#else
+uint32_t plat_trs_clock(uint32_t *last_t24, uint32_t *uart_bytes)
+{
+    if (last_t24) *last_t24 = 0;
+    if (uart_bytes) *uart_bytes = 0;
+    return 0;
+}
+#endif
 int plat_midi_in(uint32_t *pkt, int *port)
 {
     int from;

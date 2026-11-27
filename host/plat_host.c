@@ -1632,6 +1632,19 @@ void plat_sd_info(plat_sd_info_t *i)
 #define SD_NO_STREAMS                                  /* (disk mode's streams as plain sector calls: lib/sd_fs.c) */
 #include "sd_fs.c"                              /* the files: FatFs on these sectors, plat_sd_start */
 #endif
+static uint32_t trs_hz_milli, trs_start_ms;       /* the script's "trs BPM PPQN": pulses on the jack from then */
+uint32_t plat_trs_clock(uint32_t *last_t24, uint32_t *uart_bytes)
+{
+    uint32_t n = 0, last_ms = 0;
+    if (trs_hz_milli && now_ms >= trs_start_ms) {
+        uint64_t el = (uint64_t)(now_ms - trs_start_ms);
+        n = (uint32_t)(el * trs_hz_milli / 1000000u) + 1u;
+        last_ms = trs_start_ms + (uint32_t)((uint64_t)(n - 1u) * 1000000u / trs_hz_milli);
+    }
+    if (last_t24) *last_t24 = last_ms * 1000u * PLAT_TICKS_PER_US;   /* (the simulation's time: only differences count) */
+    if (uart_bytes) *uart_bytes = n;
+    return n;
+}
 uint32_t plat_ticks24(void)                     /* the host's monotonic clock, at the device's rate */
 {
     struct timespec t;
@@ -2799,6 +2812,10 @@ int main(int argc, char **argv)
         } else if (!strcmp(cmd, "master")) {
             master = (uint32_t)atoi(a);
             run_ms(40);                         /* as the device's smoothing settles */
+        } else if (!strcmp(cmd, "trs")) {           /* trs BPM PPQN: clock pulses on the jack (trs 0: none) */
+            trs_hz_milli = (uint32_t)(atof(a) * (b[0] ? atof(b) : 1.0) * 1000.0 / 60.0);
+            trs_start_ms = now_ms;
+            run_ms(2);
         } else if (!strcmp(cmd, "midi")) {
             int dev = !strcmp(a, "BLE-DEV"), p = dev ? PORT_BLE : find_name(PORT_N, NPORTS, a);
             if ((p < 0 || p == PORT_USB) && !dev && usbh_port()) {   /* (the port is a host: no computer to send it) */

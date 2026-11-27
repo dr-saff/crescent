@@ -136,4 +136,21 @@ static void uart_midi_take(uint32_t n)
     }
 }
 
-static void uart_midi_poll(void) { uart_midi_take(fm1_uart1_rx_take()); }   /* TIMER5, outside the render */
+static void uart_midi_poll(void) { uart_midi_take(fm1_uart1_rx_take()); }
+
+/* The jack as an analog clock input (plat_trs_clock): PH8's level read at every TIMER5 tick (10 kHz), its falling edges
+ * counted. A pulse that lights the MIDI input's optocoupler pulls the line low (idle high: the pull-up), for as long as
+ * it lasts; the UART sees it as a zero byte or a break, which the parser drops. Two ticks low (0.2 ms) make an edge,
+ * two high rearm it: a glitch of one tick is not counted. */
+#define TRS_PH_IN (*(volatile uint32_t *)0x501C4u)   /* PORTH IN (OUT, IN, DIR, DIE, PU, PD: DIR is 0x501C8) */
+static volatile uint32_t trs_edges, trs_edge_t;
+static uint8_t trs_run, trs_low;
+static void trs_clock_sample(uint32_t now)
+{
+    uint32_t low = !((TRS_PH_IN >> 8) & 1u);
+    if (low == trs_low) { trs_run = 0; return; }
+    if (++trs_run < 2u) return;
+    trs_run = 0;
+    trs_low = (uint8_t)low;
+    if (low) { trs_edge_t = now; trs_edges++; }
+}   /* TIMER5, outside the render */

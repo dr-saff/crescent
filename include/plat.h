@@ -348,6 +348,10 @@ void plat_yield(void);
  * millisecond, a "reboot"). Built for an app whose app.h defines APP_RESTART */
 void plat_restart(void);
 void plat_log(const char *line);
+/* the TRS jack as an analog clock input: the pulses that pulled its line low (lighting the MIDI input's optocoupler),
+ * counted from the 10 kHz timer tick since the start; *last_t24 the last one's time on plat_ticks24's clock, *uart_bytes
+ * the bytes its UART took (MIDI or the pulses read as bytes). Either pointer may be 0. The host: its script's "trs" */
+uint32_t plat_trs_clock(uint32_t *last_t24, uint32_t *uart_bytes);
 /* the flash's data area, 0x97000..0xDFFFF, for an app's own big data (a table it builds, samples): its store objects
  * live there too, at the offsets it gave them (APP_STORE_MAP), so it keeps to the rest. Main loop only; an erase or a
  * write stops everything for a moment (the sound too: no flash reads meanwhile).

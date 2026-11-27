@@ -289,6 +289,41 @@ static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
     plat_unlock(f);
 }
 
+/* GLO CLOCK's SYNC: the tempo from the pulses on the TRS jack (plat_trs_clock), measured over the last ~3 s of them
+ * (a ring of what each poll saw: count, time), eased in; the tempo shown is the one followed. No pulse for 2 s: the
+ * tempo stays where it was. The counts are shown on GLO CLOCK whatever the source: a probe of the jack. */
+static const char *const CLOCKSRC_NAMES[N_CLOCKSRC] = {"INTERNAL", "MIDI", "SYNC 1/4", "SYNC 1/8", "SYNC 1/16", "SYNC 24"};
+static const uint8_t CLOCKSRC_PPQN[N_CLOCKSRC] = {0, 0, 1, 2, 4, 24};
+#define SYNC_RING 8u
+static uint32_t sync_c[SYNC_RING], sync_t[SYNC_RING], sync_seen, sync_seen_ms, sync_bytes;
+static uint8_t sync_w, sync_n;
+static float sync_hz; /* pulses a second, 0: none lately */
+static void sync_poll(void)
+{
+    uint32_t t, c = plat_trs_clock(&t, &sync_bytes), now = plat_ms(), i, ppqn;
+    if (c == sync_seen) {
+        if (sync_n && now - sync_seen_ms > 2000u) { sync_n = 0; sync_hz = 0.0f; } /* stopped */
+        return;
+    }
+    sync_seen = c;
+    sync_seen_ms = now;
+    sync_c[sync_w] = c; sync_t[sync_w] = t;
+    sync_w = (uint8_t)((sync_w + 1u) % SYNC_RING);
+    if (sync_n < SYNC_RING) sync_n++;
+    sync_hz = 0.0f;
+    for (i = sync_n; i > 1u; i--) { /* the oldest entry within 3 s */
+        uint32_t o = (sync_w + SYNC_RING - i) % SYNC_RING, dt = t - sync_t[o];
+        if (dt > 3000000u * PLAT_TICKS_PER_US || c == sync_c[o]) continue;
+        sync_hz = (float)(c - sync_c[o]) * (float)(PLAT_TICKS_PER_US * 1000000u) / (float)dt;
+        break;
+    }
+    ppqn = CLOCKSRC_PPQN[patch.clock_source % N_CLOCKSRC];
+    if (ppqn && sync_hz > 0.0f) {
+        float bpm = fm_clampf(sync_hz * 60.0f / (float)ppqn, 20.0f, 300.0f);
+        patch.tempo_bpm += (bpm - patch.tempo_bpm) * (fm_fabsf(bpm - patch.tempo_bpm) > 4.0f ? 1.0f : 0.3f);
+    }
+}
+
 static void midi_in(void)
 {
     uint32_t pkt;
@@ -2405,7 +2440,7 @@ static void draw_glo_screen(void)
     title(GLO_NAMES[glo_item]); /* ALGORITHM picks the setting; SELECT edits it */
     cv_text(8, CONTENT_Y0, &FONT_XS, "TURN SELECT TO EDIT", C_GRAY);
     if (glo_item == GLO_TEMPO) {
-        itoa_dec((int32_t)patch.tempo_bpm, t);
+        itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
         str_append(t, " BPM");
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_VOICES) {
@@ -2415,7 +2450,22 @@ static void draw_glo_screen(void)
         str_append(t, "%");
         cv_text(8, CONTENT_Y0 + 18, &FONT_M, t, CR_YELLOW);
     } else if (glo_item == GLO_CLOCK) {
-        cv_text(8, CONTENT_Y0 + 18, &FONT_M, patch.clock_source == CLOCK_INTERNAL ? "INTERNAL" : "EXTERNAL", CR_YELLOW);
+        cv_text(8, CONTENT_Y0 + 18, &FONT_M, CLOCKSRC_NAMES[patch.clock_source % N_CLOCKSRC], CR_YELLOW);
+        /* the jack, live: what came in on it, and the tempo it makes (a probe whatever the source) */
+        cv_text(8, CONTENT_Y0 + 60, &FONT_XS, "TRS PULSES", C_GRAY);
+        itoa_dec((int32_t)sync_seen, t);
+        cv_text(8, CONTENT_Y0 + 74, &FONT_S, t, CR_WHITE);
+        cv_text(120, CONTENT_Y0 + 60, &FONT_XS, "UART BYTES", C_GRAY);
+        itoa_dec((int32_t)sync_bytes, t);
+        cv_text(120, CONTENT_Y0 + 74, &FONT_S, t, CR_WHITE);
+        cv_text(8, CONTENT_Y0 + 100, &FONT_XS, "INTERVAL", C_GRAY);
+        if (sync_hz > 0.0f) { itoa_dec((int32_t)(1000.0f / sync_hz + 0.5f), t); str_append(t, " MS"); }
+        else { t[0] = '-'; t[1] = 0; }
+        cv_text(8, CONTENT_Y0 + 114, &FONT_S, t, sync_hz > 0.0f ? CR_GREEN : C_GRAY);
+        cv_text(120, CONTENT_Y0 + 100, &FONT_XS, "TEMPO", C_GRAY);
+        itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
+        str_append(t, " BPM");
+        cv_text(120, CONTENT_Y0 + 114, &FONT_S, t, CLOCKSRC_PPQN[patch.clock_source % N_CLOCKSRC] && sync_hz > 0.0f ? CR_GREEN : CR_YELLOW);
     } else if (glo_item == GLO_MIDICH) {
         t[0] = 'C'; t[1] = 'H'; t[2] = ' ';
         itoa_dec(patch.midi_channel + 1, t + 3);
@@ -2444,7 +2494,7 @@ static void draw_logo_half(int32_t ox, int32_t oy)
 static void draw_home_screen(void)
 {
     char t[12];
-    int32_t n = (int)patch.tempo_bpm, i = 0, neg = 0;
+    int32_t n = (int)(patch.tempo_bpm + 0.5f), i = 0, neg = 0;
     uint32_t u;
     static const char DIG[] = "0123456789";
     char buf[8];
@@ -2559,6 +2609,7 @@ void app_frame(void)
     rt_reveal_update(); /* RAINTREE's growth animation runs on whatever the screen */
     if (!(boot_splash_until && plat_ms() < boot_splash_until))
         input(); /* no panel input while the splash shows: nothing to act on yet, and nothing should */
+    sync_poll();
     now = plat_ms();
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
     splash_done = boot_splash_until && now >= boot_splash_until;
@@ -2573,6 +2624,7 @@ void app_frame(void)
          screen == SCR_FX ||                          /* live audio/grain FX visualizations */
          (screen == SCR_SEL && sel_preview_dirty) || /* a preview that found every voice busy retries */
          screen == SCR_HOME ||                        /* the live CPU / late readout */
+         (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO)) || /* the jack's pulses, a synced tempo */
          (screen == SCR_SEQ && seq.running) ||        /* STEP's playhead moving */
          (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
          ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
@@ -2642,6 +2694,9 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
+    else if (!strcmp(what, "tempo")) *got = (int)(patch.tempo_bpm + 0.5f);
+    else if (!strcmp(what, "trs_pulses")) *got = (int)sync_seen;
+    else if (!strcmp(what, "clock_source")) *got = patch.clock_source;
     else if (!strcmp(what, "drone_notes")) { int j; *got = 0; for (j = 0; j < 3; j++) *got += arp.dr_notes[j] != NOTE_NONE; }
     else if (!strcmp(what, "drone_note0")) *got = arp.dr_notes[0];
     else if (!strcmp(what, "drone_dest")) *got = arp.dr_dest;

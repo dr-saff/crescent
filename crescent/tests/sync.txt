@@ -1,0 +1,29 @@
+# GLO CLOCK SYNC: the tempo follows analog clock pulses on the TRS jack (the host's "trs BPM PPQN")
+wait 2500
+tap GLO
+turn ALGO -3
+wait 300
+expect glo_item 0
+turn SELECT 3
+wait 100
+expect clock_source 3
+# SYNC 1/8 (2 a quarter, as a Pocket Operator or a Volca): 140 BPM
+trs 140 2
+wait 4000
+expect trs_pulses >15
+expect tempo 140
+shot sync_140.png
+# it follows a change
+trs 90 2
+wait 4000
+expect tempo 90
+# the pulses stop: the tempo stays
+trs 0
+wait 3000
+expect tempo 90
+# INTERNAL: pulses are counted (the probe), the tempo is left alone
+turn SELECT -3
+expect clock_source 0
+trs 160 4
+wait 3000
+expect tempo 90
