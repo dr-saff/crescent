@@ -19,7 +19,7 @@ void voice_init_all(voice_t v[POLY])
         osc_sawx_init(&v[i].sawx, (uint32_t)(i + 101));
         plaits_voice_init(v[i].plaits_storage.bytes);
         v[i].plaits_block_pos = PLAITS_RENDER_BLOCK; /* empty: the first render() call refills it */
-        filter_multi_init(&v[i].filter);
+        filter_multi_init(&v[i].filter, v[i].comb_mem);
         envelope_adsr_init(&v[i].env);
     }
 }

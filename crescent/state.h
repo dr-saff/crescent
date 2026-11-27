@@ -98,6 +98,7 @@ typedef struct {
     float plaits_block[PLAITS_RENDER_BLOCK];
     uint32_t plaits_block_pos;         /* next unread sample in plaits_block */
     filter_multi_t filter;
+    int16_t comb_mem[FILTER_COMB_LEN]; /* the filter's COMB delay line (filter.comb_buf points here) */
     envelope_adsr_t env;
 } voice_t;
 

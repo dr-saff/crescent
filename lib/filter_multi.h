@@ -6,7 +6,8 @@
  *   FILTER_BP12  - 12 dB/oct constant-peak bandpass (resonance sets Q / bandwidth; works with pre-filter drive)
  *   FILTER_HP12  - 12 dB/oct resonant high-pass
  *   FILTER_NOTCH - 12 dB/oct resonant notch (band-reject)
- *   FILTER_COMB  - feedback comb filter (1024-sample 16-bit delay line = 2 KiB/voice, 43 Hz .. 18 kHz)
+ *   FILTER_COMB  - feedback comb filter (512-sample 16-bit delay line = 1 KiB/voice, 87 Hz .. 18 kHz; the line
+ *                  is the caller's, given to filter_multi_init: 1024 samples x 4 filters overran the FM-1's SRAM)
  *
  * Pure freestanding C99 + include/fastmath.h, no dynamic allocation, no lookup tables. */
 #pragma once
@@ -23,7 +24,7 @@ enum {
     N_FILTER
 };
 
-#define FILTER_COMB_LEN  1024u
+#define FILTER_COMB_LEN  512u
 #define FILTER_COMB_MASK (FILTER_COMB_LEN - 1u)
 #define FILTER_COMB_LP_ALPHA 0.75f
 
@@ -35,11 +36,12 @@ typedef struct {
     /* ZDF 4-pole ladder state (LP24) */
     float lad_G, lad_k, lad_comp;
     float s1, s2, s3, s4;
-    /* Feedback comb state (COMB): 2 KiB per voice (6 KiB across POLY=3) */
+    /* Feedback comb state (COMB): the delay line is the caller's (FILTER_COMB_LEN int16_t, 1 KiB a voice); none
+     * (NULL): COMB passes its input through (the EDIT screen's previews, which draw COMB analytically) */
     float comb_delay, comb_fb, comb_out_gain;
     float comb_lp;
     uint16_t comb_write;
-    int16_t comb_buf[FILTER_COMB_LEN];
+    int16_t *comb_buf;
 } filter_multi_t;
 
 static inline void filter_multi_reset(filter_multi_t *f)
@@ -49,12 +51,14 @@ static inline void filter_multi_reset(filter_multi_t *f)
     f->s1 = f->s2 = f->s3 = f->s4 = 0.0f;
     f->comb_lp = 0.0f;
     f->comb_write = 0;
-    for (i = 0; i < FILTER_COMB_LEN; i++)
-        f->comb_buf[i] = 0;
+    if (f->comb_buf)
+        for (i = 0; i < FILTER_COMB_LEN; i++)
+            f->comb_buf[i] = 0;
 }
 
-static inline void filter_multi_init(filter_multi_t *f)
+static inline void filter_multi_init(filter_multi_t *f, int16_t *comb_buf)
 {
+    f->comb_buf = comb_buf;
     f->type = FILTER_LP12;
     f->g = f->k = f->a1 = f->a2 = f->a3 = 0.0f;
     f->lad_G = f->lad_k = 0.0f;
@@ -119,6 +123,8 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
 
 static inline float filter_multi_process(filter_multi_t *f, float in)
 {
+    if (f->type == FILTER_COMB && !f->comb_buf)
+        return in;
     if (f->type == FILTER_COMB) {
         float rpos = (float)f->comb_write - f->comb_delay;
         uint16_t i0, i1;

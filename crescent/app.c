@@ -1594,8 +1594,8 @@ static void draw_env_screen(void)
 /* The filter's real frequency response, measured by running lib/filter_multi.h against a sine at each log-spaced
  * frequency (for SVF/ladder types), or evaluated directly via filter_multi_comb_mag() over 96 points for COMB so
  * its harmonic teeth render cleanly without needing delay-line settling per frequency. Cached and recomputed only
- * when filter_type/CUTOFF/RESONANCE actually change; edit_preview_filter lives in PLAT_POOL (not on the stack) so
- * its 2 KiB comb ring never touches stack depth. */
+ * when filter_type/CUTOFF/RESONANCE actually change; edit_preview_filter has no comb delay line (COMB
+ * passes through it: drawn analytically here), so it costs no RAM for one. */
 #define EDIT_RESP_MAX 96
 static float edit_resp[EDIT_RESP_MAX];
 static int edit_resp_n = 48;
@@ -1619,7 +1619,7 @@ static void edit_render_response(void)
             float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(edit_resp_n - 1));
             float dphase = FM_TWO_PI * freq / 44100.0f, phase = 0.0f, mx = 0.0f;
             int cycles, j;
-            filter_multi_init(&edit_preview_filter);
+            filter_multi_init(&edit_preview_filter, 0);
             filter_multi_set(&edit_preview_filter, patch.filter_type, patch.filter_cutoff_hz, patch.filter_reso, 44100.0f);
             for (j = 0; j < 2000; j++) { /* settle past the filter's own transient/ring before measuring */
                 filter_multi_process(&edit_preview_filter, fm_sinf(phase));
@@ -1686,7 +1686,7 @@ static void draw_edit_filtered_wave(float cutoff_hz)
     int32_t cy = (y0 + y1) / 2, i, pass, px = x0, py = cy;
     float amp = (float)(y1 - y0) / 2.4f, drive = 1.0f + patch.filter_drive * 11.0f;
     if (sel_preview_dirty) sel_render_preview();
-    filter_multi_init(&edit_preview_filter);
+    filter_multi_init(&edit_preview_filter, 0);
     filter_multi_set(&edit_preview_filter, patch.filter_type, cutoff_hz, patch.filter_reso, 44100.0f);
     for (pass = 0; pass < 3; pass++)
         for (i = 0; i < SEL_PREVIEW_N; i++) {
