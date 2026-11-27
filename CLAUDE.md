@@ -45,21 +45,22 @@ real hardware showed. This file is the handoff between sessions and machines: up
   soft-float, and Plaits overran and sounded detuned and aliased. `build.py` now fails if soft-float routines
   are linked.
 
-## Status (2026-11-26)
+## Status (2026-11-27)
 
-- On the user's FM-1: current `main`. Plaits is **confirmed by ear** (the FPU fix works). Engine levels were matched
-  in the host (WAVETABLE was ~25 dB low).
-- The analog clock is **dropped** for good (the TRS jack is MIDI in only; findings stay in
-  `docs/HARDWARE_BRINGUP.md` Phase 5).
-- HOME shows the live audio CPU %, its peak and the late (overrun) audio blocks: the way to check load on the device.
+- On the user's FM-1: current `main` (1d00df5), confirmed working: Plaits, the second core (FX on it: RAINTREE +
+  CLOUDS + LFO on CLOUDS peaks at 79 %, no late blocks), the STEP sequencer, TURING's accent, CENTRE/SPREAD/BEND.
+- The FX run on the second core (`cpu2 = true`, `cpu2_fallback`; app.c's `fx_job`), one block behind (+5.8 ms).
+  HOME shows "FX (CORE 2)" or "FX (1 CORE)". The voices (50-70 %, first core) now set the ceiling.
+- SAVE writes the patch (OBJ_PATCH) and the ARP screen (OBJ_ARP, 0x9B000). The sequencer is not saved.
+- The update loader's screen is in Crescent's colours and font (fm1.toml `loader_theme`, `loader_font`; build.py
+  swaps them into a build-dir copy, felucca-bsp untouched).
+- The analog clock is **dropped** for good (findings in `docs/HARDWARE_BRINGUP.md` Phase 5).
 
 ## Next
 
-1. The FX run on the second core (`cpu2 = true`, `cpu2_fallback`; app.c's `fx_job`), one block behind (+5.8 ms):
-   CLOUDS with the LFO on its knobs, or RAINTREE keeping all voices busy, overran one core (PEAK 97 %, late
-   blocks). HOME shows "FX (CORE 2)" or "FX (1 CORE)". On the device (6a7c542+), RAINTREE + CLOUDS + the LFO on CLOUDS:
-   CPU ~70s %, PEAK 79 %, LATE 0, VOICES 50-70 %, FX 20 % (on core 2). The voices now set the ceiling.
-2. User to try on hardware: TURING (RANGE/ACCENT/LEGATO), MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, the Clouds
-   reverb, the STEP sequencer, RAINTREE (latching; CENTRE/SPREAD over +-2 octaves; a new tree from a fresh seed on every pick, grown on screen).
-3. LFO, every shape: SELECT = DEST, K4 = DEPTH (MARBLES: DEPTH is its SPREAD). ASR: SLOPE left the panel.
+1. **The UI redesign** in `docs/UI_REDESIGN.md`: PRESET picks the type from a menu (what ALGORITHM does now),
+   SELECT and ALGORITHM become hidden setup parameters shown top left only while turned. Proposal only, nothing
+   built: start from its open questions with the user. Remap first, new features after, one at a time.
+2. User to try on hardware: MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, CLOUDS (TEXTURE), BEADS (delay mode).
+3. The watcher's 17 ms TIMER5 gaps were each seen right after a flash: likely the boot. Unconfirmed.
 4. Possible debug improvements: a `speak()` so `fm1_remote screen` works; screen mirroring if the RAM allows.
