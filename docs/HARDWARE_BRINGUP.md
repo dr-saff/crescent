@@ -315,6 +315,8 @@ Found on hardware, not on host/web:
   - *Clock OUT of the jack: impossible, whatever the cable.* The jack's contacts reach only the optocoupler's LED
     (and its resistor and diode); the chip sees the other, isolated side (PH8). Nothing the firmware does puts a
     voltage on tip or ring. Clock out would have to be USB MIDI clock or a pulse on one channel of the audio out.
+  - *Also works:* a MIDI DIN cable with a Type B adapter at the Kastle and a Type A one at the FM-1 (they swap tip and
+    ring), with − patched to SYNC OUT R (the FM-1's tip held low). The pulse's start is seen. See `docs/ANALOG_CLOCK.md`.
 
 Still to check:
 
