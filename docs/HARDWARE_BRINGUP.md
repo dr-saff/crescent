@@ -301,6 +301,12 @@ Found on hardware, not on host/web:
     -> tip, so a plain mono (TS) sync cable (tip hot, ring grounded) drives it backwards and a ring-hot adapter is
     needed; PO pulses (a few volts, short) may be too weak, a 5 V Volca/modular clock likelier. Next step if
     resumed: a debug build counting PH8 low pulses / UART breaks in `fm1_remote.py log`, then try a real source.
+  - *Tried (2026-11-27):* the firmware now counts PH8's falling edges at 10 kHz and shows them with the UART's bytes on
+    GLO CLOCK (GLO CLOCK SYNC follows them: app.c sync_poll, device/midi_uart.c trs_clock_sample). A working analog
+    clock (it clocks another synth over a mono cable) on a plain mono cable: **0 pulses, 0 UART bytes**: the
+    optocoupler never lights, as expected with the pulse on the tip and the ring grounded (Type A wants ring -> tip).
+    Next: a Type A <-> Type B MIDI adapter (it swaps tip and ring: the pulse on the ring, ground on the tip) or a
+    ring-hot cable, then try again.
 
 Still to check:
 
