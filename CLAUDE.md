@@ -61,6 +61,11 @@ real hardware showed. This file is the handoff between sessions and machines: up
 1. **The UI redesign** in `docs/UI_REDESIGN.md`: PRESET picks the type from a menu (what ALGORITHM does now),
    SELECT and ALGORITHM become hidden setup parameters shown top left only while turned. Proposal only, nothing
    built: start from its open questions with the user. Remap first, new features after, one at a time.
-2. User to try on hardware: MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, CLOUDS (TEXTURE), BEADS (delay mode).
-3. The watcher's 17 ms TIMER5 gaps were each seen right after a flash: likely the boot. Unconfirmed.
-4. Possible debug improvements: a `speak()` so `fm1_remote screen` works; screen mirroring if the RAM allows.
+2. **STEP: edit the sequence while it runs** (the user's request, not started). Today, running, a key only writes
+   with REC on (to the nearest step, quantized, notes added, never removed); without REC it just plays along, and
+   the cursor (SELECT) and its toggle edit work only when stopped (seq.c seq_key_event). Wanted: change the pattern
+   live: e.g. the cursor's step editable while running (toggle notes in/out, clear a step), the cursor shown on the
+   grid while it plays. Decide with the user how it reads against REC's live recording.
+3. User to try on hardware: MARBLES, LFO TURING/MARBLES/ASR, GLO VOICES, CLOUDS (TEXTURE), BEADS (delay mode).
+4. The watcher's 17 ms TIMER5 gaps were each seen right after a flash: likely the boot. Unconfirmed.
+5. Possible debug improvements: a `speak()` so `fm1_remote screen` works; screen mirroring if the RAM allows.
