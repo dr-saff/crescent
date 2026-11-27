@@ -14,7 +14,8 @@ real hardware showed. This file is the handoff between sessions and machines: up
   FX (CLIP, REVERB, CLOUDS, BEADS: Clouds/Beads-style granular; the Clouds reverb send is GLO REVERB), GLO (REVERB, VOICES:
   POLY x3 / MONO / UNISON x2 / UNISON x3).
 - UI rules the user set:
-  - **ALGORITHM always picks from a menu** (a full-height list while turning, then a label).
+  - **PRESET always picks from a menu** (a full-height list while turning, then a label): each screen's type, what
+    ALGORITHM did until the redesign's first step. ALGORITHM does nothing for now (docs/UI_REDESIGN.md).
   - SELECT is a knob-style control top-left.
   - K1-K4 are Digitakt-style dials, each with its name and value underneath.
   - **No grey backgrounds**: outlines instead.
@@ -30,7 +31,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - Device: `.venv/bin/python tools/build.py crescent`
   - Simulator: `tools/build.py crescent --host`
   - Browser emulator: `tools/build.py crescent --web`
-- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,step,reverb,marbles,turing,voices,lfo,drone,filter,fx_viz,sync,sampler}.txt OUTDIR` (all must pass).
+- Tests (host): `crescent/build/host/crescent_host crescent/tests/{alpha,step,reverb,marbles,turing,voices,lfo,drone,filter,fx_viz,sync,sampler,preset}.txt OUTDIR` (all must pass).
 - Flash: `.venv/bin/python tools/fm1_install.py crescent/build/crescent.fwsc --yes`. `--info` shows what runs:
   identity `FM-1_9000`. macOS may show the MIDI port under an old cached name ("Mutable Dreams FM-1").
   Rescue: hold OCT- at power-on.
@@ -59,9 +60,9 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 ## Next
 
-1. **The UI redesign** in `docs/UI_REDESIGN.md`: PRESET picks the type from a menu (what ALGORITHM does now),
-   SELECT and ALGORITHM become hidden setup parameters shown top left only while turned. Proposal only, nothing
-   built: start from its open questions with the user. Remap first, new features after, one at a time.
+1. **The UI redesign** in `docs/UI_REDESIGN.md`. Done: PRESET picks the type from a menu on every screen
+   (ALGORITHM idle). Next: SELECT and ALGORITHM as hidden setup parameters shown top left only while turned;
+   start from its open questions with the user. Remap first, new features after, one at a time.
 2. **STEP: edit the sequence while it runs** (the user's request, not started). Today, running, a key only writes
    with REC on (to the nearest step, quantized, notes added, never removed); without REC it just plays along, and
    the cursor (SELECT) and its toggle edit work only when stopped (seq.c seq_key_event). Wanted: change the pattern

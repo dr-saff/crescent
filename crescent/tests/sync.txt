@@ -1,7 +1,7 @@
 # GLO CLOCK SYNC: the tempo follows analog clock pulses on the TRS jack (the host's "trs BPM PPQN")
 wait 2500
 tap GLO
-turn ALGO -3
+turn PRESET -3
 wait 300
 expect glo_item 0
 turn SELECT 3

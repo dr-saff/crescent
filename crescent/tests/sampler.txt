@@ -8,10 +8,10 @@ wait 30
 turn K3 40
 wait 30
 
-# Select SAMPLER on SEL (last entry in N_OSC -> turn ALGO -1)
+# Select SAMPLER on SEL (last entry in N_OSC -> turn PRESET -1)
 tap SEL
 wait 30
-turn ALGO -1
+turn PRESET -1
 wait 1550
 expect osc_algo 27
 expect sampler_inst 0

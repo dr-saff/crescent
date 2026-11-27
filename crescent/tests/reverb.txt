@@ -32,7 +32,7 @@ wavstop
 turn SELECT -50
 tap FX
 wait 30
-turn ALGO 1
+turn PRESET 1
 wait 30
 turn SELECT 50
 turn K1 10

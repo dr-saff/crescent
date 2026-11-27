@@ -3,7 +3,7 @@
 wait 2200
 tap SEQ
 wait 30
-turn ALGO 1
+turn PRESET 1
 wait 1600
 expect seq_mode 1
 key 0 down

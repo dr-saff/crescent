@@ -371,12 +371,12 @@ static void midi_in(void)
 }
 
 /* per-screen encoder handling: each returns nonzero if it changed something worth a SAVE */
-/* ALGORITHM picks the sequencer (KEYS/STEP), as it picks the sub-mode on every screen. KEYS: K4 chord hold. STEP:
+/* PRESET picks the sequencer (KEYS/STEP), as it picks the sub-mode on every screen. KEYS: K4 chord hold. STEP:
  * SELECT moves the step cursor, K1 sets the length. */
 static int input_seq(uint32_t k, int32_t e)
 {
     if (!e) return 0;
-    if (k == EN_ALGO) {
+    if (k == EN_PRESET) {
         seq_set_mode(&seq, (uint8_t)step_enum(seq.mode, e, N_SEQMODE));
         touch_list("SEQUENCER", LIST_SEQMODE);
     } else if (seq.mode == SEQ_STEP) {
@@ -394,12 +394,12 @@ static int input_seq(uint32_t k, int32_t e)
     return 0;
 }
 
-/* ALGORITHM exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLES; SELECT is context-sensitive per sub-mode:
+/* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLES; SELECT is context-sensitive per sub-mode:
  * ARPEGGIATE -> HOLD; TURING -> sequence length; RAINTREE -> topology select+regrow; MARBLES -> loop length
  * (1..16); DISABLED -> inert. */
 static int input_arp(uint32_t k, int32_t e)
 {
-    if (k == EN_ALGO && e) {
+    if (k == EN_PRESET && e) {
         uint32_t f = plat_lock();
         arp_set_mode(&arp, voices, (uint8_t)step_enum(arp.mode, e, N_ARPMODE));
         plat_unlock(f);
@@ -422,7 +422,7 @@ static int input_arp(uint32_t k, int32_t e)
             int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
             arp_raintree_grow(&arp, topo); /* a new tree from a fresh seed, every pick */
             rt_grow_t0 = 0;
-            touch_param("TREE"); /* a dial, not a menu: menus are ALGORITHM's, and ALGORITHM picks the arp mode */
+            touch_param("TREE"); /* a dial, not a menu: menus are PRESET's, and PRESET picks the arp mode */
         } else if (arp.mode == ARP_DRONE) {
             uint32_t f = plat_lock();
             arp.dr_dest = (uint8_t)step_enum(arp.dr_dest, e, N_LFODEST);
@@ -502,7 +502,7 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
 
 static int input_sel(uint32_t k, int32_t e)
 {
-    if (k == EN_ALGO && e) {
+    if (k == EN_PRESET && e) {
         uint8_t prev = patch.osc_algo;
         patch.osc_algo = (uint8_t)step_enum(patch.osc_algo, e, N_OSC);
         if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
@@ -570,7 +570,7 @@ static int input_env(uint32_t k, int32_t e)
  * cosmetic (docs/ALPHA.md). */
 static int input_edit(uint32_t k, int32_t e)
 {
-    if (k == EN_ALGO && e) {
+    if (k == EN_PRESET && e) {
         uint32_t f = plat_lock();
         patch.filter_type = (uint8_t)step_enum(patch.filter_type, e, N_FILTER);
         voice_set_filter_type(voices, patch.filter_type);
@@ -599,7 +599,7 @@ static int input_lfo(uint32_t k, int32_t e)
 {
     /* Every shape alike (the user's layout): SELECT the destination, K4 the depth, K1-K3 the shape's own */
     uint8_t sh = patch.lfo_shape;
-    if (k == EN_ALGO && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
+    if (k == EN_PRESET && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
     if (k == EN_SELECT && e) {
         uint32_t f = plat_lock();
         patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST);
@@ -637,7 +637,7 @@ static int input_lfo(uint32_t k, int32_t e)
  * on every algorithm -- left unused rather than speculatively inventing a 4th param (docs/ALPHA.md). */
 static int input_fx(uint32_t k, int32_t e)
 {
-    if (k == EN_ALGO && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_list("FX ALGORITHM", LIST_FX); return 1; }
+    if (k == EN_PRESET && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_list("FX ALGORITHM", LIST_FX); return 1; }
     if (k == EN_SELECT && e) { patch.fx_mix = step01(patch.fx_mix, e, 0.02f); touch_param("MIX"); return 1; }
     /* K1-K4 the algorithm's own (the reverb send moved to GLO REVERB, freeing K4) */
     if (k >= EN_K1 && k <= EN_K4 && FX_K_LABELS[patch.fx_algo][k - EN_K1][0]) {
@@ -650,7 +650,7 @@ static int input_fx(uint32_t k, int32_t e)
 
 static int input_glo(uint32_t k, int32_t e)
 {
-    if (k == EN_ALGO && e) { glo_item = (int8_t)step_enum(glo_item, e, N_GLOITEM); touch_list("SETTING", LIST_GLO); return 0; }
+    if (k == EN_PRESET && e) { glo_item = (int8_t)step_enum(glo_item, e, N_GLOITEM); touch_list("SETTING", LIST_GLO); return 0; }
     if (k != EN_SELECT || !e) return 0;
     switch (glo_item) {
     case GLO_TEMPO: patch.tempo_bpm = fm_clampf(patch.tempo_bpm + (float)e, 20.0f, 300.0f); touch_param("TEMPO"); return 1;
@@ -742,7 +742,7 @@ static void input(void)
         else if (k == B_GLO) { screen = SCR_GLO; glo_item = GLO_REVERB; } /* GLO opens on REVERB, every time */
         else if (k == B_HOME) screen = SCR_HOME;
         else if (k == B_ARP) screen = SCR_ARP;
-        else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: ALGORITHM picks KEYS/STEP */
+        else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP */
         ui_redraw = 1;
     }
     for (k = 0; k < NE; k++) {
@@ -750,7 +750,8 @@ static void input(void)
         ui_turns[k] += e;
         ui_turned_at[k] = plat_ms();
         ui_redraw = 1;
-        if (k == EN_PRESET) continue; /* reserved for a future preset bank */
+        /* PRESET picks each screen's type from a menu (what ALGORITHM did, docs/UI_REDESIGN.md); ALGORITHM: nothing
+         * yet (to become each screen's hidden setup parameter) */
         switch (screen) {
         case SCR_SEQ: patch_dirty |= (uint8_t)input_seq(k, e); break;
         case SCR_ARP: patch_dirty |= (uint8_t)input_arp(k, e); break;
@@ -1127,7 +1128,7 @@ static void select_num(const char *label, float value01, float lo, float hi, con
     knob_num_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, lo, hi, unit);
 }
 
-/* Top-right: what ALGORITHM has picked on this screen (MARBLES, SAWX, STEP...), or nothing on a screen without
+/* Top-right: what PRESET has picked on this screen (MARBLES, SAWX, STEP...), or nothing on a screen without
  * one (HOME, ENV, EDIT) -- the screen's own name is not shown (the user's call). For PARAM_POPUP_MS after a knob
  * turn, the full name of that knob takes the place instead. */
 /* top right: the screen's algorithm, always (a touched knob's name no longer replaces it: every knob's name is under
@@ -2614,14 +2615,14 @@ static void draw_fx_screen(void)
             mod_dot((int32_t)i, patch.fx_k[i] + mod_now((uint8_t)(LFODEST_FXK1 + i)));
 }
 
-/* GLO is the one screen allowed to be menu-like (docs/ALPHA.md): SELECT picks the row, ALGORITHM (not a K
+/* GLO is the one screen allowed to be menu-like (docs/ALPHA.md): SELECT picks the row, PRESET (not a K
  * knob) edits it. Drawing that value with knob_num() at column 3 used to put it exactly where a K4 dial sits
  * on every other screen, which looked like "turn K4" -- it isn't. No dial here at all now, a plain labeled
  * readout instead, with an explicit hint naming the actual control. */
 static void draw_glo_screen(void)
 {
     char t[20];
-    title(GLO_NAMES[glo_item]); /* ALGORITHM picks the setting; SELECT edits it */
+    title(GLO_NAMES[glo_item]); /* PRESET picks the setting; SELECT edits it */
     cv_text(8, CONTENT_Y0, &FONT_XS, "TURN SELECT TO EDIT", C_GRAY);
     if (glo_item == GLO_TEMPO) {
         itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);

@@ -1,0 +1,25 @@
+# PRESET picks each screen's type from its menu (what ALGORITHM did); ALGORITHM does nothing yet
+wait 2500
+tap ARP
+wait 30
+turn ALGO 2
+wait 300
+expect arp_mode 0
+turn PRESET 2
+wait 300
+expect arp_mode 2
+shot preset_arp.png
+tap SEQ
+turn ALGO 1
+wait 30
+expect seq_mode 0
+turn PRESET 1
+wait 30
+expect seq_mode 1
+tap GLO
+turn ALGO 1
+wait 30
+expect glo_item 3
+turn PRESET 1
+wait 30
+expect glo_item 4

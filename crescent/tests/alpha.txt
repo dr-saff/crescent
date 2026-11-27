@@ -27,13 +27,13 @@ expect osc_aux_mix_pct 0
 
 # SEL's waveform preview actually renders through the real osc_*_render calls: BASS's shape, then SAWX's (a
 # visibly different waveform), then its SHAPE knob turned (the same algorithm, a different waveform)
-turn ALGO 2
+turn PRESET 2
 wait 1550
 shot sel_wave_sawx.png
 turn K3 30
 wait 30
 shot sel_wave_sawx_noisy.png
-turn ALGO 26
+turn PRESET 26
 wait 1550
 expect osc_algo 0
 
@@ -105,7 +105,7 @@ wait 30
 shot lfo_rate_touched.png
 wait 1600
 shot lfo_rate_reverted.png
-turn ALGO 1
+turn PRESET 1
 wait 1550
 shot lfo_square.png
 turn SELECT 2
@@ -137,7 +137,7 @@ wait 30
 
 # ASR: a free-running, self-looping envelope as a 5th LFO shape: K1-3 Attack/Sustain/Release, K4 DEPTH, SELECT
 # the destination (CUTOFF, set above) as on every shape. Two shots at different settings show the shape.
-turn ALGO 2
+turn PRESET 2
 wait 1550
 shot lfo_asr_default.png
 turn K1 50
@@ -163,7 +163,7 @@ turn K4 -20
 wait 30
 turn SELECT -1
 wait 30
-turn ALGO -3
+turn PRESET -3
 wait 1550
 expect screen 6
 
@@ -216,7 +216,7 @@ wait 500
 wavstop
 expect peak_db_max -60
 
-turn ALGO 2
+turn PRESET 2
 wait 1550
 expect fx_algo 2
 tap GLO
@@ -236,14 +236,14 @@ tap GLO
 turn SELECT -50
 tap FX
 wait 30
-turn ALGO -2
+turn PRESET -2
 wait 1550
 expect fx_algo 0
 
 # FX: the two new granular algorithms (FX_GRAIN_CLOUD, FX_GRAIN_BEADS) -- cycle ALGO to each, screenshot their
 # per-algo knob labels, then play a sustained note through each and confirm the output is real and audible but
 # not clipping (docs/ALPHA.md's granular FX task; technique read from clouds/beads dsp/grain.h, not copied)
-turn ALGO 2
+turn PRESET 2
 wait 1550
 expect fx_algo 2
 shot fx_grain_cloud.png
@@ -265,7 +265,7 @@ expect peak_db_min -40
 
 tap FX
 wait 30
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect fx_algo 3
 shot fx_grain_beads.png
@@ -284,7 +284,7 @@ expect peak_db_min -40
 
 tap FX
 wait 30
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect fx_algo 0
 
@@ -293,17 +293,17 @@ wait 1600
 expect glo_item 3
 shot glo_reverb_default.png
 
-# GLO: ALGORITHM picks the setting (a menu, alphabetical, opening on REVERB), SELECT edits it
-turn ALGO 1
+# GLO: PRESET picks the setting (a menu, alphabetical, opening on REVERB), SELECT edits it
+turn PRESET 1
 wait 1550
 shot glo_tempo.png
-turn ALGO 2
+turn PRESET 2
 wait 1550
 shot glo_clock.png
-turn ALGO 1
+turn PRESET 1
 wait 1550
 shot glo_midich.png
-turn ALGO 1
+turn PRESET 1
 wait 30
 
 # play a note through SEL (BASS, the default) + ENV + FX (CLIP, the default): confirm real, finite, non-silent audio
@@ -319,14 +319,14 @@ key 7 up
 wait 1000
 expect any_voice_active 0
 
-# cycle SEL's ALGORITHM through all nine slots (osc_bass/osc_harm/osc_sawx, then the six real Plaits engines)
-turn ALGO 1
+# cycle SEL's PRESET through all nine slots (osc_bass/osc_harm/osc_sawx, then the six real Plaits engines)
+turn PRESET 1
 wait 30
 expect osc_algo 1
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect osc_algo 2
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect osc_algo 3
 
@@ -346,10 +346,10 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect osc_algo 4
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect osc_algo 5
 key 7 down
@@ -359,13 +359,13 @@ wait 250
 wavstop
 key 7 up
 wait 50
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect osc_algo 6
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect osc_algo 7
-turn ALGO 1
+turn PRESET 1
 wait 30
 expect osc_algo 8
 key 7 down
@@ -376,7 +376,7 @@ wavstop
 key 7 up
 wait 1000
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 9
 shot sel_wave_swarm.png
@@ -392,7 +392,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 10
 shot sel_wave_modal.png
@@ -408,7 +408,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 11
 peakreset
@@ -423,7 +423,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 12
 peakreset
@@ -438,7 +438,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 13
 peakreset
@@ -453,7 +453,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 14
 peakreset
@@ -468,7 +468,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 15
 peakreset
@@ -483,7 +483,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 16
 peakreset
@@ -498,7 +498,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 17
 peakreset
@@ -513,7 +513,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 18
 peakreset
@@ -528,7 +528,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 19
 peakreset
@@ -543,7 +543,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 20
 peakreset
@@ -558,7 +558,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 21
 peakreset
@@ -573,7 +573,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 22
 peakreset
@@ -588,7 +588,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 23
 peakreset
@@ -603,7 +603,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 24
 peakreset
@@ -618,7 +618,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 25
 peakreset
@@ -633,7 +633,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect osc_algo 26
 peakreset
@@ -681,7 +681,7 @@ expect seq_running 0
 turn K4 1
 wait 50
 
-# ARP: ALGORITHM now exclusively picks the sub-mode (DISABLED/ARP/TURING/RAINTREE) -- previously SELECT's job.
+# ARP: PRESET now exclusively picks the sub-mode (DISABLED/ARP/TURING/RAINTREE) -- previously SELECT's job.
 # Option lists are a transient fullscreen overlay, not a permanent side panel: shown only while the controlling
 # knob is within PARAM_POPUP_MS (1.5s) of being touched, then replaced by a small "current choice" label and
 # the screen's own content filling the freed space (docs/ALPHA.md). The transient-list bug fix (continuous
@@ -689,22 +689,22 @@ wait 50
 # touches, 300ms apart, each still showing the fullscreen list.
 tap ARP
 wait 30
-turn ALGO 1
+turn PRESET 1
 wait 300
 shot arp_list_continuous_1.png
 expect arp_mode 1
-turn ALGO 1
+turn PRESET 1
 wait 300
 shot arp_list_continuous_2.png
 expect arp_mode 2
-turn ALGO 1
+turn PRESET 1
 wait 300
 shot arp_list_continuous_3.png
 expect arp_mode 3
 wait 1550
 shot raintree_broad_oak.png
 
-# RAINTREE: SELECT now picks+regrows the topology (was ALGORITHM); K1-4 (Speed/Centre/Spread/Bend) unchanged.
+# RAINTREE: SELECT now picks+regrows the topology (was PRESET); K1-4 (Speed/Centre/Spread/Bend) unchanged.
 # Screenshot a couple more topologies, crank Speed up (K1) for a fast test, hold a few notes, and confirm a
 # branch actually excites (visibly "vibrates") from a real note-fire.
 turn SELECT 1
@@ -741,7 +741,7 @@ wait 30
 
 # ARPEGGIATE: SELECT is HOLD (smart hold ON by default); K4 is DIRECTION. From RAINTREE (3), turn +4 wraps
 # through MARBLES (4), DRONE (5) and DISABLED (0) to ARPEGGIATE (1).
-turn ALGO 4
+turn PRESET 4
 wait 1550
 expect arp_mode 1
 expect arp_hold 1
@@ -797,7 +797,7 @@ wait 100
 expect arp_held_n 4
 
 # TURING: SELECT is sequence length; K1 is probability; smart hold is always active.
-turn ALGO 1
+turn PRESET 1
 wait 1550
 expect arp_mode 2
 turn SELECT 3
@@ -806,7 +806,7 @@ shot arp_turing.png
 
 # MARBLES: mono Cluster-gate + Beta Spread/Bias sequencer with Deja Vu (SELECT=length, K1=gates, K2=deja vu,
 # K3=spread, K4=bias) and smart hold. From TURING (2), turn +2 reaches MARBLES (4).
-turn ALGO 2
+turn PRESET 2
 wait 1550
 expect arp_mode 4
 expect mb_length 8
@@ -858,15 +858,15 @@ turn K2 -20
 wait 400
 shot arp_marbles_mutate.png
 
-turn ALGO 2
+turn PRESET 2
 wait 30
 expect arp_mode 0
 
-# SEQ: ALGORITHM picks KEYS/STEP (menus are ALGORITHM's on every screen); STEP: SELECT moves the step cursor,
+# SEQ: ALGORITHM picks KEYS/STEP (menus are PRESET's on every screen); STEP: SELECT moves the step cursor,
 # K1 sets LENGTH. A screenshot right after the length change still shows the step grid.
 tap SEQ
 wait 30
-turn ALGO 1
+turn PRESET 1
 wait 1600
 expect seq_mode 1
 shot seq_step.png
@@ -915,17 +915,17 @@ release PLAY
 wait 30
 expect seq_running 0
 
-# SEQ is a plain navigation button (pressing it again keeps STEP); ALGORITHM goes back to KEYS
+# SEQ is a plain navigation button (pressing it again keeps STEP); PRESET goes back to KEYS
 tap SEQ
 wait 30
 expect seq_mode 1
-turn ALGO -1
+turn PRESET -1
 wait 1600
 expect seq_mode 0
 
 # SAVE, reboot, confirm the patch (osc algorithm) and the ARP screen's settings (TURING, RANGE 3) persisted
 tap ARP
-turn ALGO 2
+turn PRESET 2
 wait 1600
 turn K2 1
 expect tm_range 3

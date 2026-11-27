@@ -31,7 +31,7 @@ key 12 up
 wait 250
 
 # --- 2. REVERB ---
-turn ALGO 1
+turn PRESET 1
 expect fx_algo 1
 # Small bright room, note playing: MIX 76%, DECAY 22%, DAMPING 10%
 turn SELECT -60
@@ -62,7 +62,7 @@ wait 240
 shot fx_viz_reverb_deep.png
 
 # --- 3. CLOUDS ---
-turn ALGO 1
+turn PRESET 1
 expect fx_algo 2
 # Crisp granular puffs (REG, low texture): MIX 80%, POS 25%, SIZE 32%, DENSITY 22% REG, TEXTURE 12%
 turn SELECT -60
@@ -97,7 +97,7 @@ shot fx_viz_clouds_diff.png
 key 12 up
 
 # --- 4. BEADS ---
-turn ALGO 1
+turn PRESET 1
 expect fx_algo 3
 # Low feedback: gently waving wire with 3D beads (REG): TIME 38%, SIZE 55%, DENSITY 20% REG, FEEDBACK 8%
 turn SELECT -60

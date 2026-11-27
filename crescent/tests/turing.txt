@@ -1,7 +1,7 @@
 # TURING: hold always on; K2 RANGE (octaves), K3 ACCENT (depth), K4 LEGATO (tied notes glide, no new attack).
 wait 2500
 tap ARP
-turn ALGO 2
+turn PRESET 2
 wait 1200
 expect arp_mode 2
 expect tm_range 2

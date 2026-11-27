@@ -1,12 +1,12 @@
 # EDIT filter types: LP 12, LP 24, BP 12, HP 12, NOTCH, COMB
-# Tests menu selection on ALGORITHM, real audio on every filter type (non-silent, non-clipping),
+# Tests menu selection on PRESET, real audio on every filter type (non-silent, non-clipping),
 # drive + resonance width on BP 12, frequency response screenshots, and SAVE/reboot persistence.
 wait 2100
 
 # Pick SAWX (rich harmonic content) and raise sustain so held notes ring cleanly through every filter
 tap SEL
 wait 30
-turn ALGO 2
+turn PRESET 2
 wait 1100
 tap ENV
 wait 30
@@ -32,8 +32,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# LP 24 (1) -- also screenshot the fullscreen filter menu while ALGORITHM is hot
-turn ALGO 1
+# LP 24 (1) -- also screenshot the fullscreen filter menu while PRESET is hot
+turn PRESET 1
 wait 100
 expect filter_type 1
 shot filter_menu.png
@@ -51,7 +51,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # BP 12 (2) with drive + resonance (width)
-turn ALGO 1
+turn PRESET 1
 wait 1050
 expect filter_type 2
 turn K3 25
@@ -73,7 +73,7 @@ turn K2 -15
 wait 30
 
 # HP 12 (3)
-turn ALGO 1
+turn PRESET 1
 wait 1050
 expect filter_type 3
 shot filter_hp12.png
@@ -89,7 +89,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # NOTCH (4)
-turn ALGO 1
+turn PRESET 1
 wait 1050
 expect filter_type 4
 shot filter_notch.png
@@ -105,7 +105,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # COMB (5) -- tune cutoff down into audible comb range (~300 Hz) with resonant feedback
-turn ALGO 1
+turn PRESET 1
 wait 1050
 expect filter_type 5
 turn K1 -45

@@ -1,7 +1,8 @@
 # UI redesign: PRESET picks, SELECT and ALGORITHM hide (proposal, not built)
 
-Status: proposed 2026-11-27, nothing implemented. The user asked for it: more controls per screen, and a
-minimal screen. Pick up from "Open questions" below.
+Status: proposed 2026-11-27. Built so far: **PRESET picks each screen's type** (the old ALGORITHM menus, moved
+as they were); ALGORITHM does nothing yet, SELECT and K1-K4 unchanged and SELECT still shown. The user asked for
+it: more controls per screen, and a minimal screen. Pick up from "Open questions" below.
 
 ## The idea
 

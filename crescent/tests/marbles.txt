@@ -2,7 +2,7 @@
 # silence below 30% GATES).
 wait 2500
 tap ARP
-turn ALGO 4
+turn PRESET 4
 wait 1200
 expect arp_mode 4
 
@@ -39,12 +39,12 @@ wait 4000
 expect peak_db_min -40
 
 # The arp off: nothing latched, nothing lit.
-turn ALGO -4
+turn PRESET -4
 wait 1200
 expect latched_keys 0
 
 # RAINTREE latches too: released keys stay lit and it keeps raining.
-turn ALGO 3
+turn PRESET 3
 wait 1200
 expect arp_mode 3
 key 0 down
@@ -70,6 +70,6 @@ expect rt_note_hi >64
 
 # A switch of algorithm drops the latched notes (they carried over from RAINTREE to the next before).
 expect arp_held_n 2
-turn ALGO 1
+turn PRESET 1
 wait 1600
 expect arp_held_n 0

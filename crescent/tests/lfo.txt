@@ -2,7 +2,7 @@
 wait 2500
 tap LFO
 wait 30
-turn ALGO 2
+turn PRESET 2
 wait 1200
 expect lfo_shape 2
 
@@ -21,7 +21,7 @@ expect lfo_diff_pmil <20
 shot lfo_turing.png
 
 # MARBLES: DEPTH 0% holds still (it is its SPREAD too).
-turn ALGO 1
+turn PRESET 1
 wait 1200
 expect lfo_shape 3
 wait 1000
@@ -32,7 +32,7 @@ expect lfo_out_pct 0
 turn K4 15
 
 # ASR: ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at the top from 0.1 s to 2.1 s.
-turn ALGO 1
+turn PRESET 1
 wait 1200
 expect lfo_shape 4
 turn K2 180
