@@ -30,10 +30,10 @@ shot fx_viz_clip_hot.png
 key 12 up
 wait 250
 
-# --- 2. REVERB ---
-turn PRESET 1
-expect fx_algo 1
-# Small bright room, note playing: MIX 76%, DECAY 22%, DAMPING 10%
+# --- 2. REVERB (now dedicated on HOME) ---
+tap HOME
+wait 30
+# Small bright room, note playing: MIX 76%, DECAY 22%, HI DAMP 10%
 turn SELECT -60
 turn SELECT 38
 turn K1 -110
@@ -47,7 +47,7 @@ shot fx_viz_reverb_bright.png
 key 12 up
 wait 200
 
-# Cavernous deeper damped space, ringing tail after note release: MIX 88%, DECAY 88%, DAMPING 65%
+# Cavernous deeper damped space, ringing tail after note release: MIX 88%, DECAY 88%, HI DAMP 65%
 turn SELECT -60
 turn SELECT 44
 turn K1 -110
@@ -60,10 +60,13 @@ wait 160
 key 12 up
 wait 240
 shot fx_viz_reverb_deep.png
+turn SELECT -60
 
 # --- 3. CLOUDS ---
+tap FX
+wait 30
 turn PRESET 1
-expect fx_algo 2
+expect fx_algo 1
 # Crisp granular puffs (REG, low texture): MIX 80%, POS 25%, SIZE 32%, DENSITY 22% REG, TEXTURE 12%
 turn SELECT -60
 turn SELECT 40
@@ -98,7 +101,7 @@ key 12 up
 
 # --- 4. BEADY ---
 turn PRESET 4
-expect fx_algo 6
+expect fx_algo 5
 # Low feedback: gently waving wire with 3D beads (REG): TIME 38%, SIZE 55%, DENSITY 20% REG, FEEDBACK 8%
 turn SELECT -60
 turn SELECT 40

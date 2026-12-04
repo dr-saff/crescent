@@ -31,16 +31,16 @@ tapkey 9
 wait 30
 tap PLAY
 tap REC
-# pressed in step 7's (index 6) second half: quantized forward to index 7
-turn SELECT 7
+# pressed in step 7's (index 6) second half: quantized forward to index 7; K1 moves STEP cursor, SELECT is LENGTH
+turn K1 7
 wait 30
 expect seq_cursor_note 62
-turn SELECT -1
+turn K1 -1
 wait 30
 expect seq_cursor_note -1
 
 # A step holds a chord (the arp's input): keys toggle their notes into the cursor's step; RATE sets each step's length
-turn SELECT 3
+turn K1 3
 wait 30
 tapkey 0
 tapkey 4

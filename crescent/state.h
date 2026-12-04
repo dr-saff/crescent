@@ -59,12 +59,13 @@ enum { LFODIV_16TH, LFODIV_8TH, LFODIV_4TH, LFODIV_HALF, LFODIV_1BAR, LFODIV_2BA
 /* LFODEST_ALGO (the spec's "ALGORITHM" destination) is reinterpreted as filter cutoff: modulating which
  * oscillator algorithm is selected isn't a continuous, modulatable thing. LFODEST_SELECT (the spec's "SELECT")
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
-enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4,
-       LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4, N_LFODEST };
-enum { FX_DISTORT, FX_REVERB, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
-       FX_GRAIN_BEADS, FX_PINGPONG, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
-    stereo buffer was 344.5 KiB, the single largest contributor to a real-device link overflow; see
-    docs/HARDWARE_BRINGUP.md Phase 2). Revisit once there's RAM to spare. */
+enum { LFODEST_NONE, LFODEST_CUTOFF,
+       LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4, LFODEST_OSCKS, LFODEST_OSCKA,
+       LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4, LFODEST_FXKS, LFODEST_FXKA,
+       N_LFODEST };
+enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
+       FX_GRAIN_BEADS, FX_PINGPONG, N_FX }; /* Global Cloudy Reverb lives on HOME (runs after every FX).
+    FX_DELAY dropped for RAM (docs/HARDWARE_BRINGUP.md Phase 2). */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
 enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
@@ -306,7 +307,11 @@ typedef struct {
     /* added 2026-11-27: a patch saved before (PATCH_SIZE_V1 bytes) loads, these set to their defaults */
     int8_t lfo_st_val[LFO_STEPS_MAX]; /* LFO STEPS: each step's level, -100..100 % */
     uint8_t lfo_st_length;            /* LFO STEPS: 1..16 */
+    /* added 2026-12-04: HOME global Cloudy Reverb controls (K1-K4; reverb_send is HOME SELECT = MIX).
+     * Patches saved before (PATCH_SIZE_V2 bytes) load with default reverb settings. */
+    float rev_decay, rev_hi_damp, rev_lo_damp, rev_width;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
+#define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

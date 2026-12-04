@@ -152,8 +152,9 @@ static int held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
 void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
 {
     int i;
+    uint8_t prev = a->mode;
     mode %= N_ARPMODE;
-    if (mode == a->mode) return;
+    if (mode == prev) return;
     if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
@@ -166,8 +167,11 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
     a->mode = mode;
-    held_sync_to_phys(a); /* a new algorithm starts from the keys actually down: the last one's latched notes go
-        (they used to carry across every switch but to DISABLED) */
+    /* Keep held/latched notes when switching between active Arp modes; only sync to physically held keys
+     * when turning ARP off, coming from ARP_DISABLED (so physically held keys enter the arp), or entering
+     * classic ARP with HOLD disabled. */
+    if (mode == ARP_DISABLED || prev == ARP_DISABLED || (mode == ARP_ARPEGGIATE && !a->hold))
+        held_sync_to_phys(a);
 }
 
 void arp_hold_set(arp_t *a, uint8_t on)

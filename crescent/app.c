@@ -24,6 +24,13 @@ static void lfo_steps_defaults(patch_t *p)
     for (i = 0; i < LFO_STEPS_MAX; i++) p->lfo_st_val[i] = V[i];
     p->lfo_st_length = 8;
 }
+static void reverb_defaults(patch_t *p)
+{
+    p->rev_decay = 0.5f;
+    p->rev_hi_damp = 0.35f;
+    p->rev_lo_damp = 0.15f;
+    p->rev_width = 0.5f;
+}
 static void patch_defaults(patch_t *p)
 {
     int i;
@@ -55,6 +62,7 @@ static void patch_defaults(patch_t *p)
     p->voice_mode = VMODE_POLY;
     p->filter_type = FILTER_LP12;
     lfo_steps_defaults(p);
+    reverb_defaults(p);
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -86,9 +94,9 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
                                           * in app_init (plat_ms() isn't meaningful before then); 0 once past,
                                           * same one-shot idiom as msg_until below */
 #define BOOT_SPLASH_MS 2000u
-enum { GLO_ABOUT, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, GLO_TEMPO, GLO_VOICES, N_GLOITEM }; /* alphabetical (the
-    reverb send is HOME's K4) */
+enum { GLO_ABOUT, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VOICES, N_GLOITEM }; /* alphabetical */
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
+static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
 
 static char msg[2][24];
 static uint32_t msg_until;
@@ -130,17 +138,18 @@ static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "TURING"
 static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
 static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
 static const char *const LFODEST_NAMES[N_LFODEST] = {
-    "NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4", "FX K1", "FX K2", "FX K3", "FX K4"
+    "NONE", "CUTOFF",
+    "OSC K1", "OSC K2", "OSC K3", "OSC K4", "OSC KS", "OSC KA",
+    "FX K1", "FX K2", "FX K3", "FX K4", "FX KS", "FX KA"
 };
 static const char *const FX_NAMES[N_FX] = {
-    "DISTORT", "REVERB", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
+    "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
     "BEADY", "PING PONG"
-}; /* DELAY dropped for RAM, docs/HARDWARE_BRINGUP.md Phase 2 -- revisit once there's RAM to spare */
+}; /* Global Cloudy Reverb lives on HOME; DELAY dropped for RAM (docs/HARDWARE_BRINGUP.md Phase 2). */
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
 /* K4 is free on distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
 static const char *const FX_K_LABELS[N_FX][4] = {
     {"DRIVE", "LEVEL", "TONE", ""},
-    {"DECAY", "HI DAMP", "LO DAMP", "WIDTH"},
     {"POSITION", "SIZE", "DENSITY", "TEXTURE"},  /* CLOUDY GRANULAR */
     {"POSITION", "SIZE", "FEEDBACK", "TEXTURE"}, /* CLOUDY STRETCH */
     {"TIME", "SIZE", "FEEDBACK", "TEXTURE"},     /* CLOUDY LOOPING DELAY */
@@ -154,7 +163,7 @@ static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
     if (fx_algo == FX_DISTORT && dist_type == DIST_CRUSH) return DIST_CRUSH_LABELS[idx];
     return FX_K_LABELS[fx_algo][idx];
 }
-static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "MIDI CH", "PANIC", "TEMPO", "VOICES"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "MIDI CH", "PANIC", "PERF", "TEMPO", "VOICES"};
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY x3", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
@@ -186,13 +195,16 @@ static void settings_load(void)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     int n = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
-    else if (n == (int)PATCH_SIZE_V1)
-        lfo_steps_defaults(&patch);            /* saved before the STEPS LFO */
+    else {
+        if (n == (int)PATCH_SIZE_V1) lfo_steps_defaults(&patch); /* saved before STEPS LFO */
+        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2) reverb_defaults(&patch); /* saved before HOME reverb */
+    }
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     if (patch.lfo_st_length < 1 || patch.lfo_st_length > LFO_STEPS_MAX) patch.lfo_st_length = 8;
     if (patch.lfo_shape >= N_LFOSHAPE) patch.lfo_shape = LFO_TRIANGLE;
+    if (patch.lfo_dest >= N_LFODEST) patch.lfo_dest = LFODEST_NONE;
     if (patch.voice_mode >= N_VMODE) patch.voice_mode = VMODE_POLY;
     if (patch.filter_type >= N_FILTER) patch.filter_type = FILTER_LP12;
     if (patch.fx_algo >= N_FX) patch.fx_algo = FX_DISTORT;
@@ -275,6 +287,7 @@ static void arp_load(void)
     arp.octaves = (uint8_t)clampi(s.octaves, 1, 4);
     arp.gate_len = fm_clampf(s.gate_len, 0.0f, 1.0f);
     arp.tm_length = (uint8_t)clampi(s.tm_length, 1, 16);
+    tm_set_length(&arp.tm, arp.tm_length);
     arp.tm_range = (uint8_t)clampi(s.tm_range, 1, 4);
     arp.tm.shift_register = s.tm_reg;
     arp.tm_accent = fm_clampf(s.tm_accent, 0.0f, 1.0f);
@@ -405,8 +418,7 @@ static void midi_in(void)
 }
 
 /* per-screen encoder handling: each returns nonzero if it changed something worth a SAVE */
-/* PRESET picks the sequencer (KEYS/STEP), as it picks the sub-mode on every screen. KEYS: K4 chord hold. STEP:
- * SELECT moves the step cursor, K1 sets the length. */
+/* PRESET picks the sequencer (KEYS/STEP). KEYS: K4 chord hold. STEP: SELECT = LENGTH, K1 = STEP cursor, K2 = RATE. */
 static int input_seq(uint32_t k, int32_t e)
 {
     if (!e) return 0;
@@ -414,8 +426,8 @@ static int input_seq(uint32_t k, int32_t e)
         seq_set_mode(&seq, (uint8_t)step_enum(seq.mode, e, N_SEQMODE));
         touch_list("SEQUENCER", LIST_SEQMODE);
     } else if (seq.mode == SEQ_STEP) {
-        if (k == EN_SELECT) { seq_set_edit_step(&seq, (int)e); touch_param("STEP"); }
-        else if (k == EN_K1) { seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS)); touch_param("LENGTH"); }
+        if (k == EN_SELECT) { seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS)); touch_param("LENGTH"); }
+        else if (k == EN_K1) { seq_set_edit_step(&seq, (int)e); touch_param("STEP"); }
         else if (k == EN_K2) { seq.rate = (uint8_t)clampi(seq.rate + e, 0, N_SEQRATE - 1); touch_param("RATE"); }
     } else if (k == EN_K4) {
         uint32_t f = plat_lock();
@@ -428,9 +440,8 @@ static int input_seq(uint32_t k, int32_t e)
     return 0;
 }
 
-/* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLES; SELECT is context-sensitive per sub-mode:
- * ARPEGGIATE -> HOLD; TURING -> sequence length; RAINTREE -> topology select+regrow; MARBLES -> loop length
- * (1..16); DISABLED -> inert. */
+/* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLY/DRONE; SELECT is consistently LENGTH on
+ * TURING/MARBLY/DRONE (matching SEQ STEP), HOLD on ARPEGGIATE, and TREE topology on RAINTREE. */
 static int input_arp(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
@@ -445,27 +456,26 @@ static int input_arp(uint32_t k, int32_t e)
             uint32_t f = plat_lock();
             arp_hold_set(&arp, (uint8_t)!arp.hold);
             plat_unlock(f);
-            touch_param("ARP HOLD"); /* a plain transient label, not app_say's fullscreen toast: found while
-                chasing a report that turning this hid the rest of the screen -- same fix as SEQ's chord-hold */
+            touch_param("ARP HOLD");
         } else if (arp.mode == ARP_TURING) {
-            arp.tm_legato = step01(arp.tm_legato, e, 0.02f);
-            touch_param("LEGATO");
+            uint32_t f = plat_lock();
+            arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16);
+            tm_set_length(&arp.tm, arp.tm_length);
+            plat_unlock(f);
+            touch_param("LENGTH");
         } else if (arp.mode == ARP_RAINTREE) {
-            /* SELECT both picks and regrows the topology in one action, collapsing the doc's separate
-             * Preset Selector + Seed/Grow Trigger into one (per the user's own simplification, docs/ALPHA.md) */
             int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
             arp_raintree_grow(&arp, topo); /* a new tree from a fresh seed, every pick */
             rt_grow_t0 = 0;
-            touch_param("TREE"); /* a dial, not a menu: menus are PRESET's, and PRESET picks the arp mode */
-        } else if (arp.mode == ARP_DRONE) {
-            uint32_t f = plat_lock();
-            arp.dr_dest = (uint8_t)step_enum(arp.dr_dest, e, N_LFODEST);
-            voice_apply_osc_k(voices, &patch); /* the knobs' own values back, wherever it pointed before */
-            plat_unlock(f);
-            touch_param("DESTINATION");
+            touch_param("TREE");
         } else if (arp.mode == ARP_MARBLES) {
-            arp.mb.bias = step01(arp.mb.bias, e, 0.02f);
-            touch_param("BIAS");
+            uint32_t f = plat_lock();
+            marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)arp.mb.length + e, 1, MARBLES_MAX_LEN));
+            plat_unlock(f);
+            touch_param("LENGTH");
+        } else if (arp.mode == ARP_DRONE) {
+            arp.dr_length = (uint8_t)clampi(arp.dr_length + e, 1, MARBLES_MAX_LEN);
+            touch_param("LENGTH");
         }
         return 0;
     }
@@ -474,32 +484,31 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K2) { arp.octaves = (uint8_t)clampi(arp.octaves + e, 1, 4); touch_param("OCTAVES"); }
         else if (k == EN_K3) { arp.gate_len = step01(arp.gate_len, e, 0.02f); touch_param("GATE LENGTH"); }
         else if (k == EN_K4 && e) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); touch_param("ARP DIRECTION"); }
-    } else if (arp.mode == ARP_TURING) { /* hold is always on here (arp.c arp_is_holding). As every stepped one:
-                                          * K2 the randomness, K3 LENGTH, K4 the amount (RANGE) */
-        if (k == EN_K1) { arp.tm_accent = step01(arp.tm_accent, e, 0.02f); touch_param("ACCENT"); }
-        else if (k == EN_K2) { tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f)); touch_param("PROBABILITY"); }
-        else if (k == EN_K3) { arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16); touch_param("LENGTH"); }
+    } else if (arp.mode == ARP_TURING) { /* SELECT LENGTH, K1 PROB, K2 ACCENT, K3 LEGATO, K4 RANGE */
+        if (k == EN_K1) { tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f)); touch_param("PROBABILITY"); }
+        else if (k == EN_K2) { arp.tm_accent = step01(arp.tm_accent, e, 0.02f); touch_param("ACCENT"); }
+        else if (k == EN_K3) { arp.tm_legato = step01(arp.tm_legato, e, 0.02f); touch_param("LEGATO"); }
         else if (k == EN_K4) { arp.tm_range = (uint8_t)clampi(arp.tm_range + e, 1, 4); touch_param("RANGE"); }
     } else if (arp.mode == ARP_RAINTREE) {
         if (k == EN_K1) { arp.rt_speed = step01(arp.rt_speed, e, 0.02f); touch_param("SPEED"); }
         else if (k == EN_K2) { arp.rt_centre = step01(arp.rt_centre, e, 0.02f); touch_param("CENTRE"); }
         else if (k == EN_K3) { arp.rt_spread = step01(arp.rt_spread, e, 0.02f); touch_param("SPREAD"); }
         else if (k == EN_K4) { arp.rt_bend = step01(arp.rt_bend, e, 0.02f); touch_param("BEND"); }
-    } else if (arp.mode == ARP_MARBLES) {
+    } else if (arp.mode == ARP_MARBLES) { /* SELECT LENGTH, K1 GATES, K2 DEJA VU, K3 BIAS, K4 SPREAD */
         if (k == EN_K1) { arp.mb.gates = step01(arp.mb.gates, e, 0.02f); touch_param("GATES"); }
         else if (k == EN_K2) { arp.mb.deja_vu = step01(arp.mb.deja_vu, e, 0.02f); touch_param("DEJA VU"); }
-        else if (k == EN_K3 && e) {
-            uint32_t f = plat_lock();
-            marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)arp.mb.length + e, 1, MARBLES_MAX_LEN));
-            plat_unlock(f);
-            touch_param("LENGTH");
-        }
+        else if (k == EN_K3) { arp.mb.bias = step01(arp.mb.bias, e, 0.02f); touch_param("BIAS"); }
         else if (k == EN_K4) { arp.mb.spread = step01(arp.mb.spread, e, 0.02f); touch_param("SPREAD"); }
-    } else if (arp.mode == ARP_DRONE) { /* the LFO's MARBLES, a second one: SELECT DEST, K1 RATE, K2 DEJA VU,
-                                         * K3 LENGTH, K4 DEPTH (its SPREAD) */
+    } else if (arp.mode == ARP_DRONE) { /* SELECT LENGTH, K1 RATE, K2 DEJA VU, K3 DEST, K4 DEPTH */
         if (k == EN_K1 && e) { arp.dr_div = (uint8_t)clampi(arp.dr_div + e, 0, N_LFODIV - 1); touch_param("RATE"); }
         else if (k == EN_K2) { arp.dr_dejavu = step01(arp.dr_dejavu, e, 0.02f); touch_param("DEJA VU"); }
-        else if (k == EN_K3) { arp.dr_length = (uint8_t)clampi(arp.dr_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); }
+        else if (k == EN_K3 && e) {
+            uint32_t f = plat_lock();
+            arp.dr_dest = (uint8_t)step_enum(arp.dr_dest, e, N_LFODEST);
+            voice_apply_osc_k(voices, &patch);
+            plat_unlock(f);
+            touch_param("DESTINATION");
+        }
         else if (k == EN_K4) { arp.dr_depth = step01(arp.dr_depth, e, 0.02f); touch_param("DEPTH"); }
     }
     return 0;
@@ -721,6 +730,17 @@ static int input_fx(uint32_t k, int32_t e)
     return 0;
 }
 
+static int input_home(uint32_t k, int32_t e)
+{
+    if (!e) return 0;
+    if (k == EN_SELECT) { patch.reverb_send = step01(patch.reverb_send, e, 0.02f); touch_param("REVERB MIX"); return 1; }
+    if (k == EN_K1) { patch.rev_decay = step01(patch.rev_decay, e, 0.01f); touch_param("DECAY"); return 1; }
+    if (k == EN_K2) { patch.rev_hi_damp = step01(patch.rev_hi_damp, e, 0.01f); touch_param("HI DAMP"); return 1; }
+    if (k == EN_K3) { patch.rev_lo_damp = step01(patch.rev_lo_damp, e, 0.01f); touch_param("LO DAMP"); return 1; }
+    if (k == EN_K4) { patch.rev_width = step01(patch.rev_width, e, 0.01f); touch_param("WIDTH"); return 1; }
+    return 0;
+}
+
 static int input_glo(uint32_t k, int32_t e)
 {
     /* the list is always on screen: PRESET moves the cursor, SELECT or K4 (its dial at the bottom) edits */
@@ -741,6 +761,7 @@ static int input_glo(uint32_t k, int32_t e)
     }
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
+    case GLO_PERF: perf_cmax = 0u; return 0; /* reset peak audio CPU readout */
     case GLO_PANIC: {
         uint32_t f = plat_lock();
         seq_chord_release(&seq, &arp, voices, plat_ms());
@@ -786,7 +807,7 @@ static void input(void)
         uint32_t bit = 1u << k;
         if ((keys & bit) && !(ui_keys & bit)) { live_keys |= bit; handle_key(k, 1, live_keys, now); }
     }
-    {   /* OCT- + OCT+ pressed together toggles FX Freeze without shifting octave; single OCT taps shift on release. */
+    {   /* OCT- + OCT+ pressed together toggles FX Freeze without shifting octave; single OCT taps shift silently on release. */
         uint32_t oct_both = (1u << B_OCTDN) | (1u << B_OCTUP);
         if ((btn & oct_both) == oct_both) {
             if (!oct_chord_used) {
@@ -799,11 +820,9 @@ static void input(void)
             if (!oct_chord_used) {
                 if ((ui_btn & (1u << B_OCTDN)) && !(btn & (1u << B_OCTDN)) && !(btn & (1u << B_OCTUP))) {
                     octave = (int8_t)clampi(octave - 1, -3, 3);
-                    app_say("OCTAVE", "");
                     ui_redraw = 1;
                 } else if ((ui_btn & (1u << B_OCTUP)) && !(btn & (1u << B_OCTUP)) && !(btn & (1u << B_OCTDN))) {
                     octave = (int8_t)clampi(octave + 1, -3, 3);
-                    app_say("OCTAVE", "");
                     ui_redraw = 1;
                 }
             }
@@ -815,13 +834,9 @@ static void input(void)
         if (k == B_OCTDN || k == B_OCTUP) continue; /* handled above (single release = octave, chord = freeze) */
         if (!(btn & bit) || (ui_btn & bit)) continue;
         if (k == B_PLAY) {
+            /* Keep currently held / latched notes intact when toggling PLAY/STOP (use GLO -> PANIC to clear all). */
             uint32_t f = plat_lock();
             seq_play(&seq, &arp, voices, !seq.running);
-            /* PLAY/STOP doubles as panic: the one reliable way to silence a stuck note (a KEYS/chord-hold latch,
-             * say), whichever way the transport goes and whichever SEQ sub-mode is active. */
-            seq_chord_release(&seq, &arp, voices, now);
-            voice_all_off(voices);
-            arp_panic(&arp, voices);
             plat_unlock(f);
             app_say(seq.running ? "PLAY" : "STOP", "");
         }
@@ -857,9 +872,7 @@ static void input(void)
         case SCR_LFO: patch_dirty |= (uint8_t)input_lfo(k, e); break;
         case SCR_FX: patch_dirty |= (uint8_t)input_fx(k, e); break;
         case SCR_GLO: patch_dirty |= (uint8_t)input_glo(k, e); break;
-        case SCR_HOME: /* K4: the global reverb send (the Cloudy reverb after every FX) */
-            if (k == EN_K4) { patch.reverb_send = step01(patch.reverb_send, e, 0.02f); patch_dirty = 1; }
-            break;
+        case SCR_HOME: patch_dirty |= (uint8_t)input_home(k, e); break;
         default: break;
         }
     }
@@ -868,10 +881,21 @@ static void input(void)
     ui_btn = btn;
     plat_glow(1);
     {
+        static const uint8_t SCR_BTN[N_SCREEN] = {
+            B_HOME, B_SEQ, B_ARP, B_SEL, B_ENV, B_EDIT, B_LFO, B_FX, B_GLO
+        };
+        uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
         uint32_t freeze_leds = (patch.fx_freeze && fx_has_pitch_freeze(patch.fx_algo))
                              ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
-        plat_leds(btn | freeze_leds | (patch_dirty ? 1u << B_SAVE : 0u) | (seq.running ? LED_PLAY_GREEN : 0u),
+        uint32_t save_lit = 0u, save_mid = 0u;
+        if (patch_dirty) { /* gentle 2 s breathing pulse (dim -> mid -> bright -> mid -> dim) when unsaved */
+            uint32_t ph = now % 2000u;
+            if (ph >= 850u && ph < 1150u) save_lit = 1u << B_SAVE;
+            else if (ph >= 500u && ph < 1500u) save_mid = 1u << B_SAVE;
+        }
+        plat_leds(btn | page_led | freeze_leds | save_lit | (seq.running ? LED_PLAY_GREEN : 0u),
                   keys | latched_keys());
+        plat_lights_mid(save_mid, 0u);
     }
 }
 
@@ -994,26 +1018,9 @@ static uint8_t fx_cur, fx_two_cores;
 
 static void fx_job(uint32_t which)
 {
-    uint32_t i, t0 = plat_ticks24();
-    float *dry = fx_dry[which];
-    const float *lfo = fx_lfo[which];
-    int sl = -1, sd = -1;
-    float bl = 0.0f, bd = 0.0f, d0 = fx_dr0[which], dd = 0.0f;
-    if (fx_job_patch.lfo_dest >= LFODEST_FXK1 && fx_job_patch.lfo_dest <= LFODEST_FXK4) {
-        sl = fx_job_patch.lfo_dest - LFODEST_FXK1;
-        bl = fx_job_patch.fx_k[sl];
-    }
-    if (fx_dr_dest[which] >= LFODEST_FXK1 && fx_dr_dest[which] <= LFODEST_FXK4) {
-        sd = fx_dr_dest[which] - LFODEST_FXK1;
-        bd = fx_job_patch.fx_k[sd];
-        if (fx_job_n) dd = (fx_dr1[which] - d0) / (float)fx_job_n;
-    }
-    for (i = 0; i < fx_job_n; i++) { /* lfo, the drone's: depth in */
-        float dv = d0 + dd * (float)i;
-        if (sl >= 0) fx_job_patch.fx_k[sl] = fm_clampf(bl + lfo[i] + (sd == sl ? dv : 0.0f), 0.0f, 1.0f);
-        if (sd >= 0 && sd != sl) fx_job_patch.fx_k[sd] = fm_clampf(bd + dv, 0.0f, 1.0f);
-        fx_wet[i] = fx_process(&fx, &fx_job_patch, dry[i], 44100.0f, &dry[i]); /* dry[i] read, then R */
-    }
+    uint32_t t0 = plat_ticks24();
+    fx_process_block(&fx, &fx_job_patch, fx_dry[which], fx_wet, fx_lfo[which], fx_job_patch.lfo_dest,
+                     fx_dr0[which], fx_dr1[which], fx_dr_dest[which], fx_job_n);
     fx_job_ticks = plat_ticks24() - t0;
 }
 
@@ -1266,11 +1273,16 @@ static void draw_ctl_popup(uint32_t now)
     if (sel && alg) { if (ui_turned_at[EN_ALGO] > ui_turned_at[EN_SELECT]) sel = 0; else alg = 0; }
     if (sel && sel_pending.set) {
         knob_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val);
+        if (screen == SCR_FX && lfo_mods(LFODEST_FXKS))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FXKS));
     } else if (alg) {
-        if (alg_pending.set)
+        if (alg_pending.set) {
             knob_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.label, alg_pending.v, alg_pending.val);
-        else
+            if (screen == SCR_FX && lfo_mods(LFODEST_FXKA))
+                mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FXKA) * 0.5f);
+        } else {
             knob_at(SELECT_CX, SELECT_CY, SELECT_R, "ALGORITHM", 0.0f, "-");
+        }
     }
 }
 
@@ -1336,12 +1348,12 @@ static void draw_seq_screen(void)
         knob(3, "HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
         return;
     }
+    select_num("LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     {
         char t[4];
         itoa_dec(seq.edit_step + 1, t);
-        select_knob("STEP", (float)seq.edit_step / (float)(NSTEPS - 1), t);
+        knob(0, "STEP", (float)seq.edit_step / (float)(seq.length > 1 ? seq.length - 1 : 1), t);
     }
-    knob_num(0, "LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     knob(1, "RATE", (float)seq.rate / (float)(N_SEQRATE - 1), SEQ_RATE_NAMES[seq.rate % N_SEQRATE]);
     if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_GREEN); /* top left (SELECT's dial is hidden) */
     {   /* the cells across the width, centred: as wide as the length allows (28 px at most), from under the
@@ -1613,15 +1625,15 @@ static void draw_arp_screen(void)
         knob_pct(2, "GATE", arp.gate_len);
         knob(3, "DIR", (float)arp.direction / (float)(N_ARPDIR - 1), ARPDIR_NAMES[arp.direction]);
     } else if (arp.mode == ARP_TURING) {
-        select_pct("LEGATO", arp.tm_legato);
+        select_num("LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
         draw_turing_grid();
         {
             static const char *const RANGE_TXT[4] = {"1 OCT", "2 OCT", "3 OCT", "4 OCT"};
-            knob_pct(0, "ACCENT", arp.tm_accent);
-            if (arp.tm.probability <= 0.0f) knob(1, "PROB", 0.0f, "LOCK");
-            else if (arp.tm.probability >= 1.0f) knob(1, "PROB", 1.0f, "x2 LOCK"); /* every bit flips: 2x length */
-            else knob_pct(1, "PROB", arp.tm.probability);
-            knob_num(2, "LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
+            if (arp.tm.probability <= 0.0f) knob(0, "PROB", 0.0f, "LOCK");
+            else if (arp.tm.probability >= 1.0f) knob(0, "PROB", 1.0f, "x2 LOCK"); /* every bit flips: 2x length */
+            else knob_pct(0, "PROB", arp.tm.probability);
+            knob_pct(1, "ACCENT", arp.tm_accent);
+            knob_pct(2, "LEGATO", arp.tm_legato);
             knob(3, "RANGE", (float)(arp.tm_range - 1) / 3.0f, RANGE_TXT[(arp.tm_range - 1) & 3]);
         }
     } else if (arp.mode == ARP_RAINTREE) {
@@ -1632,22 +1644,22 @@ static void draw_arp_screen(void)
         knob_pct(2, "SPREAD", arp.rt_spread);
         knob_pct(3, "BEND", arp.rt_bend);
     } else if (arp.mode == ARP_MARBLES) {
-        select_pct("BIAS", arp.mb.bias);
+        select_num("LENGTH", (float)(arp.mb.length - 1) / 15.0f, 1, 16, "");
         draw_marbles();
         knob_pct(0, "GATES", arp.mb.gates);
         if (marbles_is_locked(arp.mb.deja_vu))
             knob(1, "DEJA VU", arp.mb.deja_vu, "LOCK");
         else
             knob_pct(1, "DEJA VU", arp.mb.deja_vu);
-        knob_num(2, "LENGTH", (float)(arp.mb.length - 1) / 15.0f, 1, 16, "");
+        knob_pct(2, "BIAS", arp.mb.bias);
         knob_pct(3, "SPREAD", arp.mb.spread);
     } else if (arp.mode == ARP_DRONE) {
-        select_knob("DEST", (float)arp.dr_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[arp.dr_dest]);
+        select_num("LENGTH", (float)(arp.dr_length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
         draw_drone();
         knob(0, "RATE", (float)arp.dr_div / (float)(N_LFODIV - 1), LFODIV_NAMES[arp.dr_div % N_LFODIV]);
         if (marbles_is_locked(arp.dr_dejavu)) knob(1, "DEJA VU", arp.dr_dejavu, "LOCK");
         else knob_pct(1, "DEJA VU", arp.dr_dejavu);
-        knob_num(2, "LENGTH", (float)(arp.dr_length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
+        knob(2, "DEST", (float)arp.dr_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[arp.dr_dest % N_LFODEST]);
         knob_pct(3, "DEPTH", arp.dr_depth);
     }
 }
@@ -2649,9 +2661,9 @@ static void draw_fx_reverb(void)
 {
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     const float max_rx = 104.0f, max_ry = 34.0f * FX_VS;
-    float decay = fm_clampf(patch.fx_k[0] + patch.reverb_send * 0.2f, 0.0f, 1.0f);
-    float damp = patch.fx_k[1];
-    float mix = patch.fx_mix;
+    float decay = fm_clampf(patch.rev_decay, 0.0f, 1.0f);
+    float damp = fm_clampf(patch.rev_hi_damp, 0.0f, 1.0f);
+    float mix = fm_clampf(patch.reverb_send, 0.0f, 1.0f);
     float env_in = fm_clampf(fx.env_in * 2.2f, 0.0f, 1.0f);
     float env_wet = fm_clampf(fx.env_wet * 2.4f, 0.0f, 1.0f);
     float t = (float)(plat_ms() % 60000u) * 0.001f;
@@ -3210,7 +3222,6 @@ static void draw_fx_screen(void)
         }
     }
     switch (patch.fx_algo) {
-    case FX_REVERB: draw_fx_reverb(); break;
     case FX_GRAIN_CLOUD: draw_fx_cloud(); break;
     case FX_CLOUDY_STRETCH: draw_fx_cloudy_stretch(); break;
     case FX_CLOUDY_LOOP: draw_fx_cloudy_loop(); break;
@@ -3236,13 +3247,9 @@ static void draw_fx_screen(void)
             mod_dot((int32_t)i, patch.fx_k[i] + mod_now((uint8_t)(LFODEST_FXK1 + i)));
 }
 
-/* GLO is the one screen allowed to be menu-like (docs/ALPHA.md): SELECT picks the row, PRESET (not a K
- * knob) edits it. Drawing that value with knob_num() at column 3 used to put it exactly where a K4 dial sits
- * on every other screen, which looked like "turn K4" -- it isn't. No dial here at all now, a plain labeled
- * readout instead, with an explicit hint naming the actual control. */
 /* GLO: every setting in a list with its value at the right, always on screen; the cursor's row outlined, its
- * value on K4's dial (SELECT edits it too); ABOUT, under the cursor, takes the screen */
-#define GLO_ROW_H 20
+ * value on K4's dial (SELECT edits it too); ABOUT and PERF, under the cursor, take the full screen. */
+#define GLO_ROW_H 19
 static float glo_value(int item, char *t)
 {
     t[0] = 0;
@@ -3256,6 +3263,7 @@ static float glo_value(int item, char *t)
     case GLO_MIDICH: t[0] = 'C'; t[1] = 'H'; t[2] = ' '; itoa_dec(patch.midi_channel + 1, t + 3);
         return (float)patch.midi_channel / 15.0f;
     case GLO_PANIC: str_append(t, "TURN"); return 0.0f;
+    case GLO_PERF: str_append(t, "VIEW"); return 0.0f;
     default: return 0.0f;
     }
 }
@@ -3272,6 +3280,37 @@ static void draw_glo_about(void)
     cv_text(120 - text_w(&FONT_S, L1) / 2, 202, &FONT_S, L1, CR_WHITE);
     cv_text(120 - text_w(&FONT_XS, L2) / 2, 224, &FONT_XS, L2, CR_YELLOW);
 }
+static void draw_glo_perf(void)
+{
+    char t[16];
+    uint32_t c = plat_cpu_pct(), x = plat_xruns();
+    if (c > perf_cmax) perf_cmax = c;
+    title("PERF");
+    draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, (132 - CRESCENT_LOGO_H / 2) / 2);
+    itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
+    cv_text(8, 136, &FONT_XS, "TEMPO", C_GRAY);
+    cv_text(8, 150, &FONT_S, t, CR_YELLOW);
+    cv_text(70, 136, &FONT_XS, "OCTAVE", C_GRAY);
+    itoa_dec((int32_t)octave, t);
+    cv_text(70, 150, &FONT_S, t, CR_YELLOW);
+    cv_text(140, 136, &FONT_XS, "DIRTY", C_GRAY);
+    cv_text(140, 150, &FONT_S, patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
+    cv_text(8, 170, &FONT_XS, "AUDIO CPU", C_GRAY);
+    itoa_dec((int32_t)c, t); str_append(t, "%");
+    cv_text(8, 184, &FONT_S, t, c > 90u ? CR_RED : CR_YELLOW);
+    cv_text(70, 170, &FONT_XS, "PEAK", C_GRAY);
+    itoa_dec((int32_t)perf_cmax, t); str_append(t, "%");
+    cv_text(70, 184, &FONT_S, t, perf_cmax > 90u ? CR_RED : CR_YELLOW);
+    cv_text(140, 170, &FONT_XS, "LATE", C_GRAY);
+    itoa_dec((int32_t)x, t);
+    cv_text(140, 184, &FONT_S, t, x ? CR_RED : C_DIM);
+    cv_text(8, 204, &FONT_XS, "VOICES", C_GRAY);
+    itoa_dec((int32_t)(prof_voice_q8 >> 8), t); str_append(t, "%");
+    cv_text(8, 218, &FONT_S, t, CR_YELLOW);
+    cv_text(70, 204, &FONT_XS, fx_two_cores && plat_cpu2_on() ? "FX (CORE 2)" : "FX (1 CORE)", C_GRAY);
+    itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
+    cv_text(70, 218, &FONT_S, t, CR_YELLOW);
+}
 static void draw_glo_screen(void)
 {
     char t[24];
@@ -3280,6 +3319,10 @@ static void draw_glo_screen(void)
     title(0);
     if (glo_item == GLO_ABOUT) {
         draw_glo_about();
+        return;
+    }
+    if (glo_item == GLO_PERF) {
+        draw_glo_perf();
         return;
     }
     for (i = 0; i < N_GLOITEM; i++) {
@@ -3323,49 +3366,16 @@ static void draw_logo_half(int32_t ox, int32_t oy)
         }
 }
 
+/* HOME: dedicated global Cloudy Reverb (K1 DECAY, K2 HI DAMP, K3 LO DAMP, K4 WIDTH, SELECT MIX). */
 static void draw_home_screen(void)
 {
-    char t[12];
-    int32_t n = (int)(patch.tempo_bpm + 0.5f), i = 0, neg = 0;
-    uint32_t u;
-    static const char DIG[] = "0123456789";
-    char buf[8];
-    title(0);
-    draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, (132 - CRESCENT_LOGO_H / 2) / 2); /* the logo centred over the
-        readouts' rows (y 136 down) */
-    knob_pct(3, "REVERB", patch.reverb_send);              /* K4: the global reverb send */
-    u = (uint32_t)(neg ? -n : n);
-    do { buf[i++] = DIG[u % 10u]; u /= 10u; } while (u);
-    { int32_t j = 0; while (i) t[j++] = buf[--i]; t[j] = 0; }
-    cv_text(8, 136, &FONT_XS, "TEMPO", C_GRAY);
-    cv_text(8, 150, &FONT_S, t, CR_YELLOW);
-    cv_text(70, 136, &FONT_XS, "OCTAVE", C_GRAY);
-    cv_text(70, 150, &FONT_S, octave < 0 ? "-" : "+", CR_YELLOW); /* a rough sign; the exact count is secondary on HOME */
-    cv_text(140, 136, &FONT_XS, "DIRTY", C_GRAY);
-    cv_text(140, 150, &FONT_S, patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
-    /* the audio render's load (plat_cpu_pct: its share of each block's time, smoothed over ~16 blocks) and the
-     * blocks it finished too late to play (plat_xruns: each one an audible glitch); red past 90 % / any late */
-    {
-        uint32_t c = plat_cpu_pct(), x = plat_xruns();
-        static uint32_t cmax;
-        if (c > cmax) cmax = c;
-        cv_text(8, 170, &FONT_XS, "AUDIO CPU", C_GRAY);
-        itoa_dec((int32_t)c, t); str_append(t, "%");
-        cv_text(8, 184, &FONT_S, t, c > 90u ? CR_RED : CR_YELLOW);
-        cv_text(70, 170, &FONT_XS, "PEAK", C_GRAY);
-        itoa_dec((int32_t)cmax, t); str_append(t, "%");
-        cv_text(70, 184, &FONT_S, t, cmax > 90u ? CR_RED : CR_YELLOW);
-        cv_text(140, 170, &FONT_XS, "LATE", C_GRAY);
-        itoa_dec((int32_t)x, t);
-        cv_text(140, 184, &FONT_S, t, x ? CR_RED : C_DIM);
-        /* the split: the voices (oscillators, filters, envelopes) and the FX (incl. the K4 reverb send) */
-        cv_text(8, 204, &FONT_XS, "VOICES", C_GRAY);
-        itoa_dec((int32_t)(prof_voice_q8 >> 8), t); str_append(t, "%");
-        cv_text(8, 218, &FONT_S, t, CR_YELLOW);
-        cv_text(70, 204, &FONT_XS, fx_two_cores && plat_cpu2_on() ? "FX (CORE 2)" : "FX (1 CORE)", C_GRAY);
-        itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
-        cv_text(70, 218, &FONT_S, t, CR_YELLOW);
-    }
+    title("REVERB");
+    select_pct("MIX", patch.reverb_send);
+    draw_fx_reverb();
+    knob_pct(0, "DECAY", patch.rev_decay);
+    knob_pct(1, "HI DAMP", patch.rev_hi_damp);
+    knob_pct(2, "LO DAMP", patch.rev_lo_damp);
+    knob_pct(3, "WIDTH", patch.rev_width);
 }
 
 /* The host simulator has no device/main_fm1.c (APP_SPLASH's app_splash() is device-only, never called here),
@@ -3475,12 +3485,13 @@ void app_frame(void)
     {
         int fx_granular = fx_has_pitch_freeze(patch.fx_algo);
         int fx_anim = screen == SCR_FX && (!fx_granular || fx_audio_active());
+        int home_anim = screen == SCR_HOME && (patch.reverb_send > 0.001f || fx_audio_active());
         screen_animating = !(boot_splash_until && now < boot_splash_until) &&
             ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
-             fx_anim ||                               /* FX: DISTORT/REVERB live; Cloudy/Beady only with audio in/out */
+             fx_anim ||                               /* FX: DISTORT/PINGPONG live; Cloudy/Beady only with audio in/out */
              (screen == SCR_SEL && (sel_preview_dirty || (patch.osc_algo == OSC_SAMPLER && voice_any_active(voices)))) ||
-             screen == SCR_HOME ||                    /* the live CPU / late readout */
-             (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO)) || /* the jack's pulses, a synced tempo */
+             home_anim ||                             /* HOME: global Cloudy Reverb rings when mix > 0 or audio active */
+             (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) ||
              (screen == SCR_SEQ && seq.running) ||    /* STEP's playhead moving */
              (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
              ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
@@ -3495,7 +3506,8 @@ void app_frame(void)
     {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
         static uint8_t live_was_active;
         uint8_t live = ((screen == SCR_EDIT || (screen == SCR_SEL && patch.osc_algo == OSC_SAMPLER)) && voice_any_active(voices))
-                    || (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo) && fx_audio_active());
+                    || (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo) && fx_audio_active())
+                    || (screen == SCR_HOME && fx_audio_active());
         if (live_was_active && !live) ui_redraw = 1;
         live_was_active = live;
     }
@@ -3552,6 +3564,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "fx_dist_type")) *got = patch.fx_dist_type;
     else if (!strcmp(what, "fx_pitch")) *got = patch.fx_pitch;
     else if (!strcmp(what, "fx_freeze")) *got = patch.fx_freeze;
+    else if (!strcmp(what, "fx_mix_pct")) *got = (int)(patch.fx_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "osc_aux_mix_pct")) *got = (int)(patch.osc_aux_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_type")) *got = patch.filter_type;
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
@@ -3562,6 +3575,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
+    else if (!strcmp(what, "tm_length")) *got = arp.tm.length;
+    else if (!strcmp(what, "tm_accent_pct")) *got = (int)(arp.tm_accent * 100.0f + 0.5f);
     else if (!strcmp(what, "tempo")) *got = (int)(patch.tempo_bpm + 0.5f);
     else if (!strcmp(what, "sel_prev_mod_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - patch.osc_k[0]) * 1000.0f + 0.5f);
     else if (!strcmp(what, "sel_prev_mark")) { lfo_mark = sel_prev_k[0]; *got = 0; }
@@ -3578,7 +3593,12 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "voice_mode")) *got = patch.voice_mode;
     else if (!strcmp(what, "glo_item")) *got = glo_item;
     else if (!strcmp(what, "reverb_pct")) *got = (int)(patch.reverb_send * 100.0f + 0.5f);
+    else if (!strcmp(what, "rev_decay_pct")) *got = (int)(patch.rev_decay * 100.0f + 0.5f);
+    else if (!strcmp(what, "rev_hi_damp_pct")) *got = (int)(patch.rev_hi_damp * 100.0f + 0.5f);
+    else if (!strcmp(what, "rev_lo_damp_pct")) *got = (int)(patch.rev_lo_damp * 100.0f + 0.5f);
+    else if (!strcmp(what, "rev_width_pct")) *got = (int)(patch.rev_width * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_shape")) *got = patch.lfo_shape;
+    else if (!strcmp(what, "lfo_dest")) *got = patch.lfo_dest;
     else if (!strcmp(what, "rt_range_reset")) { arp.rt_note_lo = 127; arp.rt_note_hi = 0; *got = 0; }
     else if (!strcmp(what, "rt_note_lo")) *got = arp.rt_note_lo;
     else if (!strcmp(what, "rt_note_hi")) *got = arp.rt_note_hi;
@@ -3610,5 +3630,6 @@ int app_expect(const char *what, int *got)
     else if (!strncmp(what, "turns", 5)) *got = ui_turns[atoi(what + 5) % NE];
     else return 0;
     return 1;
+
 }
 #endif

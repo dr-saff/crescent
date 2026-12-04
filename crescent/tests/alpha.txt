@@ -112,11 +112,11 @@ turn SELECT 2
 wait 30
 shot lfo_dest.png
 
-# LFO destinations now include FX's K1-4 too, alongside cutoff/osc: turn further to reach FX K1, confirm real
-# audio still comes out fine with that destination active and some depth, then put the destination back to
-# NONE before leaving (FX's own tests run right after this and shouldn't have a stray modulation active)
-turn SELECT 4
+# LFO destinations include OSC K1-4/KS/KA and FX K1-4/KS/KA alongside cutoff: turn to FX K1 (8), FX KS (12),
+# and FX KA (13), confirm real audio comes out fine, then return to CUTOFF (1) for the ASR section below.
+turn SELECT 6
 wait 30
+expect lfo_dest 8
 shot lfo_dest_fxk1.png
 turn K4 20
 wait 30
@@ -130,10 +130,17 @@ key 7 up
 wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
+turn SELECT 4
+wait 30
+expect lfo_dest 12
+turn SELECT 1
+wait 30
+expect lfo_dest 13
 turn K4 -20
 wait 30
-turn SELECT -5
+turn SELECT -12
 wait 30
+expect lfo_dest 1
 
 # ASR: a free-running, self-looping envelope as a 5th LFO shape: K1-3 Attack/Sustain/Release, K4 DEPTH, SELECT
 # the destination (CUTOFF, set above) as on every shape. Two shots at different settings show the shape.
@@ -171,22 +178,18 @@ tap FX
 wait 30
 shot fx.png
 
-# FX's SELECT is now MIX, uniform across all 5 algorithms (was K4). Defaults fully wet (1.0), so turn it down
-# to actually show a change.
+# FX's SELECT is MIX, uniform across all 7 algorithms. Defaults fully wet (1.0), so turn it down to show a change.
 turn SELECT -30
 wait 30
 shot fx_mix.png
 turn SELECT 30
 wait 30
 
-# GLO REVERB (was FX K4): a one-knob Clouds-style reverb send after whichever algorithm runs. Confirm it's really doing something, not just passed through: a
-# short, fast-released note should leave genuine reverb tail energy behind once the dry envelope has fully
-# finished, with the send maxed -- and show nothing audible in that same window with the send off, on CLIP
-# (the default algorithm) and then on CLOUD (a different one, as asked -- DELAY was dropped for RAM,
-# docs/HARDWARE_BRINGUP.md Phase 2, and REVERB itself is a bad choice here since its own DECAY knob would
-# confound "send off" with "algorithm's own reverb off").
+# HOME REVERB: dedicated global Cloudy Reverb (SELECT=MIX, K1=DECAY, K2=HI DAMP, K3=LO DAMP, K4=WIDTH) running after
+# whichever FX algorithm is active. Confirm genuine tail energy when MIX=100%, silence when MIX=0%, on both DISTORT
+# and CLOUDY GRANULAR.
 tap HOME
-turn K4 50
+turn SELECT 50
 expect reverb_pct 100
 shot home_reverb.png
 tap FX
@@ -201,7 +204,7 @@ wait 500
 wavstop
 expect peak_db_min -40
 tap HOME
-turn K4 -50
+turn SELECT -50
 expect reverb_pct 0
 tap FX
 wait 30
@@ -215,11 +218,11 @@ wait 500
 wavstop
 expect peak_db_max -60
 
-turn PRESET 2
+turn PRESET 1
 wait 1550
-expect fx_algo 2
+expect fx_algo 1
 tap HOME
-turn K4 50
+turn SELECT 50
 tap FX
 wait 30
 key 7 down
@@ -232,19 +235,18 @@ wait 500
 wavstop
 expect peak_db_min -54
 tap HOME
-turn K4 -50
+turn SELECT -50
 tap FX
 wait 30
-turn PRESET -2
+turn PRESET -1
 wait 1550
 expect fx_algo 0
 
-# FX: the two new granular algorithms (FX_GRAIN_CLOUD, FX_GRAIN_BEADS) -- cycle ALGO to each, screenshot their
-# per-algo knob labels, then play a sustained note through each and confirm the output is real and audible but
-# not clipping (docs/ALPHA.md's granular FX task; technique read from clouds/beads dsp/grain.h, not copied)
-turn PRESET 2
+# FX: Cloudy Granular (fx_algo 1) and Beady (fx_algo 5) -- cycle PRESET to each, screenshot their per-algo knob
+# labels, then play a sustained note through each and confirm real, non-clipping audio.
+turn PRESET 1
 wait 1550
-expect fx_algo 2
+expect fx_algo 1
 shot fx_grain_cloud.png
 turn K3 15
 wait 30
@@ -266,7 +268,7 @@ tap FX
 wait 30
 turn PRESET 4
 wait 1550
-expect fx_algo 6
+expect fx_algo 5
 shot fx_grain_beads.png
 peakreset
 tap SEL
@@ -289,14 +291,14 @@ expect fx_algo 0
 
 tap GLO
 wait 1600
-expect glo_item 4
+expect glo_item 5
 shot glo_tempo_default.png
 
-# GLO: the list always on, PRESET moves the cursor (opening on TEMPO), SELECT or K4 edits
+# GLO: the list always on, PRESET moves the cursor (opening on TEMPO=5), SELECT or K4 edits
 turn PRESET 1
 wait 1550
 shot glo_voices.png
-turn PRESET 2
+turn PRESET 1
 wait 1550
 shot glo_about.png
 turn PRESET 1
@@ -305,7 +307,10 @@ shot glo_clock.png
 turn PRESET 1
 wait 1550
 shot glo_midich.png
-turn PRESET 1
+turn PRESET 2
+wait 1550
+expect glo_item 4
+shot glo_perf.png
 wait 30
 
 # play a note through SEL (VIRT AN, the default) + ENV + FX (CLIP, the default): confirm real, finite, non-silent audio
@@ -640,8 +645,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# PLAY/STOP as panic: KEYS mode, chord-hold latches a chord after every key is released (expected to still be
-# sounding); PLAY/STOP must silence it regardless of transport direction, per the UI fixes in docs/ALPHA.md
+# PLAY/STOP keeps currently held/latched notes (does not deselect them); GLO -> PANIC silences all voices.
 tap SEQ
 wait 950
 turn K4 1
@@ -663,13 +667,25 @@ press PLAY
 wait 30
 release PLAY
 wait 50
-expect any_voice_active 0
+expect any_voice_active 1
 expect seq_running 1
 press PLAY
 wait 30
 release PLAY
 wait 50
 expect seq_running 0
+expect any_voice_active 1
+# GLO -> PANIC (item 3, two steps back from TEMPO=5) clears latched notes and silences all voices
+tap GLO
+wait 30
+turn PRESET -2
+wait 30
+expect glo_item 3
+turn SELECT 1
+wait 50
+expect any_voice_active 0
+tap SEQ
+wait 30
 turn K4 1
 wait 50
 
@@ -788,7 +804,7 @@ key 12 up
 wait 100
 expect arp_held_n 4
 
-# TURING: SELECT is sequence length; K1 is probability; smart hold is always active.
+# TURING: SELECT is sequence length; K1 is probability; K2 accent; K3 legato; K4 range; smart hold always active.
 turn PRESET 1
 wait 1550
 expect arp_mode 2
@@ -796,8 +812,8 @@ turn SELECT 3
 wait 630
 shot arp_turing.png
 
-# MARBLES: mono Cluster-gate + Beta Spread/Bias sequencer with Deja Vu (SELECT=length, K1=gates, K2=deja vu,
-# K3=spread, K4=bias) and smart hold. From TURING (2), turn +2 reaches MARBLES (4).
+# MARBLY: mono Cluster-gate + Beta Spread/Bias sequencer with Deja Vu (SELECT=length, K1=gates, K2=deja vu,
+# K3=bias, K4=spread) and smart hold. From TURING (2), turn +2 reaches MARBLY (4).
 turn PRESET 2
 wait 1550
 expect arp_mode 4
@@ -822,7 +838,7 @@ wait 400
 expect arp_held_n 5
 shot arp_marbles_default.png
 
-# Real mono audio from MARBLES (locked DEJA VU, latched 5-note chord, non-silent and non-clipping).
+# Real mono audio from MARBLY (locked DEJA VU, latched 5-note chord, non-silent and non-clipping).
 peakreset
 wav marbles_audio.wav
 wait 1200
@@ -830,8 +846,8 @@ wavstop
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Exercise K3 (length), K1 (dense clusters), K4 (bimodal spread), SELECT (high bias), and K2 (deja vu mutate).
-turn K3 4
+# Exercise SELECT (length), K1 (dense clusters), K4 (bimodal spread), K3 (high bias), and K2 (deja vu mutate).
+turn SELECT 4
 wait 30
 expect mb_length 12
 turn K1 20
@@ -843,7 +859,7 @@ shot arp_marbles_sparse.png
 turn K1 20
 turn K4 35
 wait 30
-turn SELECT 15
+turn K3 15
 wait 400
 shot arp_marbles_spread_bias.png
 turn K2 -20
@@ -854,15 +870,14 @@ turn PRESET 2
 wait 30
 expect arp_mode 0
 
-# SEQ: ALGORITHM picks KEYS/STEP (menus are PRESET's on every screen); STEP: SELECT moves the step cursor,
-# K1 sets LENGTH. A screenshot right after the length change still shows the step grid.
+# SEQ: PRESET picks KEYS/STEP; STEP: SELECT sets LENGTH, K1 moves STEP cursor, K2 sets RATE.
 tap SEQ
 wait 30
 turn PRESET 1
 wait 1600
 expect seq_mode 1
 shot seq_step.png
-turn K1 2
+turn SELECT 2
 wait 60
 expect seq_length 10
 shot seq_length_change.png
@@ -870,7 +885,7 @@ key 0 down
 wait 30
 key 0 up
 wait 30
-turn SELECT 1
+turn K1 1
 wait 30
 expect seq_edit_step 1
 key 11 down

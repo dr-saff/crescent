@@ -7,21 +7,19 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 ## The synth (the user's design)
 
-- A single-part synth with an OP-1-style modal UI: one screen per button. SEQ (KEYS/STEP), ARP
-  (off/ARP/TURING/RAINTREE/MARBLY/DRONE; `docs/MARBLES.md`; DRONE holds the newest held note, 3 in POLY x3, and
+- A single-part synth with an OP-1-style modal UI: one screen per button (active page button lit bright; SAVE pulses slowly when dirty). SEQ (KEYS/STEP; STEP: SELECT=LENGTH, K1=STEP, K2=RATE), ARP
+  (off/ARP/TURING/RAINTREE/MARBLY/DRONE; `docs/MARBLES.md`; switching active Arp modes and pressing PLAY/STOP keep held/latched notes; DRONE holds the newest held note, 3 in POLY x3, and
   adds a second MARBLY modulator), SEL (oscillator: 24 Plaity engines + SAMPLER), ENV, EDIT (filter), LFO
-  (TRI/SQUARE/TURING/MARBLY/ASR/STEPS; SELECT = DEST, K4 = DEPTH; TURING/MARBLY are tempo-locked stepped versions
+  (TRI/SQUARE/TURING/MARBLY/ASR/STEPS; SELECT = DEST [CUTOFF, OSC K1-4/KS/KA, FX K1-4/KS/KA], K4 = DEPTH; TURING/MARBLY are tempo-locked stepped versions
   of the arps; STEPS: up to 16 levels set by hand, ALGORITHM picks the step, K2 its value), FX (DISTORT [6 modes on
-  ALGORITHM], REVERB [DECAY, HI DAMP, LO DAMP, WIDTH], CLOUDY GRANULAR, CLOUDY STRETCH, CLOUDY LOOPING DELAY,
-  CLOUDY SPECTRAL, BEADY, PING PONG; SELECT = MIX; ALGORITHM = PITCH -24..+24 st on Cloudy/Beady; OCT- + OCT+
-  chord toggles FREEZE without shifting octave; stereo out), HOME (K4 = the global Cloudy reverb send), GLO (a
-  list always on screen, PRESET the cursor, SELECT or K4 the value: ABOUT, CLOCK, MIDI CH, PANIC, TEMPO, VOICES).
+  ALGORITHM], CLOUDY GRANULAR, CLOUDY STRETCH, CLOUDY LOOPING DELAY, CLOUDY SPECTRAL [22.05 kHz 1024-pt STFT],
+  BEADY, PING PONG; SELECT = MIX; ALGORITHM = PITCH -24..+24 st on Cloudy/Beady; OCT- + OCT+
+  chord toggles FREEZE without shifting octave; stereo out), HOME (dedicated global Cloudy Reverb: SELECT=MIX, K1=DECAY, K2=HI DAMP, K3=LO DAMP, K4=WIDTH, runs after every FX), GLO (a
+  list always on screen, PRESET the cursor, SELECT or K4 the value: ABOUT, CLOCK, MIDI CH, PANIC, PERF [live dual-core CPU/peak/late], TEMPO, VOICES).
 - Homage naming in UI & docs: Mutable Instruments-inspired engines/FX are named **Plaity**, **Cloudy** (`Cloudy
   Granular`, `Cloudy Stretch`, `Cloudy Looping Delay`, `Cloudy Spectral`), **Beady**, and **Marbly** to make clear
   they are FM-1-tailored homages rather than unmodified eurorack modules.
-- Knob layout of the stepped/random ones (TURING, MARBLY, DRONE, LFO TURING/MARBLY/STEPS): K1 the rate (arp
-  TURING: ACCENT; arp MARBLY: GATES), K2 the randomness (PROB, DEJA VU; STEPS: VALUE), K3 LENGTH, K4 the amount
-  (DEPTH, RANGE, SPREAD); SELECT the rest (DEST; arp TURING LEGATO, arp MARBLY BIAS).
+- Consistent `SELECT = LENGTH` across pattern/step screens: STEP (`SELECT` Length, `K1` Step, `K2` Rate), TURING (`SELECT` Length, `K1` Prob, `K2` Accent, `K3` Legato, `K4` Range), MARBLY (`SELECT` Length, `K1` Gates, `K2` Deja Vu, `K3` Bias, `K4` Spread), DRONE (`SELECT` Length, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth).
 - DEJA VU past LOCK (shuffle): the loop is drawn in its own order and the read head jumps among the values.
 - UI rules the user set:
   - **PRESET always picks from a menu** (a full-height list while turning, then a label): each screen's type, what

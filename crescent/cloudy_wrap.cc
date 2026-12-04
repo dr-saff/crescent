@@ -86,7 +86,7 @@ struct CloudyHeader {
 // Local WSOLA window + player wrapping vendored clouds::AudioBuffer and
 // clouds::Correlator (avoids upstream window.h missing done_=false in Start()).
 // ---------------------------------------------------------------------------
-static const int32_t kMaxWSOLASize = 4096;
+static const int32_t kMaxWSOLASize = 2048;
 
 struct CloudyWSOLAWindow {
   int32_t first_sample;
@@ -130,7 +130,7 @@ struct CloudyWSOLAWindow {
     half = ep >= 1.0f;
     float g = ep >= 1.0f ? (2.0f - ep) : ep;
     if (g < 0.0f) g = 0.0f;
-    float s = buf.ReadHermite(idx, pf) * g;
+    float s = buf.ReadLinear(idx, pf) * g;
     out[0] += s;
     out[1] += s;
     phase += phase_increment;
@@ -180,7 +180,7 @@ class CloudyWSOLAPlayer {
 
   void LoadCorrelator(const clouds::AudioBuffer<clouds::RESOLUTION_16_BIT> &buf) {
     if (correlator_loaded_) return;
-    float stride = static_cast<float>(window_size_) / 2048.0f;
+    float stride = static_cast<float>(window_size_) / 1024.0f;
     CONSTRAIN(stride, 1.0f, 2.0f);
     int32_t inc = static_cast<int32_t>(stride * 65536.0f * (next_pitch_ratio_ < 1.25f ? 1.25f : next_pitch_ratio_));
     int32_t n = ReadSignBits(buf, inc, search_source_, window_size_, correlator_->source());
@@ -200,7 +200,7 @@ class CloudyWSOLAPlayer {
     while ((phase >> 16) < size) {
       int32_t integral = source + (phase >> 16);
       if (integral >= sz) integral -= sz;
-      float s = buf.ReadLinear(integral, static_cast<uint16_t>(phase & 0xffff));
+      float s = buf.ReadZOH(integral, 0);
       bits |= (s > 0.0f ? 1u : 0u);
       if ((bit_counter & 0x1fu) == 0x1fu) {
         dst[bit_counter >> 5] = bits;
@@ -336,20 +336,23 @@ static void apply_tone_and_diffuser(
     diffuser.Process(out, size);
   }
   float cutoff = texture < 0.75f ? (texture / 0.75f) : 0.5f;
-  float lp_cutoff = 0.5f * stmlib::SemitonesToRatio((cutoff < 0.5f ? cutoff - 0.5f : 0.0f) * 192.0f);
-  float hp_cutoff = 0.25f * stmlib::SemitonesToRatio((cutoff < 0.5f ? -0.5f : cutoff - 1.0f) * 192.0f);
-  CONSTRAIN(lp_cutoff, 0.002f, 0.499f);
-  CONSTRAIN(hp_cutoff, 0.0005f, 0.45f);
-  float lpq = 1.0f + 2.2f * (1.0f - feedback) * (0.5f - lp_cutoff);
-  lp_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(lp_cutoff, lpq);
-  lp_filter[0].Process<stmlib::FILTER_MODE_LOW_PASS>(&out[0].l, &out[0].l, size, 2);
-  lp_filter[1].set(lp_filter[0]);
-  lp_filter[1].Process<stmlib::FILTER_MODE_LOW_PASS>(&out[0].r, &out[0].r, size, 2);
-
-  hp_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(hp_cutoff, 1.0f);
-  hp_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&out[0].l, &out[0].l, size, 2);
-  hp_filter[1].set(hp_filter[0]);
-  hp_filter[1].Process<stmlib::FILTER_MODE_HIGH_PASS>(&out[0].r, &out[0].r, size, 2);
+  if (cutoff < 0.495f) {
+    float lp_cutoff = 0.5f * stmlib::SemitonesToRatio((cutoff - 0.5f) * 192.0f);
+    CONSTRAIN(lp_cutoff, 0.002f, 0.499f);
+    float lpq = 1.0f + 2.2f * (1.0f - feedback) * (0.5f - lp_cutoff);
+    lp_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(lp_cutoff, lpq);
+    lp_filter[0].Process<stmlib::FILTER_MODE_LOW_PASS>(&out[0].l, &out[0].l, size, 2);
+    lp_filter[1].set(lp_filter[0]);
+    lp_filter[1].Process<stmlib::FILTER_MODE_LOW_PASS>(&out[0].r, &out[0].r, size, 2);
+  }
+  if (cutoff > 0.505f) {
+    float hp_cutoff = 0.25f * stmlib::SemitonesToRatio((cutoff - 1.0f) * 192.0f);
+    CONSTRAIN(hp_cutoff, 0.0005f, 0.45f);
+    hp_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(hp_cutoff, 1.0f);
+    hp_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&out[0].l, &out[0].l, size, 2);
+    hp_filter[1].set(hp_filter[0]);
+    hp_filter[1].Process<stmlib::FILTER_MODE_HIGH_PASS>(&out[0].r, &out[0].r, size, 2);
+  }
 }
 
 static void stretch_render_block(StretchState *st, const cloudy_params_t *p) {
@@ -377,9 +380,9 @@ static void stretch_render_block(StretchState *st, const cloudy_params_t *p) {
   st->buffer.WriteFade(&st->in_blk[0].l, kSubBlock, 2, !params.freeze);
   st->wsola.Play(st->buffer, params, &st->out_blk[0].l, kSubBlock);
 
-  // Bounded WSOLA correlation step right inside Core 2 (deterministic, ~0.1 ms max).
+  // Bounded WSOLA correlation step right inside Core 2 (deterministic, low peak cost).
   st->wsola.LoadCorrelator(st->buffer);
-  for (int c = 0; c < 32 && !st->correlator.done(); ++c) {
+  for (int c = 0; c < 16 && !st->correlator.done(); ++c) {
     st->correlator.EvaluateNextCandidate();
   }
 
@@ -510,18 +513,19 @@ static void loop_render_block(LoopState *st, const cloudy_params_t *p) {
 }
 
 // ---------------------------------------------------------------------------
-// Mode 2: Cloudy Spectral (2x decimated 22.05 kHz, 2048-pt ShyFFT + FrameTransformation)
-// Pipelined across 4 audio blocks per 512-sample decimated hop (1024 samples @ 44.1 kHz):
-//   Stage 0 (hop_pos ==   0): Window + Forward 2048-pt FFT
-//   Stage 1 (hop_pos == 128): clouds::FrameTransformation::Process + 16-bar viz snapshot
-//   Stage 2 (hop_pos == 256): Inverse 2048-pt FFT
+// Mode 2: Cloudy Spectral (2x decimated 22.05 kHz, 1024-pt ShyFFT + FrameTransformation)
+// 50% overlap (sine^2 COLA: sin^2(x) + sin^2(x + pi/2) = 1.0), pipelined across 4 audio
+// blocks per 512-sample decimated hop (1024 samples @ 44.1 kHz):
+//   Stage 0 (hop_pos ==   0): Window + Forward 1024-pt FFT
+//   Stage 1 (hop_pos == 128): clouds::FrameTransformation::Process (496 bins) + 16-bar viz
+//   Stage 2 (hop_pos == 256): Inverse 1024-pt FFT
 //   Stage 3 (hop_pos == 384): Window + Overlap-Add into synthesis ring
 // ---------------------------------------------------------------------------
-static const size_t kSpecFftSize = 2048;
+static const size_t kSpecFftSize = 1024;
 static const size_t kSpecHopSize = 512;
-static const size_t kSpecRingSize = kSpecFftSize + 2 * kSpecHopSize;  // 3072 = 6 hops
+static const size_t kSpecRingSize = kSpecFftSize + 2 * kSpecHopSize;  // 2048 = 4 hops
 static const int32_t kSpecTextures = 7;  // 6 magnitude frames + 1 phase/delta slot
-static const int32_t kSpecBins = (kSpecFftSize >> 1) - clouds::kHighFrequencyTruncation;  // 1008
+static const int32_t kSpecBins = (kSpecFftSize >> 1) - clouds::kHighFrequencyTruncation;  // 496
 
 typedef stmlib::ShyFFT<float, kSpecFftSize, CloudyRotationPhasor> SpectralFFT;
 
@@ -550,7 +554,7 @@ struct SpectralState {
   // Live 16-band spectrum visualization
   uint8_t viz_spec[16];
 
-  // Buffers (total ~58 KiB, well inside 155 KiB workspace)
+  // Buffers (total ~32 KiB, well inside 155 KiB workspace)
   float buf_a[kSpecFftSize];
   float buf_b[kSpecFftSize];
   int16_t analysis[kSpecRingSize];
@@ -589,13 +593,13 @@ static void spectral_init(void *base, size_t bytes) {
 }
 
 static void spectral_snapshot_viz(SpectralState *st) {
-  // Log-spaced bin edges across 1..1000 for 16 crisp spectrum bars.
+  // Log-spaced bin edges across 1..495 for 16 crisp spectrum bars.
   static const uint16_t kEdges[17] = {
-    1, 3, 6, 10, 16, 25, 38, 56, 82, 118, 168, 236, 330, 460, 635, 830, 1000
+    1, 2, 4, 7, 11, 16, 23, 33, 46, 64, 88, 120, 165, 225, 305, 400, 495
   };
   const float *re = &st->buf_a[0];
   const float *im = &st->buf_a[kSpecFftSize >> 1];
-  const float norm = 1.0f / (static_cast<float>(kSpecFftSize) * 5500.0f);
+  const float norm = 1.0f / (static_cast<float>(kSpecFftSize) * 4200.0f);
   for (int b = 0; b < 16; ++b) {
     float peak = 0.0f;
     for (int i = kEdges[b]; i < kEdges[b + 1]; ++i) {
@@ -618,7 +622,7 @@ static void spectral_snapshot_viz(SpectralState *st) {
 
 static void spectral_run_stage(SpectralState *st, int stage) {
   const float *win = clouds::lut_sine_window_4096;
-  const size_t win_stride = 4096 / kSpecFftSize;  // 2
+  const size_t win_stride = 4096 / kSpecFftSize;  // 4
   switch (stage) {
     case 0: {
       size_t src = st->ana_start;
@@ -641,8 +645,8 @@ static void spectral_run_stage(SpectralState *st, int stage) {
       break;
     }
     case 3: {
-      // ShyFFT Direct + Inverse scales by N; 4 overlapping sin^2 windows sum to 2.
-      const float inv_scale = 1.0f / static_cast<float>((kSpecFftSize * kSpecFftSize / kSpecHopSize) >> 1);
+      // ShyFFT Direct + Inverse scales by N; 2 overlapping 50%-hop sin^2 windows sum to 1.0.
+      const float inv_scale = 1.0f / static_cast<float>(kSpecFftSize);
       size_t dst = st->syn_start;
       const float *w = win;
       for (size_t i = 0; i < kSpecFftSize; ++i) {
@@ -761,47 +765,62 @@ extern "C" void cloudy_fx_init(void *workspace, size_t workspace_bytes, int mode
 }
 
 extern "C" void cloudy_fx_process(void *workspace, const cloudy_params_t *p, float in, float *out_l, float *out_r) {
+  cloudy_fx_process_block(workspace, p, &in, out_l, out_r, 1u);
+}
+
+extern "C" void cloudy_fx_process_block(void *workspace, const cloudy_params_t *p, const float *in,
+                                        float *out_l, float *out_r, uint32_t n) {
   void *base = reinterpret_cast<void *>(align8(reinterpret_cast<uintptr_t>(workspace)));
   const CloudyHeader *hdr = static_cast<const CloudyHeader *>(base);
   if (hdr->magic != kCloudyMagic || hdr->mode != static_cast<int32_t>(p->mode)) {
-    *out_l = 0.0f;
-    *out_r = 0.0f;
+    for (uint32_t i = 0; i < n; ++i) {
+      out_l[i] = 0.0f;
+      out_r[i] = 0.0f;
+    }
     return;
   }
 
   switch (p->mode) {
     case CLOUDY_MODE_STRETCH: {
       StretchState *st = static_cast<StretchState *>(base);
-      st->in_blk[st->blk_pos].l = in;
-      st->in_blk[st->blk_pos].r = in;
-      *out_l = st->out_blk[st->blk_pos].l;
-      *out_r = st->out_blk[st->blk_pos].r;
-      if (++st->blk_pos >= kSubBlock) {
-        st->blk_pos = 0;
-        stretch_render_block(st, p);
+      for (uint32_t i = 0; i < n; ++i) {
+        st->in_blk[st->blk_pos].l = in[i];
+        st->in_blk[st->blk_pos].r = in[i];
+        out_l[i] = st->out_blk[st->blk_pos].l;
+        out_r[i] = st->out_blk[st->blk_pos].r;
+        if (++st->blk_pos >= kSubBlock) {
+          st->blk_pos = 0;
+          stretch_render_block(st, p);
+        }
       }
       break;
     }
     case CLOUDY_MODE_LOOP: {
       LoopState *st = static_cast<LoopState *>(base);
-      st->in_blk[st->blk_pos].l = in;
-      st->in_blk[st->blk_pos].r = in;
-      *out_l = st->out_blk[st->blk_pos].l;
-      *out_r = st->out_blk[st->blk_pos].r;
-      if (++st->blk_pos >= kSubBlock) {
-        st->blk_pos = 0;
-        loop_render_block(st, p);
+      for (uint32_t i = 0; i < n; ++i) {
+        st->in_blk[st->blk_pos].l = in[i];
+        st->in_blk[st->blk_pos].r = in[i];
+        out_l[i] = st->out_blk[st->blk_pos].l;
+        out_r[i] = st->out_blk[st->blk_pos].r;
+        if (++st->blk_pos >= kSubBlock) {
+          st->blk_pos = 0;
+          loop_render_block(st, p);
+        }
       }
       break;
     }
     case CLOUDY_MODE_SPECTRAL: {
       SpectralState *st = static_cast<SpectralState *>(base);
-      spectral_step_sample(st, p, in, out_l, out_r);
+      for (uint32_t i = 0; i < n; ++i) {
+        spectral_step_sample(st, p, in[i], &out_l[i], &out_r[i]);
+      }
       break;
     }
     default:
-      *out_l = 0.0f;
-      *out_r = 0.0f;
+      for (uint32_t i = 0; i < n; ++i) {
+        out_l[i] = 0.0f;
+        out_r[i] = 0.0f;
+      }
       break;
   }
 }

@@ -68,8 +68,13 @@ wait 16000
 expect rt_note_lo <44
 expect rt_note_hi >64
 
-# A switch of algorithm drops the latched notes (they carried over from RAINTREE to the next before).
+# A switch between active Arp algorithms keeps the currently held/latched notes; turning ARP off clears them.
 expect arp_held_n 2
 turn PRESET 1
 wait 1600
+expect arp_mode 4
+expect arp_held_n 2
+turn PRESET -4
+wait 300
+expect arp_mode 0
 expect arp_held_n 0

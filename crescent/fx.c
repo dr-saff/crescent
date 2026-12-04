@@ -168,31 +168,7 @@ static float fx_distort(fx_state_t *fx, const patch_t *p, float in)
     return in * (1.0f - mix) + wet * level * mix;
 }
 
-/* One mono sample through the shared Clouds reverb (stereo inside; its two tank outputs averaged back to mono,
- * as this chain is mono after the voices). Clouds crossfades dry to wet itself by `amount`. */
-
-/* FX_REVERB, Clouds' reverb with its controls laid out on the knobs: K1 DECAY -> time (Clouds' own one-knob range,
- * 0.35..0.98), K2 DAMPING -> its in-loop low-pass (Clouds' feedback-driven 0.6..0.97, reversed: more damping is
- * darker), SELECT's MIX -> amount. send01 is K4's always-on send (fx_reverb_send below), folded into this one
- * pass's time rather than a second pass of the same instance. */
-static float fx_reverb(fx_state_t *fx, const patch_t *p, float in, float send01, float *r_out)
-{
-    /* K1 DECAY, K2 HI DAMP (the loop's low-pass), K3 LO DAMP (a low cut on the tail, 10 Hz .. 1.3 kHz), K4 WIDTH
-     * (the tail's side: 0 mono, 50 % as it comes, 100 % twice as wide); fully wet out of Clouds, mixed here */
-    float time = fm_clampf(0.35f + 0.63f * p->fx_k[0] + send01 * 0.2f, 0.0f, 0.98f);
-    float lp = 0.97f - 0.37f * p->fx_k[1];
-    float fc = 10.0f * fm_exp2f(7.0f * fm_clampf(p->fx_k[2], 0.0f, 1.0f));
-    float c = fm_clampf(FM_TWO_PI * fc / 44100.0f, 0.0f, 1.0f), w = 2.0f * fm_clampf(p->fx_k[3], 0.0f, 1.0f);
-    float l = in, r = in, m, sd, mix = p->fx_mix;
-    clouds_reverb_set(&fx->reverb, 1.0f, time, 0.7f, lp, 0.4f); /* 2x Clouds' 0.2: fully wet matches dry's level */
-    clouds_reverb_process(&fx->reverb, &l, &r);
-    fx->rv_lc[0] += c * (l - fx->rv_lc[0]); l -= fx->rv_lc[0];
-    fx->rv_lc[1] += c * (r - fx->rv_lc[1]); r -= fx->rv_lc[1];
-    m = 0.5f * (l + r); sd = 0.5f * (l - r) * w;
-    l = m + sd; r = m - sd;
-    *r_out = in + (r - in) * mix;
-    return in + (l - in) * mix;
-}
+/* Global Clouds reverb now runs in fx_home_reverb_block() below (controlled on HOME). */
 
 /* ------------------------------------------------------------------------------- ping-pong delay --- */
 /* Two delay lines in grain_buf's halves (0.9 s each), each feeding the other: an echo crosses sides every repeat.
@@ -379,12 +355,12 @@ float fx_density_hz(float k3)
     return 0.5f * fm_exp2f((d - 0.04f) / 0.96f * 8.0f);                       /* 0.5 .. 128 Hz */
 }
 
-static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in, float *wet_aud)
+static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float pitch_st, float in, float *wet_aud)
 {
     float size_s = fx_cloud_size_s(p->fx_k[1]);
     float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~1.7 s ago */
     float tex = p->fx_k[3], mix = p->fx_mix, wet;
-    float pitch = p->fx_pitch == 0 ? 1.0f : fm_exp2f((float)p->fx_pitch * (1.0f / 12.0f));
+    float pitch = (pitch_st > -0.01f && pitch_st < 0.01f) ? 1.0f : fm_exp2f(pitch_st * (1.0f / 12.0f));
     float edge = tex < 0.75f ? 1.0f + (1.0f - tex / 0.75f) * 15.0f : 1.0f;
     if (center_back > (float)(FX_GRAIN_BUF_LEN - 4)) center_back = (float)(FX_GRAIN_BUF_LEN - 4);
     wet = fx_grain_common(fx, in, center_back, size_s, fx_density_hz(p->fx_k[2]), pitch, 0.02f * pitch,
@@ -402,10 +378,10 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in, float *w
 float fx_beads_time_s(float k1) { return 0.01f * fm_exp2f(k1 * 7.45f); }        /* 10 ms .. ~1.75 s; noon ~130 ms */
 float fx_beads_size_s(float k2) { return 0.03f * fm_exp2f(k2 / FX_BEADS_DELAY_K * 5.8f); } /* 30 ms .. ~1.67 s */
 
-static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in, float *wet_aud)
+static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float pitch_st, float in, float *wet_aud)
 {
     float back = fx_beads_time_s(p->fx_k[0]) * 44100.0f, mix = p->fx_mix, wet;
-    float pitch = p->fx_pitch == 0 ? 1.0f : fm_exp2f((float)p->fx_pitch * (1.0f / 12.0f));
+    float pitch = (pitch_st > -0.01f && pitch_st < 0.01f) ? 1.0f : fm_exp2f(pitch_st * (1.0f / 12.0f));
     if (back > (float)(FX_GRAIN_BUF_LEN - 4)) back = (float)(FX_GRAIN_BUF_LEN - 4);
     if (p->fx_k[1] >= FX_BEADS_DELAY_K) { /* delay mode */
         fx->bd_back += (back - fx->bd_back) * 0.0002f;
@@ -422,30 +398,40 @@ static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in, float *w
     return in * (1.0f - mix) + *wet_aud;
 }
 
-/* Cloudy Stretch / Looping Delay / Spectral (lib/cloudy_fx.h, aliased inside fx->grain_buf: 0 extra SRAM). */
-static float fx_cloudy_wrapped(fx_state_t *fx, const patch_t *p, int mode, float in, float *out_r, float *wet_aud)
+/* Global HOME Cloudy Reverb: K1 DECAY, K2 HI DAMP, K3 LO DAMP, K4 WIDTH, SELECT MIX (p->reverb_send).
+ * Runs in series after whichever master FX is active on FX, completely bypassed (0 CPU) when MIX == 0.
+ * Computes parameters and calls clouds_reverb_process_block() once per block instead of per sample. */
+static void fx_home_reverb_block(fx_state_t *fx, const patch_t *p, float *l_buf, float *r_buf, uint32_t n)
 {
-    cloudy_params_t cp;
-    float wl = 0.0f, wr = 0.0f, mix = p->fx_mix;
-    cp.position = p->fx_k[0];
-    cp.size = p->fx_k[1];
-    cp.k3 = p->fx_k[2];
-    cp.texture = p->fx_k[3];
-    cp.pitch_st = (float)p->fx_pitch;
-    cp.freeze = p->fx_freeze;
-    cp.mode = (uint8_t)mode;
-    cloudy_fx_process(fx->grain_buf, &cp, in, &wl, &wr);
-    *wet_aud = 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix;
-    *out_r = in * (1.0f - mix) + wr * mix;
-    return in * (1.0f - mix) + wl * mix;
-}
-
-/* HOME K4: the one-knob Cloudy reverb send, applied in series after whichever FX algorithm just ran. */
-static void fx_reverb_send(fx_state_t *fx, float send01, float *l, float *r)
-{
-    if (send01 <= 0.001f) return; /* bypassed: no DSP cost when the send is fully off */
-    clouds_reverb_set(&fx->reverb, send01 * 0.54f, 0.35f + 0.63f * send01, 0.7f, 0.785f, 0.2f);
-    clouds_reverb_process(&fx->reverb, l, r);
+    float mix = fm_clampf(p->reverb_send, 0.0f, 1.0f);
+    if (mix <= 0.001f || n == 0u) return;
+    {
+        float time = fm_clampf(0.35f + 0.63f * fm_clampf(p->rev_decay, 0.0f, 1.0f), 0.0f, 0.98f);
+        float lp = 0.97f - 0.37f * fm_clampf(p->rev_hi_damp, 0.0f, 1.0f);
+        float lo_k = fm_clampf(p->rev_lo_damp, 0.0f, 1.0f);
+        float fc = 10.0f * fm_exp2f(7.0f * lo_k);
+        float c = fm_clampf(FM_TWO_PI * fc / 44100.0f, 0.0f, 1.0f);
+        float w = 2.0f * fm_clampf(p->rev_width, 0.0f, 1.0f);
+        float wet_l[32], wet_r[32];
+        uint32_t off = 0u, i;
+        clouds_reverb_set(&fx->reverb, 1.0f, time, 0.7f, lp, 0.4f);
+        while (off < n) {
+            uint32_t chunk = n - off;
+            if (chunk > 32u) chunk = 32u;
+            for (i = 0; i < chunk; i++) { wet_l[i] = l_buf[off + i]; wet_r[i] = r_buf[off + i]; }
+            clouds_reverb_process_block(&fx->reverb, wet_l, wet_r, chunk);
+            for (i = 0; i < chunk; i++) {
+                float l = wet_l[i], r = wet_r[i], m, sd;
+                fx->rv_lc[0] += c * (l - fx->rv_lc[0]); l -= fx->rv_lc[0];
+                fx->rv_lc[1] += c * (r - fx->rv_lc[1]); r -= fx->rv_lc[1];
+                m = 0.5f * (l + r); sd = 0.5f * (l - r) * w;
+                l = m + sd; r = m - sd;
+                l_buf[off + i] += (l - l_buf[off + i]) * mix;
+                r_buf[off + i] += (r - r_buf[off + i]) * mix;
+            }
+            off += chunk;
+        }
+    }
 }
 
 static inline void fx_env_step(float *env, float mag, float atk, float rel)
@@ -455,66 +441,157 @@ static inline void fx_env_step(float *env, float mag, float atk, float rel)
     *env = e;
 }
 
+static void fx_ensure_mode(fx_state_t *fx, const patch_t *p)
+{
+    if (p->fx_algo == fx->last_algo) return;
+    if (p->fx_algo == FX_CLOUDY_STRETCH)
+        cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_STRETCH);
+    else if (p->fx_algo == FX_CLOUDY_LOOP)
+        cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_LOOP);
+    else if (p->fx_algo == FX_CLOUDY_SPECTRAL)
+        cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_SPECTRAL);
+    else {
+        uint32_t j;
+        for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0;
+        for (j = 0; j < FX_N_GRAINS; j++) fx->grains[j].len = 0.0f;
+        fx->grain_fb = 0.0f;
+        fx->pp_back = fx_pp_time_s(p->fx_k[0], p->tempo_bpm) * 44100.0f;
+        fx->pp_lp[0] = fx->pp_lp[1] = 0.0f;
+    }
+    fx->last_algo = p->fx_algo;
+}
+
+static inline int fx_dest_slot(uint8_t d)
+{
+    /* 0..3 = FX K1..K4, 4 = FX KS (MIX), 5 = FX KA (PITCH / DISTORT curve), -1 = none */
+    if (d >= LFODEST_FXK1 && d <= LFODEST_FXKA) return (int)(d - LFODEST_FXK1);
+    return -1;
+}
+
+void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, float *out_l,
+                      const float *lfo, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest, uint32_t n)
+{
+    patch_t p = *p_in;
+    int sl = fx_dest_slot(lfo_dest), sd = fx_dest_slot(dr_dest);
+    float base_k[4] = {p.fx_k[0], p.fx_k[1], p.fx_k[2], p.fx_k[3]};
+    float base_mix = p.fx_mix;
+    float base_pitch = (float)p.fx_pitch;
+    uint8_t base_dist = p.fx_dist_type;
+    float dd = (n && sd >= 0) ? (dr1 - dr0) / (float)n : 0.0f;
+    uint32_t i;
+
+    if (n == 0u) return;
+    if (n > 256u) n = 256u;
+    fx_ensure_mode(fx, &p);
+
+    if (fx_is_cloudy_wrap(p.fx_algo)) {
+        /* Chunked Cloudy Stretch / Looping Delay / Spectral (64-sample chunks keep Core-2 stack small). */
+        cloudy_params_t cp;
+        float wet_l[64], wet_r[64];
+        float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
+        float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
+        float mk[4] = {base_k[0], base_k[1], base_k[2], base_k[3]};
+        float mpitch = base_pitch;
+        int mode = p.fx_algo == FX_CLOUDY_STRETCH ? CLOUDY_MODE_STRETCH
+                 : p.fx_algo == FX_CLOUDY_LOOP ? CLOUDY_MODE_LOOP : CLOUDY_MODE_SPECTRAL;
+        uint32_t off = 0u;
+        if (sl >= 0 && sl < 4) mk[sl] = fm_clampf(mk[sl] + mid_lfo, 0.0f, 1.0f);
+        else if (sl == 5) mpitch = fm_clampf(mpitch + mid_lfo * 24.0f, -24.0f, 24.0f);
+        if (sd >= 0 && sd < 4) mk[sd] = fm_clampf(mk[sd] + mid_dr, 0.0f, 1.0f);
+        else if (sd == 5) mpitch = fm_clampf(mpitch + mid_dr * 24.0f, -24.0f, 24.0f);
+
+        cp.position = mk[0];
+        cp.size = mk[1];
+        cp.k3 = mk[2];
+        cp.texture = mk[3];
+        cp.pitch_st = mpitch;
+        cp.freeze = p.fx_freeze;
+        cp.mode = (uint8_t)mode;
+        while (off < n) {
+            uint32_t chunk = n - off;
+            if (chunk > 64u) chunk = 64u;
+            cloudy_fx_process_block(fx->grain_buf, &cp, dry_and_r + off, wet_l, wet_r, chunk);
+            for (i = 0; i < chunk; i++) {
+                float dry = dry_and_r[off + i];
+                float mix = base_mix;
+                float wl = wet_l[i], wr = wet_r[i];
+                if (sl == 4 && lfo) mix += lfo[off + i];
+                if (sd == 4) mix += dr0 + dd * (float)(off + i);
+                mix = fm_clampf(mix, 0.0f, 1.0f);
+                fx_env_step(&fx->env_in, fm_fabsf(dry), 0.015f, 0.00022f);
+                fx_env_step(&fx->env_wet, 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix, 0.014f, 0.00014f);
+                out_l[off + i] = dry + (wl - dry) * mix;
+                dry_and_r[off + i] = dry + (wr - dry) * mix;
+            }
+            off += chunk;
+        }
+    } else {
+        for (i = 0; i < n; i++) {
+            float in = dry_and_r[i], out, r, wet_aud = 0.0f;
+            float pitch_st = base_pitch;
+            float lv = (lfo && sl >= 0) ? lfo[i] : 0.0f;
+            float dv = sd >= 0 ? (dr0 + dd * (float)i) : 0.0f;
+            if (sl >= 0 || sd >= 0) {
+                int j;
+                for (j = 0; j < 4; j++) {
+                    float m = (sl == j ? lv : 0.0f) + (sd == j ? dv : 0.0f);
+                    p.fx_k[j] = m != 0.0f ? fm_clampf(base_k[j] + m, 0.0f, 1.0f) : base_k[j];
+                }
+                {
+                    float mm = (sl == 4 ? lv : 0.0f) + (sd == 4 ? dv : 0.0f);
+                    p.fx_mix = mm != 0.0f ? fm_clampf(base_mix + mm, 0.0f, 1.0f) : base_mix;
+                }
+                {
+                    float ma = (sl == 5 ? lv : 0.0f) + (sd == 5 ? dv : 0.0f);
+                    if (ma != 0.0f) {
+                        pitch_st = fm_clampf(base_pitch + ma * 24.0f, -24.0f, 24.0f);
+                        if (p.fx_algo == FX_DISTORT) {
+                            int dt = (int)base_dist + (int)fm_floorf(ma * (float)(N_DIST - 1) + 0.5f);
+                            if (dt < 0) dt = 0;
+                            if (dt >= N_DIST) dt = N_DIST - 1;
+                            p.fx_dist_type = (uint8_t)dt;
+                        }
+                    } else {
+                        p.fx_dist_type = base_dist;
+                    }
+                }
+            }
+            fx_env_step(&fx->env_in, fm_fabsf(in), 0.015f, 0.00022f);
+            switch (p.fx_algo) {
+            case FX_GRAIN_CLOUD:
+                out = fx_grain_cloud(fx, &p, pitch_st, in, &wet_aud);
+                r = out;
+                fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+                break;
+            case FX_GRAIN_BEADS:
+                out = fx_grain_beads(fx, &p, pitch_st, in, &wet_aud);
+                r = out;
+                fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+                break;
+            case FX_PINGPONG:
+                out = fx_pingpong(fx, &p, in, &r, &wet_aud);
+                fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00012f);
+                break;
+            default:
+                out = fx_distort(fx, &p, in);
+                r = out;
+                fx_env_step(&fx->env_wet, fm_fabsf(out), 0.014f, 0.00018f);
+                break;
+            }
+            out_l[i] = out;
+            dry_and_r[i] = r;
+        }
+    }
+
+    /* Global HOME Cloudy Reverb in series after every FX (0 CPU when reverb_send == 0). */
+    fx_home_reverb_block(fx, p_in, out_l, dry_and_r, n);
+}
+
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, float *out_r)
 {
-    float out, r, wet_aud = 0.0f, ai = fm_fabsf(in);
+    float dr = in, ol = 0.0f;
     (void)sample_rate;
-    if (p->fx_algo != fx->last_algo) { /* the ring/workspace is shared: re-init cleanly on mode change */
-        if (p->fx_algo == FX_CLOUDY_STRETCH)
-            cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_STRETCH);
-        else if (p->fx_algo == FX_CLOUDY_LOOP)
-            cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_LOOP);
-        else if (p->fx_algo == FX_CLOUDY_SPECTRAL)
-            cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_SPECTRAL);
-        else {
-            uint32_t j;
-            for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0;
-            for (j = 0; j < FX_N_GRAINS; j++) fx->grains[j].len = 0.0f;
-            fx->grain_fb = 0.0f;
-            fx->pp_back = fx_pp_time_s(p->fx_k[0], p->tempo_bpm) * 44100.0f;
-            fx->pp_lp[0] = fx->pp_lp[1] = 0.0f;
-        }
-        fx->last_algo = p->fx_algo;
-    }
-    fx_env_step(&fx->env_in, ai, 0.015f, 0.00022f);
-    switch (p->fx_algo) {
-    case FX_REVERB:
-        out = fx_reverb(fx, p, in, p->reverb_send, out_r); /* HOME's reverb send folded into this one pass */
-        fx_env_step(&fx->env_wet, 0.5f * (fm_fabsf(out) + fm_fabsf(*out_r)), 0.012f, 0.00010f);
-        return out;
-    case FX_GRAIN_CLOUD:
-        out = fx_grain_cloud(fx, p, in, &wet_aud);
-        r = out;
-        fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
-        break;
-    case FX_CLOUDY_STRETCH:
-        out = fx_cloudy_wrapped(fx, p, CLOUDY_MODE_STRETCH, in, &r, &wet_aud);
-        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00014f);
-        break;
-    case FX_CLOUDY_LOOP:
-        out = fx_cloudy_wrapped(fx, p, CLOUDY_MODE_LOOP, in, &r, &wet_aud);
-        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00014f);
-        break;
-    case FX_CLOUDY_SPECTRAL:
-        out = fx_cloudy_wrapped(fx, p, CLOUDY_MODE_SPECTRAL, in, &r, &wet_aud);
-        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00012f);
-        break;
-    case FX_GRAIN_BEADS:
-        out = fx_grain_beads(fx, p, in, &wet_aud);
-        r = out;
-        fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
-        break;
-    case FX_PINGPONG:
-        out = fx_pingpong(fx, p, in, &r, &wet_aud);
-        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00012f);
-        break;
-    default:
-        out = fx_distort(fx, p, in);
-        r = out;
-        fx_env_step(&fx->env_wet, fm_fabsf(out), 0.014f, 0.00018f);
-        break;
-    }
-    fx_reverb_send(fx, p->reverb_send, &out, &r); /* HOME's reverb, after every algorithm */
-    *out_r = r;
-    return out;
+    fx_process_block(fx, p, &dr, &ol, 0, LFODEST_NONE, 0.0f, 0.0f, LFODEST_NONE, 1u);
+    *out_r = dr;
+    return ol;
 }

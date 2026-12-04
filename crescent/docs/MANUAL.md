@@ -9,24 +9,23 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 
 | Control | Role |
 | --- | --- |
-| **Screen buttons** (`HOME`, `SEQ`, `ARP`, `SEL`, `ENV`, `EDIT`, `LFO`, `FX`, `GLO`) | Switch screens |
+| **Screen buttons** (`HOME`, `SEQ`, `ARP`, `SEL`, `ENV`, `EDIT`, `LFO`, `FX`, `GLO`) | Switch screens (the active screen's button stays lit bright) |
 | **`PRESET`** | Pick the active screen's mode or engine from a full-height menu |
 | **`K1`–`K4`** | Main performance knobs for the current screen |
 | **`SELECT`** | Hidden secondary dial (routing, mix, length, envelope shape) — appears top-left while turning |
 | **`ALGORITHM`** | Hidden character dial (Distort mode, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps cursor) — appears top-left while turning |
-| **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release) |
+| **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release; visual feedback on the keys) |
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** without changing octave (lights both OCT LEDs while frozen) |
-| **`PLAY`** | Start/stop transport & panic stuck notes |
+| **`PLAY`** | Start/stop transport (preserves currently held/latched notes; use `GLO → PANIC` to silence all) |
 | **`REC`** | Toggle live step recording (in `STEP` mode) |
-| **`SAVE`** | Save patch + ARP settings to flash |
+| **`SAVE`** | Save patch + ARP settings to flash (pulses slowly whenever the patch has unsaved edits) |
 
 ---
 
 ## Screens
 
-### HOME
-Shows tempo, octave, unsaved-change state, live dual-core audio CPU (`VOICES` on Core 1, `FX (CORE 2)` on Core 2),
-and `K4 = REVERB` (global Cloudy stereo reverb send applied after every master FX).
+### HOME — Global Cloudy Reverb
+Dedicated full-control stereo Cloudy Reverb running after whichever master FX is active: `SELECT` sets `MIX` (0% bypasses reverb for zero CPU), `K1` `DECAY`, `K2` `HI DAMP`, `K3` `LO DAMP`, and `K4` `WIDTH`, with a live acoustic-ring visualization.
 
 ### SEL — Oscillators (25 Engines)
 ![Plaity Swarm oscillator](img/plaity.png)
@@ -48,22 +47,24 @@ linear to logarithmic.
 
 ### LFO — 6-Shape Modulator
 `PRESET` picks `TRI`, `SQUARE`, `TURING`, `MARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (`CUTOFF`,
-`OSC K1–4`, `FX K1–4`); `K4` sets Depth. On `STEPS`, `ALGORITHM` picks the step and `K2` sets its level.
+`OSC K1–4`, `OSC KS/KA`, `FX K1–4`, `FX KS` Mix, `FX KA` Pitch/Curve); `K4` sets Depth. On `STEPS`, `ALGORITHM` picks the step and `K2` sets its level.
 
 ### ARP — Generative Arpeggiators & Drone
 ![Raintree arpeggiator](img/raintree.png)
 ![Turing arpeggiator](img/turing.png)
 ![Marbly arpeggiator](img/marbly.png)
 
+Switching between active Arp modes preserves your currently held/latched notes; `SELECT` consistently controls `LENGTH` across every pattern mode (`TURING`, `MARBLY`, `DRONE`, and `SEQ STEP`).
+
 - **`ARP`:** Classic arpeggiator (`K1` Subdiv, `K2` Octaves, `K3` Gate, `K4` Direction, `SELECT` Hold).
-- **`TURING`:** Mutating shift-register sequencer (`K1` Accent, `K2` Prob, `K3` Length, `K4` Range, `SELECT` Legato).
+- **`TURING`:** Mutating shift-register sequencer (`SELECT` Length, `K1` Prob, `K2` Accent, `K3` Legato, `K4` Range).
 - **`RAINTREE`:** Space-colonization branching tree arpeggiator (`K1` Speed, `K2` Centre, `K3` Spread, `K4` Bend, `SELECT` Topology).
-- **`MARBLY`:** Deja Vu cluster gates + Beta pitch shaper (`K1` Gates, `K2` Deja Vu with `LOCK` notch, `K3` Length, `K4` Spread, `SELECT` Bias).
-- **`DRONE`:** Latches the latest held note/chord (up to 3 notes in Poly) and runs a second Marbly modulator (`SELECT` Dest).
+- **`MARBLY`:** Deja Vu cluster gates + Beta pitch shaper (`SELECT` Length, `K1` Gates, `K2` Deja Vu with `LOCK` notch, `K3` Bias, `K4` Spread).
+- **`DRONE`:** Latches the latest held note/chord (up to 3 notes in Poly) and runs a second Marbly modulator (`SELECT` Length, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth).
 
 ### SEQ — Keys & Step Sequencer
-`PRESET` switches between `KEYS` (`K4` Chord Hold) and `STEP` (16-step polyphonic chord sequencer: `K1` Length,
-`K2` Rate, `SELECT` step cursor, `REC` live record, `PLAY` transport).
+`PRESET` switches between `KEYS` (`K4` Chord Hold) and `STEP` (16-step polyphonic chord sequencer: `SELECT` Length,
+`K1` Step cursor, `K2` Rate, `REC` live record, `PLAY` transport).
 
 ### FX — Dual-Core Stereo Master Effects
 ![Cloudy Granular FX](img/cloudy_granular.png)
@@ -74,17 +75,16 @@ linear to logarithmic.
 and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.
 
 - **`DISTORT`:** 6 modes on `ALGORITHM` (`S-CURVE`, `HARD CLIP`, `FOLDBACK`, `TRI CLIP`, `SHRED`, `BITCRUSH`).
-- **`REVERB`:** Cloudy stereo reverb (`DECAY`, `HI DAMP`, `LO DAMP`, `WIDTH`).
 - **`CLOUDY GRANULAR`:** 8-grain overlap-add texture granulator (`POSITION`, `SIZE`, `DENSITY`, `TEXTURE` with diffuser past 75%).
 - **`CLOUDY STRETCH`:** WSOLA pitch-shifter / time-stretcher (`POSITION`, `SIZE`, `FEEDBACK`, `TEXTURE`).
 - **`CLOUDY LOOPING DELAY`:** Variable-speed tape & pitch-shifted delay (`TIME`, `SIZE`, `FEEDBACK`, `TEXTURE`); when frozen, turns into a seamless crossfaded micro-looper (`START`, `LENGTH`, `PITCH`).
-- **`CLOUDY SPECTRAL`:** 22.05 kHz 2048-pt pipelined STFT phase vocoder (`POSITION` across 6 spectral textures, `WARP`, `DENSITY`, `TEXTURE` bin quantization/filtering).
+- **`CLOUDY SPECTRAL`:** 22.05 kHz 1024-pt pipelined STFT phase vocoder (`POSITION` across 6 spectral textures, `WARP`, `DENSITY`, `TEXTURE` bin quantization/filtering).
 - **`BEADY`:** Granular delay (`TIME`, `SIZE`, `DENSITY`, `FEEDBACK`; turn `SIZE` fully clockwise for pure tape delay).
 - **`PING PONG`:** Tempo-synced stereo ping-pong delay (`TIME`, `FEEDBACK`, `TONE`, `WIDTH`).
 
-### GLO — Global Settings
+### GLO — Global Settings & Performance Monitor
 `PRESET` moves the cursor; `SELECT` or `K4` edits `TEMPO`, `VOICES` (`POLY x3`, `MONO`, `UNISON x2`, `UNISON x3`),
-`CLOCK`, `MIDI CH`, `PANIC`, and `ABOUT`.
+`CLOCK`, `MIDI CH`, `PANIC` (silences all voices & clears latched notes), `PERF` (live dual-core CPU, Peak, Late blocks, Voices/FX split — turn `SELECT`/`K4` to reset Peak), and `ABOUT`.
 
 ---
 

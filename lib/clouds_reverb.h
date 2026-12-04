@@ -31,6 +31,8 @@ void clouds_reverb_init(clouds_reverb_t *r);
 void clouds_reverb_set(clouds_reverb_t *r, float amount, float time, float diffusion, float lp, float input_gain);
 /* one stereo frame, in place */
 void clouds_reverb_process(clouds_reverb_t *r, float *l, float *rr);
+/* n stereo frames, in place (amortizes call & Clouds FxEngine loop overhead across the audio block) */
+void clouds_reverb_process_block(clouds_reverb_t *r, float *l, float *rr, uint32_t n);
 #ifdef __cplusplus
 }
 #endif

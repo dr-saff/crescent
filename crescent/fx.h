@@ -1,14 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 the Crescent project */
 /* FX: one shared master-bus effect (not per-voice), picked by PRESET: Typhon-inspired multi-mode distortion/bitcrush
- * (ALGORITHM switches curves), Cloudy reverb (lib/clouds_reverb.h), four Cloudy modes (Granular, Stretch, Looping Delay,
- * Spectral), Beady granular/delay, and stereo Ping Pong delay. */
+ * (ALGORITHM switches curves), four Cloudy modes (Granular, Stretch, Looping Delay, Spectral), Beady granular/delay,
+ * and stereo Ping Pong delay — followed in series by the global Cloudy stereo reverb controlled on HOME. */
 #pragma once
 #include "state.h"
 #include "cloudy_fx.h"
 
 void fx_init(fx_state_t *fx);
 
+/* Block-level master FX + global HOME Cloudy Reverb (called on Core 2).
+ * dry_and_r[n]: mono dry input in, stereo R output written back in place; out_l[n]: stereo L output.
+ * Handles LFO and DRONE modulation of FX K1-K4, FX KS (MIX), and FX KA (PITCH / DISTORT curve). */
+void fx_process_block(fx_state_t *fx, const patch_t *p, float *dry_and_r, float *out_l,
+                      const float *lfo, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest, uint32_t n);
 /* in: one mono sample (the mixed voices). Returns L; writes R to *out_r. */
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, float *out_r); /* returns L */
 /* FX_PINGPONG's TIME: K1 picks a note value (at the tempo, up to the ring's 0.9 s) */

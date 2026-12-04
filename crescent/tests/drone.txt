@@ -26,20 +26,20 @@ wait 300
 expect drone_notes 1
 expect drone_note0 55
 
-# the modulator moves (1/16 steps, full depth, no deja vu lock)
+# the modulator moves (1/16 steps, full depth, no deja vu lock); K3 is DEST, SELECT is LENGTH
 turn K1 -10
 turn K4 20
 turn K2 -50
 expect drone_mark 0
 wait 1500
 expect drone_diff_pmil >50
-turn SELECT 5
-expect drone_dest 6
+turn K3 7
+expect drone_dest 8
 wait 300
 shot drone_fx.png
 
 # MONO: one note even from a chord
-turn SELECT -5
+turn K3 -7
 tap GLO
 turn PRESET 1
 wait 50

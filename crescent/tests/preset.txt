@@ -19,7 +19,7 @@ expect seq_mode 1
 tap GLO
 turn ALGO 1
 wait 30
-expect glo_item 4
+expect glo_item 5
 turn PRESET 1
 wait 30
-expect glo_item 5
+expect glo_item 6

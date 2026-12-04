@@ -41,3 +41,24 @@ extern "C" void clouds_reverb_process(clouds_reverb_t *r, float *l, float *rr)
     *l = f.l;
     *rr = f.r;
 }
+
+extern "C" void clouds_reverb_process_block(clouds_reverb_t *r, float *l, float *rr, uint32_t n)
+{
+    clouds::Reverb *v = rv(r);
+    clouds::FloatFrame tmp[32];
+    uint32_t off = 0;
+    while (off < n) {
+        uint32_t chunk = n - off;
+        if (chunk > 32u) chunk = 32u;
+        for (uint32_t i = 0; i < chunk; ++i) {
+            tmp[i].l = l[off + i];
+            tmp[i].r = rr[off + i];
+        }
+        v->Process(tmp, chunk);
+        for (uint32_t i = 0; i < chunk; ++i) {
+            l[off + i] = tmp[i].l;
+            rr[off + i] = tmp[i].r;
+        }
+        off += chunk;
+    }
+}

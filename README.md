@@ -27,25 +27,25 @@
   - Flash-backed polyphonic **Sampler** (factory bank built in; upload custom multi-sample banks via `web/sampler/`)
 - **6-Mode Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with pre-filter overdrive (`DRIVE`), envelope amount (`SELECT`), and key tracking.
 - **Continuous-Shape ADSR (`ENV`):** Smooth exponential → linear → logarithmic envelope shaping (`SELECT`).
-- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing**, **Marbly**, looping **ASR**, and 16-step **Steps**, routing to filter cutoff, oscillator K1–K4, or FX K1–K4.
+- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing**, **Marbly**, looping **ASR**, and 16-step **Steps**, routing to filter cutoff, oscillator K1–K4/KS/KA, or FX K1–K4/KS/KA (Mix & Pitch/Curve).
 - **Generative Sequencers & Arpeggiators (`SEQ` / `ARP`):**
-  - `SEQ`: Live **Keys** (with chord hold) and 16-step polyphonic **Step** sequencer.
-  - `ARP`: **Arp**, **Turing** (mutating shift register), **Raintree** (space-colonization tree-growth arpeggiator), **Marbly** (Deja Vu clusters + Beta pitch shaper), and **Drone** (latched chord + dedicated Marbly modulator).
-- **Dual-Core Stereo Master FX (`FX`) + Global Cloudy Reverb (`HOME` K4):**
+  - `SEQ`: Live **Keys** (with chord hold) and 16-step polyphonic **Step** sequencer (`SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`).
+  - `ARP`: **Arp**, **Turing** (mutating shift register), **Raintree** (space-colonization tree-growth arpeggiator), **Marbly** (Deja Vu clusters + Beta pitch shaper), and **Drone** (latched chord + dedicated Marbly modulator). Switching Arp modes or pressing `PLAY/STOP` keeps your held notes (`GLO → PANIC` clears all).
+- **Dual-Core Stereo Master FX (`FX`) + Full Global Cloudy Reverb (`HOME`):**
+  - **`HOME` — Global Cloudy Reverb:** Runs after every master FX with full controls (`SELECT` Mix, `K1` Decay, `K2` Hi Damp, `K3` Lo Damp, `K4` Width) and live acoustic-ring visualization.
   - **Distort** (6 modes on `ALGORITHM`: S-Curve, Hard Clip, Foldback, Tri Clip, Shred, Bitcrush)
-  - **Reverb** (Cloudy stereo reverb with Decay, Hi Damp, Lo Damp, Width)
   - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
   - **Cloudy Stretch** — WSOLA pitch-shifter / time-stretcher with cross-correlation splice alignment
   - **Cloudy Looping Delay** — tape/pitch-shifted delay that freezes into a crossfaded micro-looper
-  - **Cloudy Spectral** — 22.05 kHz 2048-pt pipelined STFT spectral freeze, frequency warp, and quantization
+  - **Cloudy Spectral** — 22.05 kHz 1024-pt pipelined STFT spectral freeze, frequency warp, and quantization
   - **Beady** — pitched granular delay & tape delay mode
   - **Ping Pong** — tempo-synced stereo ping-pong delay
 - **Controls without shift layers:**
-  - `PRESET` picks each screen's mode/engine from a full-height list.
+  - `PRESET` picks each screen's mode/engine from a full-height list; the active page button stays lit and `SAVE` pulses slowly whenever the patch has unsaved edits.
   - `K1`–`K4` are always-visible performance dials.
-  - `SELECT` sets routing/mix/length; `ALGORITHM` sets secondary character (Distort curve, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
+  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (Distort curve, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
   - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** without shifting octave.
-- **USB Audio (in/out) & USB MIDI**, 3-voice Poly / Mono / Unison x2 / Unison x3 (`GLO`), and dual-core audio rendering (voices on Core 1, master FX on Core 2).
+- **USB Audio (in/out) & USB MIDI**, 3-voice Poly / Mono / Unison x2 / Unison x3 and live performance monitor (`GLO → PERF`), and dual-core audio rendering (voices on Core 1, master FX + global Reverb on Core 2).
 
 ---
 

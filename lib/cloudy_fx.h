@@ -44,6 +44,10 @@ void cloudy_fx_init(void *workspace, size_t workspace_bytes, int mode);
 /* Process one mono input sample at 44.1 kHz, producing stereo wet output (out_l, out_r). */
 void cloudy_fx_process(void *workspace, const cloudy_params_t *p, float in, float *out_l, float *out_r);
 
+/* Process n mono input samples at 44.1 kHz, producing stereo wet output (out_l[n], out_r[n]). */
+void cloudy_fx_process_block(void *workspace, const cloudy_params_t *p, const float *in,
+                             float *out_l, float *out_r, uint32_t n);
+
 /* Snapshot lightweight telemetry for the FX screen visualization (safe from main loop). */
 void cloudy_fx_viz(const void *workspace, int mode, cloudy_viz_t *out);
 
