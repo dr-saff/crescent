@@ -111,7 +111,7 @@ typedef struct {
 } voice_t;
 
 /* ------------------------------------------------------------------ sequencer --- */
-#define STEP_NOTES 4           /* a step holds a chord: the arp's input, as keys held would be */
+#define STEP_NOTES 12          /* a step holds up to a 12-note chord: the arp's input, as keys held would be */
 typedef struct {
     int8_t notes[STEP_NOTES];  /* NOTE_NONE: unused slots; all NOTE_NONE: an empty step */
 } step_t;

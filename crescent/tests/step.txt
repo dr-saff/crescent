@@ -61,3 +61,25 @@ wait 2000
 expect seq_running 1
 shot step_playing.png
 tap PLAY
+
+# Up to 12 notes per step (13th drops the oldest, staying at 12)
+turn K1 1
+wait 30
+tapkey 0
+tapkey 1
+tapkey 2
+tapkey 3
+tapkey 4
+tapkey 5
+tapkey 6
+tapkey 7
+tapkey 8
+tapkey 9
+tapkey 10
+tapkey 11
+wait 30
+expect seq_cursor_notes 12
+tapkey 12
+wait 30
+expect seq_cursor_notes 12
+
