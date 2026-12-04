@@ -79,6 +79,7 @@ python3 tools/fm1_install.py crescent/build/crescent.fwsc --yes
   - **Minimal / hidden-dials mode:** Hide the bottom `K1–K4` dials so visualizations take over the full screen (showing dials transiently only while turned).
   - **Animated parameter glyphs (Elektron Syntakt–style and beyond):** Replace standard rotary dials with expressive, bespoke per-parameter animations.
 - **Presets (save & recall):** Multi-slot patch storage in flash for saving, naming, and recalling user patches directly on the FM-1.
+- **User presets & custom samples (preserved across firmware updates):** Let players import/export their own presets and custom sample banks (e.g., via Web MIDI / companion uploader or SD/USB storage) and keep them intact across firmware updates.
 - **Crescent vs. Full Moon mode:** Curated **Crescent** mode (focused, streamlined set of the best engines/options) alongside an optional **Full Moon** mode unlocking every engine, mode, and advanced option.
 
 ---
