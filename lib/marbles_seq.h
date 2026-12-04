@@ -46,6 +46,17 @@ typedef struct {
     uint8_t last_fire_step;      /* gate step index of most recently fired marble (0..15, 0xFF=none) */
     uint8_t last_fire_sub;       /* sub-pulse index of most recently fired marble (0..3) */
     uint8_t started;             /* 0 until the first step has been entered */
+
+    /* 1-step lookahead for the spinning-wheel -> target-cup visualization (zero audio latency):
+     * marbles leave the wheel's 3 o'clock launcher ahead of the beat and land right as the note plays. */
+    float cur_u[4];              /* note uniforms for current beat's sub-pulses 0..cur_subdiv-1 */
+    float next_g;                /* pre-rolled gate uniform for upcoming beat */
+    float next_u[4];             /* pre-rolled note uniforms for upcoming beat's sub-pulses */
+    uint8_t next_beat;           /* upcoming metric beat index (0..length-1) */
+    uint8_t next_u_n;            /* number of pre-rolled sub-pulse note uniforms in next_u[] */
+    uint8_t next_ready;          /* 1 once next_* is populated */
+    uint32_t hit_ms[16];         /* plat_ms() of last marble impact per sorted held-note cup */
+    int8_t hit_note;             /* last fired MIDI note (-1 if none) */
 } marbles_t;
 
 static inline uint32_t marbles__xorshift32(uint32_t *state)
@@ -270,6 +281,23 @@ static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shape
     return sorted[0];
 }
 
+/* Maps a fired MIDI note back to its held-note target compartment index (0..n-1) by pitch class,
+ * breaking octave ties toward the nearest held note. */
+static inline int marbles_pick_cup(const int8_t sorted[], int n, int8_t note)
+{
+    int i, best = 0, best_dist = 999;
+    if (n <= 1) return 0;
+    for (i = 0; i < n; i++) {
+        int d = (int)note - (int)sorted[i];
+        int pc = d % 12;
+        if (pc == 0) {
+            int ad = d < 0 ? -d : d;
+            if (ad < best_dist) { best_dist = ad; best = i; }
+        }
+    }
+    return best;
+}
+
 static inline void marbles_init(marbles_t *m, uint32_t seed)
 {
     int s, sub;
@@ -285,7 +313,9 @@ static inline void marbles_init(marbles_t *m, uint32_t seed)
         for (sub = 0; sub < 4; sub++)
             m->viz_u[s][sub] = m->note_seq.loop[(s + sub) % MARBLES_MAX_LEN];
         m->viz_g[s] = marbles_rseq_slot(&m->gate_seq, (uint8_t)s);
+        m->hit_ms[s] = 0u;
     }
+    for (sub = 0; sub < 4; sub++) { m->cur_u[sub] = 0.5f; m->next_u[sub] = 0.5f; }
     m->beat = (uint8_t)(m->length - 1); /* the first base step lands on beat 0, as the sequences' own step */
     m->cur_subdiv = 0;
     m->cur_sub_idx = 0;
@@ -293,6 +323,11 @@ static inline void marbles_init(marbles_t *m, uint32_t seed)
     m->last_fire_step = 0xFFu;
     m->last_fire_sub = 0;
     m->started = 0;
+    m->next_g = m->viz_g[0];
+    m->next_beat = 0;
+    m->next_u_n = 0;
+    m->next_ready = 0;
+    m->hit_note = -1;
 }
 
 static inline void marbles_set_length(marbles_t *m, uint8_t length)
@@ -304,6 +339,8 @@ static inline void marbles_set_length(marbles_t *m, uint8_t length)
     marbles_rseq_set_length(&m->note_seq, length);
     if (m->beat >= length)
         m->beat = (uint8_t)(m->beat % length);
+    if (m->next_ready)
+        m->next_beat = (uint8_t)((m->beat + 1u) % length);
     if (m->last_fire_step != 0xFFu && m->last_fire_step >= length)
         m->last_fire_step = 0xFFu;
 }

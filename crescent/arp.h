@@ -34,3 +34,6 @@ void arp_panic(arp_t *a, voice_t v[POLY]);
  * the audio ISR): a one-shot, not sample-rate work -- see plat.h's "control task only" convention. */
 void arp_raintree_grow(arp_t *a, int topology);
 extern const char *const RT_TOPOLOGY_NAMES[N_RT_TOPOLOGY];
+
+/* Held/latched notes compacted and sorted ascending into out[]; returns count (0..ARP_MAX_HELD). */
+int arp_held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD]);

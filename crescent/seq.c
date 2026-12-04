@@ -145,15 +145,24 @@ void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 
 void seq_toggle_rec(seq_t *s) { s->recording = (uint8_t)!s->recording; }
 
+/* Precomputed 1 / (SEQ_RATE_QN[i] * 60 * 44100): turns two per-sample float divides into one multiply */
+static const float SEQ_RATE_INV_S[N_SEQRATE] = {
+    1.0f / (0.25f * 60.0f * 44100.0f),
+    1.0f / (0.50f * 60.0f * 44100.0f),
+    1.0f / (1.00f * 60.0f * 44100.0f),
+    1.0f / (2.00f * 60.0f * 44100.0f),
+    1.0f / (4.00f * 60.0f * 44100.0f),
+    1.0f / (8.00f * 60.0f * 44100.0f),
+    1.0f / (16.0f * 60.0f * 44100.0f),
+    1.0f / (32.0f * 60.0f * 44100.0f)
+};
+
 void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
 {
-    float samples_per_step;
     if (s->mode != SEQ_STEP || !s->running)
         return;
-    samples_per_step = SEQ_RATE_QN[s->rate % N_SEQRATE] * 60.0f / p->tempo_bpm * 44100.0f; /* RATE */
-    if (samples_per_step < 1.0f) samples_per_step = 1.0f;
 
-    s->clock_phase += 1.0f / samples_per_step;
+    s->clock_phase += p->tempo_bpm * SEQ_RATE_INV_S[s->rate % N_SEQRATE];
     if (s->clock_phase >= 1.0f) {
         s->clock_phase -= 1.0f;
         int i;

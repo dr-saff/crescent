@@ -167,11 +167,14 @@ int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_m
  * oscillators directly rather than as an outgoing MIDI Pitch Bend message, per docs/ALPHA.md). Note identity
  * (voice stealing, voice_note_off's matching, key tracking) stays the nearest integer semitone; only the
  * oscillators' actual frequency sees the offset. */
+static uint8_t voice_filter_div;
+
 int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
 {
     int i, free_i = -1, oldest_i = 0;
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
+    voice_filter_div = 0;
     if (vmode != VMODE_POLY) {
         mono_stack_push(note);
         mono_play(v, note, cents, velocity01, 1, now_ms);
@@ -298,9 +301,11 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
         for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
         if (plaits) { aux_mix = mk[3]; pmk = mk; }
     }
+    int do_filter = (voice_filter_div == 0u);
+    if (++voice_filter_div >= 8u) voice_filter_div = 0u;
     for (i = 0; i < POLY; i++) {
         voice_t *vv = &v[i];
-        float raw, env_val, cutoff, filtered;
+        float raw, env_val, filtered;
         if (vv->note == NOTE_NONE)
             continue;
 
@@ -317,12 +322,14 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
             raw = fm_tanhf(raw * drive_amt);
         }
 
-        cutoff = p->filter_cutoff_hz + p->filter_env_amt * env_val * 8000.0f
-               + lfo_cutoff_hz
-               + p->filter_cutoff_hz * (fm_exp2f(p->filter_keytrack * (float)(vv->note - 60) / 12.0f) - 1.0f);
-        if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
-            cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
-        filter_multi_set(&vv->filter, p->filter_type, cutoff, p->filter_reso, sample_rate);
+        if (do_filter) {
+            float cutoff = p->filter_cutoff_hz + p->filter_env_amt * env_val * 8000.0f + lfo_cutoff_hz;
+            if (p->filter_keytrack > 0.001f || p->filter_keytrack < -0.001f)
+                cutoff += p->filter_cutoff_hz * (fm_exp2f(p->filter_keytrack * (float)(vv->note - 60) * (1.0f / 12.0f)) - 1.0f);
+            if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
+                cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
+            filter_multi_set(&vv->filter, p->filter_type, cutoff, p->filter_reso, sample_rate);
+        }
         filtered = filter_multi_process(&vv->filter, raw);
         sum += filtered * env_val * vv->vel;
     }

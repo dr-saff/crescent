@@ -951,25 +951,23 @@ static void lfo_step(void)
 }
 
 /* The LFO's output for this sample, depth applied: what the destinations add (voice.c, the FX in app_render). */
-static float lfo_process(void)
+static float lfo_process(float step_inc, float asr_period, float rate_inc)
 {
     float v;
     if (patch.lfo_shape == LFO_ASR) {
-        float period = lfo_asr_period();
         lfo_asr_t += 1.0f / 44100.0f;
-        if (lfo_asr_t >= period) lfo_asr_t -= period;
-        if (lfo_asr_t >= period || lfo_asr_t < 0.0f) lfo_asr_t = 0.0f; /* the times just shrank under it */
+        if (lfo_asr_t >= asr_period) lfo_asr_t -= asr_period;
+        if (lfo_asr_t >= asr_period || lfo_asr_t < 0.0f) lfo_asr_t = 0.0f; /* the times just shrank under it */
         return (lfo_asr_at(lfo_asr_t) * 2.0f - 1.0f) * patch.lfo_depth;
     }
     if (patch.lfo_shape == LFO_TURING || patch.lfo_shape == LFO_MARBLES || patch.lfo_shape == LFO_STEPS) {
-        float spstep = LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f / patch.tempo_bpm * 44100.0f;
-        lfo_step_phase += 1.0f / spstep;
+        lfo_step_phase += step_inc;
         if (lfo_step_phase >= 1.0f) { lfo_step_phase -= 1.0f; lfo_step(); }
         lfo_step_out += (lfo_step_target - lfo_step_out) * 0.008f; /* ~3 ms: steps, without clicks */
         /* MARBLES: SPREAD is the depth (0% holds still), as on the module */
         return lfo_step_out * (patch.lfo_shape == LFO_MARBLES ? 1.0f : patch.lfo_depth);
     }
-    lfo_phase += patch.lfo_rate_hz / 44100.0f;
+    lfo_phase += rate_inc;
     if (lfo_phase >= 1.0f) lfo_phase -= 1.0f;
     v = patch.lfo_shape == LFO_SQUARE ? (lfo_phase < 0.5f ? 1.0f : -1.0f) : 4.0f * fm_fabsf(lfo_phase - 0.5f) - 1.0f;
     return v * patch.lfo_depth;
@@ -981,10 +979,9 @@ static marbles_rseq_t dr_seq;
 static uint32_t dr_rng = 0x44524F4Eu;
 static uint8_t dr_beat;
 static float dr_phase, dr_target, dr_out;
-static float drone_process(void)
+static float drone_process(float dr_inc)
 {
-    float spstep = LFODIV_QN[arp.dr_div % N_LFODIV] * 60.0f / patch.tempo_bpm * 44100.0f;
-    dr_phase += 1.0f / spstep;
+    dr_phase += dr_inc;
     if (dr_phase >= 1.0f) {
         float u;
         dr_phase -= 1.0f;
@@ -1028,6 +1025,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i, tv = 0, t, prev = fx_cur ^ 1u;
     float gain = (float)master_q12 / 4096.0f;
+    float lfo_inc = patch.tempo_bpm / (LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f * 44100.0f);
+    float lfo_asr_per = patch.lfo_shape == LFO_ASR ? lfo_asr_period() : 1.0f;
+    float lfo_rate_inc = patch.lfo_rate_hz * (1.0f / 44100.0f);
+    float dr_inc = patch.tempo_bpm / (LFODIV_QN[arp.dr_div % N_LFODIV] * 60.0f * 44100.0f);
     int handed;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in();
@@ -1039,9 +1040,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     for (i = 0; i < n; i++) {
         mod_t m;
         m.dest[0] = patch.lfo_dest;
-        m.v[0] = lfo_process();
+        m.v[0] = lfo_process(lfo_inc, lfo_asr_per, lfo_rate_inc);
         m.dest[1] = fx_dr_dest[fx_cur];
-        m.v[1] = m.dest[1] != LFODEST_NONE ? drone_process() : 0.0f;
+        m.v[1] = m.dest[1] != LFODEST_NONE ? drone_process(dr_inc) : 0.0f;
         lfo_last = m.v[0];
         mod_last = m;
         if (i == 0) fx_dr0[fx_cur] = m.v[1];
@@ -1522,56 +1523,229 @@ static void draw_marble_dot(int32_t cx, int32_t cy, uint16_t body, uint16_t shad
     cv_pset(cx + 1, cy + 2, shadow);
 }
 
-/* MARBLES visualization: tiny 3D-shaded marbles plotted with X = time (fixed tight step pitch, centered,
- * spanning full width only at length=16) and Y = shaped pitch distribution (grouped near center/bias at low
- * spread, reaching full vertical space only at maximal spread; invariant to held keyboard notes). */
+static void draw_marble_small(int32_t cx, int32_t cy, uint16_t body, uint16_t shadow)
+{
+    cv_rect(cx - 1, cy - 1, 3, 3, body);
+    cv_pset(cx - 1, cy - 1, CR_WHITE);
+    cv_pset(cx + 1, cy + 1, shadow);
+}
+
+static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, float t)
+{
+    float tt = fm_clampf(t, 0.0f, 1.0f);
+    float arc = -18.0f * tt * (1.0f - tt);
+    int32_t mx = sx + (int32_t)((float)(ex - sx) * tt + 0.5f);
+    int32_t my = sy + (int32_t)((float)(ey - sy) * tt + arc + 0.5f);
+    if (tt > 0.14f) {
+        float t1 = tt - 0.11f;
+        float a1 = -18.0f * t1 * (1.0f - t1);
+        cv_pset(sx + (int32_t)((float)(ex - sx) * t1 + 0.5f),
+                sy + (int32_t)((float)(ey - sy) * t1 + a1 + 0.5f), CR_YELLOW_DIM);
+    }
+    if (tt > 0.26f) {
+        float t2 = tt - 0.22f;
+        float a2 = -18.0f * t2 * (1.0f - t2);
+        cv_pset(sx + (int32_t)((float)(ex - sx) * t2 + 0.5f),
+                sy + (int32_t)((float)(ey - sy) * t2 + a2 + 0.5f), C_DIM);
+    }
+    if (tt > 0.80f) draw_marble_dot(mx, my, CR_GREEN, CR_GREEN_DIM);
+    else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+}
+
+/* MARBLY visualization:
+ *   Left:  spinning wheel with LENGTH compartments rotating in rhythm with tempo; populated gate compartments
+ *          hold yellow marbles while rests stay empty. The 3 o'clock chute launches marbles ahead of the beat.
+ *   Right: target catch compartments, one per held/sequenced note, positioned vertically by SPREAD & BIAS.
+ *          Using 1-step lookahead, each marble arcs across and lands in its target cup right as the note plays,
+ *          making the target recoil/vibrate and flash green. */
 static void draw_marbles(void)
 {
-    const int32_t y0 = CONTENT_Y0, y1 = CONTENT_Y1;
-    const int32_t py0 = y0 + 4, py1 = y1 - 4;
+    static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    const float FLIGHT_LEAD = 0.72f;
+    const int32_t wx = 60, wy = 88, R = 47, r_in = 13;
+    const int32_t tx = 194, ty_top = 30, ty_bot = 152;
     const marbles_t *m = &arp.mb;
-    const float step_px = fm_clampf(216.0f / (float)(m->length ? m->length : 1), 1.0f, 27.0f); /* the width, centred */
-    const float span_w = (float)m->length * step_px;
-    const float x_start = 120.0f - 0.5f * span_w;
-    int32_t line_x0 = (int32_t)(x_start - 4.0f), line_x1 = (int32_t)(x_start + span_w + 4.0f);
-    uint8_t s, sub;
-    int have_active = 0;
-    int32_t act_x = 0, act_y = 0;
+    uint8_t L = m->length ? m->length : 1u;
+    uint32_t now_ms = plat_ms();
+    int8_t sorted[ARP_MAX_HELD];
+    int n_held = arp_held_sorted(&arp, sorted);
+    int n_cups = n_held > 0 ? n_held : 3;
+    int32_t cup_y[ARP_MAX_HELD];
+    float wheel_pos = m->started ? ((float)m->beat + arp.clock_phase + FLIGHT_LEAD) : 0.0f;
+    float sector_a = FM_TWO_PI / (float)L;
+    int any_flying = 0;
+    int32_t i;
+    uint8_t s;
 
-    if (line_x0 < 8) line_x0 = 8;
-    if (line_x1 > 232) line_x1 = 232;
-    cv_line(line_x0, (y0 + y1) / 2, line_x1, (y0 + y1) / 2, C_LINE);
-
-    if (m->deja_vu > MARBLES_LOCK_HI) { /* DEJA VU shuffles: the note loop in its order, the read head jumping */
-        for (s = 0; s < m->length; s++) {
-            float y_norm = marbles_shape(marbles_rseq_slot(&m->note_seq, s), m->spread, m->bias);
-            int32_t mx = (int32_t)(x_start + ((float)marbles_rseq_cell(&m->note_seq, s) + 0.5f) * step_px + 0.5f);
-            int32_t my = py1 - (int32_t)(y_norm * (float)(py1 - py0) + 0.5f);
-            if (s == m->note_seq.step && m->last_fire_step != 0xFFu) { have_active = 1; act_x = mx; act_y = my; }
-            else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
-        }
-        if (have_active) draw_marble_dot(act_x, act_y, CR_GREEN, CR_GREEN_DIM);
-        return;
+    /* 1. Compute right-side target compartment vertical positions shaped by SPREAD and BIAS */
+    if (n_cups > ARP_MAX_HELD) n_cups = ARP_MAX_HELD;
+    for (i = 0; i < n_cups; i++) {
+        float u_i = (n_cups == 1) ? 0.5f : (0.06f + 0.88f * (float)i / (float)(n_cups - 1));
+        float y_norm = marbles_shape(u_i, m->spread, m->bias);
+        cup_y[i] = ty_bot - (int32_t)(y_norm * (float)(ty_bot - ty_top) + 0.5f);
     }
-    for (s = 0; s < m->length; s++) {
-        float g = m->viz_g[s]; /* the gate value last played on this beat */
-        uint8_t subdiv = marbles_step_subdiv(g, s, m->gates);
-        for (sub = 0; sub < subdiv; sub++) {
-            float u_note = m->viz_u[s][sub];
-            float y_norm = marbles_shape(u_note, m->spread, m->bias);
-            int32_t mx = (int32_t)(x_start + ((float)s + ((float)sub + 0.5f) / (float)subdiv) * step_px + 0.5f);
-            int32_t my = py1 - (int32_t)(y_norm * (float)(py1 - py0) + 0.5f);
-            if (s == m->last_fire_step && sub == m->last_fire_sub) {
-                have_active = 1;
-                act_x = mx;
-                act_y = my;
-            } else {
-                draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+    /* Exact O(N) non-overlap sweep so compressed cups (low SPREAD or extreme BIAS) stack cleanly without overlap */
+    if (n_cups > 1) {
+        int32_t min_gap = (n_cups <= 6) ? 14 : (n_cups <= 9) ? 12 : 9;
+        for (i = n_cups - 2; i >= 0; i--)
+            if (cup_y[i] < cup_y[i + 1] + min_gap) cup_y[i] = cup_y[i + 1] + min_gap;
+        if (cup_y[0] > ty_bot) {
+            int32_t sh = cup_y[0] - ty_bot;
+            for (i = 0; i < n_cups; i++) cup_y[i] -= sh;
+            for (i = 1; i < n_cups; i++)
+                if (cup_y[i] > cup_y[i - 1] - min_gap) cup_y[i] = cup_y[i - 1] - min_gap;
+        }
+        if (cup_y[n_cups - 1] < ty_top) {
+            int32_t sh = ty_top - cup_y[n_cups - 1];
+            for (i = 0; i < n_cups; i++) cup_y[i] += sh;
+        }
+        for (i = 0; i < n_cups; i++) {
+            if (cup_y[i] < ty_top) cup_y[i] = ty_top;
+            if (cup_y[i] > ty_bot) cup_y[i] = ty_bot;
+        }
+    }
+
+    /* 2. Spinning wheel rim (with 3 o'clock launch opening), inner hub, and LENGTH radial spokes */
+    for (i = 0; i < 72; i++) {
+        float a = FM_TWO_PI * (float)i / 72.0f;
+        if (a < 0.14f || a > FM_TWO_PI - 0.14f) continue; /* 3 o'clock launch slot */
+        cv_pset(wx + (int32_t)fm_floorf((float)R * fm_cosf(a) + 0.5f),
+                wy + (int32_t)fm_floorf((float)R * fm_sinf(a) + 0.5f), C_DIM);
+    }
+    for (i = 0; i < 32; i++) {
+        float a = FM_TWO_PI * (float)i / 32.0f;
+        cv_pset(wx + (int32_t)fm_floorf((float)r_in * fm_cosf(a) + 0.5f),
+                wy + (int32_t)fm_floorf((float)r_in * fm_sinf(a) + 0.5f), C_DIM);
+    }
+    if (L > 1u) {
+        for (s = 0; s < L; s++) {
+            float a = (wheel_pos - ((float)s - 0.5f)) * sector_a;
+            float ca = fm_cosf(a), sa = fm_sinf(a);
+            int32_t x0 = wx + (int32_t)fm_floorf((float)r_in * ca + 0.5f);
+            int32_t y0 = wy + (int32_t)fm_floorf((float)r_in * sa + 0.5f);
+            int32_t x1 = wx + (int32_t)fm_floorf((float)(R - 1) * ca + 0.5f);
+            int32_t y1 = wy + (int32_t)fm_floorf((float)(R - 1) * sa + 0.5f);
+            cv_line(x0, y0, x1, y1, s == 0u ? C_GRAY : C_LINE);
+        }
+    } else {
+        /* LENGTH == 1: single rotating tempo hand so wheel motion stays visible */
+        float a = wheel_pos * FM_TWO_PI;
+        cv_line(wx + (int32_t)((float)r_in * fm_cosf(a)), wy + (int32_t)((float)r_in * fm_sinf(a)),
+                wx + (int32_t)((float)(R - 2) * fm_cosf(a)), wy + (int32_t)((float)(R - 2) * fm_sinf(a)), C_LINE);
+    }
+
+    /* 3. Populated gate compartments on the wheel (empty compartments stay dark) */
+    for (s = 0; s < L; s++) {
+        float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
+        uint8_t subdiv = marbles_step_subdiv(g_s, s, m->gates);
+        int32_t n_show = (int32_t)subdiv;
+        float a_mid;
+        if (subdiv == 0u) continue;
+        /* Subtract marbles that have already left this compartment and are currently in flight / fired */
+        if (m->started && m->next_ready && s == m->next_beat) {
+            uint8_t sub;
+            for (sub = 0; sub < subdiv; sub++) {
+                float tl = (1.0f - arp.clock_phase) + (float)sub / (float)subdiv;
+                if (tl <= FLIGHT_LEAD) n_show--;
+            }
+        } else if (m->started && s == m->beat) {
+            uint8_t sub;
+            n_show -= (int32_t)m->cur_sub_idx;
+            for (sub = m->cur_sub_idx; sub < subdiv; sub++) {
+                float tl = (float)sub / (float)subdiv - arp.clock_phase;
+                if (tl <= FLIGHT_LEAD) n_show--;
+            }
+        }
+        if (n_show <= 0) continue;
+        a_mid = (wheel_pos - (float)s) * sector_a;
+        {
+            float ca = fm_cosf(a_mid), sa = fm_sinf(a_mid);
+            int small = (L >= 11u && n_show >= 2) || (n_show >= 3);
+            for (i = 0; i < n_show; i++) {
+                float rad = (n_show == 1) ? 31.0f
+                          : (n_show == 2) ? (24.0f + (float)i * 14.0f)
+                          : (21.0f + (float)i * (20.0f / (float)(n_show - 1)));
+                int32_t mx = wx + (int32_t)fm_floorf(rad * ca + 0.5f);
+                int32_t my = wy + (int32_t)fm_floorf(rad * sa + 0.5f);
+                if (small) draw_marble_small(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+                else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
             }
         }
     }
-    if (have_active)
-        draw_marble_dot(act_x, act_y, CR_GREEN, CR_GREEN_DIM);
+
+    /* 4. Flying marbles launched from 3 o'clock with lookahead so impact coincides with note playback */
+    if (m->started) {
+        int32_t sx = wx + R + 2, sy = wy;
+        uint8_t sub;
+        /* Remaining sub-pulses of the current beat */
+        for (sub = m->cur_sub_idx; sub < m->cur_subdiv && sub < 4u; sub++) {
+            float tl = (float)sub / (float)m->cur_subdiv - arp.clock_phase;
+            if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
+                float t = 1.0f - tl / FLIGHT_LEAD;
+                float shaped = marbles_shape(m->cur_u[sub], m->spread, m->bias);
+                int cup = 0;
+                if (n_held > 0) cup = marbles_pick_cup(sorted, n_held, marbles_pick_note(sorted, n_held, shaped));
+                else cup = (int)(shaped * (float)(n_cups - 1) + 0.5f);
+                if (cup < 0) cup = 0;
+                if (cup >= n_cups) cup = n_cups - 1;
+                draw_marbles_flight(sx, sy, tx + 5, cup_y[cup], t);
+                any_flying = 1;
+            }
+        }
+        /* Upcoming beat's lookahead sub-pulses */
+        if (m->next_ready) {
+            uint8_t nsd = marbles_step_subdiv(m->next_g, m->next_beat, m->gates);
+            for (sub = 0; sub < nsd && sub < 4u; sub++) {
+                float tl = (1.0f - arp.clock_phase) + (float)sub / (float)nsd;
+                if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
+                    float t = 1.0f - tl / FLIGHT_LEAD;
+                    float u_n = (sub < m->next_u_n) ? m->next_u[sub] : 0.5f;
+                    float shaped = marbles_shape(u_n, m->spread, m->bias);
+                    int cup = 0;
+                    if (n_held > 0) cup = marbles_pick_cup(sorted, n_held, marbles_pick_note(sorted, n_held, shaped));
+                    else cup = (int)(shaped * (float)(n_cups - 1) + 0.5f);
+                    if (cup < 0) cup = 0;
+                    if (cup >= n_cups) cup = n_cups - 1;
+                    draw_marbles_flight(sx, sy, tx + 5, cup_y[cup], t);
+                    any_flying = 1;
+                }
+            }
+        }
+    }
+
+    /* 3 o'clock launch chute lips (lights green as marbles shoot out) */
+    {
+        uint16_t lc = any_flying ? CR_GREEN : CR_WHITE;
+        cv_line(wx + R - 1, wy - 6, wx + R + 4, wy - 4, lc);
+        cv_line(wx + R - 1, wy + 6, wx + R + 4, wy + 4, lc);
+    }
+
+    /* 5. Right-side target catch compartments (recoil vibrate + green flash on impact) */
+    for (i = 0; i < n_cups; i++) {
+        uint32_t dt = (n_held > 0 && m->hit_ms[i] != 0u) ? (now_ms - m->hit_ms[i]) : 9999u;
+        int hit = (n_held > 0 && dt < 160u);
+        int32_t vx = hit ? (dt < 45u ? 3 : (dt < 95u ? -2 : (dt < 135u ? 1 : 0))) : 0;
+        int32_t vy = (hit && dt < 65u) ? ((i & 1) ? 1 : -1) : 0;
+        int32_t cx = tx + vx, cy = cup_y[i] + vy;
+        uint16_t col = hit ? CR_GREEN : (n_held > 0 ? CR_YELLOW_DIM : C_DIM);
+
+        /* Open-left catch compartment ( ] shape ) */
+        cv_line(cx, cy - 5, cx + 12, cy - 5, col);
+        cv_line(cx, cy + 5, cx + 12, cy + 5, col);
+        cv_line(cx + 12, cy - 5, cx + 12, cy + 5, col);
+        if (hit) {
+            cv_line(cx + 13, cy - 4, cx + 13, cy + 4, CR_GREEN);
+            draw_marble_dot(cx + 6, cy, CR_GREEN, CR_GREEN_DIM);
+            if (dt < 55u) {
+                cv_pset(cx + 11, cy - 2, CR_WHITE);
+                cv_pset(cx + 11, cy + 2, CR_WHITE);
+            }
+        }
+        if (n_held > 0) {
+            const char *nm = NN[((int)sorted[i] % 12 + 12) % 12];
+            cv_text(cx + 16, cy - 4, &FONT_XS, nm, hit ? CR_GREEN : CR_WHITE);
+        }
+    }
 }
 
 /* DRONE: the notes it holds (big, in the middle) over its modulator's steps, as the LFO's MARBLES draws them */
@@ -1993,14 +2167,13 @@ static void draw_env_segment(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 
 static void draw_env_shape(void)
 {
-    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
+    const int32_t x0 = 8, y0 = CONTENT_Y0, y1 = CONTENT_Y1;
     const float w_min = 20.0f, w_max = 61.0f, w_sustain = 40.0f; /* sums to <= 232-8 at every A/D/R extreme */
     float wa = w_min + fm_clampf(patch.env_a / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
     float wd = w_min + fm_clampf(patch.env_d / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
     float wr = w_min + fm_clampf(patch.env_r / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
     float sustain_y = (float)y1 - patch.env_s * (float)(y1 - y0);
     int32_t x_a = x0 + (int32_t)wa, x_d = x_a + (int32_t)wd, x_s = x_d + (int32_t)w_sustain, x_r = x_s + (int32_t)wr;
-    cv_line(x0, y1, x1, y1, C_LINE);
     draw_env_segment(x0, y1, x_a, y0);
     draw_env_segment(x_a, y0, x_d, (int32_t)sustain_y);
     cv_line(x_d, (int32_t)sustain_y, x_s, (int32_t)sustain_y, CR_YELLOW); /* the plateau itself is flat either way */
@@ -2086,7 +2259,6 @@ static void draw_edit_response(void)
     int32_t i, px = x0, py = y1;
     if (edit_resp_type != patch.filter_type || edit_resp_cutoff != patch.filter_cutoff_hz ||
         edit_resp_reso != patch.filter_reso) edit_render_response();
-    cv_line(x0, y1, x1, y1, C_LINE);
     for (i = 0; i < edit_resp_n; i++) {
         int32_t x = x0 + (i * (x1 - x0)) / (edit_resp_n - 1);
         float mag = edit_resp[i] > mag_ceiling ? mag_ceiling : edit_resp[i];
@@ -2563,11 +2735,7 @@ static void draw_fx_distort(void)
     int32_t i, px = 0, py = 0, rail;
     float phase, amp;
 
-    /* Left: true-square transfer curve box, axes, dotted unity reference diagonal */
-    cv_line(bx0, by0, bx0 + bw, by0, C_LINE);
-    cv_line(bx0, by0 + bh, bx0 + bw, by0 + bh, C_LINE);
-    cv_line(bx0, by0, bx0, by0 + bh, C_LINE);
-    cv_line(bx0 + bw, by0, bx0 + bw, by0 + bh, C_LINE);
+    /* Left: transfer curve center axes and dotted unity reference diagonal (no outer box) */
     cv_line(bx0 + 1, bcy, bx0 + bw - 1, bcy, C_LINE);
     cv_line(bcx, by0 + 1, bcx, by0 + bh - 1, C_LINE);
     for (i = -bhalf; i <= bhalf; i += 2)
@@ -2767,8 +2935,7 @@ static void draw_fx_cloud(void)
     float rx = 14.0f + size01 * 42.0f;
     float ry = (8.0f + soft * 14.0f) * (0.75f + 0.25f * size01) * FX_VS;
 
-    /* Faint horizon rail + POSITION anchor (bright green when sound enters or grains play, dim at rest) */
-    cv_line(FX_VIZ_X0, rail_y, FX_VIZ_X1, rail_y, C_LINE);
+    /* POSITION anchor dot (bright green when sound enters or grains play, dim at rest; no bottom line) */
     for (i = -1; i <= 1; i++) {
         uint16_t pc = (env_in > 0.0f || grains_audible) ? CR_GREEN : CR_GREEN_DIM;
         fx_pset(pos_x + i, rail_y - 1, pc);
@@ -3034,63 +3201,73 @@ static void draw_fx_pingpong(void)
         cv_rect(x - 1, cy - h, 3, 2 * h + 1, col);
     }
 }
-/* CLOUDY STRETCH: WSOLA twin overlapping triangular splice windows over a buffer ribbon; K1 POSITION slides the
- * splice pair, K2 SIZE widens the windows, K3 FEEDBACK adds trailing ghosts; green when active/frozen. */
+/* CLOUDY STRETCH (Tape + Bracket): plots the real ~1.6 s captured audio buffer (oldest left -> newest right)
+ * with a crisp [ ] scrub bracket for K1 POSITION & K2 SIZE, a green playhead sweeping at pitch speed,
+ * and subtle diffuser mist dots past 75% K4 TEXTURE. FREEZE locks the waveform in place and lights it green. */
 static void draw_fx_cloudy_stretch(void)
 {
     cloudy_viz_t viz;
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
     const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
-    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], fb = patch.fx_k[2];
+    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], tex01 = patch.fx_k[3];
     int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
-    int32_t win_w = 18 + (int32_t)(size01 * 56.0f);
-    int32_t cx = x0 + (int32_t)(pos01 * (float)(w - win_w)) + win_w / 2;
-    int32_t i, px = x0, py = cy;
+    int32_t win_w = 14 + (int32_t)(size01 * 72.0f);
+    int32_t slice_r, slice_l, i;
+    uint16_t bcol = patch.fx_freeze ? CR_GREEN : CR_WHITE;
     cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_STRETCH, &viz);
 
-    /* Tape rail */
+    if (win_w > w - 4) win_w = w - 4;
+    slice_r = x1 - (int32_t)(pos01 * (float)(w - win_w) + 0.5f);
+    slice_l = slice_r - win_w;
+
+    /* Center zero rail (no outer box) */
     cv_line(x0, cy, x1, cy, C_LINE);
-    outline(x0, cy - hmax, w, hmax * 2, C_LINE);
 
-    /* Subtle ribbon wave reacting to audio / pitch ratio */
-    {
-        float pitch_s = 1.0f + (float)patch.fx_pitch * 0.04f;
-        float amp = (live ? (0.35f + 0.55f * fm_clampf(fx.env_wet * 5.0f, 0.0f, 1.0f)) : 0.16f) * (float)hmax;
-        float ph = live ? fx_wet_phase * 2.5f : 0.0f;
-        for (i = 0; i <= 48; i++) {
-            float u = (float)i / 48.0f;
-            int32_t x = x0 + (int32_t)(u * (float)w);
-            int32_t y = cy - (int32_t)(fm_sinf(u * 18.0f * pitch_s + ph) * amp * (0.4f + 0.6f * fm_sinf(u * FM_PI)));
-            if (i > 0) cv_line(px, py, x, y, fb > 0.4f ? CR_YELLOW_DIM : C_DIM);
-            px = x; py = y;
+    /* Real captured audio peak bars (oldest left .. newest right) */
+    for (i = 0; i < CLOUDY_WAVE_BINS; i++) {
+        int32_t x = x0 + 1 + (i * (w - 2)) / (CLOUDY_WAVE_BINS - 1);
+        int32_t amp = viz.active ? (int32_t)viz.wave[i] : 0;
+        int32_t h = (amp * (hmax - 4)) / 255;
+        int in_slice = x >= slice_l && x <= slice_r;
+        uint16_t col = in_slice
+            ? (patch.fx_freeze ? CR_GREEN : (live ? CR_YELLOW : CR_YELLOW_DIM))
+            : CR_YELLOW_DIM;
+        if (h < 1 && amp > 2) h = 1;
+        if (h > 0) cv_line(x, cy - h, x, cy + h, col);
+        else if (in_slice) cv_pset(x, cy, col);
+    }
+
+    /* Scrub bracket [ ... ] around active stretched slice */
+    cv_line(slice_l, cy - hmax + 2, slice_l + 5, cy - hmax + 2, bcol);
+    cv_line(slice_l, cy - hmax + 2, slice_l, cy + hmax - 2, bcol);
+    cv_line(slice_l, cy + hmax - 2, slice_l + 5, cy + hmax - 2, bcol);
+    cv_line(slice_r - 5, cy - hmax + 2, slice_r, cy - hmax + 2, bcol);
+    cv_line(slice_r, cy - hmax + 2, slice_r, cy + hmax - 2, bcol);
+    cv_line(slice_r - 5, cy + hmax - 2, slice_r, cy + hmax - 2, bcol);
+
+    /* Sweeping green playhead inside the bracket (speed scales with pitch ratio) */
+    if (live || patch.fx_freeze) {
+        float pitch_r = fm_exp2f((float)patch.fx_pitch / 12.0f);
+        float ph = fx_wet_phase * (0.45f / (0.18f + size01 * 0.82f)) * pitch_r;
+        int32_t px;
+        ph -= fm_floorf(ph);
+        px = slice_l + 1 + (int32_t)(ph * (float)(win_w - 2));
+        if (px < slice_l + 1) px = slice_l + 1;
+        if (px > slice_r - 2) px = slice_r - 2;
+        cv_rect(px, cy - hmax + 4, 2, hmax * 2 - 8, CR_GREEN);
+    }
+
+    /* Subtle diffuser mist dots when TEXTURE > 75% */
+    if (tex01 > 0.75f && (live || patch.fx_freeze)) {
+        int32_t n_mist = 2 + (int32_t)((tex01 - 0.75f) * 48.0f);
+        uint32_t seed = (uint32_t)(fx_wet_phase * 20.0f);
+        for (i = 0; i < n_mist; i++) {
+            uint32_t h1 = (uint32_t)(i * 37 + 11) + seed * 7u;
+            int32_t mx = slice_l + 2 + (int32_t)(h1 % (uint32_t)(win_w > 4 ? win_w - 4 : 1));
+            int32_t my = cy - hmax + 6 + (int32_t)(((h1 * 29u + (uint32_t)i * 13u) % (uint32_t)(hmax * 2 - 12)));
+            fx_pset(mx, my, (i & 1) ? CR_WHITE : CR_YELLOW);
         }
-    }
-
-    /* Twin overlapping WSOLA triangle windows (half-window phase staggered) */
-    {
-        int32_t half = win_w / 2;
-        int32_t a0 = cx - win_w, a1 = cx, a_mid = cx - half;
-        int32_t b0 = cx - half, b1 = cx + half, b_mid = cx;
-        int32_t th = hmax - 4;
-        uint16_t ca = patch.fx_freeze ? CR_GREEN : (live ? CR_YELLOW : CR_YELLOW_DIM);
-        uint16_t cb = live ? CR_GREEN : CR_GREEN_DIM;
-        if (a0 < x0) a0 = x0;
-        if (b1 > x1) b1 = x1;
-        cv_line(a0, cy + th / 2, a_mid, cy - th, ca);
-        cv_line(a_mid, cy - th, a1, cy + th / 2, ca);
-        cv_line(b0, cy + th / 2, b_mid, cy - th, cb);
-        cv_line(b_mid, cy - th, b1, cy + th / 2, cb);
-        /* Splice point caret */
-        cv_line(cx, cy - th - 2, cx, cy + th / 2 + 2, CR_WHITE);
-    }
-
-    /* Live write/correlator tick on the bottom rail */
-    if (viz.active) {
-        int32_t hx = x0 + (int32_t)(fm_clampf(viz.head01, 0.0f, 1.0f) * (float)w);
-        int32_t sx = x0 + (int32_t)(fm_clampf(viz.play01, 0.0f, 1.0f) * (float)w);
-        cv_line(hx, cy + hmax - 5, hx, cy + hmax, patch.fx_freeze ? C_DIM : C_GRAY);
-        cv_rect(sx - 1, cy + hmax - 4, 3, 4, live ? CR_GREEN : CR_GREEN_DIM);
     }
 }
 
@@ -3106,7 +3283,6 @@ static void draw_fx_cloudy_loop(void)
     int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
     cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_LOOP, &viz);
 
-    outline(x0, cy - hmax, w, hmax * 2, C_LINE);
     cv_line(x0, cy, x1, cy, C_LINE);
 
     if (patch.fx_freeze) {
@@ -3163,9 +3339,6 @@ static void draw_fx_cloudy_spectral(void)
     float warp = (patch.fx_k[1] - 0.5f) * 2.0f;
     cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_SPECTRAL, &viz);
     if (bw < 6) bw = 6;
-
-    /* Baseline */
-    cv_line(x0, y1, x1, y1, C_LINE);
 
     /* Subtle WARP tilt line behind the spectrum */
     {

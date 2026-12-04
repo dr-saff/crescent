@@ -4,8 +4,14 @@
 #include "fastmath.h"
 #include "plat.h"
 
-/* Quarter-note fractions for ARP's K1 (time subdivision): 1/4, 1/8, 1/16, 1/8 triplet. */
-static const float SUBDIV_QN[N_ARPSUBDIV] = {1.0f, 0.5f, 0.25f, 1.0f / 3.0f};
+/* Quarter-note fractions for ARP's K1 (1/4, 1/8, 1/16, 1/8 triplet), stored as precomputed reciprocals
+ * 1 / (qn * 60 * 44100) so arp_tick_sample uses one multiply and zero per-sample float divides. */
+static const float SUBDIV_INV_S[N_ARPSUBDIV] = {
+    1.0f / (1.00f * 60.0f * 44100.0f),
+    1.0f / (0.50f * 60.0f * 44100.0f),
+    1.0f / (0.25f * 60.0f * 44100.0f),
+    1.0f / ((1.0f / 3.0f) * 60.0f * 44100.0f)
+};
 
 void arp_init(arp_t *a)
 {
@@ -147,6 +153,11 @@ static int held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
         out[j + 1] = key;
     }
     return n;
+}
+
+int arp_held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
+{
+    return held_sorted(a, out);
 }
 
 void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
@@ -436,14 +447,16 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
             a->rt_active[i].note = NOTE_NONE;
         }
 
-    n = held_sorted(a, sorted);
-    speed_hz = 0.25f * fm_exp2f(a->rt_speed * 6.9f); /* exponential 0.25 Hz (a drop every ~4 s) .. 30 Hz: the
-        doc's linear 0.1-30 Hz put nearly the whole knob above several drops a second (the user's report) */
     live = a->rt_n_live < a->rt_n_branches ? a->rt_n_live : a->rt_n_branches; /* rain on the grown part only */
-    if (n == 0 || live == 0) { a->rt_next_event_s = 0.2f; return; } /* M=0 (or no tree yet): pause (section 5) */
+    if (a->held_n == 0 || live == 0) { a->rt_next_event_s = 0.2f; return; } /* M=0 (or no tree yet): pause (section 5) */
 
     a->rt_next_event_s -= 1.0f / 44100.0f;
     if (a->rt_next_event_s > 0.0f) return;
+
+    n = held_sorted(a, sorted);
+    if (n == 0) { a->rt_next_event_s = 0.2f; return; }
+    speed_hz = 0.25f * fm_exp2f(a->rt_speed * 6.9f); /* exponential 0.25 Hz (a drop every ~4 s) .. 30 Hz: the
+        doc's linear 0.1-30 Hz put nearly the whole knob above several drops a second (the user's report) */
     r = rt_randf(&a->rt_rng); if (r < 1e-6f) r = 1e-6f;
     a->rt_next_event_s = -fm_logf(r) / speed_hz; /* Poisson inter-onset: dt = -ln(U)/lambda */
 
@@ -518,16 +531,27 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
 /* Strictly mono Marbles-style sequencer: gate_seq steps once per 1/8-note beat and produces 0..4 sub-pulses
  * via marbles_step_subdiv(); note_seq advances on every fired gate/sub-pulse (polymetric), shaped by Beta
  * SPREAD/BIAS onto +-2 octaves of the held keyboard notes. */
+static void marbles_preroll_next(marbles_t *m)
+{
+    uint8_t k;
+    m->next_beat = (uint8_t)((m->beat + 1u) % m->length);
+    m->next_g = marbles_rseq_next(&m->gate_seq, m->deja_vu, &m->rng);
+    m->viz_g[m->next_beat] = m->next_g;
+    m->next_u_n = marbles_step_subdiv(m->next_g, m->next_beat, m->gates);
+    for (k = 0; k < m->next_u_n && k < 4u; k++)
+        m->next_u[k] = marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
+    m->next_ready = 1;
+}
+
 static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_t sub_idx,
-                             float gate_samples, uint32_t now_ms)
+                             float u_note, float gate_samples, uint32_t now_ms)
 {
     marbles_t *m = &a->mb;
     int8_t sorted[ARP_MAX_HELD];
     int n = held_sorted(a, sorted);
-    float u_note, shaped_y;
+    float shaped_y;
     int8_t note;
 
-    u_note = marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
     if (step_pos < MARBLES_MAX_LEN && sub_idx < 4u)
         m->viz_u[step_pos][sub_idx] = u_note;
     m->last_fire_step = step_pos;
@@ -541,6 +565,13 @@ static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_
     if (note == NOTE_NONE)
         return;
 
+    {
+        int cup = marbles_pick_cup(sorted, n, note);
+        if (cup >= 0 && cup < MARBLES_MAX_LEN)
+            m->hit_ms[cup] = now_ms ? now_ms : 1u;
+        m->hit_note = note;
+    }
+
     if (a->sounding_note != NOTE_NONE) {
         voice_note_off(v, a->sounding_note);
         a->sounding_note = NOTE_NONE;
@@ -553,9 +584,8 @@ static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_
 
 static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
 {
+    static const float MB_INV_STEP = 1.0f / (0.5f * 60.0f * 44100.0f); /* 1/8-note step reciprocal */
     marbles_t *m = &a->mb;
-    float samples_per_step = 0.5f * 60.0f / p->tempo_bpm * 44100.0f; /* 1/8-note base step */
-    if (samples_per_step < 1.0f) samples_per_step = 1.0f;
 
     if (a->gate_open) {
         m->gate_samples_left -= 1.0f;
@@ -574,26 +604,41 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
         m->beat = (uint8_t)(m->length - 1); /* so the first step is the downbeat */
         a->clock_phase = 1.0f;
     } else {
-        a->clock_phase += 1.0f / samples_per_step;
+        a->clock_phase += p->tempo_bpm * MB_INV_STEP;
     }
 
     if (a->clock_phase >= 1.0f) {
         float g;
-        uint8_t step_pos;
+        uint8_t step_pos, k;
         a->clock_phase -= 1.0f;
 
-        g = marbles_rseq_next(&m->gate_seq, m->deja_vu, &m->rng);
-        m->beat = (uint8_t)((m->beat + 1u) % m->length);
-        step_pos = m->beat; /* the metric position, not gate_seq.step (lib/marbles_seq.h, marbles_t.beat) */
-        m->viz_g[step_pos] = g;
-        m->cur_subdiv = marbles_step_subdiv(g, step_pos, m->gates);
+        if (m->next_ready) {
+            g = m->next_g;
+            m->beat = (uint8_t)((m->beat + 1u) % m->length);
+            step_pos = m->beat;
+            m->viz_g[step_pos] = g;
+            m->cur_subdiv = marbles_step_subdiv(g, step_pos, m->gates);
+            for (k = 0; k < m->cur_subdiv && k < 4u; k++)
+                m->cur_u[k] = (k < m->next_u_n) ? m->next_u[k]
+                                                : marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
+        } else {
+            g = marbles_rseq_next(&m->gate_seq, m->deja_vu, &m->rng);
+            m->beat = (uint8_t)((m->beat + 1u) % m->length);
+            step_pos = m->beat; /* the metric position, not gate_seq.step (lib/marbles_seq.h, marbles_t.beat) */
+            m->viz_g[step_pos] = g;
+            m->cur_subdiv = marbles_step_subdiv(g, step_pos, m->gates);
+            for (k = 0; k < m->cur_subdiv && k < 4u; k++)
+                m->cur_u[k] = marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
+        }
+        marbles_preroll_next(m);
         m->cur_sub_idx = 0;
 
         if (m->cur_subdiv > 0) {
+            float samples_per_step = 0.5f * 60.0f / p->tempo_bpm * 44100.0f;
             float gate_len_steps = (m->cur_subdiv == 1)
                 ? (1.6f - fm_clampf(m->gates / 0.45f, 0.0f, 1.0f) * 0.95f)
                 : (0.55f / (float)m->cur_subdiv);
-            arp_marbles_fire(a, v, step_pos, 0, gate_len_steps * samples_per_step, now_ms);
+            arp_marbles_fire(a, v, step_pos, 0, m->cur_u[0], gate_len_steps * samples_per_step, now_ms);
             m->cur_sub_idx = 1;
         }
     }
@@ -601,8 +646,9 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
     if (m->cur_subdiv > 1 && m->cur_sub_idx < m->cur_subdiv) {
         float next_phase = (float)m->cur_sub_idx / (float)m->cur_subdiv;
         if (a->clock_phase >= next_phase) {
+            float samples_per_step = 0.5f * 60.0f / p->tempo_bpm * 44100.0f;
             float gate_samples = (0.55f / (float)m->cur_subdiv) * samples_per_step;
-            arp_marbles_fire(a, v, m->beat, m->cur_sub_idx, gate_samples, now_ms);
+            arp_marbles_fire(a, v, m->beat, m->cur_sub_idx, m->cur_u[m->cur_sub_idx], gate_samples, now_ms);
             m->cur_sub_idx++;
         }
     }
@@ -698,22 +744,19 @@ static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n)
 
 void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
 {
-    float samples_per_tick;
     if (a->mode == ARP_DISABLED)
         return;
     if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms); return; }
     if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms); return; }
     if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
-    /* TURING: fixed 1/16 and half-step gates, not ARP's SUBDIV/GATE (set on another sub-mode's screen) */
-    samples_per_tick = SUBDIV_QN[a->mode == ARP_TURING ? 2 : a->subdiv] * 60.0f / p->tempo_bpm * 44100.0f;
-    if (samples_per_tick < 1.0f) samples_per_tick = 1.0f;
 
     if (a->gate_open && !a->tm_tie && a->clock_phase >= (a->mode == ARP_TURING ? 0.5f : a->gate_len)) {
         if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
         a->gate_open = 0;
     }
 
-    a->clock_phase += 1.0f / samples_per_tick;
+    /* TURING: fixed 1/16 and half-step gates, not ARP's SUBDIV/GATE (set on another sub-mode's screen) */
+    a->clock_phase += p->tempo_bpm * SUBDIV_INV_S[a->mode == ARP_TURING ? 2 : (a->subdiv % N_ARPSUBDIV)];
     if (a->clock_phase >= 1.0f) {
         a->clock_phase -= 1.0f;
         if (a->mode == ARP_TURING) { arp_turing_tick(a, v, now_ms); return; }

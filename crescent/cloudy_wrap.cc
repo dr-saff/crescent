@@ -86,7 +86,7 @@ struct CloudyHeader {
 // Local WSOLA window + player wrapping vendored clouds::AudioBuffer and
 // clouds::Correlator (avoids upstream window.h missing done_=false in Start()).
 // ---------------------------------------------------------------------------
-static const int32_t kMaxWSOLASize = 2048;
+static const int32_t kMaxWSOLASize = 1024;
 
 struct CloudyWSOLAWindow {
   int32_t first_sample;
@@ -278,6 +278,8 @@ struct StretchState {
   size_t blk_pos;
   float freeze_lp;
   float viz_play01;
+  uint8_t wave_peaks[CLOUDY_WAVE_BINS];
+  uint8_t wave_bin;
 
   int16_t tail_buf[kCrossFadeSize + 4];
   uint32_t corr_src[132];
@@ -294,6 +296,8 @@ static void stretch_init(void *base, size_t bytes) {
   st->blk_pos = 0;
   st->freeze_lp = 0.0f;
   st->viz_play01 = 0.0f;
+  std::memset(st->wave_peaks, 0, sizeof(st->wave_peaks));
+  st->wave_bin = 0;
 
   uintptr_t audio_addr = align8(reinterpret_cast<uintptr_t>(st) + sizeof(StretchState));
   uintptr_t end_addr = reinterpret_cast<uintptr_t>(base) + bytes;
@@ -367,22 +371,54 @@ static void stretch_render_block(StretchState *st, const cloudy_params_t *p) {
 
   ONE_POLE(st->freeze_lp, params.freeze ? 1.0f : 0.0f, 0.015f);
   float fb = params.feedback * 0.92f;
-  float hp_cut = (25.0f + 90.0f * fb * fb) / 44100.0f;
-  st->fb_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(hp_cut, 1.0f);
-  st->fb_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&st->fb_blk[0].l, &st->fb_blk[0].l, kSubBlock, 2);
   float fb_gain = fb * (1.0f - st->freeze_lp);
-  for (size_t i = 0; i < kSubBlock; ++i) {
-    float x = st->in_blk[i].l;
-    x += fb_gain * (stmlib::SoftLimit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
-    st->in_blk[i].l = x;
+  float blk_peak = 0.0f;
+  if (fb_gain > 0.002f) {
+    float hp_cut = (25.0f + 90.0f * fb * fb) * (1.0f / 44100.0f);
+    st->fb_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(hp_cut, 1.0f);
+    st->fb_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&st->fb_blk[0].l, &st->fb_blk[0].l, kSubBlock, 2);
+    for (size_t i = 0; i < kSubBlock; ++i) {
+      float x = st->in_blk[i].l;
+      x += fb_gain * (stmlib::SoftLimit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
+      st->in_blk[i].l = x;
+      float ax = x < 0.0f ? -x : x;
+      if (ax > blk_peak) blk_peak = ax;
+    }
+  } else {
+    for (size_t i = 0; i < kSubBlock; ++i) {
+      float ax = st->in_blk[i].l;
+      if (ax < 0.0f) ax = -ax;
+      if (ax > blk_peak) blk_peak = ax;
+    }
   }
 
   st->buffer.WriteFade(&st->in_blk[0].l, kSubBlock, 2, !params.freeze);
+  if (!params.freeze && st->audio_samples > 0) {
+    int32_t head = st->buffer.head();
+    if (head < 0) head = 0;
+    uint32_t bin = (static_cast<uint32_t>(head) * CLOUDY_WAVE_BINS) / static_cast<uint32_t>(st->audio_samples);
+    if (bin >= CLOUDY_WAVE_BINS) bin = CLOUDY_WAVE_BINS - 1u;
+    float pnorm = blk_peak * 1.35f;
+    if (pnorm > 1.0f) pnorm = 1.0f;
+    uint8_t pv = static_cast<uint8_t>(pnorm * 255.0f);
+    if (bin != st->wave_bin) {
+      uint32_t cur = st->wave_bin;
+      uint32_t steps = 0;
+      while (cur != bin && steps < CLOUDY_WAVE_BINS) {
+        cur = (cur + 1u) % CLOUDY_WAVE_BINS;
+        st->wave_peaks[cur] = (cur == bin) ? pv : 0u;
+        ++steps;
+      }
+      st->wave_bin = static_cast<uint8_t>(bin);
+    } else if (pv > st->wave_peaks[bin]) {
+      st->wave_peaks[bin] = pv;
+    }
+  }
   st->wsola.Play(st->buffer, params, &st->out_blk[0].l, kSubBlock);
 
   // Bounded WSOLA correlation step right inside Core 2 (deterministic, low peak cost).
   st->wsola.LoadCorrelator(st->buffer);
-  for (int c = 0; c < 16 && !st->correlator.done(); ++c) {
+  for (int c = 0; c < 8 && !st->correlator.done(); ++c) {
     st->correlator.EvaluateNextCandidate();
   }
 
@@ -475,14 +511,16 @@ static void loop_render_block(LoopState *st, const cloudy_params_t *p) {
 
   ONE_POLE(st->freeze_lp, params.freeze ? 1.0f : 0.0f, 0.015f);
   float fb = params.feedback * 0.94f;
-  float hp_cut = (25.0f + 90.0f * fb * fb) / 44100.0f;
-  st->fb_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(hp_cut, 1.0f);
-  st->fb_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&st->fb_blk[0].l, &st->fb_blk[0].l, kSubBlock, 2);
   float fb_gain = fb * (1.0f - st->freeze_lp);
-  for (size_t i = 0; i < kSubBlock; ++i) {
-    float x = st->in_blk[i].l;
-    x += fb_gain * (stmlib::SoftLimit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
-    st->in_blk[i].l = x;
+  if (fb_gain > 0.002f) {
+    float hp_cut = (25.0f + 90.0f * fb * fb) * (1.0f / 44100.0f);
+    st->fb_filter[0].set_f_q<stmlib::FREQUENCY_FAST>(hp_cut, 1.0f);
+    st->fb_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&st->fb_blk[0].l, &st->fb_blk[0].l, kSubBlock, 2);
+    for (size_t i = 0; i < kSubBlock; ++i) {
+      float x = st->in_blk[i].l;
+      x += fb_gain * (stmlib::SoftLimit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
+      st->in_blk[i].l = x;
+    }
   }
 
   st->buffer.WriteFade(&st->in_blk[0].l, kSubBlock, 2, !params.freeze);
@@ -839,6 +877,10 @@ extern "C" void cloudy_fx_viz(const void *workspace, int mode, cloudy_viz_t *out
       int32_t sz = st->buffer.size();
       out->head01 = sz > 0 ? static_cast<float>(st->buffer.head()) / static_cast<float>(sz) : 0.0f;
       out->play01 = st->viz_play01;
+      uint32_t wb = st->wave_bin;
+      for (uint32_t i = 0; i < CLOUDY_WAVE_BINS; ++i) {
+        out->wave[i] = st->wave_peaks[(wb + 1u + i) % CLOUDY_WAVE_BINS];
+      }
       break;
     }
     case CLOUDY_MODE_LOOP: {

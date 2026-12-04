@@ -30,8 +30,11 @@ typedef struct {
     uint8_t mode;       /* CLOUDY_MODE_* */
 } cloudy_params_t;
 
+#define CLOUDY_WAVE_BINS 108
+
 typedef struct {
     uint8_t spec[16];   /* Spectral: 16 log-spaced output magnitude bars (0..255) */
+    uint8_t wave[CLOUDY_WAVE_BINS]; /* Stretch: captured buffer peak envelope (0..255, oldest..newest) */
     float head01;       /* Stretch/Loop: write head position 0..1 */
     float play01;       /* Stretch/Loop: active play/splice position 0..1 */
     float loop_len01;   /* Loop frozen: normalized loop duration 0..1 */
