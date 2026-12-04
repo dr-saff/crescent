@@ -39,8 +39,8 @@ static void patch_defaults(patch_t *p)
     p->osc_k[0] = 0.50f; /* TIMBRE (mallet brightness) */
     p->osc_k[1] = 0.55f; /* MORPH (resonator ring) */
     p->osc_k[2] = 0.30f; /* HARMONICS (warm marimba/bell structure) */
-    p->osc_k[3] = 0.30f;
-    p->osc_aux_mix = 0.0f; /* SEL's SELECT, Plaits engines only: 0 = aux fully discarded */
+    p->osc_k[3] = 0.0f;  /* K4 matches osc_aux_mix across Plaity <-> Sampler swaps */
+    p->osc_aux_mix = 0.0f; /* SEL's K4, Plaits engines only: 0 = aux fully discarded */
     p->env_a = 0.01f; p->env_d = 0.30f; p->env_s = 0.0f; p->env_r = 0.25f; /* no sustain, short-ish release */
     p->env_shape = 0.5f; /* linear by default */
     p->filter_cutoff_hz = 2000.0f; p->filter_reso = 0.2f; p->filter_env_amt = 0.3f; p->filter_keytrack = 0.0f;
@@ -573,7 +573,9 @@ static int input_sel(uint32_t k, int32_t e)
         patch.osc_algo = OSC_ORDER[step_enum(osc_order_pos(patch.osc_algo), e, N_OSC)];
         if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
             voice_set_sampler_bank(voices, sampler_active_bank());
-            sampler_load_inst_defaults(patch.sampler_inst);
+            patch.osc_k[3] = patch.osc_aux_mix;
+        } else if (prev == OSC_SAMPLER && patch.osc_algo != OSC_SAMPLER) {
+            patch.osc_aux_mix = patch.osc_k[3];
         }
         voice_set_algo(voices, patch.osc_algo);
         voice_apply_osc_k(voices, &patch);
@@ -588,6 +590,7 @@ static int input_sel(uint32_t k, int32_t e)
             patch.sampler_inst = (uint8_t)step_enum(patch.sampler_inst, e, n_inst);
             voice_set_sampler_bank(voices, bank);
             sampler_load_inst_defaults(patch.sampler_inst);
+            patch.osc_aux_mix = patch.osc_k[3];
             voice_apply_osc_k(voices, &patch);
             touch_param("SAMPLE");
             sel_preview_dirty = 1;
@@ -598,6 +601,7 @@ static int input_sel(uint32_t k, int32_t e)
      * always produces a second `aux` signal, blended in additively by plaits_voice_render. SELECT stays inert. */
     if (k == EN_K4 && e && osc_is_plaits(patch.osc_algo)) {
         patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
+        patch.osc_k[3] = patch.osc_aux_mix;
         touch_param("AUX MIX");
         sel_preview_dirty = 1;
         return 1;
@@ -607,6 +611,7 @@ static int input_sel(uint32_t k, int32_t e)
         if (patch.osc_algo == OSC_SAMPLER)
             step = (k == EN_K2 || k == EN_K3) ? 0.005f : 0.01f; /* fine loop-point control (0.5% on L.START/L.END) */
         patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
+        if (k == EN_K4) patch.osc_aux_mix = patch.osc_k[3];
         voice_apply_osc_k(voices, &patch);
         touch_param(SEL_K_LABELS[patch.osc_algo][k - EN_K1]);
         sel_preview_dirty = 1;
@@ -3787,9 +3792,21 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "fx_pitch")) *got = patch.fx_pitch;
     else if (!strcmp(what, "fx_freeze")) *got = patch.fx_freeze;
     else if (!strcmp(what, "fx_mix_pct")) *got = (int)(patch.fx_mix * 100.0f + 0.5f);
+    else if (!strcmp(what, "fx_k1_pct")) *got = (int)(patch.fx_k[0] * 100.0f + 0.5f);
+    else if (!strcmp(what, "fx_k2_pct")) *got = (int)(patch.fx_k[1] * 100.0f + 0.5f);
+    else if (!strcmp(what, "fx_k3_pct")) *got = (int)(patch.fx_k[2] * 100.0f + 0.5f);
+    else if (!strcmp(what, "fx_k4_pct")) *got = (int)(patch.fx_k[3] * 100.0f + 0.5f);
+    else if (!strcmp(what, "osc_k1_pct")) *got = (int)(patch.osc_k[0] * 100.0f + 0.5f);
+    else if (!strcmp(what, "osc_k2_pct")) *got = (int)(patch.osc_k[1] * 100.0f + 0.5f);
+    else if (!strcmp(what, "osc_k3_pct")) *got = (int)(patch.osc_k[2] * 100.0f + 0.5f);
+    else if (!strcmp(what, "osc_k4_pct")) *got = (int)(patch.osc_k[3] * 100.0f + 0.5f);
     else if (!strcmp(what, "osc_aux_mix_pct")) *got = (int)(patch.osc_aux_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_type")) *got = patch.filter_type;
+    else if (!strcmp(what, "filter_cutoff_hz")) *got = (int)(patch.filter_cutoff_hz + 0.5f);
+    else if (!strcmp(what, "filter_reso_pct")) *got = (int)(patch.filter_reso * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
+    else if (!strcmp(what, "filter_keytrack_pct")) *got = (int)(patch.filter_keytrack * 100.0f + 0.5f);
+    else if (!strcmp(what, "filter_env_amt_pct")) *got = (int)(patch.filter_env_amt * 100.0f + 0.5f);
     else if (!strcmp(what, "arp_hold")) *got = arp.hold;
     else if (!strcmp(what, "arp_held_n")) *got = arp.held_n;
     else if (!strcmp(what, "arp_phys_n")) *got = arp.phys_n;
