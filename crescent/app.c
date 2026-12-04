@@ -3877,6 +3877,17 @@ void app_frame(void)
             if (fx_wet_phase > 60.0f) fx_wet_phase -= 60.0f;
         }
     }
+    {   /* Entering Raintree (from another screen, mode, or fullscreen menu): clear stale branch highlights
+         * that accumulated while draw_raintree() was off-screen so the first frame doesn't flash past hits. */
+        static uint8_t rt_was_shown;
+        int list_hot = touch_is_list && last_param_at && now - last_param_at < PARAM_POPUP_MS;
+        uint8_t rt_shown = (uint8_t)(screen == SCR_ARP && arp.mode == ARP_RAINTREE && !list_hot && now >= msg_until);
+        if (rt_shown && !rt_was_shown) {
+            int bi;
+            for (bi = 0; bi < arp.rt_n_branches; bi++) arp.rt_branches[bi].excitation = 0.0f;
+        }
+        rt_was_shown = rt_shown;
+    }
     {
         static uint8_t last_tm_pos = 0xFFu, last_seq_head = 0xFFu, last_dr_beat = 0xFFu;
         static uint8_t last_lfo_step = 0xFFu;
