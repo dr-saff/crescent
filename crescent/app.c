@@ -1845,24 +1845,21 @@ static void draw_arp_screen(void)
  * ALGORITHM/K1-4 change (sel_preview_dirty), not every frame -- a non-Plaits render is nearly free, but a
  * Plaits engine's is real synthesis, not worth repeating when nothing asked it to change. */
 #define SEL_PREVIEW_N 120
-#define SEL_PREVIEW_WARMUP 1008u /* 42 Plaits blocks */
+#define SEL_PREVIEW_TRIG 72u   /* extra samples scanned for rising zero-crossing oscilloscope trigger lock */
+#define SEL_ENV_COLS 60u       /* 60 crisp columns across 224 px for noise/percussion envelopes */
+#define SEL_ENV_COL 16u        /* 16 samples/col -> 960 samples (~22 ms) instead of 4,848 (5x faster) */
 static float sel_preview[SEL_PREVIEW_N];
-/* No dedicated Plaits arena: borrows voices[POLY - 1]'s own (32 KiB freed, docs/HARDWARE_BRINGUP.md Phase 2),
- * only while that voice is actually idle (note == NOTE_NONE), checked and claimed under plat_lock so the
- * audio ISR's own voice_note_on_bend can't steal it mid-render -- it would otherwise see an ordinary idle
- * voice and hand it a real note while this is mid-synthesis into the same memory. If it's busy, this call
- * just leaves the preview showing its last contents rather than interrupting a real note for a screen update. */
-/* The oscillator's knobs as they sound now: the patch's plus the modulation on them (the LFO, DRONE's); [3] is K4
- * (Plaits' AUX mix, the sampler's K4). The preview draws these, so a modulated knob moves the waveform too */
-/* Noise-like engines (NOISE, PARTICLE, SNARE, HI-HAT): 120 samples (under 3 ms) of noise read as a flat line or
- * misses the particles. Those render ~87 ms instead, one column per SEL_ENV_COL samples, and keep each column's
- * signed peak in sel_preview (no RAM more): SEL draws it as an envelope, bars of +-|peak|; EDIT still filters it
- * as a noise-like signal. */
-#define SEL_ENV_COL 32u
 static int sel_noisy(int algo)
 {
     return algo == OSC_PLAITS_NOISE || algo == OSC_PLAITS_PARTICLE || algo == OSC_PLAITS_SNARE_DRUM ||
            algo == OSC_PLAITS_HI_HAT;
+}
+static uint32_t sel_warmup_samples(int algo)
+{
+    if (sel_noisy(algo)) return 24u;
+    if (algo == OSC_PLAITS_MODAL || algo == OSC_PLAITS_STRING || algo == OSC_PLAITS_BASS_DRUM) return 48u;
+    if (algo == OSC_PLAITS_SPEECH || (algo >= OSC_PLAITS_SIX_OP_1 && algo <= OSC_PLAITS_SIX_OP_3)) return 240u;
+    return 72u; /* 3 Plaits blocks: enough for continuous oscillators to settle parameter smoothing */
 }
 static float sel_prev_k[4];      /* what the preview was last drawn with */
 static uint32_t sel_prev_at;     /* and when (ms) */
@@ -1873,13 +1870,12 @@ static void sel_osc_k_now(float k[4])
     k[3] = fm_clampf((patch.osc_algo == OSC_SAMPLER ? patch.osc_k[3] : patch.osc_aux_mix) + mod_now(LFODEST_OSCK4),
                      0.0f, 1.0f);
 }
-/* modulated: redrawn when the knobs have moved, at most every 40 ms (a Plaits preview is real synthesis) */
+/* modulated: redrawn when the knobs have moved (fast now that engine teardown & long warmup are gone) */
 static void sel_preview_follow_mod(uint32_t now)
 {
     float k[4];
     int i;
-    if (sel_preview_dirty || now - sel_prev_at < (sel_noisy(patch.osc_algo) ? 120u : 40u)) return; /* (a noisy
-        engine's preview renders 32x more) */
+    if (sel_preview_dirty || now - sel_prev_at < (sel_noisy(patch.osc_algo) ? 60u : 25u)) return;
     sel_osc_k_now(k);
     for (i = 0; i < 4; i++)
         if (fm_fabsf(k[i] - sel_prev_k[i]) > 0.004f) { sel_preview_dirty = 1; return; }
@@ -1893,58 +1889,65 @@ static void sel_render_preview(void)
     sel_osc_k_now(k);
     if (osc_is_plaits(patch.osc_algo)) {
         voice_t *pv = 0;
-        uint32_t done = 0, saved_age = 0;
+        uint32_t done = 0, saved_age = 0, warmup = sel_warmup_samples(patch.osc_algo);
         uint32_t f = plat_lock();
         int busy, vi;
         /* any idle voice, the last first (POLY fills from the first): busy only if every voice is sounding.
          * Still busy, the preview stays dirty and app_frame keeps the screen redrawing, so it retries every
-         * frame until a voice frees up (it used to wait for the next knob turn: a stale picture) */
+         * frame until a voice frees up */
         for (vi = POLY - 1; vi >= 0 && !pv; vi--)
             if (voices[vi].note == NOTE_NONE) pv = &voices[vi];
         busy = pv == 0;
         if (pv) saved_age = pv->age;
         if (!busy) {
-            /* claimed: a non-NOTE_NONE note keeps voice_note_on_bend's free-slot search off it; the maximum
-             * age keeps its oldest-steals-first fallback off it too (that path ignores note entirely and
-             * would otherwise still grab this slot mid-render, since an idle voice's age is usually small) */
             pv->note = NOTE_NONE - 1;
             pv->age = 0xFFFFFFFFu;
         }
         plat_unlock(f);
         if (busy) return;
 
-        plaits_voice_set_engine(pv->plaits_storage.bytes, osc_to_plaits_engine(patch.osc_algo));
+        /* Reuse the engine already initialized in pv by voice_set_algo() — avoids 24 KiB arena teardown/re-init
+         * on every single knob turn or modulation frame. */
         plaits_voice_set_params(pv->plaits_storage.bytes, k[0], k[1], k[2]);
-        /* the pitch that puts exactly 2 cycles across the buffer (it was middle C: under one cycle) */
         plaits_voice_note_on(pv->plaits_storage.bytes, 69.0f + 12.0f * fm_log2f(hz / 440.0f));
-        /* ~23 ms run first, thrown away: what the engine sounds like once it speaks, not its first 2.7 ms (a
-         * SIX-OP's envelopes have barely opened then, so its picture barely changed with the patch) */
-        while (done < SEL_PREVIEW_WARMUP) {
-            plaits_voice_render(pv->plaits_storage.bytes, sel_preview, PLAITS_RENDER_BLOCK, k[3]);
+        while (done < warmup) {
+            float scratch[PLAITS_RENDER_BLOCK];
+            plaits_voice_render(pv->plaits_storage.bytes, scratch, PLAITS_RENDER_BLOCK, k[3]);
             done += PLAITS_RENDER_BLOCK;
         }
         done = 0;
         if (sel_noisy(patch.osc_algo)) { /* each column's signed peak over SEL_ENV_COL samples */
             float blk[PLAITS_RENDER_BLOCK];
-            uint32_t j;
-            for (i = 0; i < SEL_PREVIEW_N; i++) sel_preview[i] = 0.0f;
-            while (done < SEL_PREVIEW_N * SEL_ENV_COL) {
+            uint32_t j, total = SEL_ENV_COLS * SEL_ENV_COL;
+            for (i = 0; i < (int)SEL_ENV_COLS; i++) sel_preview[i] = 0.0f;
+            while (done < total) {
                 plaits_voice_render(pv->plaits_storage.bytes, blk, PLAITS_RENDER_BLOCK, k[3]);
-                for (j = 0; j < PLAITS_RENDER_BLOCK; j++) {
+                for (j = 0; j < PLAITS_RENDER_BLOCK && done + j < total; j++) {
                     float *c = &sel_preview[(done + j) / SEL_ENV_COL];
                     if (fm_fabsf(blk[j]) > fm_fabsf(*c)) *c = blk[j];
                 }
                 done += PLAITS_RENDER_BLOCK;
             }
+            for (i = SEL_PREVIEW_N - 1; i >= 0; i--)
+                sel_preview[i] = sel_preview[i >> 1];
         } else {
-            while (done < SEL_PREVIEW_N) {
-                uint32_t n = SEL_PREVIEW_N - done;
+            /* Render SEL_PREVIEW_N + SEL_PREVIEW_TRIG samples and trigger-lock on the first rising zero crossing
+             * so knob turns morph the waveform smoothly in place instead of jumping horizontally in phase. */
+            float raw[SEL_PREVIEW_N + SEL_PREVIEW_TRIG];
+            uint32_t total = SEL_PREVIEW_N + SEL_PREVIEW_TRIG, trig = 0u;
+            while (done < total) {
+                uint32_t n = total - done;
                 if (n > PLAITS_RENDER_BLOCK) n = PLAITS_RENDER_BLOCK;
-                plaits_voice_render(pv->plaits_storage.bytes, sel_preview + done, n, k[3]);
+                plaits_voice_render(pv->plaits_storage.bytes, raw + done, n, k[3]);
                 done += n;
             }
+            for (done = 1u; done < SEL_PREVIEW_TRIG; done++) {
+                if (raw[done - 1u] <= 0.0f && raw[done] > 0.0f) { trig = done; break; }
+            }
+            for (i = 0; i < SEL_PREVIEW_N; i++) sel_preview[i] = raw[trig + (uint32_t)i];
         }
         plaits_voice_note_off(pv->plaits_storage.bytes);
+        plaits_voice_set_params(pv->plaits_storage.bytes, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
         f = plat_lock();
         pv->note = NOTE_NONE;
         pv->age = saved_age;
@@ -1973,21 +1976,19 @@ static void draw_sel_waveform(void)
     float half_h = (float)(y1 - y0) * 0.5f;
     float lo, hi, mid, scale;
     if (sel_preview_dirty) sel_render_preview();
-    if (sel_noisy(patch.osc_algo)) { /* ~87 ms as an envelope: a bar of +-|peak| a column, scaled to the loudest */
+    if (sel_noisy(patch.osc_algo)) { /* ~22 ms envelope: 60 crisp 2px bars of +-|peak|, scaled to the loudest */
         float pk = 0.0f;
-        for (i = 0; i < SEL_PREVIEW_N; i++) if (fm_fabsf(sel_preview[i]) > pk) pk = fm_fabsf(sel_preview[i]);
+        for (i = 0; i < (int)SEL_ENV_COLS; i++) if (fm_fabsf(sel_preview[i * 2]) > pk) pk = fm_fabsf(sel_preview[i * 2]);
         scale = pk > 1e-4f ? half_h * 0.9f / pk : 0.0f;
         cv_line(x0, cy, x1, cy, C_LINE);
-        for (i = 0; i < SEL_PREVIEW_N; i++) {
-            int32_t x = x0 + (i * (x1 - x0)) / (SEL_PREVIEW_N - 1), a = (int32_t)(fm_fabsf(sel_preview[i]) * scale);
-            if (a) cv_line(x, cy - a, x, cy + a, CR_YELLOW);
+        for (i = 0; i < (int)SEL_ENV_COLS; i++) {
+            int32_t x = x0 + (i * (x1 - x0)) / (int32_t)(SEL_ENV_COLS - 1u);
+            int32_t a = (int32_t)(fm_fabsf(sel_preview[i * 2]) * scale);
+            if (a) cv_rect(x, cy - a, 2, a * 2 + 1, CR_YELLOW);
         }
         return;
     }
-    /* auto-scaled to the buffer's own actual min/max every redraw, not a fixed assumed peak: the preview
-     * window isn't necessarily an exact integer number of periods (SawX's several detuned voices can't all be
-     * commensurate with a short window at once, by design), so a fixed scale could leave some waveforms
-     * looking tiny depending on where the window happened to land -- this always fills the available height. */
+    /* auto-scaled to the buffer's own actual min/max every redraw, not a fixed assumed peak */
     lo = hi = sel_preview[0];
     for (i = 1; i < SEL_PREVIEW_N; i++) {
         if (sel_preview[i] < lo) lo = sel_preview[i];
@@ -2003,6 +2004,12 @@ static void draw_sel_waveform(void)
         px = x; py = y;
     }
 }
+
+/* Cached downsampled sampler overview (113 columns x 2 bytes = 226 B): avoids 3,600 XIP flash reads/frame
+ * while live green playheads animate at full frame rate. Rebuilt only when the active zone changes. */
+#define SAMPLER_OV_COLS 113
+static const sampler_zone_t *sampler_ov_zone;
+static int8_t sampler_ov_mn[SAMPLER_OV_COLS], sampler_ov_mx[SAMPLER_OV_COLS];
 
 /* Full-sample waveform overview for OSC_SAMPLER: shows the active keyzone's min/max envelope across 224 px,
  * START marker (white), zero-crossing-snapped LOOP START..LOOP END bracket (yellow), crossfade overlap (dim green),
@@ -2031,6 +2038,25 @@ static void draw_sel_sampler(void)
     if (!z) return;
 
     n = z->num_frames;
+    if (z != sampler_ov_zone) {
+        for (i = 0; i < (uint32_t)SAMPLER_OV_COLS; i++) {
+            uint32_t f0 = (i * n) / (uint32_t)SAMPLER_OV_COLS;
+            uint32_t f1 = ((i + 1u) * n) / (uint32_t)SAMPLER_OV_COLS;
+            uint32_t span = f1 > f0 ? f1 - f0 : 1u;
+            uint32_t step = span > 16u ? span / 16u : 1u;
+            uint32_t f;
+            float mn = 0.0f, mx = 0.0f;
+            for (f = f0; f < f1; f += step) {
+                float v = sampler_read_raw(bank, z, f);
+                if (v < mn) mn = v;
+                if (v > mx) mx = v;
+            }
+            sampler_ov_mn[i] = (int8_t)(fm_clampf(mn, -1.0f, 1.0f) * 127.0f);
+            sampler_ov_mx[i] = (int8_t)(fm_clampf(mx, -1.0f, 1.0f) * 127.0f);
+        }
+        sampler_ov_zone = z;
+    }
+
     sampler_resolve_points(bank, z, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2], patch.osc_k[3],
                            (z->flags & SAMPLER_FLAG_ZC_SNAP) ? 1 : 0, &sf, &ls, &le, &xf);
     x_sf = x0 + (int32_t)((float)sf / (float)n * (float)w);
@@ -2040,29 +2066,18 @@ static void draw_sel_sampler(void)
 
     cv_line(x0, cy, x1, cy, C_LINE);
 
-    /* Sample waveform columns (downsampled across up to 16 probes per pixel column: fast on XIP flash) */
-    for (i = 0; i <= (uint32_t)w; i++) {
-        uint32_t f0 = (i * n) / (uint32_t)(w + 1);
-        uint32_t f1 = ((i + 1u) * n) / (uint32_t)(w + 1);
-        uint32_t span = f1 > f0 ? f1 - f0 : 1u;
-        uint32_t step = span > 16u ? span / 16u : 1u;
-        uint32_t f;
-        float mn = 0.0f, mx = 0.0f;
-        int32_t px = x0 + (int32_t)i, ya, yb;
+    /* Draw cached overview (2 px per column across 224 px) */
+    for (i = 0; i < (uint32_t)SAMPLER_OV_COLS; i++) {
+        int32_t px = x0 + (int32_t)(i * 2u);
+        int32_t ya = cy - (int32_t)((float)sampler_ov_mx[i] * (1.0f / 127.0f) * half_h);
+        int32_t yb = cy - (int32_t)((float)sampler_ov_mn[i] * (1.0f / 127.0f) * half_h);
         uint16_t col;
-        for (f = f0; f < f1; f += step) {
-            float v = sampler_read_raw(bank, z, f);
-            if (v < mn) mn = v;
-            if (v > mx) mx = v;
-        }
-        ya = cy - (int32_t)(mx * half_h);
-        yb = cy - (int32_t)(mn * half_h);
         if (ya < y0) ya = y0;
         if (yb > y1) yb = y1;
         if (px >= x_ls && px <= x_le) col = CR_YELLOW;
         else if (px >= x_sf && px < x_ls) col = CR_YELLOW_DIM;
         else col = C_DIM;
-        cv_line(px, ya, px, yb, col);
+        cv_rect(px, ya, 2, yb - ya + 1, col);
     }
 
     /* The crossfade (K4 XFADE), as the OP-1 field draws it: a triangle at each end of the loop, its slope the
