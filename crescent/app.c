@@ -3322,7 +3322,7 @@ static void draw_fx_cloudy_loop(void)
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
     const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
-    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], fb = patch.fx_k[2];
+    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], fb = patch.fx_k[2], tex01 = patch.fx_k[3];
     int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
     cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_LOOP, &viz);
 
@@ -3348,18 +3348,28 @@ static void draw_fx_cloudy_loop(void)
             }
         }
     } else {
-        /* Live tape delay: echo bars spaced by TIME, heights by FEEDBACK */
+        /* Live tape delay: echo sticks spaced by TIME, heights by FEEDBACK, width by SIZE,
+         * and vertical shift by TEXTURE (down = LP, centered = FLAT/DIFF, up = HP). */
         int32_t n_taps = 1 + (int32_t)(fb * 7.0f), k;
         float gap = 14.0f + pos01 * 38.0f;
         float a = 1.0f;
+        int32_t stick_w = 2 + (int32_t)(size01 * 9.0f + 0.5f); /* 2..11 px */
+        float tone = tex01 < 0.75f ? (tex01 * (1.0f / 0.375f) - 1.0f) : 0.0f; /* -1 LP .. 0 FLAT .. +1 HP */
+        int32_t y_shift = -(int32_t)(tone * (float)(hmax / 2));
+        int32_t ymin = FX_VIZ_Y0 + 6, ymax = FX_VIZ_Y1 - 6;
         int32_t active_k = live ? (int32_t)(fx_wet_phase * (1.5f + 2.5f * (1.0f - pos01))) % (n_taps + 1) : -1;
         cv_line(x0 + 8, cy - hmax + 4, x0 + 8, cy + hmax - 4, CR_WHITE); /* dry tap */
         for (k = 1; k <= n_taps; k++) {
             int32_t tx = x0 + 8 + (int32_t)((float)k * gap);
             int32_t th = (int32_t)(a * (float)(hmax - 6));
+            int32_t ty0 = cy + y_shift - th;
+            int32_t ty1 = cy + y_shift + th;
             uint16_t col = (k == active_k) ? CR_GREEN : (k <= 2 ? CR_YELLOW : CR_YELLOW_DIM);
-            if (tx > x1 - 4 || th < 2) break;
-            cv_rect(tx - 1, cy - th, 3, th * 2 + 1, col);
+            if (tx + stick_w / 2 > x1 - 2 || th < 2) break;
+            if (ty0 < ymin) ty0 = ymin;
+            if (ty1 > ymax) ty1 = ymax;
+            if (ty1 >= ty0)
+                cv_rect(tx - stick_w / 2, ty0, stick_w, ty1 - ty0 + 1, col);
             a *= (0.35f + 0.60f * fb);
         }
     }
