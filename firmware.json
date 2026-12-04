@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "crescent",
+  "name": "Crescent",
+  "author": "Dr. Saff",
+  "license": "MPL-2.0",
+  "tagline": "an OP-1-style modal synth for the FM-1 with Plaity, Cloudy, Marbly, Raintree, and a flash sampler",
+  "description": "Crescent turns the M-VAVE FM-1 into a modal polyphonic synthesizer with an OP-1-style one-screen-per-function UI and live visualizations. It pairs 3 original oscillators, 24 Plaity (Mutable Instruments Plaits) engines, and a flash-backed multi-sampler with a 6-mode filter, continuous-shape ADSR, 6-shape LFO, step sequencer, and generative arpeggiators (Arp, Turing, Raintree, Marbly, Drone). Master stereo FX run on the second core: 6-mode Distort, Cloudy Reverb, Cloudy Granular, Cloudy Stretch, Cloudy Looping Delay, Cloudy Spectral, Beady, and Ping Pong delay, with OCT-/OCT+ Freeze.",
+  "tags": ["synth", "sequencer", "sampler", "ambient", "generative", "fm"],
+  "install": "https://dr-saff.github.io/crescent/install/",
+  "site": "https://dr-saff.github.io/crescent/",
+  "source": "https://github.com/Dr-Saff/crescent",
+  "screenshot": "docs/img/screen.png",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["usb-audio-in", "usb-audio-out", "second-core", "screen-reader"]
+  },
+  "credits": "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo) and MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet)."
+}

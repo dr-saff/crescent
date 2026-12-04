@@ -1,11 +1,20 @@
 # Crescent's build settings (tools/build.py)
 name = "CRESCENT"              # APP_NAME is in app.h; this names the build's files
-id_prefix = "FM-1_90"          # package identity: dev FM-1_9000
+title = "Crescent"
+id_prefix = "FM-1_90"          # package identity: dev FM-1_9000, releases FM-1_90XXYYZZ
 usb_manufacturer = "Crescent"
 usb_product = "CRESCENT FM-1"
 words = "words.tsv"
-tagline = "a single-part synth, OP-1-style: one screen per function"
+tagline = "an OP-1-style modal synth for the FM-1 with Plaity, Cloudy, Marbly, Raintree, and a flash sampler"
 licence = "MPL-2.0"
+author = "Dr. Saff"
+description = "Crescent turns the M-VAVE FM-1 into a modal polyphonic synthesizer with an OP-1-style one-screen-per-function UI and live visualizations. It pairs 3 original oscillators, 24 Plaity (Mutable Instruments Plaits) engines, and a flash-backed multi-sampler with a 6-mode filter, continuous-shape ADSR, 6-shape LFO, step sequencer, and generative arpeggiators (Arp, Turing, Raintree, Marbly, Drone). Master stereo FX run on the second core: 6-mode Distort, Cloudy Reverb, Cloudy Granular, Cloudy Stretch, Cloudy Looping Delay, Cloudy Spectral, Beady, and Ping Pong delay, with OCT-/OCT+ Freeze."
+tags = ["synth", "sequencer", "sampler", "ambient", "generative", "fm"]
+install = "https://dr-saff.github.io/crescent/install/"
+site = "https://dr-saff.github.io/crescent/"
+repo = "https://github.com/Dr-Saff/crescent"
+screenshot = "docs/img/screen.png"
+credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo) and MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet)."
 
 # The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2
 # mechanism), not folded into app.c's unity build like the template does, since there are several of them.

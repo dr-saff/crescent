@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 the Crescent project */
-/* A plain-C wrapper around six of Mutable Instruments Plaits' real synthesis engines (Emilie Gillet,
- * third_party/vendor/mutable-instruments/plaits, MIT), unmodified, compiled as-is -- not a reimplementation,
- * the actual DSP. The engines don't malloc: each instance is placement-new'd into a caller-owned, fixed-size,
+/* A plain-C wrapper around all 24 Mutable Instruments Plaits v1.2 synthesis engines (Emilie Gillet,
+ * third_party/vendor/mutable-instruments/plaits, MIT; branded "Plaity" in Crescent's UI), compiled unmodified.
+ * The engines don't malloc: each instance is placement-new'd into a caller-owned, fixed-size,
  * 16-byte-aligned byte buffer (PLAITS_VOICE_BYTES), with a small stmlib::BufferAllocator arena inside that same
  * buffer for the handful of engines that ask their allocator for scratch space. The technique -- placement new,
  * a BufferAllocator arena, one concrete Engine subclass instantiated per voice -- is the same one KARMA

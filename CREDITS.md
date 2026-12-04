@@ -31,20 +31,26 @@
   (three oscillators in the spirit of their Bass, Harm and SawX MicroFreak modes, from NE's Virt Iter). Original
   code, written from their own public descriptions of each mode, not a port; neither company has published that
   DSP. See LICENSING.md for exactly what each file is and isn't based on.
-- **Emilie Gillet / Mutable Instruments**: six Plaits engines (Virtual Analog, Waveshaping, FM, Grain, Wavetable,
-  String), unmodified, run per voice from `crescent/app.c`'s SEL screen via `crescent/plaits_wrap.cc` (see
-  docs/ALPHA.md and LICENSING.md); Clouds' reverb remains vendored under `third_party/vendor/` for reference, a
-  candidate for this fork's reverb, not built yet.
+- **Emilie Gillet / Mutable Instruments** (MIT):
+  - All 24 **Plaits v1.2** synthesis engines (16 classic + 8 orange-bank engines, unmodified from
+    `third_party/vendor/mutable-instruments/plaits` + `stmlib`), branded **Plaity** in Crescent's UI via
+    `crescent/plaits_wrap.cc` / `lib/plaits_voice.h`.
+  - **Clouds** DSP (unmodified from `third_party/vendor/mutable-instruments/clouds` + `stmlib`): its reverb
+    (`crescent/clouds_reverb_wrap.cc` / `lib/clouds_reverb.h`) and the core DSP behind **Cloudy Stretch**,
+    **Cloudy Looping Delay**, and **Cloudy Spectral** (`crescent/cloudy_wrap.cc` / `lib/cloudy_fx.h`, tailored for
+    the FM-1's SRAM and second-core budget).
+  - Inspiration for Crescent's original C99 homages **Cloudy Granular** (Clouds texture granulator), **Beady**
+    (Beads granular/delay), and **Marbly** (Marbles Deja Vu clusters/Beta pitch sequencer, `lib/marbles_seq.h`).
+- **Tom Whitwell / Music Thing Modular**: inspiration for Crescent's original C99 **Turing** shift-register
+  sequencer and LFO (`lib/turing_machine.h`).
+- **Dreadbox & Sinevibes**: inspiration for the 6-mode distortion & bitcrush FX (`FX_DISTORT` in `crescent/fx.c`,
+  in the spirit of the Typhon FX1 suite; original C99 implementation).
 - **eatyourgreensstudio-dotcom (KARMA)**: the placement-new / `stmlib::BufferAllocator` / per-voice-engine
-  technique `crescent/plaits_wrap.cc` uses to run the Plaits engines above without malloc, after
+  technique `crescent/plaits_wrap.cc` uses to run the Plaity engines without malloc, after
   `firmware/mi/plx.cc`'s pattern on the same JieLi pi32v2 toolchain family -- read, not copied; see LICENSING.md.
-- **Electrosmith (DaisySP)**: vendored under `third_party/vendor/` for reference on portable DSP technique, not
-  built into anything yet.
-- **genkigenki**: [fm1-amb](https://github.com/genkigenki/fm1-amb) (AMB-1), vendored under `third_party/vendor/`
-  for its aesthetic and DSP, as reference for future work.
 - **Runions, Lane & Prusinkiewicz** ("Modeling Trees with a Space Colonization Algorithm", 2007): the growth
-  algorithm ARP's RAINTREE mode uses to grow its six topologies (`crescent/arp.c`'s `arp_raintree_grow`),
-  implemented from the published algorithm's description, not from any of their code. The mode itself follows
-  `docs/raintree_midi_arpeggiator_specification.md`, adapted to drive this codebase's own voice engine directly
-  in place of that spec's generic MIDI/MPE output.
-- Fonts: Barlow by The Barlow Project Authors and Terminus by Dimitar Toshkov Zhekov (both SIL OFL 1.1).
+  algorithm ARP's **Raintree** mode uses to grow its six topologies (`crescent/arp.c`'s `arp_raintree_grow`),
+  implemented from the published algorithm's description, not from any of their code.
+- **Vadim Zavalishin** (*The Art of VA Filter Design*) / **Andrew Simper** (Cytomic): TPT state-variable and
+  zero-delay-feedback ladder filter topologies used in `lib/filter_multi.h`.
+- Fonts: **Barlow** by The Barlow Project Authors and **Terminus** by Dimitar Toshkov Zhekov (both SIL OFL 1.1).

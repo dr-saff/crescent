@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 the Crescent project */
-/* A Turing-Machine-style generative sequencer: a circular shift register clocked one step at a time. The bit
- * about to shift out is, with `probability` chance, flipped before it re-enters at the other end, so the
- * register is a loop of `length` bits that mutates over time rather than a fixed pattern or pure noise.
+/* A Turing-Machine-style generative sequencer (inspired by Tom Whitwell / Music Thing Modular's Turing Machine):
+ * a circular shift register clocked one step at a time. The bit about to shift out is, with `probability` chance,
+ * flipped before it re-enters at the other end, so the register is a loop of `length` bits that mutates over time
+ * rather than a fixed pattern or pure noise. Original C99 implementation.
  * probability=0 locks whatever loop is already in the register; probability=0.5 is the most random; probability=1
  * flips every bit on its way round, which locks too, into a loop of twice the length whose second half is the
  * first inverted (the module's big knob fully clockwise); values in between slowly evolve a loop (Music Thing Modular's "Turing Machine", 2011). Original implementation, not a

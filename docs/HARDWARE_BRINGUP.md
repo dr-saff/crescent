@@ -23,7 +23,7 @@ exact flash command.
       A `docker` shim (`/opt/homebrew/bin/docker` → `podman`) is in place so `tools/build.py`'s
       existing hardcoded `docker`-named subprocess calls work without any script changes.
 - [x] **JieLi toolchain fetched**, via `tools/get_toolchain.sh`. Lives at
-      `~/.jieli/toolchain` (`JIELI_TOOLCHAIN=$HOME/.jieli/toolchain`). Confirmed it
+      `~/.jieli/toolchain` (`JIELI_TOOLCHAIN="$HOME/.jieli/toolchain"`). Confirmed it
       contains a real `pi32v2/bin/clang++`, not just `clang`.
 - [x] **AC79 SDK cloned**: `~/fw-AC79_AIoT_SDK`
       (`git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13`). Confirmed all three files
