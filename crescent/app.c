@@ -1492,14 +1492,19 @@ static void draw_turing_grid(void)
 {
     const int32_t gap = 6, cols = 4, cell = (CONTENT_Y1 - CONTENT_Y0 - 3 * gap) / 4; /* 4 rows fill the height */
     const int32_t gw = cols * cell + (cols - 1) * gap;
-    int L = arp.tm.length ? arp.tm.length : 1, j;
+    uint32_t f = plat_lock();
+    uint8_t pos = arp.tm_pos;
+    uint16_t reg = arp.tm.shift_register;
+    int L = arp.tm.length ? arp.tm.length : 1;
+    plat_unlock(f);
+    int j;
     int32_t rows = (L + cols - 1) / cols, gh = rows * cell + (rows - 1) * gap;
     const int32_t x0 = 120 - gw / 2, y0 = (CONTENT_Y0 + CONTENT_Y1) / 2 - gh / 2; /* centred both ways */
-    int head = arp.tm_pos % L;
+    int head = pos % L;
     for (j = 0; j < L; j++) {
         int32_t x = x0 + (j % cols) * (cell + gap), y = y0 + (j / cols) * (cell + gap);
-        int k = ((arp.tm_pos - j) % L + L) % L;
-        int bit = (arp.tm.shift_register >> k) & 1;
+        int k = (((int)pos - j) % L + L) % L;
+        int bit = (reg >> k) & 1;
         if (bit) cv_rect(x, y, cell, cell, j == head ? CR_GREEN : CR_YELLOW);
         else outline(x, y, cell, cell, j == head ? CR_GREEN : CR_YELLOW_DIM);
         if (j == head && !bit) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
@@ -3695,16 +3700,68 @@ void app_frame(void)
         }
     }
     {
+        static uint8_t last_tm_pos = 0xFFu, last_seq_head = 0xFFu, last_dr_beat = 0xFFu;
+        static uint8_t last_lfo_step = 0xFFu;
+        static uint16_t last_tm_reg = 0xFFFFu, last_lfo_reg = 0xFFFFu;
+        static int8_t last_arp_note = -2, last_dr_notes[3] = {-2, -2, -2};
+        static uint32_t last_glo_ms;
         int fx_granular = fx_has_pitch_freeze(patch.fx_algo);
         int fx_anim = screen == SCR_FX && (!fx_granular || fx_audio_active());
         int home_anim = screen == SCR_HOME && (patch.reverb_send > 0.001f || fx_audio_active());
+        int arp_anim = 0, lfo_anim = 0, seq_anim = 0, glo_anim = 0;
+
+        if (screen == SCR_ARP) {
+            if (arp.mode == ARP_TURING) {
+                uint8_t pos = arp.tm_pos;
+                uint16_t reg = arp.tm.shift_register;
+                if (pos != last_tm_pos || reg != last_tm_reg) {
+                    last_tm_pos = pos; last_tm_reg = reg; arp_anim = 1;
+                }
+            } else if (arp.mode == ARP_ARPEGGIATE) {
+                int8_t sn = arp.sounding_note;
+                if (sn != last_arp_note) { last_arp_note = sn; arp_anim = 1; }
+            } else if (arp.mode == ARP_DRONE) {
+                if (dr_beat != last_dr_beat || arp.dr_notes[0] != last_dr_notes[0] ||
+                    arp.dr_notes[1] != last_dr_notes[1] || arp.dr_notes[2] != last_dr_notes[2]) {
+                    last_dr_beat = dr_beat;
+                    last_dr_notes[0] = arp.dr_notes[0];
+                    last_dr_notes[1] = arp.dr_notes[1];
+                    last_dr_notes[2] = arp.dr_notes[2];
+                    arp_anim = 1;
+                }
+            } else if (arp.mode == ARP_MARBLES) {
+                arp_anim = arp.mb.started != 0;
+            } else if (arp.mode == ARP_RAINTREE) {
+                int bi;
+                arp_anim = arp.rt_n_live < arp.rt_n_branches;
+                for (bi = 0; !arp_anim && bi < arp.rt_n_live && bi < arp.rt_n_branches; bi++)
+                    if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
+            }
+        }
+        if (screen == SCR_SEQ && seq.mode == SEQ_STEP && seq.running) {
+            if (seq.playhead != last_seq_head) { last_seq_head = seq.playhead; seq_anim = 1; }
+        }
+        if (screen == SCR_LFO) {
+            if (patch.lfo_shape == LFO_TURING) {
+                if (lfo_tm_pos != last_lfo_step || lfo_tm.shift_register != last_lfo_reg) {
+                    last_lfo_step = lfo_tm_pos; last_lfo_reg = lfo_tm.shift_register; lfo_anim = 1;
+                }
+            } else if (patch.lfo_shape == LFO_MARBLES) {
+                if (lfo_mb_beat != last_lfo_step) { last_lfo_step = lfo_mb_beat; lfo_anim = 1; }
+            } else if (patch.lfo_shape == LFO_STEPS) {
+                if (lfo_st_pos != last_lfo_step) { last_lfo_step = lfo_st_pos; lfo_anim = 1; }
+            } else {
+                lfo_anim = 1; /* TRIANGLE / SQUARE / ASR: continuous live sweep */
+            }
+        }
+        if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
+            if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }
+        }
+
         screen_animating = !(boot_splash_until && now < boot_splash_until) &&
-            ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
-             fx_anim ||                               /* FX: DISTORT/PINGPONG live; Cloudy/Beady only with audio in/out */
+            (arp_anim || lfo_anim || fx_anim || seq_anim || glo_anim ||
              (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty) ||
              home_anim ||                             /* HOME: global Cloudy Reverb rings when mix > 0 or audio active */
-             (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) ||
-             (screen == SCR_SEQ && seq.running) ||    /* STEP's playhead moving */
              (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
              ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
               (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
