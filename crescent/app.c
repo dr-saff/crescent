@@ -3220,13 +3220,16 @@ static void draw_fx_beads(void)
 }
 
 /* PING PONG: the echoes to come, one bar each, alternating sides from the centre (left, right, left...) as far
- * apart as TIME, as tall as FEEDBACK leaves them; the one sounding now lights green while there is sound */
+ * apart as TIME, as tall as FEEDBACK leaves them, shifted vertically by TONE (down = dark/LP, centered = 50%,
+ * up = bright/HP); the one sounding now lights green while there is sound */
 static void draw_fx_pingpong(void)
 {
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2, hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 4;
+    const int32_t ymin = FX_VIZ_Y0 + 4, ymax = FX_VIZ_Y1 - 4;
     float time_s = fx_pp_time_s(patch.fx_k[0], patch.tempo_bpm), fb = 0.95f * patch.fx_k[1];
     float width = patch.fx_k[3], tone = patch.fx_k[2];
     float gap = 8.0f + 104.0f * fm_clampf(time_s / 0.9f, 0.0f, 1.0f) / 4.0f;
+    int32_t y_shift = -(int32_t)((tone - 0.5f) * 2.0f * (float)(hmax / 2));
     int live = fx.env_wet > 0.004f;
     int32_t now = live ? (int32_t)(fx_wet_phase / (time_s > 0.01f ? time_s : 0.01f)) % 8 : -1, k;
     float a = 1.0f;
@@ -3235,13 +3238,18 @@ static void draw_fx_pingpong(void)
     for (k = 1; k <= 8; k++) {
         int side = (k & 1) ? -1 : 1;                  /* odd echoes left, even right (at full WIDTH) */
         float dist = gap * (float)((k + 1) / 2) * (0.25f + 0.75f * width) + 4.0f;
-        int32_t x = 120 + side * (int32_t)dist, h;
+        int32_t x = 120 + side * (int32_t)dist, h, ty0, ty1;
         uint16_t col;
         if (k == 1) a = 0.5f + 0.5f * width; else a *= fb;
         h = (int32_t)(a * (float)hmax);
         if (x < FX_VIZ_X0 || x > FX_VIZ_X1 || h < 1) break;
+        ty0 = cy + y_shift - h;
+        ty1 = cy + y_shift + h;
+        if (ty0 < ymin) ty0 = ymin;
+        if (ty1 > ymax) ty1 = ymax;
         col = (k - 1) == now ? CR_GREEN : (tone > 0.5f || k < 3 ? CR_YELLOW : CR_YELLOW_DIM);
-        cv_rect(x - 1, cy - h, 3, 2 * h + 1, col);
+        if (ty1 >= ty0)
+            cv_rect(x - 1, ty0, 3, ty1 - ty0 + 1, col);
     }
 }
 /* CLOUDY STRETCH (Tape + Bracket): plots the real ~1.6 s captured audio buffer (oldest left -> newest right)
