@@ -914,14 +914,9 @@ static void input(void)
         uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
         uint32_t freeze_leds = (patch.fx_freeze && fx_has_pitch_freeze(patch.fx_algo))
                              ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
-        uint32_t save_lit = 0u, save_mid = 0u;
-        if (patch_dirty) { /* gentle 2 s breathing pulse (dim -> mid -> bright -> mid -> dim) when unsaved */
-            uint32_t ph = now % 2000u;
-            if (ph >= 850u && ph < 1150u) save_lit = 1u << B_SAVE;
-            else if (ph >= 500u && ph < 1500u) save_mid = 1u << B_SAVE;
-        }
+        uint32_t save_mid = (patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
         int hold_leds = arp_is_holding(&arp) || (arp.mode == ARP_DISABLED && seq.mode == SEQ_KEYS && seq.chord_hold);
-        plat_leds(btn | page_led | freeze_leds | save_lit | (seq.running ? LED_PLAY_GREEN : 0u),
+        plat_leds(btn | page_led | freeze_leds | (seq.running ? LED_PLAY_GREEN : 0u),
                   hold_leds ? latched_keys() : (keys | latched_keys()));
         plat_lights_mid(save_mid, 0u);
     }
