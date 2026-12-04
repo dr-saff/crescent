@@ -27,10 +27,6 @@
   ([seajaysec/fm-static#1](https://github.com/seajaysec/fm-static/issues/1#issuecomment-6410795859)).
 - The idea of running FM-1 firmware in the browser: [Groove OS](https://www.groove-os.com/) by Peter Gombos (no
   code from it).
-- **Noise Engineering** and **Arturia**: the idea behind `lib/osc_bass.h`, `lib/osc_harm.h` and `lib/osc_sawx.h`
-  (three oscillators in the spirit of their Bass, Harm and SawX MicroFreak modes, from NE's Virt Iter). Original
-  code, written from their own public descriptions of each mode, not a port; neither company has published that
-  DSP. See LICENSING.md for exactly what each file is and isn't based on.
 - **Emilie Gillet / Mutable Instruments** (MIT):
   - All 24 **Plaits v1.2** synthesis engines (16 classic + 8 orange-bank engines, unmodified from
     `third_party/vendor/mutable-instruments/plaits` + `stmlib`), branded **Plaity** in Crescent's UI via

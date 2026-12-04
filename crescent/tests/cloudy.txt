@@ -47,7 +47,7 @@ wait 30
 turn PRESET 2
 wait 1100
 expect fx_algo 2
-turn SELECT 35
+turn SELECT 45
 turn K3 30
 turn ALGO 7
 wait 30

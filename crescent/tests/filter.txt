@@ -3,10 +3,10 @@
 # drive + resonance width on BP 12, frequency response screenshots, and SAVE/reboot persistence.
 wait 2100
 
-# Pick SAWX (rich harmonic content) and raise sustain so held notes ring cleanly through every filter
+# Pick SWARM (rich harmonic content) and raise sustain so held notes ring cleanly through every filter
 tap SEL
 wait 30
-turn PRESET 2
+turn PRESET 6
 wait 1100
 tap ENV
 wait 30

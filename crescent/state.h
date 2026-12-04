@@ -5,9 +5,6 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-#include "osc_bass.h"
-#include "osc_harm.h"
-#include "osc_sawx.h"
 #include "osc_sampler.h"
 #include "filter_multi.h"
 #include "envelope_adsr.h"
@@ -37,10 +34,9 @@ enum { RT_BROAD_OAK, RT_TALL_CONIFER, RT_WEEPING_WILLOW, RT_DESERT_SCRUB, RT_LIG
 enum { ARPDIR_UP, ARPDIR_DOWN, ARPDIR_ASPLAYED, ARPDIR_RANDOM, N_ARPDIR };
 #define N_ARPSUBDIV 4                      /* 1/4, 1/8, 1/16, 1/8T: arp.c's SUBDIV_TICKS */
 
-/* SEL: ALGORITHM cycles engines: three original oscillators (osc_bass/osc_harm/osc_sawx, lib/osc_*.h),
- * 24 real Mutable Instruments Plaits engines (lib/plaits_voice.h), and OSC_SAMPLER (lib/osc_sampler.h). */
-enum { OSC_BASS, OSC_HARM, OSC_SAWX,
-       OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
+/* SEL: PRESET cycles engines: 24 Plaity (Mutable Instruments Plaits) engines (lib/plaits_voice.h)
+ * and OSC_SAMPLER (lib/osc_sampler.h). */
+enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_GRAIN, OSC_PLAITS_WAVETABLE, OSC_PLAITS_STRING,
        OSC_PLAITS_SWARM, OSC_PLAITS_MODAL, OSC_PLAITS_ADDITIVE,
        OSC_PLAITS_CHORD, OSC_PLAITS_NOISE, OSC_PLAITS_PARTICLE,
@@ -86,9 +82,6 @@ typedef struct {
     uint32_t age;              /* plat_ms() at note-on, for oldest-steal */
     float vel;                 /* 0..1: scales the voice's output (TURING's ACCENT, RAINTREE's branch thickness) */
     float accent;              /* 0..1: TURING's accent on this note: opens the filter and drives it (voice.c) */
-    osc_bass_t bass;
-    osc_harm_t harm;
-    osc_sawx_t sawx;
     osc_sampler_t sampler;
     /* a union with max_align_t, not a GNU `__attribute__((aligned))` on the array itself: that attribute's
      * propagation to the *enclosing* struct's own alignment turned out to disagree between this file's two

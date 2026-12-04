@@ -16,7 +16,8 @@ enabling the browser emulator & Web MIDI installer on GitHub Pages, and listing 
   - Removed `third_party/vendor/fm1-amb` (GPL-3.0-only, unused) and `third_party/vendor/daisysp` (MIT, unused) from `.gitmodules`.
   - Only `bsp` (`felucca-bsp`, MPL-2.0) and `third_party/vendor/mutable-instruments` (MIT) remain.
 - [x] **Update Open-Source Credits & Licensing**
-  - Updated `CREDITS.md`, `LICENSING.md`, `lib/plaits_voice.h`, and `lib/turing_machine.h` with full attributions for `fm1-base`, `felucca-bsp`, `Melodee`, Mutable Instruments (24 Plaity engines + Cloudy DSP + Beady/Marbly homages), Noise Engineering/Arturia, Music Thing Modular, Dreadbox/Sinevibes, KARMA, Runions/Lane/Prusinkiewicz, Zavalishin/Simper, and Barlow/Terminus fonts.
+  - Updated `CREDITS.md`, `LICENSING.md`, `lib/plaits_voice.h`, and `lib/turing_machine.h` with full attributions for `fm1-base`, `felucca-bsp`, `Melodee`, Mutable Instruments (24 Plaity engines + Cloudy DSP + Beady/Marbly homages), Music Thing Modular, Dreadbox/Sinevibes, KARMA, Runions/Lane/Prusinkiewicz, Zavalishin/Simper, and Barlow/Terminus fonts.
+  - Dropped the 3 Noise Engineering / Arturia oscillator recreations (`lib/osc_{common,bass,harm,sawx}.h`), leaving 24 Plaity engines + flash-backed Sampler (25 total).
 - [x] **Add Firmware Hub metadata & 240×240 showcase screenshots**
   - Populated `title`, `author`, `description`, `tags`, `install`, `site`, `repo`, `screenshot`, `credits` in `crescent/fm1.toml`.
   - Added optimized 240×240 PNG screenshots (`screen.png`, `plaity.png`, `raintree.png`, `cloudy_spectral.png`) in both `docs/img/` and `crescent/docs/img/`.
@@ -50,11 +51,12 @@ enabling the browser emulator & Web MIDI installer on GitHub Pages, and listing 
   ```
 
 - [ ] **3. Decide which internal dev docs to exclude from the public `Dr-Saff/crescent` export**
-  - Consider omitting internal working notes (`CLAUDE.md`, `docs/HARDWARE_BRINGUP.md`, `docs/ALPHA.md`, `docs/UI_REDESIGN.md`, `docs/RELEASE_CHECKLIST.md`) from the public `Dr-Saff/crescent` commit, or keeping only clean user-facing docs.
+  - Consider omitting internal working notes (`CLAUDE.md`, `docs/HARDWARE_BRINGUP.md`, `docs/ALPHA.md`, `docs/UI_REDESIGN.md`, `docs/RELEASE_CHECKLIST.md`) from the public `Dr-Saff/crescent` branch, or keeping only clean user-facing docs.
 
-- [ ] **4. Push a clean, squashed history to `Dr-Saff/crescent` (critical for pseudonymity!)**
-  - Do **not** `git push` the existing private dev repo history directly — its commit log contains your personal git author/email.
-  - Instead, export a fresh orphan/squashed repo authored solely by `Dr. Saff` (`git config user.name "Dr. Saff"`, `git config user.email "<Dr-Saff noreply email>"`), keep root `firmware.json` synced from `crescent/build/firmware.json`, commit, and push to `https://github.com/Dr-Saff/crescent` using `Dr-Saff`'s GitHub credentials.
+- [ ] **4. Push a scrubbed history (preserving commits) to `Dr-Saff/crescent` using a pseudonymous GitHub account**
+  - Rewrite personal author/committer identities and the 2 historical blob leaks (keeping all upstream `fm1-base` authors & commit timestamps intact).
+  - Set `git config user.name "Dr. Saff"` and `git config user.email "<pseudonymous email>"`.
+  - Note: GitHub's public `/activity` tab and Events API record the **pushing GitHub account** (`actor.login`), so push/release from a separate non-personal GitHub user account added as Owner of the `Dr-Saff` organization rather than your personal GitHub login.
 
 - [ ] **5. Publish GitHub Pages (browser emulator + Web MIDI installer)**
   ```sh

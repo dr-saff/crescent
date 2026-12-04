@@ -9,7 +9,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 - A single-part synth with an OP-1-style modal UI: one screen per button. SEQ (KEYS/STEP), ARP
   (off/ARP/TURING/RAINTREE/MARBLY/DRONE; `docs/MARBLES.md`; DRONE holds the newest held note, 3 in POLY x3, and
-  adds a second MARBLY modulator), SEL (oscillator: 3 own + 24 Plaity engines + SAMPLER), ENV, EDIT (filter), LFO
+  adds a second MARBLY modulator), SEL (oscillator: 24 Plaity engines + SAMPLER), ENV, EDIT (filter), LFO
   (TRI/SQUARE/TURING/MARBLY/ASR/STEPS; SELECT = DEST, K4 = DEPTH; TURING/MARBLY are tempo-locked stepped versions
   of the arps; STEPS: up to 16 levels set by hand, ALGORITHM picks the step, K2 its value), FX (DISTORT [6 modes on
   ALGORITHM], REVERB [DECAY, HI DAMP, LO DAMP, WIDTH], CLOUDY GRANULAR, CLOUDY STRETCH, CLOUDY LOOPING DELAY,

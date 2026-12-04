@@ -13,7 +13,7 @@ tap SEL
 wait 30
 turn PRESET -1
 wait 1550
-expect osc_algo 27
+expect osc_algo 24
 expect sampler_inst 0
 expect sampler_n_inst 6
 expect sampler_bank_user 0
@@ -89,5 +89,5 @@ wait 100
 expect dirty 0
 reboot
 wait 2100
-expect osc_algo 27
+expect osc_algo 24
 expect sampler_inst 3

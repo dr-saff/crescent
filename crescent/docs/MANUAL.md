@@ -28,10 +28,9 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 Shows tempo, octave, unsaved-change state, live dual-core audio CPU (`VOICES` on Core 1, `FX (CORE 2)` on Core 2),
 and `K4 = REVERB` (global Cloudy stereo reverb send applied after every master FX).
 
-### SEL — Oscillators (28 Engines)
+### SEL — Oscillators (25 Engines)
 ![Plaity Swarm oscillator](img/plaity.png)
 
-- **3 original digital oscillators:** `BASS`, `HARM`, `SAWX`
 - **24 Plaity engines** (labeled `PLAITY` under the title): `VIRT AN`, `WAVSHP`, `FM`, `GRAIN`, `WAVTBL`, `STRING`,
   `SWARM`, `MODAL`, `ADDITIVE`, `CHORD`, `NOISE`, `PARTICLE`, `BASS DR`, `SNARE`, `HI-HAT`, `SPEECH`, `VA VCF`,
   `PH DIST`, `TERRAIN`, `STR MCH`, `CHIPTUNE`, `SIX-OP 1`, `SIX-OP 2`, `SIX-OP 3`. `K1`–`K3` control Timbre, Morph,

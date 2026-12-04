@@ -25,15 +25,15 @@ turn SELECT 10
 wait 30
 expect osc_aux_mix_pct 0
 
-# SEL's waveform preview actually renders through the real osc_*_render calls: BASS's shape, then SAWX's (a
-# visibly different waveform), then its SHAPE knob turned (the same algorithm, a different waveform)
+# SEL's waveform preview renders real oscillator waveforms: VIRT AN's shape, then FM's (a
+# visibly different waveform), then its HARM knob turned (the same algorithm, a different waveform)
 turn PRESET 2
 wait 1550
-shot sel_wave_sawx.png
+shot sel_wave_fm.png
 turn K3 30
 wait 30
-shot sel_wave_sawx_noisy.png
-turn PRESET 26
+shot sel_wave_fm_mod.png
+turn PRESET 23
 wait 1550
 expect osc_algo 0
 
@@ -230,7 +230,7 @@ peakreset
 wav reverb_tail_cloud.wav
 wait 500
 wavstop
-expect peak_db_min -50
+expect peak_db_min -54
 tap HOME
 turn K4 -50
 tap FX
@@ -308,7 +308,7 @@ shot glo_midich.png
 turn PRESET 1
 wait 30
 
-# play a note through SEL (BASS, the default) + ENV + FX (CLIP, the default): confirm real, finite, non-silent audio
+# play a note through SEL (VIRT AN, the default) + ENV + FX (CLIP, the default): confirm real, finite, non-silent audio
 tap SEL
 wait 30
 key 7 down
@@ -321,18 +321,8 @@ key 7 up
 wait 1000
 expect any_voice_active 0
 
-# cycle SEL's PRESET through all nine slots (osc_bass/osc_harm/osc_sawx, then the six real Plaits engines)
-turn PRESET 1
-wait 30
-expect osc_algo 1
-turn PRESET 1
-wait 30
-expect osc_algo 2
-turn PRESET 1
-wait 30
-expect osc_algo 3
-
-# now on a Plaits engine (VIRT AN): K4 (AUX mix) is live here, unlike the three stand-ins above
+# cycle SEL's PRESET through all 24 Plaity engines (starts at 0 = VIRT AN)
+# on VIRT AN (osc_algo 0): K4 (AUX mix) is live here
 turn K4 15
 wait 1550
 expect osc_aux_mix_pct 30
@@ -350,10 +340,10 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 30
-expect osc_algo 4
+expect osc_algo 1
 turn PRESET 1
 wait 30
-expect osc_algo 5
+expect osc_algo 2
 key 7 down
 wait 50
 wav fm_engine.wav
@@ -363,13 +353,13 @@ key 7 up
 wait 50
 turn PRESET 1
 wait 30
-expect osc_algo 6
+expect osc_algo 3
 turn PRESET 1
 wait 30
-expect osc_algo 7
+expect osc_algo 4
 turn PRESET 1
 wait 30
-expect osc_algo 8
+expect osc_algo 5
 key 7 down
 wait 50
 wav string_engine.wav
@@ -380,7 +370,7 @@ wait 1000
 
 turn PRESET 1
 wait 1550
-expect osc_algo 9
+expect osc_algo 6
 shot sel_wave_swarm.png
 peakreset
 key 7 down
@@ -396,7 +386,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 10
+expect osc_algo 7
 shot sel_wave_modal.png
 peakreset
 key 7 down
@@ -412,7 +402,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 11
+expect osc_algo 8
 peakreset
 key 7 down
 wait 50
@@ -427,7 +417,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 12
+expect osc_algo 9
 peakreset
 key 7 down
 wait 50
@@ -442,7 +432,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 13
+expect osc_algo 10
 peakreset
 key 7 down
 wait 50
@@ -457,7 +447,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 14
+expect osc_algo 11
 peakreset
 key 7 down
 wait 50
@@ -472,7 +462,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 15
+expect osc_algo 12
 peakreset
 key 7 down
 wait 50
@@ -487,7 +477,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 16
+expect osc_algo 13
 peakreset
 key 7 down
 wait 50
@@ -502,7 +492,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 17
+expect osc_algo 14
 peakreset
 key 7 down
 wait 50
@@ -517,7 +507,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 18
+expect osc_algo 15
 peakreset
 key 7 down
 wait 50
@@ -532,7 +522,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 19
+expect osc_algo 16
 peakreset
 key 7 down
 wait 50
@@ -547,7 +537,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 20
+expect osc_algo 17
 peakreset
 key 7 down
 wait 50
@@ -562,7 +552,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 21
+expect osc_algo 18
 peakreset
 key 7 down
 wait 50
@@ -577,7 +567,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 22
+expect osc_algo 19
 peakreset
 key 7 down
 wait 50
@@ -592,7 +582,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 23
+expect osc_algo 20
 peakreset
 key 7 down
 wait 50
@@ -607,7 +597,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 24
+expect osc_algo 21
 peakreset
 key 7 down
 wait 50
@@ -622,7 +612,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 25
+expect osc_algo 22
 peakreset
 key 7 down
 wait 50
@@ -637,7 +627,7 @@ expect peak_db_min -40
 
 turn PRESET 1
 wait 1550
-expect osc_algo 26
+expect osc_algo 23
 peakreset
 key 7 down
 wait 50
@@ -940,6 +930,6 @@ wait 30
 expect dirty 0
 reboot
 wait 300
-expect osc_algo 26
+expect osc_algo 23
 expect arp_mode 2
 expect tm_range 3

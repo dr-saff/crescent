@@ -17,8 +17,7 @@
 
 ## Features
 
-- **28 Oscillator Engines (`SEL`):**
-  - 3 original digital oscillators (**Bass**, **Harm**, **SawX**)
+- **25 Oscillator Engines (`SEL`):**
   - All 24 **Plaity** engines (FM-1 homage running Mutable Instruments Plaits v1.2 DSP, including the orange-bank DX7 6-op FM, Chiptune, Wave Terrain, String Machine, Phase Distortion, and VA VCF engines, with `K4 = AUX` mix)
   - Flash-backed polyphonic **Sampler** (factory bank built in; upload custom multi-sample banks via `web/sampler/`)
 - **6-Mode Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with pre-filter overdrive (`DRIVE`), envelope amount (`SELECT`), and key tracking.
@@ -73,7 +72,6 @@ Crescent's app code is licensed under **MPL-2.0** ([LICENSE](LICENSE)). It stand
 - **[Melodee](https://github.com/keremimo/melodee)** by **Kerem Kilic (`keremimo`)** (MPL-2.0 with permission) — second-core (`fm1_cpu1`), LZMA boot packing, and USB MIDI clock/transport.
 - **[Mutable Instruments Eurorack](https://github.com/pichenettes/eurorack)** by **Emilie Gillet** (MIT) — vendored unmodified `plaits`, `clouds`, and `stmlib` DSP powering **Plaity** (24 engines) and **Cloudy** (Reverb, Stretch, Looping Delay, Spectral), plus inspiration for **Cloudy Granular**, **Beady**, and **Marbly**.
 - **[KARMA](https://github.com/eatyourgreensstudio-dotcom/karma-fm1)** (`eatyourgreensstudio-dotcom`) — placement-new / `stmlib::BufferAllocator` pattern for running `plaits` without `malloc` on `pi32v2` (pattern read for reference, independently implemented).
-- **Noise Engineering / Arturia** — public descriptions inspiring original C99 oscillators Bass, Harm, and SawX.
 - **Tom Whitwell / Music Thing Modular** — inspiration for the Turing shift-register sequencer.
 - **Dreadbox / Sinevibes** — inspiration for the 6-mode Distort FX.
 - **Runions, Lane & Prusinkiewicz (2007)** — Space Colonization tree-growth algorithm behind Raintree.

@@ -28,7 +28,7 @@ static void patch_defaults(patch_t *p)
 {
     int i;
     p->magic = PATCH_MAGIC;
-    p->osc_algo = OSC_BASS;
+    p->osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     p->sampler_inst = 0;
     for (i = 0; i < 4; i++) p->osc_k[i] = 0.3f;
     p->osc_aux_mix = 0.0f; /* SEL's SELECT, Plaits engines only: 0 = aux fully discarded, matching the exact
@@ -117,7 +117,7 @@ static uint32_t midi_last, midi_count;
 
 static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "ENV", "EDIT", "LFO", "FX", "GLO"};
 static const char *const OSC_NAMES[N_OSC] = {
-    "BASS", "HARM", "SAWX", "VIRT AN", "WAVSHP", "FM", "GRAIN", "WAVTBL", "STRING", "SWARM", "MODAL",
+    "VIRT AN", "WAVSHP", "FM", "GRAIN", "WAVTBL", "STRING", "SWARM", "MODAL",
     "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH", "VA VCF",
     "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE", "SIX-OP 1", "SIX-OP 2", "SIX-OP 3", "SAMPLER"
 };
@@ -190,6 +190,7 @@ static void settings_load(void)
         patch_defaults(&patch);
     else if (n == (int)PATCH_SIZE_V1)
         lfo_steps_defaults(&patch);            /* saved before the STEPS LFO */
+    if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     if (patch.lfo_st_length < 1 || patch.lfo_st_length > LFO_STEPS_MAX) patch.lfo_st_length = 8;
     if (patch.lfo_shape >= N_LFOSHAPE) patch.lfo_shape = LFO_TRIANGLE;
     if (patch.voice_mode >= N_VMODE) patch.voice_mode = VMODE_POLY;
@@ -202,10 +203,10 @@ static void settings_load(void)
     voice_set_sampler_bank(voices, bank);
     voice_set_mode(voices, patch.voice_mode);
     voice_set_filter_type(voices, patch.filter_type);
+    voice_set_algo(voices, patch.osc_algo);
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
     voice_apply_env_shape(voices, &patch);
-    voice_set_algo(voices, patch.osc_algo);
 }
 
 /* ----------------------------------------------------------------- helpers --- */
@@ -504,12 +505,9 @@ static int input_arp(uint32_t k, int32_t e)
     return 0;
 }
 
-/* Per-algorithm K1-4 labels, same convention as FX_K_LABELS: the three stand-ins' own setters (docs/ALPHA.md),
- * then Plaits' real "three main knobs" (timbre/morph/harmonics) for all six engines, K4 unused everywhere. */
+/* Per-algorithm K1-4 labels, same convention as FX_K_LABELS: Plaity's three main knobs
+ * (TIMBRE/MORPH/HARM; K4 is AUX MIX, handled separately) and SAMPLER's four loop controls. */
 static const char *const SEL_K_LABELS[N_OSC][4] = {
-    {"SAT", "FOLD", "NOISE", ""},    /* BASS */
-    {"BRIGHT", "RECT", "", ""},      /* HARM */
-    {"SHAPE", "SAWMOD", "NOISE", ""},/* SAWX */
     {"TIMBRE", "MORPH", "HARM", ""}, /* VIRT AN */
     {"TIMBRE", "MORPH", "HARM", ""}, /* WAVSHP */
     {"TIMBRE", "MORPH", "HARM", ""}, /* FM */
@@ -1663,9 +1661,6 @@ static void draw_arp_screen(void)
 #define SEL_PREVIEW_N 120
 #define SEL_PREVIEW_WARMUP 1008u /* 42 Plaits blocks */
 static float sel_preview[SEL_PREVIEW_N];
-static osc_bass_t sel_prev_bass;
-static osc_harm_t sel_prev_harm;
-static osc_sawx_t sel_prev_sawx;
 /* No dedicated Plaits arena: borrows voices[POLY - 1]'s own (32 KiB freed, docs/HARDWARE_BRINGUP.md Phase 2),
  * only while that voice is actually idle (note == NOTE_NONE), checked and claimed under plat_lock so the
  * audio ISR's own voice_note_on_bend can't steal it mid-render -- it would otherwise see an ordinary idle
@@ -1779,24 +1774,6 @@ static void sel_render_preview(void)
         prev_s.pos = (float)prev_s.lstart_f;
         for (si = 0; si < SEL_PREVIEW_N; si++)
             sel_preview[si] = osc_sampler_process(&prev_s);
-    } else {
-        osc_bass_init(&sel_prev_bass, 1234u);
-        osc_harm_init(&sel_prev_harm);
-        osc_sawx_init(&sel_prev_sawx, 1234u);
-        osc_bass_set_freq(&sel_prev_bass, hz, 44100.0f);
-        osc_harm_set_freq(&sel_prev_harm, hz, 44100.0f);
-        osc_sawx_set_freq(&sel_prev_sawx, hz, 44100.0f);
-        osc_bass_set_saturate(&sel_prev_bass, k[0]);
-        osc_bass_set_fold(&sel_prev_bass, k[1]);
-        osc_bass_set_noise(&sel_prev_bass, k[2]);
-        osc_harm_set_brightness(&sel_prev_harm, k[0]);
-        osc_harm_set_rectify(&sel_prev_harm, k[1]);
-        osc_sawx_set_shape(&sel_prev_sawx, k[0]);
-        osc_sawx_set_saw_mod(&sel_prev_sawx, k[1]);
-        osc_sawx_set_noise(&sel_prev_sawx, k[2]);
-        if (patch.osc_algo == OSC_BASS) osc_bass_render(&sel_prev_bass, sel_preview, SEL_PREVIEW_N);
-        else if (patch.osc_algo == OSC_HARM) osc_harm_render(&sel_prev_harm, sel_preview, SEL_PREVIEW_N);
-        else osc_sawx_render(&sel_prev_sawx, sel_preview, SEL_PREVIEW_N);
     }
     sel_preview_dirty = 0;
     for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
