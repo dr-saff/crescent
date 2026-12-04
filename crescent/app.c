@@ -1049,6 +1049,12 @@ static void fx_job(uint32_t which)
     fx_job_ticks = plat_ticks24() - t0;
 }
 
+/* Post-filter voice capture for EDIT's live log-frequency spectrum analyzer (1 KiB in POOL;
+ * written only while screen == SCR_EDIT, zero cost on every other screen). */
+#define EDIT_FFT_N 512u
+static int16_t edit_cap[EDIT_FFT_N] PLAT_POOL;
+static volatile uint16_t edit_cap_pos;
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i, tv = 0, t, prev = fx_cur ^ 1u;
@@ -1080,6 +1086,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         fx_dry[fx_cur][i] = voice_render_sample(voices, &patch, 44100.0f, &m);
         tv += plat_ticks24() - t;
         fx_lfo[fx_cur][i] = m.v[0];
+    }
+    if (screen == SCR_EDIT) {
+        uint16_t wp = edit_cap_pos;
+        for (i = 0; i < n; i++) {
+            float s = fm_clampf(fx_dry[fx_cur][i], -1.0f, 1.0f);
+            edit_cap[wp] = (int16_t)(s * 32767.0f);
+            wp = (uint16_t)((wp + 1u) & (EDIT_FFT_N - 1u));
+        }
+        edit_cap_pos = wp;
     }
     fx_dr1[fx_cur] = mod_last.v[1];
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
@@ -2295,7 +2310,10 @@ static void draw_edit_response(void)
         int32_t x = x0 + (i * (x1 - x0)) / (edit_resp_n - 1);
         float mag = edit_resp[i] > mag_ceiling ? mag_ceiling : edit_resp[i];
         int32_t y = y1 - (int32_t)(mag / mag_ceiling * (float)(y1 - y0));
-        if (i > 0) cv_line(px, py, x, y, CR_YELLOW);
+        if (i > 0) {
+            cv_line(px, py, x, y, CR_YELLOW);
+            if (py + 1 <= y1 && y + 1 <= y1) cv_line(px, py + 1, x, y + 1, CR_YELLOW);
+        }
         px = x; py = y;
     }
 }
@@ -2319,29 +2337,155 @@ static float edit_cutoff_at(float env01)
     return fm_clampf(patch.filter_cutoff_hz + patch.filter_env_amt * env01 * 8000.0f, 20.0f, 18000.0f);
 }
 
-/* SEL's own oscillator preview buffer (sel_preview, kept fresh by draw_sel_screen's own dirty flag), through EDIT's
- * drive and active filter at the envelope-moved cutoff (edit_env_now), drawn dim behind the frequency-response
- * curve -- the curve itself stays at the knob's own CUTOFF; a green mark on it shows where the envelope has moved
- * the cutoff. Run three times over (only the last pass drawn) so the filter has settled into the waveform's
- * steady state. */
-static void draw_edit_filtered_wave(float cutoff_hz)
+/* Live 512-pt real FFT (via half-size 256-pt complex FFT, UI thread only) of post-filter voice output,
+ * mapped onto 56 log-frequency bars aligned 1:1 with draw_edit_response's 20 Hz .. 18 kHz X-axis. */
+#define EDIT_FFT_M 256
+#define EDIT_SPEC_N 56
+static float edit_fft_re[EDIT_FFT_M] PLAT_POOL;
+static float edit_fft_im[EDIT_FFT_M] PLAT_POOL;
+static float edit_spec[EDIT_SPEC_N];
+static float edit_spec_edges[EDIT_SPEC_N + 1];
+static uint8_t edit_spec_init, edit_spec_active;
+
+static void draw_edit_spectrum(int live)
 {
-    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
-    int32_t cy = (y0 + y1) / 2, i, pass, px = x0, py = cy;
-    float amp = (float)(y1 - y0) / 2.4f, drive = 1.0f + patch.filter_drive * 11.0f;
-    if (sel_preview_dirty) sel_render_preview();
-    filter_multi_init(&edit_preview_filter, 0);
-    filter_multi_set(&edit_preview_filter, patch.filter_type, cutoff_hz, patch.filter_reso, 44100.0f);
-    for (pass = 0; pass < 3; pass++)
-        for (i = 0; i < SEL_PREVIEW_N; i++) {
-            float in = patch.filter_drive > 0.0f ? fm_tanhf(sel_preview[i] * drive) : sel_preview[i];
-            float s = filter_multi_process(&edit_preview_filter, in);
-            int32_t x = x0 + (i * (x1 - x0)) / (SEL_PREVIEW_N - 1);
-            int32_t y = cy - (int32_t)(fm_clampf(s, -1.5f, 1.5f) * amp);
-            if (pass < 2) continue;
-            if (i > 0) cv_line(px, py, x, y, CR_YELLOW_DIM);
-            px = x; py = y;
+    const int32_t x0 = 8, y0 = CONTENT_Y0, y1 = CONTENT_Y1, h = y1 - y0;
+    const float inv_s16 = 1.0f / 32768.0f;
+    int i, j, len, b;
+    int any = 0;
+
+    if (!edit_spec_init) {
+        float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
+        for (b = 0; b <= EDIT_SPEC_N; b++) {
+            float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)b / (float)EDIT_SPEC_N);
+            edit_spec_edges[b] = freq * ((float)EDIT_FFT_N / 44100.0f);
         }
+        edit_spec_init = 1;
+    }
+
+    if (live) {
+        uint16_t start = edit_cap_pos;
+        float wc = 1.0f, ws = 0.0f;
+        float wstep_c = fm_cosf(FM_TWO_PI / (float)EDIT_FFT_N);
+        float wstep_s = fm_sinf(FM_TWO_PI / (float)EDIT_FFT_N);
+        /* Pack 512 Hann-windowed real samples as 256 complex pairs (even -> re, odd -> im) */
+        for (i = 0; i < EDIT_FFT_M; i++) {
+            uint16_t i0 = (uint16_t)((start + (uint16_t)(i << 1)) & (EDIT_FFT_N - 1u));
+            uint16_t i1 = (uint16_t)((i0 + 1u) & (EDIT_FFT_N - 1u));
+            float w0 = 0.5f * (1.0f - wc);
+            float nwc = wc * wstep_c - ws * wstep_s;
+            ws = wc * wstep_s + ws * wstep_c;
+            wc = nwc;
+            {
+                float w1 = 0.5f * (1.0f - wc);
+                edit_fft_re[i] = (float)edit_cap[i0] * inv_s16 * w0;
+                edit_fft_im[i] = (float)edit_cap[i1] * inv_s16 * w1;
+                nwc = wc * wstep_c - ws * wstep_s;
+                ws = wc * wstep_s + ws * wstep_c;
+                wc = nwc;
+            }
+        }
+        /* In-place 256-pt radix-2 Cooley-Tukey FFT */
+        for (i = 1, j = 0; i < EDIT_FFT_M; i++) {
+            int bit = EDIT_FFT_M >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) {
+                float tr = edit_fft_re[i]; edit_fft_re[i] = edit_fft_re[j]; edit_fft_re[j] = tr;
+                float ti = edit_fft_im[i]; edit_fft_im[i] = edit_fft_im[j]; edit_fft_im[j] = ti;
+            }
+        }
+        for (len = 2; len <= EDIT_FFT_M; len <<= 1) {
+            int half = len >> 1;
+            float ang = -FM_TWO_PI / (float)len;
+            float sr = fm_cosf(ang), si = fm_sinf(ang);
+            for (i = 0; i < EDIT_FFT_M; i += len) {
+                float wr = 1.0f, wi = 0.0f;
+                int k;
+                for (k = 0; k < half; k++) {
+                    int u = i + k, v = u + half;
+                    float vr = edit_fft_re[v] * wr - edit_fft_im[v] * wi;
+                    float vi = edit_fft_re[v] * wi + edit_fft_im[v] * wr;
+                    edit_fft_re[v] = edit_fft_re[u] - vr;
+                    edit_fft_im[v] = edit_fft_im[u] - vi;
+                    edit_fft_re[u] += vr;
+                    edit_fft_im[u] += vi;
+                    {
+                        float nwr = wr * sr - wi * si;
+                        wi = wr * si + wi * sr;
+                        wr = nwr;
+                    }
+                }
+            }
+        }
+        /* Unpack 512-pt real FFT magnitudes (bins 1..255) in-place into edit_fft_re[] */
+        edit_fft_re[0] = 0.0f;
+        edit_fft_re[128] = fm_sqrtf(edit_fft_re[128] * edit_fft_re[128] + edit_fft_im[128] * edit_fft_im[128]) * (1.0f / 128.0f);
+        {
+            float wr = wstep_c, wi = -wstep_s; /* W_512^1 = cos(2pi/512) - j*sin(2pi/512) */
+            for (i = 1; i < 128; i++) {
+                int j2 = EDIT_FFT_M - i;
+                float er = 0.5f * (edit_fft_re[i] + edit_fft_re[j2]);
+                float ei = 0.5f * (edit_fft_im[i] - edit_fft_im[j2]);
+                float or_ = 0.5f * (edit_fft_im[i] + edit_fft_im[j2]);
+                float oi = 0.5f * (edit_fft_re[j2] - edit_fft_re[i]);
+                float tr = wr * or_ - wi * oi;
+                float ti = wr * oi + wi * or_;
+                float xr1 = er + tr, xi1 = ei + ti;
+                float xr2 = er - tr, xi2 = ei - ti;
+                edit_fft_re[i] = fm_sqrtf(xr1 * xr1 + xi1 * xi1) * (1.0f / 128.0f);
+                edit_fft_re[j2] = fm_sqrtf(xr2 * xr2 + xi2 * xi2) * (1.0f / 128.0f);
+                {
+                    float nwr = wr * wstep_c + wi * wstep_s;
+                    wi = wi * wstep_c - wr * wstep_s;
+                    wr = nwr;
+                }
+            }
+        }
+    }
+
+    for (b = 0; b < EDIT_SPEC_N; b++) {
+        float h01 = 0.0f;
+        if (live) {
+            float b0 = edit_spec_edges[b], b1 = edit_spec_edges[b + 1];
+            int k0 = (int)b0, k1 = (int)b1;
+            float m = 0.0f;
+            if (k1 <= k0) {
+                float bc = 0.5f * (b0 + b1);
+                int ki = (int)bc;
+                float fr = bc - (float)ki;
+                if (ki < 0) ki = 0;
+                if (ki > 254) ki = 254;
+                m = edit_fft_re[ki] * (1.0f - fr) + edit_fft_re[ki + 1] * fr;
+            } else {
+                int k;
+                if (k0 < 1) k0 = 1;
+                if (k1 > 255) k1 = 255;
+                for (k = k0; k <= k1; k++)
+                    if (edit_fft_re[k] > m) m = edit_fft_re[k];
+            }
+            if (m > 0.0015f) {
+                float db = 6.0206f * fm_log2f(m);
+                h01 = fm_clampf((db + 54.0f) * (1.0f / 54.0f), 0.0f, 1.0f);
+            }
+        }
+        {
+            float cur = edit_spec[b];
+            cur = h01 >= cur ? h01 : cur * 0.78f + h01 * 0.22f;
+            if (cur < 0.01f) cur = 0.0f;
+            edit_spec[b] = cur;
+            if (cur > 0.0f) {
+                int32_t bx = x0 + b * 4;
+                int32_t bh = (int32_t)(cur * (float)h * 0.88f);
+                any = 1;
+                if (bh < 2) bh = 2;
+                if (bh > h) bh = h;
+                cv_rect(bx, y1 - bh, 3, bh, CR_YELLOW_DIM);
+                cv_rect(bx, y1 - bh, 3, 2, cur > 0.55f ? CR_WHITE : C_GRAY);
+            }
+        }
+    }
+    edit_spec_active = (uint8_t)any;
 }
 
 /* where cutoff_hz falls on the response curve's log axis (20 Hz .. 18 kHz): a short green tick from the floor */
@@ -2363,7 +2507,7 @@ static void draw_edit_screen(void)
     {
         int live;
         float cut = edit_cutoff_at(edit_env_now(&live));
-        draw_edit_filtered_wave(cut);
+        draw_edit_spectrum(live);
         draw_edit_response();
         if (patch.filter_env_amt > 0.0f) draw_edit_env_mark(cut);
     }
@@ -3694,7 +3838,7 @@ void app_frame(void)
     now = plat_ms();
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
     splash_done = boot_splash_until && now >= boot_splash_until;
-    if ((screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER) || screen == SCR_EDIT)
+    if (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER)
         sel_preview_follow_mod(now); /* the waveform follows modulation */
     /* A handful of screens keep redrawing on their own while shown, the deliberate exceptions to this alpha's
      * general no-animation rule (docs/ALPHA.md): Raintree's branch-vibrate feedback; ARPEGGIATE's score view
@@ -3780,7 +3924,7 @@ void app_frame(void)
             (arp_anim || lfo_anim || fx_anim || seq_anim || glo_anim ||
              (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty) ||
              home_anim ||                             /* HOME: global Cloudy Reverb rings when mix > 0 or audio active */
-             (screen == SCR_EDIT && voice_any_active(voices)) || /* EDIT: the envelope moving the filtered wave */
+             (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active)) || /* EDIT: live aligned spectrum */
              ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
               (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
     }
@@ -3792,7 +3936,7 @@ void app_frame(void)
     }
     {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
         static uint8_t live_was_active;
-        uint8_t live = (screen == SCR_EDIT && voice_any_active(voices))
+        uint8_t live = (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active))
                     || (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo) && fx_audio_active())
                     || (screen == SCR_HOME && fx_audio_active());
         if (live_was_active && !live) ui_redraw = 1;
