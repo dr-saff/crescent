@@ -33,29 +33,32 @@ static void reverb_defaults(patch_t *p)
 }
 static void patch_defaults(patch_t *p)
 {
-    int i;
     p->magic = PATCH_MAGIC;
-    p->osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
+    p->osc_algo = OSC_PLAITS_MODAL;
     p->sampler_inst = 0;
-    for (i = 0; i < 4; i++) p->osc_k[i] = 0.3f;
-    p->osc_aux_mix = 0.0f; /* SEL's SELECT, Plaits engines only: 0 = aux fully discarded, matching the exact
-        prior behavior (the wrapper used to throw it away unconditionally) */
-    p->env_a = 0.01f; p->env_d = 0.2f; p->env_s = 0.0f; p->env_r = 0.3f; /* sustain 0: a pluck */
+    p->osc_k[0] = 0.50f; /* TIMBRE (mallet brightness) */
+    p->osc_k[1] = 0.55f; /* MORPH (resonator ring) */
+    p->osc_k[2] = 0.30f; /* HARMONICS (warm marimba/bell structure) */
+    p->osc_k[3] = 0.30f;
+    p->osc_aux_mix = 0.0f; /* SEL's SELECT, Plaits engines only: 0 = aux fully discarded */
+    p->env_a = 0.01f; p->env_d = 0.30f; p->env_s = 0.0f; p->env_r = 0.25f; /* no sustain, short-ish release */
     p->env_shape = 0.5f; /* linear by default */
     p->filter_cutoff_hz = 2000.0f; p->filter_reso = 0.2f; p->filter_env_amt = 0.3f; p->filter_keytrack = 0.0f;
-    p->filter_drive = 0.0f; /* EDIT's new K3: off by default (an exact passthrough, see voice.c) */
+    p->filter_drive = 0.0f; /* EDIT's K3: off by default (an exact passthrough, see voice.c) */
     p->lfo_shape = LFO_TRIANGLE; p->lfo_dest = LFODEST_NONE;
     p->lfo_rate_hz = 2.0f; p->lfo_depth = 0.3f;
     p->lfo_asr_attack = 0.1f; p->lfo_asr_sustain = 0.2f; p->lfo_asr_release = 0.3f; p->lfo_asr_slope = 0.5f;
     p->lfo_div = LFODIV_4TH; p->lfo_tm_length = 8; p->lfo_mb_length = 8;
     p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->reverb_send = 0.3f;
-    p->fx_algo = FX_DISTORT;
+    p->fx_algo = FX_GRAIN_CLOUD;
     p->fx_dist_type = DIST_SCURVE;
     p->fx_pitch = 0;
     p->fx_freeze = 0;
-    for (i = 0; i < 4; i++) p->fx_k[i] = 0.3f;
-    p->fx_k[1] = 1.0f; /* distort's K2 (output level) at unity by default */
-    p->fx_mix = 0.0f; /* FX's SELECT: fully dry by default (the user's call, after the first real device) */
+    p->fx_k[0] = 0.30f; /* POSITION (~450 ms) */
+    p->fx_k[1] = 0.45f; /* SIZE (~150 ms) */
+    p->fx_k[2] = 0.70f; /* DENSITY (random ~7 Hz shimmer) */
+    p->fx_k[3] = 0.60f; /* TEXTURE (smooth Hann grains) */
+    p->fx_mix = 0.40f;  /* audible Cloudy Granular wash out of the box */
     p->tempo_bpm = 120.0f;
     p->clock_source = CLOCK_INTERNAL;
     p->midi_channel = 0;

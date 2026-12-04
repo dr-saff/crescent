@@ -2,16 +2,19 @@
 # zero-crossing snap + self-loop crossfade, live green playhead, and SAVE persistence.
 wait 2100
 
-# Set ADSR sustain high so notes sustain smoothly across multiple loop wraps
+# Disable default TURING arp and set ADSR sustain high so notes sustain smoothly across multiple loop wraps
+tap ARP
+turn PRESET -2
+wait 30
 tap ENV
 wait 30
 turn K3 40
 wait 30
 
-# Select SAMPLER on SEL (last entry in N_OSC -> turn PRESET -1)
+# Select SAMPLER on SEL (from default MODAL=7 -> turn PRESET -8 wraps to 24)
 tap SEL
 wait 30
-turn PRESET -1
+turn PRESET -8
 wait 1550
 expect osc_algo 24
 expect sampler_inst 0

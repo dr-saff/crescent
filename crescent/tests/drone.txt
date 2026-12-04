@@ -2,7 +2,7 @@
 # modulator (SELECT DEST, K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH) moves its destination.
 wait 2500
 tap ARP
-turn PRESET 5
+turn PRESET 3
 wait 300
 expect arp_mode 5
 expect drone_dest 1

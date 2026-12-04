@@ -1,7 +1,14 @@
 # FX_DISTORT: Dreadbox Typhon / Sinevibes FX1 distortion + bitcrush suite (ALGORITHM switches between all 6 modes).
 wait 2100
-tap FX
+tap ARP
+turn PRESET -2
 wait 30
+tap SEL
+turn PRESET -7
+wait 30
+tap FX
+turn PRESET -1
+wait 1600
 expect fx_algo 0
 expect fx_dist_type 0
 

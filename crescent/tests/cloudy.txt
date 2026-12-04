@@ -35,17 +35,21 @@ wait 30
 expect octave 0
 expect fx_freeze 0
 
-# Give notes a sustained envelope so FX buffers fill cleanly
+# Disable default TURING arp and use sustained VA so FX buffers fill cleanly
+tap ARP
+turn PRESET -2
+wait 30
+tap SEL
+turn PRESET -7
+wait 30
 tap ENV
 wait 30
 turn K3 80
 wait 30
 
-# --- 2. CLOUDY GRANULAR (fx_algo 1): ALGORITHM PITCH + FREEZE ---
+# --- 2. CLOUDY GRANULAR (fx_algo 1, default): ALGORITHM PITCH + FREEZE ---
 tap FX
 wait 30
-turn PRESET 1
-wait 1100
 expect fx_algo 1
 turn SELECT 45
 turn K3 30

@@ -1,8 +1,12 @@
 # FX screen visualizations: live audio-synced screenshots across all 4 FX algorithms and key parameter extremes.
 # (K1-K4 step by 1% per turn; SELECT MIX steps by 2% per turn.)
 wait 2100
-tap FX
+tap ARP
+turn PRESET -2
 wait 30
+tap FX
+turn PRESET -1
+wait 1600
 
 # --- 1. CLIP ---
 expect fx_algo 0

@@ -12,11 +12,28 @@ expect seq_mode 0
 
 tap ARP
 wait 30
+expect arp_mode 2
+turn PRESET -2
+wait 1550
 shot arp.png
 expect arp_mode 0
 
+tap FX
+wait 30
+expect fx_algo 1
+turn PRESET -1
+wait 1550
+expect fx_algo 0
+turn SELECT -50
+turn K2 60
+turn K3 -20
+wait 30
+
 tap SEL
 wait 30
+expect osc_algo 7
+turn PRESET -7
+wait 1550
 shot sel.png
 expect osc_algo 0
 

@@ -16,7 +16,7 @@ static const float SUBDIV_INV_S[N_ARPSUBDIV] = {
 void arp_init(arp_t *a)
 {
     int i;
-    a->mode = ARP_DISABLED;
+    a->mode = ARP_TURING;
     a->direction = ARPDIR_UP;
     a->subdiv = 2; /* 1/16 */
     a->octaves = 1;

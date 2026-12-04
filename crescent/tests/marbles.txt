@@ -2,7 +2,7 @@
 # silence below 30% GATES).
 wait 2500
 tap ARP
-turn PRESET 4
+turn PRESET 2
 wait 1200
 expect arp_mode 4
 

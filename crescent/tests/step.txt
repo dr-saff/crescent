@@ -1,6 +1,9 @@
 # The STEP sequencer as played: keys sound while entering steps, the same note again clears its step, PLAY starts
 # on step 1 at once, REC writes the nearest step:  crescent/build/host/crescent_host crescent/tests/step.txt OUTDIR
 wait 2200
+tap ARP
+turn PRESET -2
+wait 30
 tap SEQ
 wait 30
 turn PRESET 1
