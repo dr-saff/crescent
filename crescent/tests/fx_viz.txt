@@ -42,8 +42,8 @@ turn SELECT -60
 turn SELECT 38
 turn K1 -110
 turn K1 22
-turn K2 -110
-turn K2 10
+turn K3 -110
+turn K3 10
 wait 1050
 key 12 down
 wait 180
@@ -56,8 +56,8 @@ turn SELECT -60
 turn SELECT 44
 turn K1 -110
 turn K1 88
-turn K2 -110
-turn K2 65
+turn K3 -110
+turn K3 65
 wait 1050
 key 12 down
 wait 160

@@ -386,7 +386,7 @@ static float fx_grain_beads(fx_state_t *fx, float k1, float k2, float k3, float 
     return in * (1.0f - mix) + *wet_aud;
 }
 
-/* Global HOME Cloudy Reverb: K1 DECAY, K2 HI DAMP, K3 LO DAMP, K4 WIDTH, SELECT MIX (p->reverb_send).
+/* Global HOME Cloudy Reverb: K1 DECAY, K2 LO DAMP, K3 HI DAMP, K4 WIDTH, SELECT MIX (p->reverb_send).
  * Runs in series after whichever master FX is active on FX, completely bypassed (0 CPU) when MIX == 0.
  * Computes parameters and calls clouds_reverb_process_block() once per block instead of per sample. */
 static void fx_home_reverb_block(fx_state_t *fx, const patch_t *p, float *l_buf, float *r_buf, uint32_t n)

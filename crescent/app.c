@@ -762,8 +762,8 @@ static int input_home(uint32_t k, int32_t e)
     if (!e) return 0;
     if (k == EN_SELECT) { patch.reverb_send = step01(patch.reverb_send, e, 0.02f); touch_param("REVERB MIX"); return 1; }
     if (k == EN_K1) { patch.rev_decay = step01(patch.rev_decay, e, 0.01f); touch_param("DECAY"); return 1; }
-    if (k == EN_K2) { patch.rev_hi_damp = step01(patch.rev_hi_damp, e, 0.01f); touch_param("HI DAMP"); return 1; }
-    if (k == EN_K3) { patch.rev_lo_damp = step01(patch.rev_lo_damp, e, 0.01f); touch_param("LO DAMP"); return 1; }
+    if (k == EN_K2) { patch.rev_lo_damp = step01(patch.rev_lo_damp, e, 0.01f); touch_param("LO DAMP"); return 1; }
+    if (k == EN_K3) { patch.rev_hi_damp = step01(patch.rev_hi_damp, e, 0.01f); touch_param("HI DAMP"); return 1; }
     if (k == EN_K4) { patch.rev_width = step01(patch.rev_width, e, 0.01f); touch_param("WIDTH"); return 1; }
     return 0;
 }
@@ -3744,15 +3744,15 @@ static void draw_logo_half(int32_t ox, int32_t oy)
         }
 }
 
-/* HOME: dedicated global Cloudy Reverb (K1 DECAY, K2 HI DAMP, K3 LO DAMP, K4 WIDTH, SELECT MIX). */
+/* HOME: dedicated global Cloudy Reverb (K1 DECAY, K2 LO DAMP, K3 HI DAMP, K4 WIDTH, SELECT MIX). */
 static void draw_home_screen(void)
 {
     title("REVERB");
     select_pct("MIX", patch.reverb_send);
     draw_fx_reverb();
     knob_pct(0, "DECAY", patch.rev_decay);
-    knob_pct(1, "HI DAMP", patch.rev_hi_damp);
-    knob_pct(2, "LO DAMP", patch.rev_lo_damp);
+    knob_pct(1, "LO DAMP", patch.rev_lo_damp);
+    knob_pct(2, "HI DAMP", patch.rev_hi_damp);
     knob_pct(3, "WIDTH", patch.rev_width);
 }
 

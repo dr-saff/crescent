@@ -33,8 +33,8 @@ wait 4000
 wavstop
 # Full HOME reverb shaping: long decay, dark damping, wide stereo
 turn K1 20
-turn K2 15
-turn K3 10
+turn K2 10
+turn K3 15
 turn K4 15
 expect rev_decay_pct 70
 expect rev_hi_damp_pct 50

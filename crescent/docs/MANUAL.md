@@ -25,7 +25,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 ## Screens
 
 ### HOME — Global Cloudy Reverb
-Dedicated full-control stereo Cloudy Reverb running after whichever master FX is active: `SELECT` sets `MIX` (0% bypasses reverb for zero CPU), `K1` `DECAY`, `K2` `HI DAMP`, `K3` `LO DAMP`, and `K4` `WIDTH`, with a live acoustic-ring visualization.
+Dedicated full-control stereo Cloudy Reverb running after whichever master FX is active: `SELECT` sets `MIX` (0% bypasses reverb for zero CPU), `K1` `DECAY`, `K2` `LO DAMP`, `K3` `HI DAMP`, and `K4` `WIDTH`, with a live acoustic-ring visualization.
 
 ### SEL — Oscillators (25 Engines)
 ![Plaity Swarm oscillator](img/plaity.png)

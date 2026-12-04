@@ -32,7 +32,7 @@
   - `SEQ`: Live **Keys** (with chord hold) and 16-step polyphonic **Step** sequencer (`SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`).
   - `ARP`: **Arp**, **Turing** (homage to **Music Thing Modular Turing Machine** — mutating shift-register sequencer), **Raintree** (inspired by the **Runions et al. 2007** space-colonization tree-growth algorithm), **Marbly** (homage to **Mutable Instruments Marbles** — Deja Vu clusters + Beta pitch shaper), and **Drone** (latched chord + dedicated Marbly modulator). Switching Arp modes or pressing `PLAY/STOP` keeps your held notes (`GLO → PANIC` clears all).
 - **Dual-Core Stereo Master FX (`FX`) + Full Global Cloudy Reverb (`HOME`):**
-  - **`HOME` — Global Cloudy Reverb** (homage to **Mutable Instruments Clouds**): Runs after every master FX with full controls (`SELECT` Mix, `K1` Decay, `K2` Hi Damp, `K3` Lo Damp, `K4` Width) and live acoustic-ring visualization.
+  - **`HOME` — Global Cloudy Reverb** (homage to **Mutable Instruments Clouds**): Runs after every master FX with full controls (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width) and live acoustic-ring visualization.
   - **Distort** (homage to **Dreadbox Typhon / Sinevibes** — 6 modes on `ALGORITHM`: S-Curve, Hard Clip, Foldback, Tri Clip, Shred, Bitcrush)
   - **Cloudy** modes (homage to **Mutable Instruments Clouds**, with vendored Clouds DSP powering Stretch, Looping Delay, and Spectral):
     - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
