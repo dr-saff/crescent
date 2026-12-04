@@ -453,6 +453,7 @@ void arp_raintree_grow(arp_t *a, int topology)
         b->length = fm_sqrtf(dx * dx + dy * dy);
         if (b->length > max_len) max_len = b->length;
         b->excitation = 0.0f;
+        a->rt_branch_parent[i - 1] = (int16_t)(p - 1);
     }
     if (max_len > 0.0f)
         for (i = 0; i < n_branches; i++) a->rt_branches[i].length /= max_len;
@@ -571,7 +572,16 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
         a->rt_active[slot].branch = (uint8_t)chosen;
         a->rt_active[slot].note = note;
         a->rt_active[slot].release_at_ms = now_ms + (uint32_t)gate_ms;
-        b->excitation = 1.0f; /* the visualization's "vibrate" (app.c draws and decays it); not musical */
+        /* Highlight the struck branch + immediate parent & children; app.c propagates & lingers the wave further */
+        b->excitation = 1.0f;
+        {
+            int16_t par = a->rt_branch_parent[chosen];
+            if (par >= 0 && par < live && a->rt_branches[par].excitation < 0.80f)
+                a->rt_branches[par].excitation = 0.80f;
+            for (i = chosen + 1; i < live; i++)
+                if (a->rt_branch_parent[i] == chosen && a->rt_branches[i].excitation < 0.80f)
+                    a->rt_branches[i].excitation = 0.80f;
+        }
         }
     }
 }

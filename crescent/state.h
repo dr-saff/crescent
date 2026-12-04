@@ -171,6 +171,7 @@ typedef struct {
     uint8_t rt_topology;       /* RAINTREE: RT_*; also regrows the tree when ALGORITHM changes it */
     uint8_t rt_n_branches;
     rt_branch_t rt_branches[RT_MAX_BRANCHES];
+    int16_t rt_branch_parent[RT_MAX_BRANCHES]; /* parent branch index (-1 at root), for highlight propagation */
     float rt_speed, rt_centre, rt_spread, rt_bend; /* RAINTREE's K1-4, each 0..1 */
     float rt_next_event_s;     /* seconds left until the stochastic timer's next event (arp.c) */
     uint32_t rt_rng;

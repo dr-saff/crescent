@@ -1456,10 +1456,11 @@ static void rt_reveal_update(void)
 
 static void draw_raintree(void)
 {
+    static float rt_prop[RT_MAX_BRANCHES];
     const float root_x = 120.0f, root_y = 203.0f, room_x = 104.0f, room_y = 165.0f; /* the trunk from halfway down
         * the knob row, the crown short of the top */
     float max_y = 0.05f, max_x = 0.05f, scale;
-    int i;
+    int i, n_live = arp.rt_n_live < arp.rt_n_branches ? arp.rt_n_live : arp.rt_n_branches;
     /* growth stops at RT_MAX_BRANCHES, usually well before the crown reaches its topology's full extent: scale the
      * tree as grown (one scale for both axes, its shape kept) so it always fills the room it has */
     for (i = 0; i < arp.rt_n_branches; i++) {
@@ -1470,27 +1471,47 @@ static void draw_raintree(void)
         if (fm_fabsf(b->x0) > max_x) max_x = fm_fabsf(b->x0);
     }
     scale = room_y / max_y < room_x / max_x ? room_y / max_y : room_x / max_x;
-    for (i = 0; i < arp.rt_n_live && i < arp.rt_n_branches; i++) { /* what has grown so far (rt_reveal_update) */
+    for (i = 0; i < n_live; i++) { /* what has grown so far (rt_reveal_update) */
         rt_branch_t *b = &arp.rt_branches[i];
         int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
         float sx0 = root_x + b->x0 * scale, sy0 = root_y - b->y0 * scale;
         float sx1 = root_x + b->x1 * scale, sy1 = root_y - b->y1 * scale;
-        int lit = b->excitation > 0.05f;
+        float exc = b->excitation;
+        int lit = exc > 0.055f;
+        uint16_t color;
         if (sy0 > root_y) sy0 = root_y; /* nothing under the ground: the knobs stay clear */
         if (sy1 > root_y) sy1 = root_y;
-        uint16_t color = lit || tip ? CR_GREEN : (b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM);
+        if (tip) color = CR_GREEN;
+        else if (exc > 0.72f) color = CR_WHITE;
+        else if (exc > 0.18f) color = CR_GREEN;
+        else if (lit) color = CR_GREEN_DIM;
+        else color = b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM;
         if (lit) { /* jitter the tip, perpendicular to the branch, scaled by excitation */
             float dx = sx1 - sx0, dy = sy1 - sy0, len = fm_sqrtf(dx * dx + dy * dy);
             float px, py, off;
             if (len < 1e-3f) len = 1.0f;
             px = -dy / len; py = dx / len;
-            off = (tree_randf() * 2.0f - 1.0f) * b->excitation * 4.0f;
+            off = (tree_randf() * 2.0f - 1.0f) * exc * 3.0f;
             sx1 += px * off; sy1 += py * off;
         }
         cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
-        if (b->thickness > 0.35f || lit) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
-        if (b->thickness > 0.7f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
-        b->excitation *= 0.85f; /* decays every redraw of this screen; cosmetic only */
+        if (b->thickness > 0.35f || exc > 0.18f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
+        if (b->thickness > 0.7f || exc > 0.72f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
+    }
+    /* Propagate excitation outward along connected parent/child branches and linger smoothly */
+    for (i = 0; i < n_live; i++) rt_prop[i] = arp.rt_branches[i].excitation;
+    for (i = 0; i < n_live; i++) {
+        int16_t p = arp.rt_branch_parent[i];
+        if (p >= 0 && p < n_live) {
+            float pe = arp.rt_branches[p].excitation * 0.78f;
+            float ce = arp.rt_branches[i].excitation * 0.78f;
+            if (pe > rt_prop[i]) rt_prop[i] = pe;
+            if (ce > rt_prop[p]) rt_prop[p] = ce;
+        }
+    }
+    for (i = 0; i < n_live; i++) {
+        float e = rt_prop[i] * 0.91f;
+        arp.rt_branches[i].excitation = e > 0.03f ? e : 0.0f;
     }
 }
 
