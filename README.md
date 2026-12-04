@@ -23,22 +23,23 @@
 ## Features
 
 - **25 Oscillator Engines (`SEL`):**
-  - All 24 **Plaity** engines (FM-1 homage running Mutable Instruments Plaits v1.2 DSP, including the orange-bank DX7 6-op FM, Chiptune, Wave Terrain, String Machine, Phase Distortion, and VA VCF engines, with `K4 = AUX` mix)
+  - All 24 **Plaity** engines (homage to **Mutable Instruments Plaits**, running vendored Plaits v1.2 DSP — including the orange-bank DX7 6-op FM, Chiptune, Wave Terrain, String Machine, Phase Distortion, and VA VCF engines, with `K4 = AUX` mix)
   - Flash-backed polyphonic **Sampler** (factory bank built in; upload custom multi-sample banks via `web/sampler/`)
 - **6-Mode Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with pre-filter overdrive (`DRIVE`), envelope amount (`SELECT`), and key tracking.
 - **Continuous-Shape ADSR (`ENV`):** Smooth exponential → linear → logarithmic envelope shaping (`SELECT`).
-- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing**, **Marbly**, looping **ASR**, and 16-step **Steps**, routing to filter cutoff, oscillator K1–K4/KS/KA, or FX K1–K4/KS/KA (Mix & Pitch/Curve).
+- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing** (homage to **Music Thing Modular Turing Machine**), **Marbly** (homage to **Mutable Instruments Marbles**), looping **ASR**, and 16-step **Steps**, routing to filter cutoff, oscillator K1–K4/KS/KA, or FX K1–K4/KS/KA (Mix & Pitch/Curve).
 - **Generative Sequencers & Arpeggiators (`SEQ` / `ARP`):**
   - `SEQ`: Live **Keys** (with chord hold) and 16-step polyphonic **Step** sequencer (`SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`).
-  - `ARP`: **Arp**, **Turing** (mutating shift register), **Raintree** (space-colonization tree-growth arpeggiator), **Marbly** (Deja Vu clusters + Beta pitch shaper), and **Drone** (latched chord + dedicated Marbly modulator). Switching Arp modes or pressing `PLAY/STOP` keeps your held notes (`GLO → PANIC` clears all).
+  - `ARP`: **Arp**, **Turing** (homage to **Music Thing Modular Turing Machine** — mutating shift-register sequencer), **Raintree** (inspired by the **Runions et al. 2007** space-colonization tree-growth algorithm), **Marbly** (homage to **Mutable Instruments Marbles** — Deja Vu clusters + Beta pitch shaper), and **Drone** (latched chord + dedicated Marbly modulator). Switching Arp modes or pressing `PLAY/STOP` keeps your held notes (`GLO → PANIC` clears all).
 - **Dual-Core Stereo Master FX (`FX`) + Full Global Cloudy Reverb (`HOME`):**
-  - **`HOME` — Global Cloudy Reverb:** Runs after every master FX with full controls (`SELECT` Mix, `K1` Decay, `K2` Hi Damp, `K3` Lo Damp, `K4` Width) and live acoustic-ring visualization.
-  - **Distort** (6 modes on `ALGORITHM`: S-Curve, Hard Clip, Foldback, Tri Clip, Shred, Bitcrush)
-  - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
-  - **Cloudy Stretch** — WSOLA pitch-shifter / time-stretcher with cross-correlation splice alignment
-  - **Cloudy Looping Delay** — tape/pitch-shifted delay that freezes into a crossfaded micro-looper
-  - **Cloudy Spectral** — 22.05 kHz 1024-pt pipelined STFT spectral freeze, frequency warp, and quantization
-  - **Beady** — pitched granular delay & tape delay mode
+  - **`HOME` — Global Cloudy Reverb** (homage to **Mutable Instruments Clouds**): Runs after every master FX with full controls (`SELECT` Mix, `K1` Decay, `K2` Hi Damp, `K3` Lo Damp, `K4` Width) and live acoustic-ring visualization.
+  - **Distort** (homage to **Dreadbox Typhon / Sinevibes** — 6 modes on `ALGORITHM`: S-Curve, Hard Clip, Foldback, Tri Clip, Shred, Bitcrush)
+  - **Cloudy** modes (homage to **Mutable Instruments Clouds**, with vendored Clouds DSP powering Stretch, Looping Delay, and Spectral):
+    - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
+    - **Cloudy Stretch** — WSOLA pitch-shifter / time-stretcher with cross-correlation splice alignment
+    - **Cloudy Looping Delay** — tape/pitch-shifted delay that freezes into a crossfaded micro-looper
+    - **Cloudy Spectral** — 22.05 kHz 1024-pt pipelined STFT spectral freeze, frequency warp, and quantization
+  - **Beady** (homage to **Mutable Instruments Beads**) — pitched granular delay & tape delay mode
   - **Ping Pong** — tempo-synced stereo ping-pong delay
 - **Controls without shift layers:**
   - `PRESET` picks each screen's mode/engine from a full-height list; the active page button stays lit and `SAVE` pulses slowly whenever the patch has unsaved edits.
