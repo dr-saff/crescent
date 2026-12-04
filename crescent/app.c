@@ -134,6 +134,23 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
     "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3", "SAMPLER"
 };
+/* Alphabetical display & PRESET-scroll order for SEL (keeps OSC_* enum IDs stable for saved patches). */
+static const uint8_t OSC_ORDER[N_OSC] = {
+    OSC_PLAITS_ADDITIVE, OSC_PLAITS_BASS_DRUM, OSC_PLAITS_CHIPTUNE, OSC_PLAITS_CHORD,
+    OSC_PLAITS_FM, OSC_PLAITS_GRAIN, OSC_PLAITS_HI_HAT, OSC_PLAITS_MODAL,
+    OSC_PLAITS_NOISE, OSC_PLAITS_PARTICLE, OSC_PLAITS_PHASE_DISTORTION,
+    OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
+    OSC_PLAITS_SNARE_DRUM, OSC_PLAITS_SPEECH, OSC_PLAITS_STRING_MACHINE,
+    OSC_PLAITS_STRING, OSC_PLAITS_SWARM, OSC_PLAITS_WAVE_TERRAIN,
+    OSC_PLAITS_VIRTUAL_ANALOG_VCF, OSC_PLAITS_VIRTUAL_ANALOG,
+    OSC_PLAITS_WAVESHAPING, OSC_PLAITS_WAVETABLE, OSC_SAMPLER
+};
+static int32_t osc_order_pos(uint8_t algo)
+{
+    int32_t i;
+    for (i = 0; i < N_OSC; i++) if (OSC_ORDER[i] == algo) return i;
+    return 0;
+}
 static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "HP 12", "NOTCH", "COMB"};
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
@@ -553,7 +570,7 @@ static int input_sel(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
         uint8_t prev = patch.osc_algo;
-        patch.osc_algo = (uint8_t)step_enum(patch.osc_algo, e, N_OSC);
+        patch.osc_algo = OSC_ORDER[step_enum(osc_order_pos(patch.osc_algo), e, N_OSC)];
         if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
             voice_set_sampler_bank(voices, sampler_active_bank());
             sampler_load_inst_defaults(patch.sampler_inst);
@@ -1331,7 +1348,13 @@ static void draw_hot_list(void)
     case LIST_SEQMODE: list_options(8, 224, 36, SEQMODE_NAMES, N_SEQMODE, seq.mode); break;
     case LIST_ARPMODE: list_options(8, 224, 36, ARPMODE_NAMES, N_ARPMODE, arp.mode); break;
     case LIST_RTTOPO: list_options(8, 224, 36, RT_TOPOLOGY_NAMES, N_RT_TOPOLOGY, arp.rt_topology); break;
-    case LIST_OSC: list_options(8, 224, 36, OSC_NAMES, N_OSC, patch.osc_algo); break;
+    case LIST_OSC: {
+        const char *osc_menu[N_OSC];
+        int32_t i;
+        for (i = 0; i < N_OSC; i++) osc_menu[i] = OSC_NAMES[OSC_ORDER[i]];
+        list_options(8, 224, 36, osc_menu, N_OSC, osc_order_pos(patch.osc_algo));
+        break;
+    }
     case LIST_FILTER: list_options(8, 224, 36, FILTER_NAMES, N_FILTER, patch.filter_type); break;
     case LIST_LFOSHAPE: list_options(8, 224, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape); break;
     case LIST_FX: list_options(8, 224, 36, FX_NAMES, N_FX, patch.fx_algo); break;

@@ -4,7 +4,7 @@ tap ARP
 turn PRESET -2
 wait 30
 tap SEL
-turn PRESET -7
+turn PRESET 14
 wait 30
 tap GLO
 turn PRESET 1
