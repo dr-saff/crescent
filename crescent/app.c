@@ -2251,63 +2251,74 @@ static void draw_env_screen(void)
     knob_num(3, "REL", patch.env_r / 4.0f, 0, 4000, "ms");
 }
 
-/* The filter's real frequency response, measured by running lib/filter_multi.h against a sine at each log-spaced
- * frequency (for SVF/ladder types), or evaluated directly via filter_multi_comb_mag() over 96 points for COMB so
- * its harmonic teeth render cleanly without needing delay-line settling per frequency. Cached and recomputed only
- * when filter_type/CUTOFF/RESONANCE actually change; edit_preview_filter has no comb delay line (COMB
- * passes through it: drawn analytically here), so it costs no RAM for one. */
-#define EDIT_RESP_MAX 96
-static float edit_resp[EDIT_RESP_MAX];
-static int edit_resp_n = 48;
+/* Exact closed-form frequency response |H(jw)| for all 6 filter types in lib/filter_multi.h over 96 log-spaced
+ * points (20 Hz .. 18 kHz). Precomputes freq[i] and tan(pi*f/sr) once, so evaluating all 96 points at any live
+ * envelope/LFO-modulated cutoff takes microseconds (no 96k-sample settling simulation, no extra RAM). */
+#define EDIT_RESP_N 96
+static float edit_resp[EDIT_RESP_N];
+static float edit_resp_freq[EDIT_RESP_N];
+static float edit_resp_gf[EDIT_RESP_N];
+static uint8_t edit_resp_init;
 static uint8_t edit_resp_type = 0xFFu;
 static float edit_resp_cutoff = -1.0f, edit_resp_reso = -1.0f;
-static filter_multi_t edit_preview_filter PLAT_POOL;
 
-static void edit_render_response(void)
+static void edit_render_response(float cutoff_hz)
 {
-    float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
     int i;
+    if (!edit_resp_init) {
+        float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
+        for (i = 0; i < EDIT_RESP_N; i++) {
+            float f = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(EDIT_RESP_N - 1));
+            edit_resp_freq[i] = f;
+            edit_resp_gf[i] = fm_tanf(FM_PI * f * (1.0f / 44100.0f));
+        }
+        edit_resp_init = 1;
+    }
     if (patch.filter_type == FILTER_COMB) {
-        edit_resp_n = EDIT_RESP_MAX;
-        for (i = 0; i < edit_resp_n; i++) {
-            float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(edit_resp_n - 1));
-            edit_resp[i] = filter_multi_comb_mag(patch.filter_cutoff_hz, patch.filter_reso, freq, 44100.0f);
+        for (i = 0; i < EDIT_RESP_N; i++)
+            edit_resp[i] = filter_multi_comb_mag(cutoff_hz, patch.filter_reso, edit_resp_freq[i], 44100.0f);
+    } else if (patch.filter_type == FILTER_LP24) {
+        float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
+        float lad_k = fm_clampf(patch.filter_reso, 0.0f, 1.0f) * 3.75f;
+        float lad_comp = 1.0f + lad_k * 0.75f;
+        for (i = 0; i < EDIT_RESP_N; i++) {
+            float r = edit_resp_gf[i] * inv_gc;
+            float r2 = r * r;
+            float re = 1.0f + lad_k - 6.0f * r2 + r2 * r2;
+            float im = 4.0f * r * (1.0f - r2);
+            float den = fm_sqrtf(re * re + im * im);
+            edit_resp[i] = den > 1e-4f ? (lad_comp / den) : 10.0f;
         }
     } else {
-        edit_resp_n = 48;
-        for (i = 0; i < edit_resp_n; i++) {
-            float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(edit_resp_n - 1));
-            float dphase = FM_TWO_PI * freq / 44100.0f, phase = 0.0f, mx = 0.0f;
-            int cycles, j;
-            filter_multi_init(&edit_preview_filter, 0);
-            filter_multi_set(&edit_preview_filter, patch.filter_type, patch.filter_cutoff_hz, patch.filter_reso, 44100.0f);
-            for (j = 0; j < 2000; j++) { /* settle past the filter's own transient/ring before measuring */
-                filter_multi_process(&edit_preview_filter, fm_sinf(phase));
-                phase += dphase; if (phase > FM_TWO_PI) phase -= FM_TWO_PI;
-            }
-            cycles = (int32_t)(44100.0f / freq) + 2;
-            for (j = 0; j < cycles; j++) {
-                float o = filter_multi_process(&edit_preview_filter, fm_sinf(phase));
-                if (fm_fabsf(o) > mx) mx = fm_fabsf(o);
-                phase += dphase; if (phase > FM_TWO_PI) phase -= FM_TWO_PI;
-            }
-            edit_resp[i] = mx;
+        /* Cytomic TPT SVF (LP12, BP12, HP12, NOTCH): exact bilinear-warped magnitude */
+        float reso = fm_clampf(patch.filter_reso, 0.0f, 1.0f);
+        float k = 1.0f / (0.5f + reso * reso * 19.5f);
+        float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
+        uint8_t ft = patch.filter_type;
+        for (i = 0; i < EDIT_RESP_N; i++) {
+            float r = edit_resp_gf[i] * inv_gc;
+            float r2 = r * r;
+            float a = 1.0f - r2;
+            float kr = k * r;
+            float den = fm_sqrtf(a * a + kr * kr);
+            float num = ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? kr : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f;
+            edit_resp[i] = den > 1e-4f ? (num / den) : 10.0f;
         }
     }
     edit_resp_type = patch.filter_type;
-    edit_resp_cutoff = patch.filter_cutoff_hz;
+    edit_resp_cutoff = cutoff_hz;
     edit_resp_reso = patch.filter_reso;
 }
 
-static void draw_edit_response(void)
+static void draw_edit_response(float cutoff_hz)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
     int32_t i, px = x0, py = y1;
-    if (edit_resp_type != patch.filter_type || edit_resp_cutoff != patch.filter_cutoff_hz ||
-        edit_resp_reso != patch.filter_reso) edit_render_response();
-    for (i = 0; i < edit_resp_n; i++) {
-        int32_t x = x0 + (i * (x1 - x0)) / (edit_resp_n - 1);
+    if (edit_resp_type != patch.filter_type || fm_fabsf(edit_resp_cutoff - cutoff_hz) > 0.5f ||
+        edit_resp_reso != patch.filter_reso) edit_render_response(cutoff_hz);
+    for (i = 0; i < EDIT_RESP_N; i++) {
+        int32_t x = x0 + (i * (x1 - x0)) / (EDIT_RESP_N - 1);
         float mag = edit_resp[i] > mag_ceiling ? mag_ceiling : edit_resp[i];
         int32_t y = y1 - (int32_t)(mag / mag_ceiling * (float)(y1 - y0));
         if (i > 0) {
@@ -2318,9 +2329,8 @@ static void draw_edit_response(void)
     }
 }
 
-/* The filter's envelope as it acts right now: the loudest sounding voice's envelope value (the one ENV drives both
- * amplitude and cutoff, voice.c), or 1.0 -- the attack's peak, the note at its brightest -- when nothing sounds.
- * Read without the lock: one float per voice, a frame's worth stale at most, for a picture only. */
+/* The filter's envelope as it acts right now: the loudest sounding voice's envelope value (0..1), or 0 when idle
+ * so the filter curve rests at the knob's CUTOFF (+ LFO) when silent and sweeps live with notes. */
 static float edit_env_now(int *live)
 {
     float mx = 0.0f;
@@ -2328,13 +2338,14 @@ static float edit_env_now(int *live)
     *live = 0;
     for (i = 0; i < POLY; i++)
         if (voices[i].note >= 0) { *live = 1; if (voices[i].env.value > mx) mx = voices[i].env.value; }
-    return *live ? mx : 1.0f;
+    return *live ? mx : 0.0f;
 }
 
-/* The cutoff voice.c computes for a note at env value env01 (keytrack left out: the preview has no pitch). */
+/* The live cutoff voice.c computes right now (CUTOFF + ENV AMOUNT * env + LFO -> CUTOFF). */
 static float edit_cutoff_at(float env01)
 {
-    return fm_clampf(patch.filter_cutoff_hz + patch.filter_env_amt * env01 * 8000.0f, 20.0f, 18000.0f);
+    float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
+    return fm_clampf(patch.filter_cutoff_hz + patch.filter_env_amt * env01 * 8000.0f + lfo_hz, 20.0f, 18000.0f);
 }
 
 /* Live 512-pt real FFT (via half-size 256-pt complex FFT, UI thread only) of post-filter voice output,
@@ -2488,16 +2499,6 @@ static void draw_edit_spectrum(int live)
     edit_spec_active = (uint8_t)any;
 }
 
-/* where cutoff_hz falls on the response curve's log axis (20 Hz .. 18 kHz): a short green tick from the floor */
-static void draw_edit_env_mark(float cutoff_hz)
-{
-    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
-    float f01 = (fm_log2f(cutoff_hz) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f));
-    int32_t x = x0 + (int32_t)(fm_clampf(f01, 0.0f, 1.0f) * (float)(x1 - x0));
-    cv_line(x, y1, x, y1 - (y1 - y0) / 3, CR_GREEN);
-    cv_line(x + 1, y1, x + 1, y1 - (y1 - y0) / 3, CR_GREEN);
-}
-
 static void draw_edit_screen(void)
 {
     char t[16];
@@ -2508,8 +2509,7 @@ static void draw_edit_screen(void)
         int live;
         float cut = edit_cutoff_at(edit_env_now(&live));
         draw_edit_spectrum(live);
-        draw_edit_response();
-        if (patch.filter_env_amt > 0.0f) draw_edit_env_mark(cut);
+        draw_edit_response(cut);
     }
     itoa_dec((int32_t)patch.filter_cutoff_hz, t);
     str_append(t, "Hz"); /* t is 16 bytes; filter_cutoff_hz is clamped under 18000, so this always fits */
