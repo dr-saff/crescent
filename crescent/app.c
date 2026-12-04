@@ -2946,10 +2946,11 @@ static void draw_fx_cloud(void)
         fx_pset(pos_x + i, rail_y + 1, pc);
     }
 
-    /* Static yellow cloud body + diffuser haze (>75% TEXTURE): reshapes smoothly ONLY when new sound enters */
+    /* Cloud body + diffuser haze (>75% TEXTURE): yellow = dry incoming audio, green/mint = wet FX mix.
+     * Turning SELECT (MIX) visibly shifts both the cloud's tint and density between dry yellow and wet green. */
     {
-        int32_t n_haze = 44 + (int32_t)(dens * 48.0f + diff * 130.0f);
-        float swell = 1.0f + 0.22f * env_in;
+        int32_t n_haze = 40 + (int32_t)(dens * 44.0f + diff * 120.0f + mix * 38.0f);
+        float swell = 1.0f + 0.22f * env_in + 0.14f * mix;
         float spread_x = (rx * 1.45f + diff * 64.0f) * swell;
         float spread_y = (ry * (is_rnd ? 1.55f : 1.05f) + diff * 15.0f * FX_VS) * swell;
         for (m = 0; m < n_haze; m++) {
@@ -2961,16 +2962,26 @@ static void draw_fx_cloud(void)
             float ox = nx * spread_x + fm_sinf(morph * 0.36f + (float)m) * (4.0f + 4.5f * diff);
             float oy = ny * spread_y + fm_cosf(morph * 0.26f + (float)m * 0.7f) * (2.5f + 3.0f * diff);
             float d2 = nx * nx + ny * ny;
+            float wet_roll = fx_hashf(seed + 5u);
+            int is_wet = patch.fx_freeze ? 1 : (wet_roll < mix);
             uint16_t col;
-            if (d2 < 0.16f && (mix > 0.20f || env_in > 0.12f)) col = CR_YELLOW;
-            else if (d2 < 0.48f) col = (m % 3 == 0 && diff > 0.15f) ? CR_YELLOW : CR_YELLOW_DIM;
-            else col = (m % 3 == 0) ? C_DIM : CR_YELLOW_DIM;
+            if (is_wet) {
+                if (d2 < 0.24f && (mix > 0.35f || env_wet > 0.08f || patch.fx_freeze)) col = CR_GREEN;
+                else if (d2 < 0.56f) col = (m % 3 == 0 && mix > 0.65f) ? CR_GREEN : CR_GREEN_DIM;
+                else col = (m % 3 == 0) ? C_DIM : CR_GREEN_DIM;
+            } else {
+                if (d2 < 0.22f && (env_in > 0.08f || mix < 0.60f)) col = CR_YELLOW;
+                else if (d2 < 0.52f) col = (m % 3 == 0 && diff > 0.15f) ? CR_YELLOW : CR_YELLOW_DIM;
+                else col = (m % 3 == 0) ? C_DIM : CR_YELLOW_DIM;
+            }
             fx_pset(pos_x + (int32_t)ox, cy + (int32_t)oy, col);
         }
     }
 
-    /* Ascending light dust puffs: ONLY appear when Clouds is actually playing audible grains */
+    /* Ascending wet granular puffs: purely FX output (green/mint + white sparkles), scaled strongly by MIX */
     if (grains_audible) {
+        float mix_vis = fm_clampf(mix, 0.0f, 1.0f);
+        float lift = (10.0f + 14.0f * mix_vis) * FX_VS;
         for (i = 0; i < FX_N_GRAINS; i++) {
             const fx_grain_t *g = &fx.grains[i];
             float prog, env, gx, gy;
@@ -2983,12 +2994,11 @@ static void draw_fx_cloud(void)
             {
                 float alt = (is_rnd ? (fx_bellf((uint32_t)(i * 53 + 19)) * 16.0f)
                                     : (((float)(i % 3) - 1.0f) * 6.0f)) * FX_VS;
-                /* Puffs lift upward out of the yellow cloud as each grain decays */
-                gy = (float)cy + alt - 15.0f * FX_VS * prog;
+                gy = (float)cy + alt - lift * prog;
             }
             fresh = (i == (int32_t)fx.last_grain && prog < 0.55f);
-            n_motes = (int32_t)((18.0f + 26.0f * dens) * env * (0.45f + 0.55f * env_wet));
-            if (n_motes > 44) n_motes = 44;
+            n_motes = (int32_t)((12.0f + 36.0f * mix_vis) * (0.55f + 0.45f * dens) * env * (0.35f + 0.65f * env_wet));
+            if (n_motes > 48) n_motes = 48;
             for (m = 0; m < n_motes; m++) {
                 uint32_t seed = (uint32_t)(i * 131 + m * 31 + 5);
                 float ux = fx_hashf(seed) * 2.0f - 1.0f;
@@ -2998,15 +3008,16 @@ static void draw_fx_cloud(void)
                 float d2 = nx * nx + ny * ny;
                 float swirl = fm_sinf(fx_wet_phase * 2.2f + (float)m * 0.9f) * 2.0f;
                 uint16_t col;
-                if (fresh && d2 < 0.40f)
-                    col = d2 < 0.14f ? CR_WHITE : CR_GREEN;
-                else if (d2 < 0.34f)
+                if (fresh && d2 < 0.24f)
                     col = CR_WHITE;
-                else if (d2 < 0.62f)
-                    col = CR_YELLOW;
+                else if (d2 < 0.16f && mix_vis > 0.55f)
+                    col = CR_WHITE;
+                else if (d2 < 0.52f)
+                    col = (fresh || mix_vis > 0.30f) ? CR_GREEN : CR_GREEN_DIM;
                 else
-                    col = CR_YELLOW_DIM;
-                fx_pset((int32_t)(gx + nx * rx * 0.85f + swirl), (int32_t)(gy + ny * ry * 0.75f), col);
+                    col = CR_GREEN_DIM;
+                fx_pset((int32_t)(gx + nx * rx * (0.70f + 0.30f * mix_vis) + swirl),
+                        (int32_t)(gy + ny * ry * (0.65f + 0.25f * mix_vis)), col);
             }
         }
     }
