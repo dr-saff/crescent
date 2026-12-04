@@ -1273,20 +1273,17 @@ static int ctl_shown(int enc, uint32_t now) { return ui_turned_at[enc] && now - 
 /* the top-left dial of whichever of SELECT / ALGORITHM was turned last, over the picture (no background) */
 static void draw_ctl_popup(uint32_t now)
 {
-    int sel = ctl_shown(EN_SELECT, now), alg = ctl_shown(EN_ALGO, now);
+    int sel = ctl_shown(EN_SELECT, now) && sel_pending.set;
+    int alg = ctl_shown(EN_ALGO, now) && alg_pending.set;
     if (sel && alg) { if (ui_turned_at[EN_ALGO] > ui_turned_at[EN_SELECT]) sel = 0; else alg = 0; }
-    if (sel && sel_pending.set) {
+    if (sel) {
         knob_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val);
         if (screen == SCR_FX && lfo_mods(LFODEST_FXKS))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FXKS));
     } else if (alg) {
-        if (alg_pending.set) {
-            knob_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.label, alg_pending.v, alg_pending.val);
-            if (screen == SCR_FX && lfo_mods(LFODEST_FXKA))
-                mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FXKA) * 0.5f);
-        } else {
-            knob_at(SELECT_CX, SELECT_CY, SELECT_R, "ALGORITHM", 0.0f, "-");
-        }
+        knob_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.label, alg_pending.v, alg_pending.val);
+        if (screen == SCR_FX && lfo_mods(LFODEST_FXKA))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FXKA) * 0.5f);
     }
 }
 
