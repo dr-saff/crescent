@@ -72,6 +72,9 @@ python3 tools/fm1_install.py crescent/build/crescent.fwsc --yes
 ## Future Work
 
 - **USB Audio (in/out):** Currently disabled in `crescent/fm1.toml` because USB isochronous audio overhead caused audio glitching under synth + dual-core FX load. Re-enabling it cleanly requires further CPU/interrupt-budget optimization.
+- **More Oxi One–inspired sequencers:** Especially its Turing-like / Stochastic / Matriceal generative sequencer modes.
+- **Beady alternative modes:** Explore Mutable Instruments Beads' additional character/quality modes (e.g. Warm/Scorched cassette tape saturation, 12-bit sunny digital delay) and any alternate granular/delay behaviors.
+- **More oscillator engines:** Deep-dive DSP recreations inspired by Noise Engineering's **SawX** (supersaw / phase-modulated saw swarm), **Harm** (additive harmonic / spectral folding), and **Bass** (sub-oscillator / folded bass) voices.
 
 ---
 
