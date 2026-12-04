@@ -39,6 +39,7 @@ void arp_init(arp_t *a)
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
     a->phys_n = 0;
+    a->hold_repress = NOTE_NONE;
     a->step_idx = 0;
     a->sounding_note = NOTE_NONE;
     a->clock_phase = 0.0f;
@@ -84,11 +85,19 @@ static void arp_drone_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t
     }
 }
 
-static int arp_is_holding(const arp_t *a)
+int arp_is_holding(const arp_t *a)
 {
     if (a->mode == ARP_MARBLES || a->mode == ARP_TURING || a->mode == ARP_RAINTREE || a->mode == ARP_DRONE)
         return 1; /* always: a fresh press replaces the set (RAINTREE too: it rains on after release, keys lit) */
     if (a->mode == ARP_ARPEGGIATE) return a->hold != 0;
+    return 0;
+}
+
+static int held_has(const arp_t *a, int8_t note)
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++)
+        if (a->held[i] == note) return 1;
     return 0;
 }
 
@@ -107,6 +116,8 @@ static void held_remove(arp_t *a, int8_t note)
     for (i = 0; i < ARP_MAX_HELD; i++)
         if (a->held[i] == note) { a->held[i] = NOTE_NONE; if (a->held_n) a->held_n--; return; }
 }
+
+void arp_held_remove(arp_t *a, int8_t note) { held_remove(a, note); }
 
 static void held_clear(arp_t *a)
 {
@@ -177,6 +188,7 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     a->mb.cur_sub_idx = 0;
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
+    a->hold_repress = NOTE_NONE;
     a->mode = mode;
     /* Keep held/latched notes when switching between active Arp modes; only sync to physically held keys
      * when turning ARP off, coming from ARP_DISABLED (so physically held keys enter the arp), or entering
@@ -188,11 +200,12 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
 void arp_hold_set(arp_t *a, uint8_t on)
 {
     a->hold = on ? 1 : 0;
+    a->hold_repress = NOTE_NONE;
     if (!arp_is_holding(a))
         held_sync_to_phys(a);
 }
 
-void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
+static void arp_note_in_ex(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms, int allow_toggle)
 {
     int hold_active;
     if (a->mode == ARP_DISABLED) {
@@ -204,16 +217,51 @@ void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms
     if (on) {
         int was_empty = (a->phys_n == 0);
         phys_add(a, note);
-        /* Smart hold: the first key-on after every input key had been released replaces the latched set;
-         * overlapping key-ons accumulate into the held pitch pool up to ARP_MAX_HELD notes. */
-        if (hold_active && was_empty)
-            held_clear(a);
-        held_add(a, note);
+        if (!hold_active) {
+            a->hold_repress = NOTE_NONE;
+            held_add(a, note);
+            return;
+        }
+        /* Smart hold:
+         * - When all keys were up: pressing an unselected note replaces the latched set; pressing an
+         *   already-selected note keeps the chord intact while held so you can tap other notes to
+         *   add/deselect them (and collapses to just that single note if released alone).
+         * - While holding another note: pressing a selected note deselects it; otherwise adds it. */
+        if (was_empty) {
+            if (allow_toggle && held_has(a, note)) {
+                a->hold_repress = note;
+            } else {
+                a->hold_repress = NOTE_NONE;
+                held_clear(a);
+                held_add(a, note);
+            }
+        } else {
+            a->hold_repress = NOTE_NONE;
+            if (allow_toggle && held_has(a, note))
+                held_remove(a, note);
+            else
+                held_add(a, note);
+        }
     } else {
         phys_remove(a, note);
-        if (!hold_active)
+        if (!hold_active) {
             held_remove(a, note);
+        } else if (a->hold_repress == note && a->phys_n == 0) {
+            a->hold_repress = NOTE_NONE;
+            held_clear(a);
+            held_add(a, note);
+        }
     }
+}
+
+void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
+{
+    arp_note_in_ex(a, v, note, on, now_ms, 0);
+}
+
+void arp_note_key(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
+{
+    arp_note_in_ex(a, v, note, on, now_ms, 1);
 }
 
 void arp_panic(arp_t *a, voice_t v[POLY])
@@ -226,6 +274,7 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
     a->phys_n = 0;
+    a->hold_repress = NOTE_NONE;
     a->gate_open = 0;
     a->tm_tie = 0;
     a->clock_phase = 0.0f;

@@ -366,11 +366,11 @@ static void touch_list(const char *name, uint8_t list_id)
 /* ------------------------------------------------------------------ voices --- */
 static void note_on(int8_t note, uint32_t now_ms)
 {
-    arp_note_in(&arp, voices, note, 1, now_ms);
+    arp_note_key(&arp, voices, note, 1, now_ms);
 }
 static void note_off(int8_t note, uint32_t now_ms)
 {
-    arp_note_in(&arp, voices, note, 0, now_ms);
+    arp_note_key(&arp, voices, note, 0, now_ms);
 }
 
 /* ------------------------------------------------------------------- input --- */
@@ -920,8 +920,9 @@ static void input(void)
             if (ph >= 850u && ph < 1150u) save_lit = 1u << B_SAVE;
             else if (ph >= 500u && ph < 1500u) save_mid = 1u << B_SAVE;
         }
+        int hold_leds = arp_is_holding(&arp) || (arp.mode == ARP_DISABLED && seq.mode == SEQ_KEYS && seq.chord_hold);
         plat_leds(btn | page_led | freeze_leds | save_lit | (seq.running ? LED_PLAY_GREEN : 0u),
-                  keys | latched_keys());
+                  hold_leds ? latched_keys() : (keys | latched_keys()));
         plat_lights_mid(save_mid, 0u);
     }
 }

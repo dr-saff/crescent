@@ -41,6 +41,7 @@ void seq_init(seq_t *s)
     int i;
     s->mode = SEQ_KEYS;
     s->chord_hold = 0;
+    s->chord_repress = NOTE_NONE;
     s->held_keys_phys = 0;
     for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
     s->length = 8;
@@ -69,6 +70,13 @@ void seq_set_edit_step(seq_t *s, int delta)
     s->edit_step = (uint8_t)(v % s->length);
 }
 
+static int chord_has(const seq_t *s, int8_t note)
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == note) return 1;
+    return 0;
+}
+
 static void chord_add(seq_t *s, int8_t note)
 {
     int i;
@@ -76,9 +84,16 @@ static void chord_add(seq_t *s, int8_t note)
     for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == NOTE_NONE) { s->chord_notes[i] = note; return; }
 }
 
+static void chord_remove(seq_t *s, int8_t note)
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == note) { s->chord_notes[i] = NOTE_NONE; return; }
+}
+
 void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     int i;
+    s->chord_repress = NOTE_NONE;
     for (i = 0; i < ARP_MAX_HELD; i++) {
         if (s->chord_notes[i] != NOTE_NONE) {
             arp_note_in(a, v, s->chord_notes[i], 0, now_ms);
@@ -94,14 +109,35 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
 
     if (s->mode == SEQ_KEYS) {
         if (!s->chord_hold) {
-            arp_note_in(a, v, note, on, now_ms);
+            arp_note_key(a, v, note, on, now_ms);
             return;
         }
         /* Smart chord-hold latch: overlapping presses accumulate up to ARP_MAX_HELD notes and stay latched after
-         * every physical key is released; the first fresh press once all keys were up replaces the latched chord. */
+         * every physical key is released; pressing an already-selected note while holding another deselects it. */
         if (on) {
-            if (prev_phys == 0u)
-                seq_chord_release(s, a, v, now_ms);
+            if (prev_phys == 0u) {
+                if (chord_has(s, note)) {
+                    s->chord_repress = note;
+                } else {
+                    s->chord_repress = NOTE_NONE;
+                    seq_chord_release(s, a, v, now_ms);
+                    chord_add(s, note);
+                    arp_note_in(a, v, note, 1, now_ms);
+                }
+            } else {
+                s->chord_repress = NOTE_NONE;
+                if (chord_has(s, note)) {
+                    chord_remove(s, note);
+                    arp_held_remove(a, note);
+                    arp_note_in(a, v, note, 0, now_ms);
+                } else {
+                    chord_add(s, note);
+                    arp_note_in(a, v, note, 1, now_ms);
+                }
+            }
+        } else if (s->chord_repress == note && phys_keys == 0u) {
+            s->chord_repress = NOTE_NONE;
+            seq_chord_release(s, a, v, now_ms);
             chord_add(s, note);
             arp_note_in(a, v, note, 1, now_ms);
         }
@@ -115,7 +151,7 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
      *   running + REC:  the note joins the nearest step: this one in its first half, the next one in its second
      *                   half (quantized, no micro-timing)
      *   running only:   just played along, nothing written */
-    arp_note_in(a, v, note, on, now_ms);
+    arp_note_key(a, v, note, on, now_ms);
     if (!on)
         return;
     if (!s->running) {

@@ -17,10 +17,13 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode);
 
 /* Toggle smart hold in ARP_ARPEGGIATE; turning it off immediately drops any notes no longer physically down. */
 void arp_hold_set(arp_t *a, uint8_t on);
+int arp_is_holding(const arp_t *a);
 
-/* A note from SEQ turned on/off (a physical/MIDI key in KEYS mode, or a step boundary in STEP mode). Updates the
- * held-note set; in DISABLED mode also plays or releases it directly on v. */
+/* A note from SEQ/MIDI turned on/off: arp_note_key is for live keyboard/MIDI input (hitting an already-selected
+ * note while holding another note deselects it); arp_note_in is for programmatic step playback (always replaces). */
 void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms);
+void arp_note_key(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms);
+void arp_held_remove(arp_t *a, int8_t note);
 
 /* Advances the arp/Turing/Marbles/Raintree clock by one sample; plays or releases notes on v as needed.
  * Call once per sample, every sample, regardless of mode (a no-op in DISABLED). */
