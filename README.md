@@ -6,7 +6,12 @@
   <img src="docs/img/screen.png" width="180" alt="Crescent Home screen" style="image-rendering: pixelated;" />
   <img src="docs/img/plaity.png" width="180" alt="Plaity Swarm oscillator" style="image-rendering: pixelated;" />
   <img src="docs/img/raintree.png" width="180" alt="Raintree generative arpeggiator" style="image-rendering: pixelated;" />
+  <img src="docs/img/turing.png" width="180" alt="Turing shift-register arpeggiator" style="image-rendering: pixelated;" />
+  <br />
+  <img src="docs/img/marbly.png" width="180" alt="Marbly Deja Vu sequencer" style="image-rendering: pixelated;" />
+  <img src="docs/img/cloudy_granular.png" width="180" alt="Cloudy Granular FX" style="image-rendering: pixelated;" />
   <img src="docs/img/cloudy_spectral.png" width="180" alt="Cloudy Spectral FX" style="image-rendering: pixelated;" />
+  <img src="docs/img/beady.png" width="180" alt="Beady granular delay FX" style="image-rendering: pixelated;" />
 </p>
 
 - **[Try Crescent in your browser](https://dr-saff.github.io/crescent/emu/)** — runs the real firmware compiled to WebAssembly, with audio.

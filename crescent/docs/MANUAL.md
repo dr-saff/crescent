@@ -52,6 +52,8 @@ linear to logarithmic.
 
 ### ARP — Generative Arpeggiators & Drone
 ![Raintree arpeggiator](img/raintree.png)
+![Turing arpeggiator](img/turing.png)
+![Marbly arpeggiator](img/marbly.png)
 
 - **`ARP`:** Classic arpeggiator (`K1` Subdiv, `K2` Octaves, `K3` Gate, `K4` Direction, `SELECT` Hold).
 - **`TURING`:** Mutating shift-register sequencer (`K1` Accent, `K2` Prob, `K3` Length, `K4` Range, `SELECT` Legato).
@@ -64,7 +66,9 @@ linear to logarithmic.
 `K2` Rate, `SELECT` step cursor, `REC` live record, `PLAY` transport).
 
 ### FX — Dual-Core Stereo Master Effects
+![Cloudy Granular FX](img/cloudy_granular.png)
 ![Cloudy Spectral FX](img/cloudy_spectral.png)
+![Beady FX](img/beady.png)
 
 `SELECT` is `MIX` on every FX. On all 4 **Cloudy** modes and **Beady**, `ALGORITHM` controls **`PITCH` (`-24..+24 st`)**
 and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.

@@ -30,7 +30,12 @@ enabling the browser emulator & Web MIDI installer on GitHub Pages, and listing 
   - Verified all 17 host tests pass (`alpha..cloudy`) and `ABOUT` screen renders `github.com/Dr-Saff/crescent`.
 - [x] **Scrub git history & publish to `dr-saff/crescent` as `dr-saff`**
   - Rewrote all 68 personal commits to `Dr. Saff <364914343+dr-saff@users.noreply.github.com>` and scrubbed 16 historical file blobs (keeping all 195 commits and upstream `fm1-base` authors intact).
-  - Pushed cleanly to `https://github.com/dr-saff/crescent` using the standalone `dr-saff` GitHub account and added Contact links (Elektronauts & YouTube) to `README.md`.
+  - Pushed cleanly to `https://github.com/dr-saff/crescent` using the standalone `dr-saff` GitHub account and added Contact links (Elektronauts & YouTube) + 8-screen gallery to `README.md`.
+- [x] **Build WebAssembly emulator (`--web`) & publish live GitHub Pages site (`gh-pages`)**
+  - Built `crescent/build/emu/app.wasm` (515 KiB) with Emscripten 7.0.1 and published `gh-pages` via `tools/publish_site.sh`.
+  - Verified `HTTP 200` on `https://dr-saff.github.io/crescent/`, `/emu/`, `/install/`, and `/manual/`.
+- [x] **Verify factory sampler bank licensing**
+  - Confirmed all 6 built-in factory instruments (`E.PIANO`, `ORGAN`, `FLUTE`, `CHOIR`, `STRINGS`, `KALIMBA` in `crescent/sampler_bank.h`) are 100% procedurally synthesized from scratch in Python by `tools/pack_samples.py --factory` — zero third-party recordings, completely free to share under MPL-2.0.
 
 ---
 
@@ -46,27 +51,21 @@ enabling the browser emulator & Web MIDI installer on GitHub Pages, and listing 
   - Check **HOME** `FX (CORE 2)` CPU % under **Cloudy Spectral**, **Cloudy Stretch**, **Cloudy Looping Delay**, and **Cloudy Granular** (+ `OCT-`+`OCT+` Freeze and `ALGORITHM` Pitch).
   - Confirm default oscillator boots cleanly on `VIRT AN`, `GLO -> ABOUT` shows `MADE BY DR. SAFF` and `github.com/Dr-Saff/crescent`, and run a 10–15 min soak test (`fm1_remote.py --port FM-1 log` and `crashes`).
 
-- [ ] **2. Build & verify WebAssembly emulator (`--web`) and RemoteFM1 (`--rfm1`)**
-  ```sh
-  python3 tools/build.py crescent --web --release 0.1.0
-  python3 tools/build.py crescent --rfm1 --release 0.1.0   # optional, for RemoteFM1 iOS
-  ```
+- [ ] **2. Curate the built-in factory sampler bank (`crescent/sampler_bank.h`)**
+  - Current 6 factory instruments are procedurally synthesized (`tools/pack_samples.py --factory`, 100% free to share under MPL-2.0).
+  - Replace/curate with your own recordings or CC0/public-domain WAVs via `web/sampler/index.html` ("Export .H") or `tools/pack_samples.py --pack`, then rebuild the release & republish `gh-pages`.
 
-- [ ] **3. Publish GitHub Pages (browser emulator + Web MIDI installer + manual)**
-  ```sh
-  tools/publish_site.sh crescent 0.1.0 crescent/build/crescent-0.1.0.fwsc
-  ```
-  - Enable GitHub Pages on `dr-saff/crescent` (**Settings → Pages → Deploy from branch `gh-pages`**).
-  - Verify `https://dr-saff.github.io/crescent/`, `/emu/`, `/install/`, and `/manual/` all load and play audio (fixes the currently 404 links in `README.md`).
-  - *(Optional)* Host `web/sampler/` alongside the site if you want a live Web Sample Bank Manager link.
+- [ ] **3. Optional RemoteFM1 build (`--rfm1`) & hosted Web Sample Bank Manager**
+  - Test `python3 tools/build.py crescent --rfm1 --release 0.1.0` if targeting RemoteFM1 iOS.
+  - Optionally include `web/sampler/` in `gh-pages` so users can customize sample banks directly from the browser.
 
-- [ ] **4. Create the `v0.1.0` GitHub Release on `dr-saff/crescent`**
-  - Tag `v0.1.0` and attach `crescent-0.1.0.fwsc`, `firmware.json` (and `crescent-0.1.0.rfm1` if built).
-
-- [ ] **5. Optional repo hygiene before announcing**
+- [ ] **4. Optional repo hygiene before announcing**
   - Decide whether to keep or remove internal working docs (`CLAUDE.md`, `docs/HARDWARE_BRINGUP.md`, `docs/ALPHA.md`, `docs/UI_REDESIGN.md`, `docs/RELEASE_CHECKLIST.md`).
-  - Check that `id_prefix = "FM-1_90"` does not collide with another listed FM-1 firmware.
+  - Double-check `id_prefix = "FM-1_90"` against the Firmware Hub list (no collisions found in web search so far).
+
+- [ ] **5. Create the `v0.1.0` GitHub Release on `dr-saff/crescent` & republish `gh-pages` after final tweaks**
+  - Tag `v0.1.0` on the final tested commit and attach `crescent-0.1.0.fwsc`, `firmware.json` (and `crescent-0.1.0.rfm1` if built).
 
 - [ ] **6. Submit to FM-1 Firmware Hubs & announce**
   - Submit `https://github.com/dr-saff/crescent` (with root `firmware.json` + `v0.1.0` release) to **The Firmware Hub**, **RemoteFM1**, and **M-Flasher** (schema in `docs/FIRMWARE-JSON.md`).
-  - Announce on Elektronauts / YouTube once the browser emulator & installer links are live.
+  - Announce on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
