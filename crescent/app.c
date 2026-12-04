@@ -2035,40 +2035,31 @@ static void draw_sel_waveform(void)
     }
 }
 
-/* Cached downsampled sampler overview (113 columns x 2 bytes = 226 B): avoids 3,600 XIP flash reads/frame
- * while live green playheads animate at full frame rate. Rebuilt only when the active zone changes. */
+/* Cached downsampled sampler overview (113 columns x 2 bytes = 226 B): rebuilt only when the
+ * selected instrument or sample bank changes, keeping the stored waveform completely static. */
 #define SAMPLER_OV_COLS 113
+static const uint8_t *sampler_ov_bank;
 static const sampler_zone_t *sampler_ov_zone;
 static int8_t sampler_ov_mn[SAMPLER_OV_COLS], sampler_ov_mx[SAMPLER_OV_COLS];
 
-/* Full-sample waveform overview for OSC_SAMPLER: shows the active keyzone's min/max envelope across 224 px,
- * START marker (white), zero-crossing-snapped LOOP START..LOOP END bracket (yellow), crossfade overlap (dim green),
- * and live green playhead(s) for all currently sounding voices. */
+/* Static full-sample waveform overview for OSC_SAMPLER: shows the stored sample's min/max envelope
+ * across 224 px, START marker (white), zero-crossing-snapped LOOP START..LOOP END bracket (yellow),
+ * and crossfade overlap (dim green). */
 static void draw_sel_sampler(void)
 {
     const int32_t x0 = 8, x1 = 232, w = x1 - x0;
     const int32_t y0 = CONTENT_Y0 + 6, y1 = CONTENT_Y1 - 6, cy = (y0 + y1) / 2;
     const float half_h = (float)(y1 - y0) * 0.46f;
     const uint8_t *bank = sampler_active_bank();
-    const sampler_zone_t *z = 0;
-    uint32_t sf, ls, le, n, i, best_age = 0;
+    const sampler_zone_t *z = sampler_bank_find_zone(bank, patch.sampler_inst, 60);
+    uint32_t sf, ls, le, n, i;
     float xf;
     int32_t x_sf, x_ls, x_le, x_xf;
 
-    /* Prefer the most recently triggered sounding voice's zone so multi-sample zones visibly track the keyboard */
-    for (i = 0; i < POLY; i++) {
-        if (voices[i].note != NOTE_NONE && voices[i].sampler.active && voices[i].sampler.zone) {
-            if (!z || voices[i].age >= best_age) {
-                z = voices[i].sampler.zone;
-                best_age = voices[i].age;
-            }
-        }
-    }
-    if (!z) z = sampler_bank_find_zone(bank, patch.sampler_inst, 60);
     if (!z) return;
 
     n = z->num_frames;
-    if (z != sampler_ov_zone) {
+    if (bank != sampler_ov_bank || z != sampler_ov_zone) {
         for (i = 0; i < (uint32_t)SAMPLER_OV_COLS; i++) {
             uint32_t f0 = (i * n) / (uint32_t)SAMPLER_OV_COLS;
             uint32_t f1 = ((i + 1u) * n) / (uint32_t)SAMPLER_OV_COLS;
@@ -2084,6 +2075,7 @@ static void draw_sel_sampler(void)
             sampler_ov_mn[i] = (int8_t)(fm_clampf(mn, -1.0f, 1.0f) * 127.0f);
             sampler_ov_mx[i] = (int8_t)(fm_clampf(mx, -1.0f, 1.0f) * 127.0f);
         }
+        sampler_ov_bank = bank;
         sampler_ov_zone = z;
     }
 
@@ -2144,15 +2136,6 @@ static void draw_sel_sampler(void)
     /* START marker (K1) in crisp white */
     cv_line(x_sf, y0, x_sf, y1, CR_WHITE);
     cv_pset(x_sf - 1, y0 - 2, CR_WHITE); cv_pset(x_sf, y0 - 1, CR_WHITE); cv_pset(x_sf + 1, y0 - 2, CR_WHITE);
-
-    /* Live green playhead(s) for active voices */
-    for (i = 0; i < POLY; i++) {
-        if (voices[i].note != NOTE_NONE && voices[i].sampler.active && voices[i].sampler.zone == z) {
-            int32_t xp = x0 + (int32_t)(fm_clampf(voices[i].sampler.pos / (float)n, 0.0f, 1.0f) * (float)w);
-            cv_line(xp, y0 - 2, xp, y1 + 2, CR_GREEN);
-            cv_pset(xp - 1, y0 - 3, CR_GREEN); cv_pset(xp + 1, y0 - 3, CR_GREEN);
-        }
-    }
 }
 
 static void draw_sel_screen(void)
@@ -3687,7 +3670,8 @@ void app_frame(void)
     now = plat_ms();
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
     splash_done = boot_splash_until && now >= boot_splash_until;
-    if (screen == SCR_SEL || screen == SCR_EDIT) sel_preview_follow_mod(now); /* the waveform follows modulation */
+    if ((screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER) || screen == SCR_EDIT)
+        sel_preview_follow_mod(now); /* the waveform follows modulation */
     /* A handful of screens keep redrawing on their own while shown, the deliberate exceptions to this alpha's
      * general no-animation rule (docs/ALPHA.md): Raintree's branch-vibrate feedback; ARPEGGIATE's score view
      * and TURING's register grid, both of which change on their own clock, not just on a knob turn; and LFO's
@@ -3716,7 +3700,7 @@ void app_frame(void)
         screen_animating = !(boot_splash_until && now < boot_splash_until) &&
             ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
              fx_anim ||                               /* FX: DISTORT/PINGPONG live; Cloudy/Beady only with audio in/out */
-             (screen == SCR_SEL && (sel_preview_dirty || (patch.osc_algo == OSC_SAMPLER && voice_any_active(voices)))) ||
+             (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty) ||
              home_anim ||                             /* HOME: global Cloudy Reverb rings when mix > 0 or audio active */
              (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) ||
              (screen == SCR_SEQ && seq.running) ||    /* STEP's playhead moving */
@@ -3732,7 +3716,7 @@ void app_frame(void)
     }
     {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
         static uint8_t live_was_active;
-        uint8_t live = ((screen == SCR_EDIT || (screen == SCR_SEL && patch.osc_algo == OSC_SAMPLER)) && voice_any_active(voices))
+        uint8_t live = (screen == SCR_EDIT && voice_any_active(voices))
                     || (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo) && fx_audio_active())
                     || (screen == SCR_HOME && fx_audio_active());
         if (live_was_active && !live) ui_redraw = 1;
