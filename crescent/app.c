@@ -1417,7 +1417,7 @@ static void draw_ctl_popup(uint32_t now)
  * it already, the widest, FEEDBACK, 50 px of a 58 px column) */
 static void title(const char *algo)
 {
-    if (algo) {
+    if (algo && !(msg_until && plat_ms() < msg_until)) {
         const felucca_font_t *f = text_w(&FONT_B, algo) > 224 ? &FONT_S : &FONT_B;
         cv_text(232 - text_w(f, algo), 6, f, algo, CR_YELLOW);
     }
@@ -3936,29 +3936,35 @@ static void draw(void)
     cv_begin(240, 240, C_BLACK);
     if (boot_splash_until && now < boot_splash_until) {
         draw_boot_splash();
-    } else if (list_hot) {
-        /* checked ahead of the msg_until toast below: a list control's own touch no longer fires that toast
-         * (see touch_list's call sites), but this ordering also means an unrelated stray toast never masks an
-         * actively-open list -- found while chasing a report that continuous turning dropped the list almost
-         * immediately (docs/ALPHA.md) */
-        title(0);
-        draw_hot_list();
-    } else if (now < msg_until) {
-        int32_t x = cv_text(10, 6, &FONT_B, msg[0], CR_WHITE);
-        cv_text(x + 8, 6, &FONT_B, msg[1], CR_YELLOW);
     } else {
-        switch (screen) {
-        case SCR_SEQ: draw_seq_screen(); break;
-        case SCR_ARP: draw_arp_screen(); break;
-        case SCR_SEL: draw_sel_screen(); break;
-        case SCR_ENV: draw_env_screen(); break;
-        case SCR_EDIT: draw_edit_screen(); break;
-        case SCR_LFO: draw_lfo_screen(); break;
-        case SCR_FX: draw_fx_screen(); break;
-        case SCR_GLO: draw_glo_screen(); break;
-        default: draw_home_screen(); break;
+        if (list_hot) {
+            title(0);
+            draw_hot_list();
+        } else {
+            switch (screen) {
+            case SCR_SEQ: draw_seq_screen(); break;
+            case SCR_ARP: draw_arp_screen(); break;
+            case SCR_SEL: draw_sel_screen(); break;
+            case SCR_ENV: draw_env_screen(); break;
+            case SCR_EDIT: draw_edit_screen(); break;
+            case SCR_LFO: draw_lfo_screen(); break;
+            case SCR_FX: draw_fx_screen(); break;
+            case SCR_GLO: draw_glo_screen(); break;
+            default: draw_home_screen(); break;
+            }
+            draw_ctl_popup(now);
         }
-        draw_ctl_popup(now);
+        if (msg_until && now < msg_until) {
+            int32_t w0 = text_w(&FONT_B, msg[0]);
+            int32_t w1 = msg[1][0] ? text_w(&FONT_B, msg[1]) : 0;
+            int32_t gap = w1 ? 6 : 0;
+            int32_t total = w0 + gap + w1;
+            int32_t x0 = 232 - total;
+            if (x0 < 8) x0 = 8;
+            cv_rect(x0 - 4, 2, total + 8, 20, C_BLACK);
+            cv_text(x0, 6, &FONT_B, msg[0], CR_WHITE);
+            if (w1) cv_text(x0 + w0 + gap, 6, &FONT_B, msg[1], CR_YELLOW);
+        }
     }
     sel_pending.set = 0;
     alg_pending.set = 0;
@@ -4030,7 +4036,7 @@ void app_frame(void)
          * that accumulated while draw_raintree() was off-screen so the first frame doesn't flash past hits. */
         static uint8_t rt_was_shown;
         int list_hot = touch_is_list && last_param_at && now - last_param_at < PARAM_POPUP_MS;
-        uint8_t rt_shown = (uint8_t)(screen == SCR_ARP && arp.mode == ARP_RAINTREE && !list_hot && now >= msg_until);
+        uint8_t rt_shown = (uint8_t)(screen == SCR_ARP && arp.mode == ARP_RAINTREE && !list_hot);
         if (rt_shown && !rt_was_shown) {
             int bi;
             for (bi = 0; bi < arp.rt_n_branches; bi++) arp.rt_branches[bi].excitation = 0.0f;
