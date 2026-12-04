@@ -484,11 +484,20 @@ void arp_raintree_grow(arp_t *a, int topology)
     }
 }
 
-static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
+static int arp_mod_step(int base, float mv, float scale, int lo, int hi)
+{
+    int v = base + (int)(mv * scale + (mv >= 0.0f ? 0.5f : -0.5f));
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+}
+
+static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
 {
     int i, n, chosen = 0, live;
     int8_t sorted[ARP_MAX_HELD];
     float speed_hz, total, r, acc;
+    float eff_speed, eff_centre, eff_spread, eff_bend;
     rt_branch_t *b;
 
     for (i = 0; i < RT_MAX_ACTIVE; i++)
@@ -505,7 +514,11 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
 
     n = held_sorted(a, sorted);
     if (n == 0) { a->rt_next_event_s = 0.2f; return; }
-    speed_hz = 0.25f * fm_exp2f(a->rt_speed * 6.9f); /* exponential 0.25 Hz (a drop every ~4 s) .. 30 Hz: the
+    eff_speed  = fm_clampf(a->rt_speed  + (mod ? mod_at(mod, LFODEST_ARPK1) : 0.0f), 0.0f, 1.0f);
+    eff_centre = fm_clampf(a->rt_centre + (mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f), 0.0f, 1.0f);
+    eff_spread = fm_clampf(a->rt_spread + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.0f, 1.0f);
+    eff_bend   = fm_clampf(a->rt_bend   + (mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f), 0.0f, 1.0f);
+    speed_hz = 0.25f * fm_exp2f(eff_speed * 6.9f); /* exponential 0.25 Hz (a drop every ~4 s) .. 30 Hz: the
         doc's linear 0.1-30 Hz put nearly the whole knob above several drops a second (the user's report) */
     r = rt_randf(&a->rt_rng); if (r < 1e-6f) r = 1e-6f;
     a->rt_next_event_s = -fm_logf(r) / speed_hz; /* Poisson inter-onset: dt = -ln(U)/lambda */
@@ -534,8 +547,8 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
             if (a->rt_branches[i].y_pos > yhi) yhi = a->rt_branches[i].y_pos;
         }
         delta_y = yhi - ylo > 1e-3f ? 2.0f * (b->y_pos - ylo) / (yhi - ylo) - 1.0f : 0.0f;
-        offset_f = delta_y * a->rt_spread * 2.0f * (float)n;
-        c = (int)((a->rt_centre * 4.0f - 2.0f) * (float)n + (a->rt_centre * 4.0f - 2.0f >= 0.0f ? 0.5f : -0.5f));
+        offset_f = delta_y * eff_spread * 2.0f * (float)n;
+        c = (int)((eff_centre * 4.0f - 2.0f) * (float)n + (eff_centre * 4.0f - 2.0f >= 0.0f ? 0.5f : -0.5f));
         offset = (int)(offset_f >= 0.0f ? offset_f + 0.5f : offset_f - 0.5f);
         k = c + offset;
         idx = k % n; if (idx < 0) idx += n;
@@ -550,7 +563,7 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
         /* MaxBendCents 200 (the spec's section 5 says e.g. 50): x_pos is within about +-0.5, so the thinnest outer
          * twigs reach +-100 cents at BEND 100%, thick branches stay near 12-TET. At 50 the most was ~12 cents:
          * not heard on the hardware */
-        float bend_cents = a->rt_bend * (1.0f - b->thickness) * b->x_pos * 200.0f;
+        float bend_cents = eff_bend * (1.0f - b->thickness) * b->x_pos * 200.0f;
         float vel01 = (45.0f + b->thickness * 75.0f) / 127.0f;
         float gate_ms = (80.0f + b->length * 900.0f) * (6.0f / (1.0f + speed_hz)); /* longer branches sustain
             longer; faster Speed shortens gates, both per section 3.4 */
@@ -590,25 +603,25 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
 /* Strictly mono Marbles-style sequencer: gate_seq steps once per 1/8-note beat and produces 0..4 sub-pulses
  * via marbles_step_subdiv(); note_seq advances on every fired gate/sub-pulse (polymetric), shaped by Beta
  * SPREAD/BIAS onto +-2 octaves of the held keyboard notes. */
-static void marbles_preroll_next(marbles_t *m)
+static void marbles_preroll_next(marbles_t *m, float eff_gates, float eff_dejavu, uint8_t eff_len)
 {
     uint8_t k;
-    m->next_beat = (uint8_t)((m->beat + 1u) % m->length);
-    m->next_g = marbles_rseq_next(&m->gate_seq, m->deja_vu, &m->rng);
+    m->next_beat = (uint8_t)((m->beat + 1u) % eff_len);
+    m->next_g = marbles_rseq_next(&m->gate_seq, eff_dejavu, &m->rng);
     m->viz_g[m->next_beat] = m->next_g;
-    m->next_u_n = marbles_step_subdiv(m->next_g, m->next_beat, m->gates);
+    m->next_u_n = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
     for (k = 0; k < m->next_u_n && k < 4u; k++)
-        m->next_u[k] = marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
+        m->next_u[k] = marbles_rseq_next(&m->note_seq, eff_dejavu, &m->rng);
     m->next_ready = 1;
 }
 
 static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_t sub_idx,
-                             float u_note, float gate_samples, uint32_t now_ms)
+                             float u_note, float gate_samples, uint32_t now_ms, const mod_t *mod)
 {
     marbles_t *m = &a->mb;
     int8_t sorted[ARP_MAX_HELD];
     int n = held_sorted(a, sorted);
-    float shaped_y;
+    float shaped_y, eff_bias, eff_spread;
     int8_t note;
 
     if (step_pos < MARBLES_MAX_LEN && sub_idx < 4u)
@@ -619,7 +632,9 @@ static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_
     if (n <= 0)
         return;
 
-    shaped_y = marbles_shape(u_note, m->spread, m->bias);
+    eff_bias   = fm_clampf(m->bias   + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.0f, 1.0f);
+    eff_spread = fm_clampf(m->spread + (mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f), 0.0f, 1.0f);
+    shaped_y = marbles_shape(u_note, eff_spread, eff_bias);
     note = marbles_pick_note(sorted, n, shaped_y);
     if (note == NOTE_NONE)
         return;
@@ -641,7 +656,7 @@ static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_
     m->gate_samples_left = gate_samples;
 }
 
-static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
+static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
 {
     static const float MB_INV_STEP = 1.0f / (0.5f * 60.0f * 44100.0f); /* 1/8-note step reciprocal */
     marbles_t *m = &a->mb;
@@ -668,36 +683,44 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
 
     if (a->clock_phase >= 1.0f) {
         float g;
+        float eff_gates  = fm_clampf(m->gates   + (mod ? mod_at(mod, LFODEST_ARPK1) : 0.0f), 0.0f, 1.0f);
+        float eff_dejavu = fm_clampf(m->deja_vu + (mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f), 0.0f, 1.0f);
+        uint8_t eff_len  = (uint8_t)arp_mod_step((int)m->length, mod ? mod_at(mod, LFODEST_ARPKS) : 0.0f,
+                                                 8.0f, 1, MARBLES_MAX_LEN);
         uint8_t step_pos, k;
         a->clock_phase -= 1.0f;
+        if (m->gate_seq.length != eff_len) {
+            marbles_rseq_set_length(&m->gate_seq, eff_len);
+            marbles_rseq_set_length(&m->note_seq, eff_len);
+        }
 
         if (m->next_ready) {
             g = m->next_g;
-            m->beat = (uint8_t)((m->beat + 1u) % m->length);
+            m->beat = (uint8_t)((m->beat + 1u) % eff_len);
             step_pos = m->beat;
             m->viz_g[step_pos] = g;
-            m->cur_subdiv = marbles_step_subdiv(g, step_pos, m->gates);
+            m->cur_subdiv = marbles_step_subdiv(g, step_pos, eff_gates);
             for (k = 0; k < m->cur_subdiv && k < 4u; k++)
                 m->cur_u[k] = (k < m->next_u_n) ? m->next_u[k]
-                                                : marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
+                                                : marbles_rseq_next(&m->note_seq, eff_dejavu, &m->rng);
         } else {
-            g = marbles_rseq_next(&m->gate_seq, m->deja_vu, &m->rng);
-            m->beat = (uint8_t)((m->beat + 1u) % m->length);
+            g = marbles_rseq_next(&m->gate_seq, eff_dejavu, &m->rng);
+            m->beat = (uint8_t)((m->beat + 1u) % eff_len);
             step_pos = m->beat; /* the metric position, not gate_seq.step (lib/marbles_seq.h, marbles_t.beat) */
             m->viz_g[step_pos] = g;
-            m->cur_subdiv = marbles_step_subdiv(g, step_pos, m->gates);
+            m->cur_subdiv = marbles_step_subdiv(g, step_pos, eff_gates);
             for (k = 0; k < m->cur_subdiv && k < 4u; k++)
-                m->cur_u[k] = marbles_rseq_next(&m->note_seq, m->deja_vu, &m->rng);
+                m->cur_u[k] = marbles_rseq_next(&m->note_seq, eff_dejavu, &m->rng);
         }
-        marbles_preroll_next(m);
+        marbles_preroll_next(m, eff_gates, eff_dejavu, eff_len);
         m->cur_sub_idx = 0;
 
         if (m->cur_subdiv > 0) {
             float samples_per_step = 0.5f * 60.0f / p->tempo_bpm * 44100.0f;
             float gate_len_steps = (m->cur_subdiv == 1)
-                ? (1.6f - fm_clampf(m->gates / 0.45f, 0.0f, 1.0f) * 0.95f)
+                ? (1.6f - fm_clampf(eff_gates / 0.45f, 0.0f, 1.0f) * 0.95f)
                 : (0.55f / (float)m->cur_subdiv);
-            arp_marbles_fire(a, v, step_pos, 0, m->cur_u[0], gate_len_steps * samples_per_step, now_ms);
+            arp_marbles_fire(a, v, step_pos, 0, m->cur_u[0], gate_len_steps * samples_per_step, now_ms, mod);
             m->cur_sub_idx = 1;
         }
     }
@@ -707,7 +730,7 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
         if (a->clock_phase >= next_phase) {
             float samples_per_step = 0.5f * 60.0f / p->tempo_bpm * 44100.0f;
             float gate_samples = (0.55f / (float)m->cur_subdiv) * samples_per_step;
-            arp_marbles_fire(a, v, m->beat, m->cur_sub_idx, m->cur_u[m->cur_sub_idx], gate_samples, now_ms);
+            arp_marbles_fire(a, v, m->beat, m->cur_sub_idx, m->cur_u[m->cur_sub_idx], gate_samples, now_ms, mod);
             m->cur_sub_idx++;
         }
     }
@@ -728,19 +751,23 @@ static uint16_t tm_rot(uint16_t reg, uint8_t len, uint8_t by)
  * RANGE octaves of the held notes (its CV output and SCALE knob); two other reads of the same register, locked
  * and evolving with it, give each note an accent (one bit, ACCENT = depth) and a tie (three bits against LEGATO:
  * a tied note holds, through rests, until the next note glides from it without a new attack). */
-static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
+static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
 {
     int8_t sorted[ARP_MAX_HELD];
     int n = held_sorted(a, sorted);
-    uint8_t L, oct, octs;
+    uint8_t L, oct, octs, eff_len;
     uint16_t reg;
     int pool, deg;
     int8_t note;
-    float vel, tie_v;
+    float vel, tie_v, saved_prob, eff_accent, eff_legato;
     int accent;
 
-    tm_set_length(&a->tm, a->tm_length);
+    eff_len = (uint8_t)arp_mod_step((int)a->tm_length, mod ? mod_at(mod, LFODEST_ARPKS) : 0.0f, 8.0f, 1, 16);
+    tm_set_length(&a->tm, eff_len);
+    saved_prob = a->tm.probability;
+    if (mod) a->tm.probability = fm_clampf(saved_prob + mod_at(mod, LFODEST_ARPK1), 0.0f, 1.0f);
     reg = tm_clock(&a->tm);
+    a->tm.probability = saved_prob;
     L = a->tm.length;
     a->tm_pos = (uint8_t)((a->tm_pos + 1) % L); /* for the drawing only (app.c) */
 
@@ -759,21 +786,23 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
         return;
     }
 
-    octs = a->tm_range < 1 ? 1 : a->tm_range > 4 ? 4 : a->tm_range;
+    eff_accent = fm_clampf(a->tm_accent + (mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f), 0.0f, 1.0f);
+    eff_legato = fm_clampf(a->tm_legato + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.0f, 1.0f);
+    octs = (uint8_t)arp_mod_step((int)a->tm_range, mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f, 2.0f, 1, 4);
     pool = n * octs;
     deg = (int)tm_degree(&a->tm, (uint8_t)pool);
     oct = (uint8_t)(deg / n);
     note = (int8_t)fm_clampf((float)(sorted[deg % n] + 12 * ((int)oct - (int)(octs - 1) / 2)), 0.0f, 127.0f);
 
     accent = (int)(tm_rot(reg, L, (uint8_t)(L / 2)) & 1u);
-    vel = accent ? 1.0f : 1.0f - 0.75f * a->tm_accent;
+    vel = accent ? 1.0f : 1.0f - 0.75f * eff_accent;
     {
         uint8_t bits = L < 3 ? L : 3;
         uint16_t t = tm_rot(reg, L, (uint8_t)((3u * L) / 4u)) & (uint16_t)((1u << bits) - 1u);
         tie_v = ((float)t + 0.5f) / (float)(1u << bits);
     }
 
-    voice_set_accent(accent ? a->tm_accent : 0.0f); /* accented: louder, the filter opened and driven, by ACCENT */
+    voice_set_accent(accent ? eff_accent : 0.0f); /* accented: louder, the filter opened and driven, by ACCENT */
     if (a->tm_tie && a->sounding_note != NOTE_NONE && voice_glide(v, a->sounding_note, note, vel)) {
         /* the previous note was tied: this one takes its voice over, no new attack */
     } else {
@@ -783,14 +812,16 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms)
     voice_set_accent(0.0f); /* only TURING's own notes */
     a->sounding_note = note;
     a->gate_open = 1;
-    a->tm_tie = (uint8_t)(tie_v < a->tm_legato);
+    a->tm_tie = (uint8_t)(tie_v < eff_legato);
 }
 
-static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n)
+static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n, const mod_t *mod)
 {
-    int idx;
+    int idx, dir, octs;
     if (n == 0) return NOTE_NONE;
-    switch (a->direction) {
+    dir  = arp_mod_step((int)a->direction, mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f, 2.0f, 0, N_ARPDIR - 1);
+    octs = arp_mod_step((int)a->octaves,   mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f, 2.0f, 1, 4);
+    switch (dir) {
     case ARPDIR_DOWN: idx = n - 1 - (int)(a->step_idx % (uint8_t)n); break;
     case ARPDIR_RANDOM: idx = (int)(tm__xorshift32(&a->tm.rng_state) % (uint32_t)n); break;
     case ARPDIR_ASPLAYED: /* fall through: without separate press-order bookkeeping, as-played reads as up */
@@ -798,33 +829,38 @@ static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n)
     default: idx = (int)(a->step_idx % (uint8_t)n); break;
     }
     a->step_idx++;
-    return (int8_t)(sorted[idx] + 12 * (int)(a->step_idx / (uint8_t)n % (unsigned)a->octaves));
+    return (int8_t)(sorted[idx] + 12 * (int)(a->step_idx / (uint8_t)n % (unsigned)octs));
 }
 
-void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
+void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
 {
+    float eff_gate;
+    int eff_subdiv;
     if (a->mode == ARP_DISABLED)
         return;
-    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms); return; }
-    if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms); return; }
+    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms, mod); return; }
+    if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms, mod); return; }
     if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
 
-    if (a->gate_open && !a->tm_tie && a->clock_phase >= (a->mode == ARP_TURING ? 0.5f : a->gate_len)) {
+    eff_gate = a->mode == ARP_TURING ? 0.5f : fm_clampf(a->gate_len + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.05f, 0.98f);
+    if (a->gate_open && !a->tm_tie && a->clock_phase >= eff_gate) {
         if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
         a->gate_open = 0;
     }
 
     /* TURING: fixed 1/16 and half-step gates, not ARP's SUBDIV/GATE (set on another sub-mode's screen) */
-    a->clock_phase += p->tempo_bpm * SUBDIV_INV_S[a->mode == ARP_TURING ? 2 : (a->subdiv % N_ARPSUBDIV)];
+    eff_subdiv = a->mode == ARP_TURING ? 2
+        : arp_mod_step((int)a->subdiv, mod ? mod_at(mod, LFODEST_ARPK1) : 0.0f, 2.0f, 0, N_ARPSUBDIV - 1);
+    a->clock_phase += p->tempo_bpm * SUBDIV_INV_S[eff_subdiv % N_ARPSUBDIV];
     if (a->clock_phase >= 1.0f) {
         a->clock_phase -= 1.0f;
-        if (a->mode == ARP_TURING) { arp_turing_tick(a, v, now_ms); return; }
+        if (a->mode == ARP_TURING) { arp_turing_tick(a, v, now_ms, mod); return; }
         if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; a->gate_open = 0; }
 
         if (a->mode == ARP_ARPEGGIATE) {
             int8_t sorted[ARP_MAX_HELD];
             int n = held_sorted(a, sorted);
-            int8_t note = pick_arp_note(a, sorted, n);
+            int8_t note = pick_arp_note(a, sorted, n, mod);
             if (note != NOTE_NONE) {
                 voice_note_on(v, note, 1.0f, now_ms);
                 a->sounding_note = note;

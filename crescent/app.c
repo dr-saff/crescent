@@ -115,7 +115,7 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
  * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
  * visualizations). */
 enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_FILTER, LIST_LFOSHAPE, LIST_FX,
-       LIST_GLO };
+       LIST_GLO, LIST_LFODEST, LIST_DRDEST };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
 static uint32_t rt_grow_t0; /* RAINTREE: plat_ms() when the tree shown started growing; 0: not yet (rt_reveal_update) */
@@ -159,10 +159,21 @@ static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "TURING", "MARBLY", "ASR", "STEPS"};
 static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
 static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
+static const float LFODIV_INV_S[N_LFODIV] = {
+    1.0f / (0.25f * 60.0f * 44100.0f), 1.0f / (0.50f * 60.0f * 44100.0f),
+    1.0f / (1.00f * 60.0f * 44100.0f), 1.0f / (2.00f * 60.0f * 44100.0f),
+    1.0f / (4.00f * 60.0f * 44100.0f), 1.0f / (8.00f * 60.0f * 44100.0f),
+    1.0f / (16.0f * 60.0f * 44100.0f)
+};
 static const char *const LFODEST_NAMES[N_LFODEST] = {
     "NONE", "CUTOFF",
     "OSC K1", "OSC K2", "OSC K3", "OSC K4", "OSC KS", "OSC KA",
-    "FX K1", "FX K2", "FX K3", "FX K4", "FX KS", "FX KA"
+    "FX K1", "FX K2", "FX K3", "FX K4", "FX KS", "FX KA",
+    "FLT RES", "FLT DRV", "FLT KEY", "FLT AMT",
+    "ENV ATK", "ENV DCY", "ENV SUS", "ENV REL", "ENV SHP",
+    "REV MIX", "REV DCY", "REV LO", "REV HI", "REV WID",
+    "ARP K1", "ARP K2", "ARP K3", "ARP K4", "ARP KS",
+    "SEQ LEN", "SEQ RATE"
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
@@ -529,7 +540,7 @@ static int input_arp(uint32_t k, int32_t e)
             arp.dr_dest = (uint8_t)step_enum(arp.dr_dest, e, N_LFODEST);
             voice_apply_osc_k(voices, &patch);
             plat_unlock(f);
-            touch_param("DESTINATION");
+            touch_list("DESTINATION", LIST_DRDEST);
         }
         else if (k == EN_K4) { arp.dr_depth = step01(arp.dr_depth, e, 0.02f); touch_param("DEPTH"); }
     }
@@ -676,7 +687,7 @@ static int input_lfo(uint32_t k, int32_t e)
         patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST);
         voice_apply_osc_k(voices, &patch); /* the knobs' own values back, wherever the LFO pointed before */
         plat_unlock(f);
-        touch_param("DESTINATION");
+        touch_list("DESTINATION", LIST_LFODEST);
         return 1;
     }
     if (k == EN_K4) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("DEPTH"); return 1; }
@@ -872,15 +883,20 @@ static void input(void)
             if (plat_store_save(OBJ_PATCH, &patch, sizeof patch) == 0 && arp_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
             else app_say("SAVE", "FAILED");
         }
-        else if (k == B_FX) screen = SCR_FX;
-        else if (k == B_SEL) screen = SCR_SEL;
-        else if (k == B_ENV) screen = SCR_ENV;
-        else if (k == B_LFO) screen = SCR_LFO;
-        else if (k == B_EDIT) screen = SCR_EDIT;
-        else if (k == B_GLO) { screen = SCR_GLO; glo_item = GLO_TEMPO; } /* GLO opens on TEMPO, every time */
-        else if (k == B_HOME) screen = SCR_HOME;
-        else if (k == B_ARP) screen = SCR_ARP;
-        else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP */
+        else if (k == B_FX || k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT ||
+                 k == B_GLO || k == B_HOME || k == B_ARP || k == B_SEQ) {
+            if (k == B_FX) screen = SCR_FX;
+            else if (k == B_SEL) screen = SCR_SEL;
+            else if (k == B_ENV) screen = SCR_ENV;
+            else if (k == B_LFO) screen = SCR_LFO;
+            else if (k == B_EDIT) screen = SCR_EDIT;
+            else if (k == B_GLO) { screen = SCR_GLO; glo_item = GLO_TEMPO; } /* GLO opens on TEMPO, every time */
+            else if (k == B_HOME) screen = SCR_HOME;
+            else if (k == B_ARP) screen = SCR_ARP;
+            else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP */
+            touch_is_list = 0;
+            last_param_at = 0;
+        }
         ui_redraw = 1;
     }
     for (k = 0; k < NE; k++) {
@@ -1002,16 +1018,32 @@ static marbles_rseq_t dr_seq;
 static uint32_t dr_rng = 0x44524F4Eu;
 static uint8_t dr_beat;
 static float dr_phase, dr_target, dr_out;
-static float drone_process(float dr_inc)
+static int dr_mod_step(int base, float mv, float scale, int lo, int hi)
 {
-    dr_phase += dr_inc;
+    int v = base + (int)(mv * scale + (mv >= 0.0f ? 0.5f : -0.5f));
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+}
+
+static float drone_process(float tempo_bpm, float lfo_v, uint8_t lfo_dest)
+{
+    float m_div = (lfo_dest == LFODEST_ARPK1 ? lfo_v : 0.0f) + (arp.dr_dest == LFODEST_ARPK1 ? dr_out : 0.0f);
+    int eff_div = m_div != 0.0f ? dr_mod_step((int)arp.dr_div, m_div, 3.0f, 0, N_LFODIV - 1) : (int)arp.dr_div;
+    dr_phase += tempo_bpm * LFODIV_INV_S[eff_div % N_LFODIV];
     if (dr_phase >= 1.0f) {
         float u;
+        float m_dv  = (lfo_dest == LFODEST_ARPK2 ? lfo_v : 0.0f) + (arp.dr_dest == LFODEST_ARPK2 ? dr_out : 0.0f);
+        float m_dep = (lfo_dest == LFODEST_ARPK4 ? lfo_v : 0.0f) + (arp.dr_dest == LFODEST_ARPK4 ? dr_out : 0.0f);
+        float m_len = (lfo_dest == LFODEST_ARPKS ? lfo_v : 0.0f) + (arp.dr_dest == LFODEST_ARPKS ? dr_out : 0.0f);
+        uint8_t eff_len = (uint8_t)dr_mod_step((int)arp.dr_length, m_len, 8.0f, 1, MARBLES_MAX_LEN);
+        float eff_dv  = fm_clampf(arp.dr_dejavu + m_dv, 0.0f, 1.0f);
+        float eff_dep = fm_clampf(arp.dr_depth + m_dep, 0.0f, 1.0f);
         dr_phase -= 1.0f;
-        marbles_rseq_set_length(&dr_seq, arp.dr_length);
-        u = marbles_rseq_next(&dr_seq, arp.dr_dejavu, &dr_rng);
+        marbles_rseq_set_length(&dr_seq, eff_len);
+        u = marbles_rseq_next(&dr_seq, eff_dv, &dr_rng);
         dr_beat = (uint8_t)((dr_beat + 1u) % dr_seq.length);
-        dr_target = marbles_shape(u, arp.dr_depth, 0.5f) * 2.0f - 1.0f;
+        dr_target = marbles_shape(u, eff_dep, 0.5f) * 2.0f - 1.0f;
     }
     dr_out += (dr_target - dr_out) * 0.008f;
     return dr_out;
@@ -1057,7 +1089,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float lfo_inc = patch.tempo_bpm / (LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f * 44100.0f);
     float lfo_asr_per = patch.lfo_shape == LFO_ASR ? lfo_asr_period() : 1.0f;
     float lfo_rate_inc = patch.lfo_rate_hz * (1.0f / 44100.0f);
-    float dr_inc = patch.tempo_bpm / (LFODIV_QN[arp.dr_div % N_LFODIV] * 60.0f * 44100.0f);
     int handed;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in();
@@ -1071,12 +1102,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         m.dest[0] = patch.lfo_dest;
         m.v[0] = lfo_process(lfo_inc, lfo_asr_per, lfo_rate_inc);
         m.dest[1] = fx_dr_dest[fx_cur];
-        m.v[1] = m.dest[1] != LFODEST_NONE ? drone_process(dr_inc) : 0.0f;
+        m.v[1] = m.dest[1] != LFODEST_NONE ? drone_process(patch.tempo_bpm, m.v[0], m.dest[0]) : 0.0f;
         lfo_last = m.v[0];
         mod_last = m;
         if (i == 0) fx_dr0[fx_cur] = m.v[1];
-        seq_tick_sample(&seq, &arp, voices, &patch, plat_ms());
-        arp_tick_sample(&arp, voices, &patch, plat_ms());
+        seq_tick_sample(&seq, &arp, voices, &patch, plat_ms(), &m);
+        arp_tick_sample(&arp, voices, &patch, plat_ms(), &m);
         t = plat_ticks24();
         fx_dry[fx_cur][i] = voice_render_sample(voices, &patch, 44100.0f, &m);
         tv += plat_ticks24() - t;
@@ -1315,6 +1346,18 @@ static void draw_ctl_popup(uint32_t now)
         knob_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val);
         if (screen == SCR_FX && lfo_mods(LFODEST_FXKS))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FXKS));
+        else if (screen == SCR_EDIT && lfo_mods(LFODEST_FLT_ENV))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FLT_ENV));
+        else if (screen == SCR_ENV && lfo_mods(LFODEST_ENV_SHP))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ENV_SHP));
+        else if (screen == SCR_HOME && lfo_mods(LFODEST_REV_MIX))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_REV_MIX));
+        else if (screen == SCR_ARP && lfo_mods(LFODEST_ARPKS) &&
+                 (arp.mode == ARP_TURING || arp.mode == ARP_MARBLES || arp.mode == ARP_DRONE))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ARPKS) * (8.0f / 15.0f));
+        else if (screen == SCR_SEQ && seq.mode == SEQ_STEP && lfo_mods(LFODEST_SEQ_LEN))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
+                       sel_pending.v + mod_now(LFODEST_SEQ_LEN) * (8.0f / (float)(NSTEPS - 2)));
     } else if (alg) {
         knob_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.label, alg_pending.v, alg_pending.val);
         if (screen == SCR_FX && lfo_mods(LFODEST_FXKA))
@@ -1375,6 +1418,8 @@ static void draw_hot_list(void)
     case LIST_LFOSHAPE: list_options(8, 224, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape); break;
     case LIST_FX: list_options(8, 224, 36, FX_NAMES, N_FX, patch.fx_algo); break;
     case LIST_GLO: list_options(8, 224, 36, GLO_NAMES, N_GLOITEM, glo_item); break;
+    case LIST_LFODEST: list_options(8, 224, 36, LFODEST_NAMES, N_LFODEST, patch.lfo_dest); break;
+    case LIST_DRDEST: list_options(8, 224, 36, LFODEST_NAMES, N_LFODEST, arp.dr_dest); break;
     default: break;
     }
 }
@@ -1397,6 +1442,8 @@ static void draw_seq_screen(void)
         knob(0, "STEP", (float)seq.edit_step / (float)(seq.length > 1 ? seq.length - 1 : 1), t);
     }
     knob(1, "RATE", (float)seq.rate / (float)(N_SEQRATE - 1), SEQ_RATE_NAMES[seq.rate % N_SEQRATE]);
+    if (lfo_mods(LFODEST_SEQ_RATE))
+        mod_dot(1, (float)seq.rate / (float)(N_SEQRATE - 1) + mod_now(LFODEST_SEQ_RATE) * (4.0f / (float)(N_SEQRATE - 1)));
     if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_GREEN); /* top left (SELECT's dial is hidden) */
     {   /* the cells across the width, centred: as wide as the length allows (28 px at most), from under the
          * title to the knob row */
@@ -1862,9 +1909,13 @@ static void draw_arp_screen(void)
         select_knob("HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
         draw_arp_score();
         knob(0, "SUBDIV", (float)arp.subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[arp.subdiv]);
+        if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, (float)arp.subdiv / (float)(N_ARPSUBDIV - 1) + mod_now(LFODEST_ARPK1) * (2.0f / (float)(N_ARPSUBDIV - 1)));
         knob_num(1, "OCTAVES", (float)(arp.octaves - 1) / 3.0f, 1, 4, "");
+        if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, (float)(arp.octaves - 1) / 3.0f + mod_now(LFODEST_ARPK2) * (2.0f / 3.0f));
         knob_pct(2, "GATE", arp.gate_len);
+        if (lfo_mods(LFODEST_ARPK3)) mod_dot(2, arp.gate_len + mod_now(LFODEST_ARPK3));
         knob(3, "DIR", (float)arp.direction / (float)(N_ARPDIR - 1), ARPDIR_NAMES[arp.direction]);
+        if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, (float)arp.direction / (float)(N_ARPDIR - 1) + mod_now(LFODEST_ARPK4) * (2.0f / (float)(N_ARPDIR - 1)));
     } else if (arp.mode == ARP_TURING) {
         select_num("LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
         draw_turing_grid();
@@ -1873,35 +1924,50 @@ static void draw_arp_screen(void)
             if (arp.tm.probability <= 0.0f) knob(0, "PROB", 0.0f, "LOCK");
             else if (arp.tm.probability >= 1.0f) knob(0, "PROB", 1.0f, "x2 LOCK"); /* every bit flips: 2x length */
             else knob_pct(0, "PROB", arp.tm.probability);
+            if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.tm.probability + mod_now(LFODEST_ARPK1));
             knob_pct(1, "ACCENT", arp.tm_accent);
+            if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.tm_accent + mod_now(LFODEST_ARPK2));
             knob_pct(2, "LEGATO", arp.tm_legato);
+            if (lfo_mods(LFODEST_ARPK3)) mod_dot(2, arp.tm_legato + mod_now(LFODEST_ARPK3));
             knob(3, "RANGE", (float)(arp.tm_range - 1) / 3.0f, RANGE_TXT[(arp.tm_range - 1) & 3]);
+            if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, (float)(arp.tm_range - 1) / 3.0f + mod_now(LFODEST_ARPK4) * (2.0f / 3.0f));
         }
     } else if (arp.mode == ARP_RAINTREE) {
         draw_raintree(); /* first: the knobs and labels sit over the tree */
         select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         knob_pct(0, "SPEED", arp.rt_speed);
+        if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.rt_speed + mod_now(LFODEST_ARPK1));
         knob_pct(1, "CENTRE", arp.rt_centre);
+        if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.rt_centre + mod_now(LFODEST_ARPK2));
         knob_pct(2, "SPREAD", arp.rt_spread);
+        if (lfo_mods(LFODEST_ARPK3)) mod_dot(2, arp.rt_spread + mod_now(LFODEST_ARPK3));
         knob_pct(3, "BEND", arp.rt_bend);
+        if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, arp.rt_bend + mod_now(LFODEST_ARPK4));
     } else if (arp.mode == ARP_MARBLES) {
         select_num("LENGTH", (float)(arp.mb.length - 1) / 15.0f, 1, 16, "");
         draw_marbles();
         knob_pct(0, "GATES", arp.mb.gates);
+        if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.mb.gates + mod_now(LFODEST_ARPK1));
         if (marbles_is_locked(arp.mb.deja_vu))
             knob(1, "DEJA VU", arp.mb.deja_vu, "LOCK");
         else
             knob_pct(1, "DEJA VU", arp.mb.deja_vu);
+        if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.mb.deja_vu + mod_now(LFODEST_ARPK2));
         knob_pct(2, "BIAS", arp.mb.bias);
+        if (lfo_mods(LFODEST_ARPK3)) mod_dot(2, arp.mb.bias + mod_now(LFODEST_ARPK3));
         knob_pct(3, "SPREAD", arp.mb.spread);
+        if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, arp.mb.spread + mod_now(LFODEST_ARPK4));
     } else if (arp.mode == ARP_DRONE) {
         select_num("LENGTH", (float)(arp.dr_length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
         draw_drone();
         knob(0, "RATE", (float)arp.dr_div / (float)(N_LFODIV - 1), LFODIV_NAMES[arp.dr_div % N_LFODIV]);
+        if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, (float)arp.dr_div / (float)(N_LFODIV - 1) + mod_now(LFODEST_ARPK1) * (3.0f / (float)(N_LFODIV - 1)));
         if (marbles_is_locked(arp.dr_dejavu)) knob(1, "DEJA VU", arp.dr_dejavu, "LOCK");
         else knob_pct(1, "DEJA VU", arp.dr_dejavu);
+        if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.dr_dejavu + mod_now(LFODEST_ARPK2));
         knob(2, "DEST", (float)arp.dr_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[arp.dr_dest % N_LFODEST]);
         knob_pct(3, "DEPTH", arp.dr_depth);
+        if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, arp.dr_depth + mod_now(LFODEST_ARPK4));
     }
 }
 
@@ -2216,12 +2282,12 @@ static void draw_sel_screen(void)
  * sustain) and release_start*(1-shape(t)) for decay/release, algebraically, same as the real engine) is what
  * actually bows the line. */
 #define ENV_CURVE_STEPS 8
-static void draw_env_segment(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+static void draw_env_segment(int32_t x0, int32_t y0, int32_t x1, int32_t y1, float shape)
 {
     int32_t px = x0, py = y0, i;
     for (i = 1; i <= ENV_CURVE_STEPS; i++) {
         float t = (float)i / (float)ENV_CURVE_STEPS;
-        float frac = envelope_adsr_shape(t, patch.env_shape);
+        float frac = envelope_adsr_shape(t, shape);
         int32_t x = x0 + (int32_t)((float)(x1 - x0) * t), y = y0 + (int32_t)((float)(y1 - y0) * frac);
         cv_line(px, py, x, y, CR_YELLOW);
         px = x; py = y;
@@ -2232,15 +2298,20 @@ static void draw_env_shape(void)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, y1 = CONTENT_Y1;
     const float w_min = 20.0f, w_max = 61.0f, w_sustain = 40.0f; /* sums to <= 232-8 at every A/D/R extreme */
-    float wa = w_min + fm_clampf(patch.env_a / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
-    float wd = w_min + fm_clampf(patch.env_d / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
-    float wr = w_min + fm_clampf(patch.env_r / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
-    float sustain_y = (float)y1 - patch.env_s * (float)(y1 - y0);
+    float ea = fm_clampf(patch.env_a + mod_now(LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
+    float ed = fm_clampf(patch.env_d + mod_now(LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
+    float es = fm_clampf(patch.env_s + mod_now(LFODEST_ENV_SUS), 0.0f, 1.0f);
+    float er = fm_clampf(patch.env_r + mod_now(LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
+    float eshp = fm_clampf(patch.env_shape + mod_now(LFODEST_ENV_SHP), 0.0f, 1.0f);
+    float wa = w_min + fm_clampf(ea / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
+    float wd = w_min + fm_clampf(ed / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
+    float wr = w_min + fm_clampf(er / 4.0f, 0.0f, 1.0f) * (w_max - w_min);
+    float sustain_y = (float)y1 - es * (float)(y1 - y0);
     int32_t x_a = x0 + (int32_t)wa, x_d = x_a + (int32_t)wd, x_s = x_d + (int32_t)w_sustain, x_r = x_s + (int32_t)wr;
-    draw_env_segment(x0, y1, x_a, y0);
-    draw_env_segment(x_a, y0, x_d, (int32_t)sustain_y);
+    draw_env_segment(x0, y1, x_a, y0, eshp);
+    draw_env_segment(x_a, y0, x_d, (int32_t)sustain_y, eshp);
     cv_line(x_d, (int32_t)sustain_y, x_s, (int32_t)sustain_y, CR_YELLOW); /* the plateau itself is flat either way */
-    draw_env_segment(x_s, (int32_t)sustain_y, x_r, y1);
+    draw_env_segment(x_s, (int32_t)sustain_y, x_r, y1, eshp);
 }
 
 /* SELECT's value text: EXP/LINEAR/LOG called out near the three landmarks a continuous shaper actually has,
@@ -2262,9 +2333,13 @@ static void draw_env_screen(void)
     select_knob("SHAPE", patch.env_shape, t);
     draw_env_shape();
     knob_num(0, "ATK", patch.env_a / 4.0f, 0, 4000, "ms");
+    if (lfo_mods(LFODEST_ENV_ATK)) mod_dot(0, patch.env_a / 4.0f + mod_now(LFODEST_ENV_ATK) * 0.5f);
     knob_num(1, "DCY", patch.env_d / 4.0f, 0, 4000, "ms");
+    if (lfo_mods(LFODEST_ENV_DCY)) mod_dot(1, patch.env_d / 4.0f + mod_now(LFODEST_ENV_DCY) * 0.5f);
     knob_pct(2, "SUS", patch.env_s);
+    if (lfo_mods(LFODEST_ENV_SUS)) mod_dot(2, patch.env_s + mod_now(LFODEST_ENV_SUS));
     knob_num(3, "REL", patch.env_r / 4.0f, 0, 4000, "ms");
+    if (lfo_mods(LFODEST_ENV_REL)) mod_dot(3, patch.env_r / 4.0f + mod_now(LFODEST_ENV_REL) * 0.5f);
 }
 
 /* Exact closed-form frequency response |H(jw)| for all 6 filter types in lib/filter_multi.h over 96 log-spaced
@@ -2278,9 +2353,10 @@ static uint8_t edit_resp_init;
 static uint8_t edit_resp_type = 0xFFu;
 static float edit_resp_cutoff = -1.0f, edit_resp_reso = -1.0f;
 
-static void edit_render_response(float cutoff_hz)
+static void edit_render_response(float cutoff_hz, float reso)
 {
     int i;
+    reso = fm_clampf(reso, 0.0f, 1.0f);
     if (!edit_resp_init) {
         float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
         for (i = 0; i < EDIT_RESP_N; i++) {
@@ -2292,10 +2368,10 @@ static void edit_render_response(float cutoff_hz)
     }
     if (patch.filter_type == FILTER_COMB) {
         for (i = 0; i < EDIT_RESP_N; i++)
-            edit_resp[i] = filter_multi_comb_mag(cutoff_hz, patch.filter_reso, edit_resp_freq[i], 44100.0f);
+            edit_resp[i] = filter_multi_comb_mag(cutoff_hz, reso, edit_resp_freq[i], 44100.0f);
     } else if (patch.filter_type == FILTER_LP24) {
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
-        float lad_k = fm_clampf(patch.filter_reso, 0.0f, 1.0f) * 3.75f;
+        float lad_k = reso * 3.75f;
         float lad_comp = 1.0f + lad_k * 0.75f;
         for (i = 0; i < EDIT_RESP_N; i++) {
             float r = edit_resp_gf[i] * inv_gc;
@@ -2307,7 +2383,6 @@ static void edit_render_response(float cutoff_hz)
         }
     } else {
         /* Cytomic TPT SVF (LP12, BP12, HP12, NOTCH): exact bilinear-warped magnitude */
-        float reso = fm_clampf(patch.filter_reso, 0.0f, 1.0f);
         float k = 1.0f / (0.5f + reso * reso * 19.5f);
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
         uint8_t ft = patch.filter_type;
@@ -2323,16 +2398,17 @@ static void edit_render_response(float cutoff_hz)
     }
     edit_resp_type = patch.filter_type;
     edit_resp_cutoff = cutoff_hz;
-    edit_resp_reso = patch.filter_reso;
+    edit_resp_reso = reso;
 }
 
 static void draw_edit_response(float cutoff_hz)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
+    float reso = fm_clampf(patch.filter_reso + mod_now(LFODEST_FLT_RESO), 0.0f, 1.0f);
     int32_t i, px = x0, py = y1;
     if (edit_resp_type != patch.filter_type || fm_fabsf(edit_resp_cutoff - cutoff_hz) > 0.5f ||
-        edit_resp_reso != patch.filter_reso) edit_render_response(cutoff_hz);
+        fm_fabsf(edit_resp_reso - reso) > 0.002f) edit_render_response(cutoff_hz, reso);
     for (i = 0; i < EDIT_RESP_N; i++) {
         int32_t x = x0 + (i * (x1 - x0)) / (EDIT_RESP_N - 1);
         float mag = edit_resp[i] > mag_ceiling ? mag_ceiling : edit_resp[i];
@@ -2361,7 +2437,8 @@ static float edit_env_now(int *live)
 static float edit_cutoff_at(float env01)
 {
     float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
-    return fm_clampf(patch.filter_cutoff_hz + patch.filter_env_amt * env01 * 8000.0f + lfo_hz, 20.0f, 18000.0f);
+    float env_amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV), 0.0f, 1.0f);
+    return fm_clampf(patch.filter_cutoff_hz + env_amt * env01 * 8000.0f + lfo_hz, 20.0f, 18000.0f);
 }
 
 /* Live 512-pt real FFT (via half-size 256-pt complex FFT, UI thread only) of post-filter voice output,
@@ -2535,8 +2612,11 @@ static void draw_edit_screen(void)
         mod_dot(0, (fm_log2f(c) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f)));
     }
     knob_pct(1, "RES", patch.filter_reso);
+    if (lfo_mods(LFODEST_FLT_RESO)) mod_dot(1, patch.filter_reso + mod_now(LFODEST_FLT_RESO));
     knob_pct(2, "DRIVE", patch.filter_drive);
+    if (lfo_mods(LFODEST_FLT_DRIVE)) mod_dot(2, patch.filter_drive + mod_now(LFODEST_FLT_DRIVE));
     knob_pct(3, "KEY", patch.filter_keytrack);
+    if (lfo_mods(LFODEST_FLT_KEY)) mod_dot(3, patch.filter_keytrack + mod_now(LFODEST_FLT_KEY));
 }
 
 /* The selected shape over one cycle, animated: a vertical cursor sweeps across in sync with the real, live
@@ -3021,9 +3101,9 @@ static void draw_fx_reverb(void)
 {
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     const float max_rx = 104.0f, max_ry = 34.0f * FX_VS;
-    float decay = fm_clampf(patch.rev_decay, 0.0f, 1.0f);
-    float damp = fm_clampf(patch.rev_hi_damp, 0.0f, 1.0f);
-    float mix = fm_clampf(patch.reverb_send, 0.0f, 1.0f);
+    float decay = fm_clampf(patch.rev_decay + mod_now(LFODEST_REV_DCY), 0.0f, 1.0f);
+    float damp = fm_clampf(patch.rev_hi_damp + mod_now(LFODEST_REV_HI), 0.0f, 1.0f);
+    float mix = fm_clampf(patch.reverb_send + mod_now(LFODEST_REV_MIX), 0.0f, 1.0f);
     float env_in = fm_clampf(fx.env_in * 2.2f, 0.0f, 1.0f);
     float env_wet = fm_clampf(fx.env_wet * 2.4f, 0.0f, 1.0f);
     float t = (float)(plat_ms() % 60000u) * 0.001f;
@@ -3767,9 +3847,13 @@ static void draw_home_screen(void)
     select_pct("MIX", patch.reverb_send);
     draw_fx_reverb();
     knob_pct(0, "DECAY", patch.rev_decay);
+    if (lfo_mods(LFODEST_REV_DCY)) mod_dot(0, patch.rev_decay + mod_now(LFODEST_REV_DCY));
     knob_pct(1, "LO DAMP", patch.rev_lo_damp);
+    if (lfo_mods(LFODEST_REV_LO)) mod_dot(1, patch.rev_lo_damp + mod_now(LFODEST_REV_LO));
     knob_pct(2, "HI DAMP", patch.rev_hi_damp);
+    if (lfo_mods(LFODEST_REV_HI)) mod_dot(2, patch.rev_hi_damp + mod_now(LFODEST_REV_HI));
     knob_pct(3, "WIDTH", patch.rev_width);
+    if (lfo_mods(LFODEST_REV_WID)) mod_dot(3, patch.rev_width + mod_now(LFODEST_REV_WID));
 }
 
 /* The host simulator has no device/main_fm1.c (APP_SPLASH's app_splash() is device-only, never called here),
@@ -3841,6 +3925,26 @@ void app_ui_init(void)
 {
     lcd_fill(0, 0, 240, 240, C_BLACK);
     ui_redraw = 1;
+}
+
+static int dest_on_screen(uint8_t d, uint8_t sc)
+{
+    switch (sc) {
+    case SCR_EDIT: return d == LFODEST_CUTOFF || (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
+    case SCR_SEL:  return d >= LFODEST_OSCK1 && d <= LFODEST_OSCKA;
+    case SCR_FX:   return d >= LFODEST_FXK1 && d <= LFODEST_FXKA;
+    case SCR_ENV:  return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP;
+    case SCR_HOME: return d >= LFODEST_REV_MIX && d <= LFODEST_REV_WID;
+    case SCR_ARP:  return d >= LFODEST_ARPK1 && d <= LFODEST_ARPKS;
+    case SCR_SEQ:  return d == LFODEST_SEQ_LEN || d == LFODEST_SEQ_RATE;
+    default: return 0;
+    }
+}
+
+static int screen_has_mod(uint8_t sc)
+{
+    uint8_t dr = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
+    return dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc);
 }
 
 void app_frame(void)
@@ -3952,8 +4056,7 @@ void app_frame(void)
              (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty) ||
              home_anim ||                             /* HOME: global Cloudy Reverb rings when mix > 0 or audio active */
              (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active)) || /* EDIT: live aligned spectrum */
-             ((patch.lfo_dest != LFODEST_NONE || arp.mode == ARP_DRONE) && /* a modulator's dot moving on a knob */
-              (screen == SCR_SEL || screen == SCR_EDIT || screen == SCR_FX)));
+             screen_has_mod(screen)); /* a modulator's dot or curve moving on this screen */
     }
     {   /* SELECT's / ALGORITHM's dial: one redraw once it goes, back to the full picture */
         static uint8_t ctl_was;

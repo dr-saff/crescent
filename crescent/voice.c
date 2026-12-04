@@ -281,19 +281,26 @@ static float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float 
 }
 
 static int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4; }
+static int env_dest(uint8_t d) { return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP; }
 
 /* m: this sample's modulation (the LFO, DRONE's modulator), depth in (app.c); each adds to its destination */
 float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, const mod_t *m)
 {
     static uint8_t osc_was_mod; /* restore sampler knobs back to the patch's once nothing modulates them */
+    static uint8_t env_was_mod; /* restore envelope params back to the patch's once nothing modulates them */
     static uint8_t sampler_mod_div;
     int i, j;
     float sum = 0.0f;
     float lfo_cutoff_hz = mod_at(m, LFODEST_CUTOFF) * 6000.0f;
+    float eff_reso = fm_clampf(p->filter_reso + mod_at(m, LFODEST_FLT_RESO), 0.0f, 1.0f);
+    float eff_drive = fm_clampf(p->filter_drive + mod_at(m, LFODEST_FLT_DRIVE), 0.0f, 1.0f);
+    float eff_keytrack = fm_clampf(p->filter_keytrack + mod_at(m, LFODEST_FLT_KEY), 0.0f, 1.0f);
+    float eff_env_amt = fm_clampf(p->filter_env_amt + mod_at(m, LFODEST_FLT_ENV), 0.0f, 1.0f);
     float mk[4], aux_mix = p->osc_aux_mix;
     const float *pmk = 0;
     int plaits = osc_is_plaits(p->osc_algo);
     int osc_mod = osc_dest(m->dest[0]) || osc_dest(m->dest[1]);
+    int env_mod = env_dest(m->dest[0]) || env_dest(m->dest[1]);
     if (osc_mod) {
         /* Plaity: K1-3 TIMBRE/MORPH/HARMONICS, K4 its AUX mix; sampler: K1-K4 */
         mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2];
@@ -303,6 +310,23 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
     }
     int do_filter = (voice_filter_div == 0u);
     if (++voice_filter_div >= 8u) voice_filter_div = 0u;
+    if (do_filter) {
+        if (env_mod) {
+            float ea = fm_clampf(p->env_a + mod_at(m, LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
+            float ed = fm_clampf(p->env_d + mod_at(m, LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
+            float es = fm_clampf(p->env_s + mod_at(m, LFODEST_ENV_SUS), 0.0f, 1.0f);
+            float er = fm_clampf(p->env_r + mod_at(m, LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
+            float eshp = fm_clampf(p->env_shape + mod_at(m, LFODEST_ENV_SHP), 0.0f, 1.0f);
+            for (i = 0; i < POLY; i++) {
+                envelope_adsr_set(&v[i].env, ea, ed, es, er, sample_rate);
+                envelope_adsr_set_shape(&v[i].env, eshp);
+            }
+        } else if (env_was_mod) {
+            voice_apply_env_times(v, p, sample_rate);
+            voice_apply_env_shape(v, p);
+        }
+        env_was_mod = (uint8_t)env_mod;
+    }
     for (i = 0; i < POLY; i++) {
         voice_t *vv = &v[i];
         float raw, env_val, filtered;
@@ -315,20 +339,20 @@ float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, 
         if (!vv->gate_on && !envelope_adsr_active(&vv->env))
             vv->note = NOTE_NONE; /* released and settled: free for the next steal */
 
-        if (p->filter_drive > 0.0f || vv->accent > 0.0f) { /* EDIT's K3: pre-filter overdrive, a real soft clip
+        if (eff_drive > 0.0f || vv->accent > 0.0f) { /* EDIT's K3: pre-filter overdrive, a real soft clip
             ahead of the filter stage, not cosmetic -- gated so drive=0 (the default) is an exact passthrough. An
             accented note (TURING) adds up to 4x more */
-            float drive_amt = 1.0f + p->filter_drive * 11.0f + vv->accent * 3.0f; /* 1x .. 15x pre-filter gain */
+            float drive_amt = 1.0f + eff_drive * 11.0f + vv->accent * 3.0f; /* 1x .. 15x pre-filter gain */
             raw = fm_tanhf(raw * drive_amt);
         }
 
         if (do_filter) {
-            float cutoff = p->filter_cutoff_hz + p->filter_env_amt * env_val * 8000.0f + lfo_cutoff_hz;
-            if (p->filter_keytrack > 0.001f || p->filter_keytrack < -0.001f)
-                cutoff += p->filter_cutoff_hz * (fm_exp2f(p->filter_keytrack * (float)(vv->note - 60) * (1.0f / 12.0f)) - 1.0f);
+            float cutoff = p->filter_cutoff_hz + eff_env_amt * env_val * 8000.0f + lfo_cutoff_hz;
+            if (eff_keytrack > 0.001f || eff_keytrack < -0.001f)
+                cutoff += p->filter_cutoff_hz * (fm_exp2f(eff_keytrack * (float)(vv->note - 60) * (1.0f / 12.0f)) - 1.0f);
             if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
                 cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
-            filter_multi_set(&vv->filter, p->filter_type, cutoff, p->filter_reso, sample_rate);
+            filter_multi_set(&vv->filter, p->filter_type, cutoff, eff_reso, sample_rate);
         }
         filtered = filter_multi_process(&vv->filter, raw);
         sum += filtered * env_val * vv->vel;

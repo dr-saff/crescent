@@ -389,17 +389,26 @@ static float fx_grain_beads(fx_state_t *fx, float k1, float k2, float k3, float 
 /* Global HOME Cloudy Reverb: K1 DECAY, K2 LO DAMP, K3 HI DAMP, K4 WIDTH, SELECT MIX (p->reverb_send).
  * Runs in series after whichever master FX is active on FX, completely bypassed (0 CPU) when MIX == 0.
  * Computes parameters and calls clouds_reverb_process_block() once per block instead of per sample. */
-static void fx_home_reverb_block(fx_state_t *fx, const patch_t *p, float *l_buf, float *r_buf, uint32_t n)
+static float rev_mod_at(uint8_t dest, float lfo_v, uint8_t lfo_dest, float dr_v, uint8_t dr_dest)
 {
-    float mix = fm_clampf(p->reverb_send, 0.0f, 1.0f);
+    return (lfo_dest == dest ? lfo_v : 0.0f) + (dr_dest == dest ? dr_v : 0.0f);
+}
+
+static void fx_home_reverb_block(fx_state_t *fx, const patch_t *p, float *l_buf, float *r_buf, uint32_t n,
+                                 float lfo_v, uint8_t lfo_dest, float dr_v, uint8_t dr_dest)
+{
+    float mix = fm_clampf(p->reverb_send + rev_mod_at(LFODEST_REV_MIX, lfo_v, lfo_dest, dr_v, dr_dest), 0.0f, 1.0f);
     if (mix <= 0.001f || n == 0u) return;
     {
-        float time = fm_clampf(0.35f + 0.63f * fm_clampf(p->rev_decay, 0.0f, 1.0f), 0.0f, 0.98f);
-        float lp = 0.97f - 0.37f * fm_clampf(p->rev_hi_damp, 0.0f, 1.0f);
-        float lo_k = fm_clampf(p->rev_lo_damp, 0.0f, 1.0f);
+        float dcy = fm_clampf(p->rev_decay + rev_mod_at(LFODEST_REV_DCY, lfo_v, lfo_dest, dr_v, dr_dest), 0.0f, 1.0f);
+        float hi = fm_clampf(p->rev_hi_damp + rev_mod_at(LFODEST_REV_HI, lfo_v, lfo_dest, dr_v, dr_dest), 0.0f, 1.0f);
+        float lo_k = fm_clampf(p->rev_lo_damp + rev_mod_at(LFODEST_REV_LO, lfo_v, lfo_dest, dr_v, dr_dest), 0.0f, 1.0f);
+        float wid = fm_clampf(p->rev_width + rev_mod_at(LFODEST_REV_WID, lfo_v, lfo_dest, dr_v, dr_dest), 0.0f, 1.0f);
+        float time = fm_clampf(0.35f + 0.63f * dcy, 0.0f, 0.98f);
+        float lp = 0.97f - 0.37f * hi;
         float fc = 10.0f * fm_exp2f(7.0f * lo_k);
         float c = fm_clampf(FM_TWO_PI * fc / 44100.0f, 0.0f, 1.0f);
-        float w = 2.0f * fm_clampf(p->rev_width, 0.0f, 1.0f);
+        float w = 2.0f * wid;
         float wet_l[32], wet_r[32];
         uint32_t off = 0u, i;
         clouds_reverb_set(&fx->reverb, 1.0f, time, 0.7f, lp, 0.4f);
@@ -631,8 +640,9 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
         }
     }
 
-    /* Global HOME Cloudy Reverb in series after every FX (0 CPU when reverb_send == 0). */
-    fx_home_reverb_block(fx, p_in, out_l, dry_and_r, n);
+    /* Global HOME Cloudy Reverb in series after every FX (0 CPU when effective MIX == 0). */
+    fx_home_reverb_block(fx, p_in, out_l, dry_and_r, n,
+                         lfo ? lfo[n >> 1] : 0.0f, lfo_dest, 0.5f * (dr0 + dr1), dr_dest);
 }
 
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, float *out_r)

@@ -26,4 +26,4 @@ void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms);
 extern const float SEQ_RATE_QN[N_SEQRATE];
 extern const char *const SEQ_RATE_NAMES[N_SEQRATE];
 int step_first(const step_t *st);
-void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms);
+void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m);

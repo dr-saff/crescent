@@ -37,9 +37,16 @@ turn K3 7
 expect drone_dest 8
 wait 300
 shot drone_fx.png
+turn K3 15
+expect drone_dest 23
+wait 200
+turn K3 11
+expect drone_dest 34
+wait 200
 
 # MONO: one note even from a chord
-turn K3 -7
+turn K3 -33
+expect drone_dest 1
 tap GLO
 turn PRESET 1
 wait 50

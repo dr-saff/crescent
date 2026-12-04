@@ -44,3 +44,49 @@ expect lfo_out_pct 30
 wait 250
 expect lfo_out_pct <30
 shot lfo_asr.png
+
+# Expanded LFO destinations: Filter (14..17), Env (18..22), Reverb (23..27), Arp (28..32), Seq (33..34)
+# Currently on CUTOFF (1), ASR shape, DEPTH 30%. Switch to TRI (0) and sweep across all new groups.
+turn PRESET -4
+wait 50
+turn K4 10
+turn SELECT 13
+wait 50
+expect lfo_dest 14
+peakreset
+key 7 down
+wait 200
+key 7 up
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn SELECT 4
+wait 50
+expect lfo_dest 18
+peakreset
+key 7 down
+wait 200
+key 7 up
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn SELECT 5
+wait 50
+expect lfo_dest 23
+peakreset
+key 7 down
+wait 200
+key 7 up
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn SELECT 5
+wait 50
+expect lfo_dest 28
+turn SELECT 6
+wait 50
+expect lfo_dest 34
+turn SELECT 1
+wait 50
+expect lfo_dest 0
+

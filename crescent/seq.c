@@ -193,17 +193,37 @@ static const float SEQ_RATE_INV_S[N_SEQRATE] = {
     1.0f / (32.0f * 60.0f * 44100.0f)
 };
 
-void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
+void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
 {
+    int rate_i;
     if (s->mode != SEQ_STEP || !s->running)
         return;
 
-    s->clock_phase += p->tempo_bpm * SEQ_RATE_INV_S[s->rate % N_SEQRATE];
+    rate_i = (int)s->rate;
+    if (m) {
+        float mr = mod_at(m, LFODEST_SEQ_RATE);
+        if (mr != 0.0f) {
+            rate_i += (int)(mr * 4.0f + (mr >= 0.0f ? 0.5f : -0.5f));
+            if (rate_i < 0) rate_i = 0;
+            if (rate_i >= N_SEQRATE) rate_i = N_SEQRATE - 1;
+        }
+    }
+
+    s->clock_phase += p->tempo_bpm * SEQ_RATE_INV_S[rate_i % N_SEQRATE];
     if (s->clock_phase >= 1.0f) {
-        s->clock_phase -= 1.0f;
+        int eff_len = (int)s->length;
         int i;
+        s->clock_phase -= 1.0f;
+        if (m) {
+            float ml = mod_at(m, LFODEST_SEQ_LEN);
+            if (ml != 0.0f) {
+                eff_len += (int)(ml * 8.0f + (ml >= 0.0f ? 0.5f : -0.5f));
+                if (eff_len < 2) eff_len = 2;
+                if (eff_len > NSTEPS) eff_len = NSTEPS;
+            }
+        }
         playing_off(s, a, v, now_ms);
-        s->playhead = (uint8_t)((s->playhead + 1) % s->length);
+        s->playhead = (uint8_t)((s->playhead + 1) % eff_len);
         for (i = 0; i < STEP_NOTES; i++) { /* the step's chord, held through the step: the arp's input */
             int8_t n = s->steps[s->playhead].notes[i];
             if (n == NOTE_NONE) continue;

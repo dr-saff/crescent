@@ -27,7 +27,7 @@ void arp_held_remove(arp_t *a, int8_t note);
 
 /* Advances the arp/Turing/Marbles/Raintree clock by one sample; plays or releases notes on v as needed.
  * Call once per sample, every sample, regardless of mode (a no-op in DISABLED). */
-void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms);
+void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m);
 
 /* Panic: stop whatever arp.c currently has sounding and clear held/physical note sets. */
 void arp_panic(arp_t *a, voice_t v[POLY]);
