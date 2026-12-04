@@ -75,6 +75,9 @@ python3 tools/fm1_install.py crescent/build/crescent.fwsc --yes
 - **More Oxi One–inspired sequencers:** Especially its Turing-like / Stochastic / Matriceal generative sequencer modes.
 - **Beady alternative modes:** Explore Mutable Instruments Beads' additional character/quality modes (e.g. Warm/Scorched cassette tape saturation, 12-bit sunny digital delay) and any alternate granular/delay behaviors.
 - **More oscillator engines:** Deep-dive DSP recreations inspired by Noise Engineering's **SawX** (supersaw / phase-modulated saw swarm), **Harm** (additive harmonic / spectral folding), and **Bass** (sub-oscillator / folded bass) voices.
+- **Alternative UI display modes:**
+  - **Minimal / hidden-dials mode:** Hide the bottom `K1–K4` dials so visualizations take over the full screen (showing dials transiently only while turned).
+  - **Animated parameter glyphs (Elektron Syntakt–style and beyond):** Replace standard rotary dials with expressive, bespoke per-parameter animations.
 
 ---
 
