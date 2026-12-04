@@ -128,9 +128,11 @@ static uint32_t midi_last, midi_count;
 
 static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "ENV", "EDIT", "LFO", "FX", "GLO"};
 static const char *const OSC_NAMES[N_OSC] = {
-    "VIRT AN", "WAVSHP", "FM", "GRAIN", "WAVTBL", "STRING", "SWARM", "MODAL",
-    "ADDITIVE", "CHORD", "NOISE", "PARTICLE", "BASS DR", "SNARE", "HI-HAT", "SPEECH", "VA VCF",
-    "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE", "SIX-OP 1", "SIX-OP 2", "SIX-OP 3", "SAMPLER"
+    "PLAITY VIRT AN", "PLAITY WAVSHP", "PLAITY FM", "PLAITY GRAIN", "PLAITY WAVTBL",
+    "PLAITY STRING", "PLAITY SWARM", "PLAITY MODAL", "PLAITY ADDITIVE", "PLAITY CHORD",
+    "PLAITY NOISE", "PLAITY PARTICLE", "PLAITY BASS DR", "PLAITY SNARE", "PLAITY HI-HAT",
+    "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
+    "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3", "SAMPLER"
 };
 static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "HP 12", "NOTCH", "COMB"};
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
@@ -2129,8 +2131,6 @@ static void draw_sel_screen(void)
 {
     int32_t i;
     title(OSC_NAMES[patch.osc_algo]);
-    if (osc_is_plaits(patch.osc_algo))
-        cv_text(232 - text_w(&FONT_XS, "PLAITY"), 22, &FONT_XS, "PLAITY", C_GRAY);
     if (patch.osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
         uint32_t n_inst = sampler_bank_n_inst(bank);
