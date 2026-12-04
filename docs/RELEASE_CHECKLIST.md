@@ -28,47 +28,45 @@ enabling the browser emulator & Web MIDI installer on GitHub Pages, and listing 
 - [x] **Verify release build, schema-valid `firmware.json`, and all 17 host tests**
   - Verified `tools/build.py crescent --release 0.1.0` produces `crescent-0.1.0.fwsc` (`FM-1_90000100`) + zero-warning, schema-valid `firmware.json` (also copied to repo root `firmware.json`) passing all FM-1 safety checks.
   - Verified all 17 host tests pass (`alpha..cloudy`) and `ABOUT` screen renders `github.com/Dr-Saff/crescent`.
+- [x] **Scrub git history & publish to `dr-saff/crescent` as `dr-saff`**
+  - Rewrote all 68 personal commits to `Dr. Saff <364914343+dr-saff@users.noreply.github.com>` and scrubbed 16 historical file blobs (keeping all 195 commits and upstream `fm1-base` authors intact).
+  - Pushed cleanly to `https://github.com/dr-saff/crescent` using the standalone `dr-saff` GitHub account and added Contact links (Elektronauts & YouTube) to `README.md`.
 
 ---
 
-## Remaining on Your Laptop (requires physical FM-1 and/or `Dr-Saff` GitHub credentials)
+## Remaining Before v0.1.0 Launch
 
-- [ ] **1. Hardware smoke test on your physical FM-1**
+- [ ] **1. Hardware smoke test on your physical FM-1** *(requires your FM-1)*
   ```sh
-  git pull
+  git clone --recursive https://github.com/dr-saff/crescent.git
+  # (or switch your local clone remote to https://github.com/dr-saff/crescent.git)
   .venv/bin/python tools/build.py crescent --release 0.1.0
   .venv/bin/python tools/fm1_install.py crescent/build/crescent-0.1.0.fwsc --yes
   ```
   - Check **HOME** `FX (CORE 2)` CPU % under **Cloudy Spectral**, **Cloudy Stretch**, **Cloudy Looping Delay**, and **Cloudy Granular** (+ `OCT-`+`OCT+` Freeze and `ALGORITHM` Pitch).
-  - Confirm `GLO -> ABOUT` shows `MADE BY DR. SAFF` and `github.com/Dr-Saff/crescent`.
-  - Run a 10–15 min soak test; check `.venv/bin/python tools/fm1_remote.py --port FM-1 log` and `crashes` afterwards.
+  - Confirm default oscillator boots cleanly on `VIRT AN`, `GLO -> ABOUT` shows `MADE BY DR. SAFF` and `github.com/Dr-Saff/crescent`, and run a 10–15 min soak test (`fm1_remote.py --port FM-1 log` and `crashes`).
 
-- [ ] **2. Test the WebAssembly emulator build (`--web`) & RemoteFM1 build (`--rfm1`)**
-  *(Emscripten `emcc` is not installed in the remote VM; run locally if Emscripten is installed, or install via `emsdk` / Homebrew `emscripten`.)*
+- [ ] **2. Build & verify WebAssembly emulator (`--web`) and RemoteFM1 (`--rfm1`)**
   ```sh
-  .venv/bin/python tools/build.py crescent --web --release 0.1.0
-  .venv/bin/python tools/build.py crescent --rfm1 --release 0.1.0   # optional, for RemoteFM1 iOS
+  python3 tools/build.py crescent --web --release 0.1.0
+  python3 tools/build.py crescent --rfm1 --release 0.1.0   # optional, for RemoteFM1 iOS
   ```
 
-- [ ] **3. Decide which internal dev docs to exclude from the public `Dr-Saff/crescent` export**
-  - Consider omitting internal working notes (`CLAUDE.md`, `docs/HARDWARE_BRINGUP.md`, `docs/ALPHA.md`, `docs/UI_REDESIGN.md`, `docs/RELEASE_CHECKLIST.md`) from the public `Dr-Saff/crescent` branch, or keeping only clean user-facing docs.
-
-- [ ] **4. Push a scrubbed history (preserving commits) to `Dr-Saff/crescent` using a pseudonymous GitHub account**
-  - Rewrite personal author/committer identities and the 2 historical blob leaks (keeping all upstream `fm1-base` authors & commit timestamps intact).
-  - Set `git config user.name "Dr. Saff"` and `git config user.email "<pseudonymous email>"`.
-  - Note: GitHub's public `/activity` tab and Events API record the **pushing GitHub account** (`actor.login`), so push/release from a separate non-personal GitHub user account added as Owner of the `Dr-Saff` organization rather than your personal GitHub login.
-
-- [ ] **5. Publish GitHub Pages (browser emulator + Web MIDI installer)**
+- [ ] **3. Publish GitHub Pages (browser emulator + Web MIDI installer + manual)**
   ```sh
   tools/publish_site.sh crescent 0.1.0 crescent/build/crescent-0.1.0.fwsc
   ```
-  - Enable GitHub Pages on `Dr-Saff/crescent` (Source: `gh-pages` branch).
-  - Verify `https://dr-saff.github.io/crescent/`, `/emu/`, `/install/`, and `/manual/` all load and play audio.
-  - *(Optional)* Copy `web/sampler/` into the site if you want a hosted link to the Web Sample Bank Manager.
+  - Enable GitHub Pages on `dr-saff/crescent` (**Settings → Pages → Deploy from branch `gh-pages`**).
+  - Verify `https://dr-saff.github.io/crescent/`, `/emu/`, `/install/`, and `/manual/` all load and play audio (fixes the currently 404 links in `README.md`).
+  - *(Optional)* Host `web/sampler/` alongside the site if you want a live Web Sample Bank Manager link.
 
-- [ ] **6. Create the `v0.1.0` GitHub Release on `Dr-Saff/crescent`**
-  - Tag `v0.1.0` on the public commit and attach `crescent-0.1.0.fwsc`, `firmware.json` (and `crescent-0.1.0.rfm1` if built).
+- [ ] **4. Create the `v0.1.0` GitHub Release on `dr-saff/crescent`**
+  - Tag `v0.1.0` and attach `crescent-0.1.0.fwsc`, `firmware.json` (and `crescent-0.1.0.rfm1` if built).
 
-- [ ] **7. Submit to FM-1 Firmware Hubs**
-  - Verify `id_prefix = "FM-1_90"` does not collide with another listed FM-1 firmware.
-  - Submit `https://github.com/Dr-Saff/crescent` (with root `firmware.json` + release tag `v0.1.0`) to **The Firmware Hub**, **RemoteFM1**, and **M-Flasher** (schema documented in `docs/FIRMWARE-JSON.md`).
+- [ ] **5. Optional repo hygiene before announcing**
+  - Decide whether to keep or remove internal working docs (`CLAUDE.md`, `docs/HARDWARE_BRINGUP.md`, `docs/ALPHA.md`, `docs/UI_REDESIGN.md`, `docs/RELEASE_CHECKLIST.md`).
+  - Check that `id_prefix = "FM-1_90"` does not collide with another listed FM-1 firmware.
+
+- [ ] **6. Submit to FM-1 Firmware Hubs & announce**
+  - Submit `https://github.com/dr-saff/crescent` (with root `firmware.json` + `v0.1.0` release) to **The Firmware Hub**, **RemoteFM1**, and **M-Flasher** (schema in `docs/FIRMWARE-JSON.md`).
+  - Announce on Elektronauts / YouTube once the browser emulator & installer links are live.

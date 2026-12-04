@@ -77,4 +77,11 @@ Crescent's app code is licensed under **MPL-2.0** ([LICENSE](LICENSE)). It stand
 - **Runions, Lane & Prusinkiewicz (2007)** — Space Colonization tree-growth algorithm behind Raintree.
 - **Fonts:** Barlow Semi Condensed & Terminus (SIL OFL 1.1).
 
+---
+
+## Contact
+
+- **Elektronauts:** [@dr_saff](https://www.elektronauts.com/u/dr_saff)
+- **YouTube:** [@drsaff](https://youtube.com/@drsaff)
+
 *M-VAVE and FM-1 are trademarks of their respective owners. Crescent is an independent open-source project and is not affiliated with M-VAVE or Mutable Instruments.*
