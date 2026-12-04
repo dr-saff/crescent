@@ -829,6 +829,34 @@ static uint32_t latched_keys(void)
     return bits;
 }
 
+/* Map a MIDI note to its FM-1 keyboard key bit, folding by octaves into the 27-key panel if the arp shifts
+ * a note outside the current octave window so every triggered note still highlights on the keyboard. */
+static uint32_t arp_note_to_keybit(int8_t n)
+{
+    int32_t k;
+    if (n == NOTE_NONE) return 0u;
+    k = (int32_t)n - 53 - 12 * octave; /* key 0 = F3, as handle_key */
+    while (k < 0) k += 12;
+    while (k >= NKEYS) k -= 12;
+    return (k >= 0 && k < NKEYS) ? (1u << k) : 0u;
+}
+
+/* Key bits of notes currently being played by the arp (ARP, TURING, MARBLY, RAINTREE; DRONE sustains all
+ * latched notes continuously so its keys stay steady). */
+static uint32_t arp_playing_keys(void)
+{
+    uint32_t bits = 0u;
+    if (arp.mode == ARP_RAINTREE) {
+        int i;
+        for (i = 0; i < RT_MAX_ACTIVE; i++)
+            bits |= arp_note_to_keybit(arp.rt_active[i].note);
+    } else if ((arp.mode == ARP_ARPEGGIATE || arp.mode == ARP_TURING || arp.mode == ARP_MARBLES) &&
+               arp.gate_open && arp.sounding_note != NOTE_NONE) {
+        bits |= arp_note_to_keybit(arp.sounding_note);
+    }
+    return bits;
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), live_keys = ui_keys, k;
@@ -927,14 +955,31 @@ static void input(void)
         static const uint8_t SCR_BTN[N_SCREEN] = {
             B_HOME, B_SEQ, B_ARP, B_SEL, B_ENV, B_EDIT, B_LFO, B_FX, B_GLO
         };
+        static uint32_t arp_led_prev, arp_key_t0[NKEYS];
         uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
         uint32_t freeze_leds = (patch.fx_freeze && fx_has_pitch_freeze(patch.fx_algo))
                              ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
         uint32_t save_mid = (patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
         int hold_leds = arp_is_holding(&arp) || (arp.mode == ARP_DISABLED && seq.mode == SEQ_KEYS && seq.chord_hold);
+        uint32_t base_keys = hold_leds ? latched_keys() : (keys | latched_keys());
+        uint32_t arp_keys = arp_playing_keys();
+        uint32_t arp_mid = 0u, arp_lit = 0u;
+        /* FM-1 keyboard LEDs are single-colour white with two bright states (mid via plat_lights_mid and full).
+         * Held/latched notes stay steady bright white; notes actively played by the arp subtly flicker mid <->
+         * bright (~10 Hz, starting on mid at note-on so even short 1/16th hits show a clean pulse without ever
+         * going dark on a held key). */
+        for (k = 0; k < NKEYS; k++) {
+            uint32_t bit = 1u << k;
+            if (arp_keys & bit) {
+                if (!(arp_led_prev & bit)) arp_key_t0[k] = now;
+                if ((((now - arp_key_t0[k]) / 50u) & 1u) == 0u) arp_mid |= bit;
+                else arp_lit |= bit;
+            }
+        }
+        arp_led_prev = arp_keys;
         plat_leds(btn | page_led | freeze_leds | (seq.running ? LED_PLAY_GREEN : 0u),
-                  hold_leds ? latched_keys() : (keys | latched_keys()));
-        plat_lights_mid(save_mid, 0u);
+                  (base_keys & ~arp_mid) | arp_lit);
+        plat_lights_mid(save_mid, arp_mid);
     }
 }
 
