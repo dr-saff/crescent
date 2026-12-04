@@ -43,7 +43,7 @@ static void patch_defaults(patch_t *p)
     p->osc_aux_mix = 0.0f; /* SEL's K4, Plaits engines only: 0 = aux fully discarded */
     p->env_a = 0.01f; p->env_d = 0.30f; p->env_s = 0.0f; p->env_r = 0.25f; /* no sustain, short-ish release */
     p->env_shape = 0.5f; /* linear by default */
-    p->filter_cutoff_hz = 2000.0f; p->filter_reso = 0.2f; p->filter_env_amt = 0.3f; p->filter_keytrack = 0.0f;
+    p->filter_cutoff_hz = 18000.0f; p->filter_reso = 0.0f; p->filter_env_amt = 0.0f; p->filter_keytrack = 0.0f; /* fully open */
     p->filter_drive = 0.0f; /* EDIT's K3: off by default (an exact passthrough, see voice.c) */
     p->lfo_shape = LFO_TRIANGLE; p->lfo_dest = LFODEST_NONE;
     p->lfo_rate_hz = 2.0f; p->lfo_depth = 0.3f;

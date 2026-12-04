@@ -97,12 +97,12 @@ expect fx_pitch 5
 # Swapping filter type preserves CUTOFF, RESO, DRIVE, KEYTRACK, and ENV AMOUNT
 tap EDIT
 wait 30
-turn K2 15
+turn K2 25
 turn K3 25
 turn K4 20
-turn SELECT 10
+turn SELECT 25
 wait 30
-expect filter_cutoff_hz 2000
+expect filter_cutoff_hz 18000
 expect filter_reso_pct 50
 expect filter_drive_pct 50
 expect filter_keytrack_pct 40
@@ -110,7 +110,7 @@ expect filter_env_amt_pct 50
 turn PRESET 1
 wait 30
 expect filter_type 1
-expect filter_cutoff_hz 2000
+expect filter_cutoff_hz 18000
 expect filter_reso_pct 50
 expect filter_drive_pct 50
 expect filter_keytrack_pct 40
@@ -118,7 +118,7 @@ expect filter_env_amt_pct 50
 turn PRESET 4
 wait 30
 expect filter_type 5
-expect filter_cutoff_hz 2000
+expect filter_cutoff_hz 18000
 expect filter_reso_pct 50
 expect filter_drive_pct 50
 expect filter_keytrack_pct 40

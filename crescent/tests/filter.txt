@@ -17,8 +17,8 @@ wait 30
 tap EDIT
 wait 30
 expect filter_type 0
-turn K1 -20
-turn K2 20
+turn K1 -125
+turn K2 30
 wait 1050
 shot filter_lp12.png
 peakreset
