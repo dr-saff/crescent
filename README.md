@@ -46,7 +46,7 @@
   - `K1`–`K4` are always-visible performance dials.
   - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (Distort curve, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
   - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** without shifting octave.
-- **USB Audio (in/out) & USB MIDI**, 3-voice Poly / Mono / Unison x2 / Unison x3 and live performance monitor (`GLO → PERF`), and dual-core audio rendering (voices on Core 1, master FX + global Reverb on Core 2).
+- **USB MIDI**, 3-voice Poly / Mono / Unison x2 / Unison x3 and live performance monitor (`GLO → PERF`), and dual-core audio rendering (voices on Core 1, master FX + global Reverb on Core 2).
 
 ---
 
@@ -66,6 +66,12 @@ python3 tools/fm1_install.py crescent/build/crescent.fwsc --yes
 ```
 
 > **Rescue mode:** If anything ever goes wrong after flashing, hold **OCT-** while powering on the FM-1 to enter update-only mode and re-flash.
+
+---
+
+## Future Work
+
+- **USB Audio (in/out):** Currently disabled in `crescent/fm1.toml` because USB isochronous audio overhead caused audio glitching under synth + dual-core FX load. Re-enabling it cleanly requires further CPU/interrupt-budget optimization.
 
 ---
 

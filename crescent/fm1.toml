@@ -29,6 +29,9 @@ ram_layout = "packed"
 cpu2 = true
 cpu2_fallback = true
 cpu2_stack = 4096
+# USB audio disabled for now: isochronous USB audio interrupts caused audio glitching under synth/FX load (future work).
+usb_audio_in = false
+usb_audio_out = false
 crash_history = true           # crash records kept in flash (fm1_remote.py crashes): chasing a SIX-OP crash seen once
 
 # hw/trs_line.h: the TRS jack's line as a level (the analog clock input, GLO CLOCK SYNC): the app's one register
