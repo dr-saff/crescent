@@ -65,7 +65,8 @@ enum { LFODIV_16TH, LFODIV_8TH, LFODIV_4TH, LFODIV_HALF, LFODIV_1BAR, LFODIV_2BA
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
 enum { LFODEST_NONE, LFODEST_CUTOFF, LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4,
        LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4, N_LFODEST };
-enum { FX_DISTORT, FX_REVERB, FX_GRAIN_CLOUD, FX_GRAIN_BEADS, FX_PINGPONG, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
+enum { FX_DISTORT, FX_REVERB, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
+       FX_GRAIN_BEADS, FX_PINGPONG, N_FX }; /* FX_DELAY dropped for RAM (its 1 s
     stereo buffer was 344.5 KiB, the single largest contributor to a real-device link overflow; see
     docs/HARDWARE_BRINGUP.md Phase 2). Revisit once there's RAM to spare. */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
@@ -298,6 +299,8 @@ typedef struct {
 
     uint8_t fx_algo;
     uint8_t fx_dist_type;             /* DIST_* (FX_DISTORT ALGORITHM); fits in padding before fx_k so saved patches load as S-CURVE (0) */
+    int8_t fx_pitch;                  /* -24..+24 st (ALGORITHM on Cloudy/Beady FX); fits in padding (0 = unison) */
+    uint8_t fx_freeze;                /* 0/1 (OCT- + OCT+ chord on Cloudy/Beady FX); fits in padding (0 = live) */
     float fx_k[4];
     float fx_mix;                     /* 0..1, FX's SELECT: dry/wet, now uniform across all 5 algorithms
                                         * (replaces each algorithm's own fx_k[3]) */

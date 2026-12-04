@@ -96,9 +96,9 @@ wait 1200
 shot fx_viz_clouds_diff.png
 key 12 up
 
-# --- 4. BEADS ---
-turn PRESET 1
-expect fx_algo 3
+# --- 4. BEADY ---
+turn PRESET 4
+expect fx_algo 6
 # Low feedback: gently waving wire with 3D beads (REG): TIME 38%, SIZE 55%, DENSITY 20% REG, FEEDBACK 8%
 turn SELECT -60
 turn SELECT 40

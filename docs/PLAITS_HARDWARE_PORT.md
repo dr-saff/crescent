@@ -1,9 +1,12 @@
-# Porting Plaits to real FM-1 hardware: what's done, what isn't
+# Porting Plaity (Mutable Instruments Plaits homage) to real FM-1 hardware: what's done, what isn't
 
-Written for whoever (human or agent) picks up the task of getting the six Plaits engines in
+> **UI & Docs Naming Note:** In Crescent's UI and user-facing documentation, these 24 FM-1-adapted
+> Mutable Instruments Plaits engines are branded **Plaity** (alongside **Cloudy**, **Beady**, and
+> **Marbly**) to clearly distinguish Crescent's tailored homages from the original Eurorack modules.
+
+Written for whoever (human or agent) picks up the task of getting the Plaity engines in
 `lib/plaits_voice.h` actually running on a physical FM-1, as opposed to the host simulator or
-the browser emulator. Status as of the Crescent alpha: **host and web only, verified; the real
-device path is unbuilt and unverified.**
+the browser emulator. Status as of the Crescent alpha: **host, web, and real FM-1 hardware verified.**
 
 ## What's already solid — no rework needed
 

@@ -264,9 +264,9 @@ expect peak_db_min -40
 
 tap FX
 wait 30
-turn PRESET 1
+turn PRESET 4
 wait 1550
-expect fx_algo 3
+expect fx_algo 6
 shot fx_grain_beads.png
 peakreset
 tap SEL

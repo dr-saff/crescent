@@ -1,5 +1,12 @@
 # Crescent: alpha
 
+> **Current UI & Naming Note (2026-12-03):** This document preserves the original alpha bring-up
+> notes. In the current UI and documentation, Crescent's Mutable Instruments-inspired homages are
+> named **Plaity** (24 SEL engines), **Marbly** (ARP & LFO), **Beady** (FX), and **Cloudy**
+> (`Cloudy Granular`, `Cloudy Stretch`, `Cloudy Looping Delay`, `Cloudy Spectral`, plus the shared
+> Cloudy reverb). See `CLAUDE.md`, `docs/UI_REDESIGN.md`, and `docs/HARDWARE_BRINGUP.md` for the
+> current screen map and hardware status.
+
 The first working alpha of Crescent's own app (`crescent/`, on fm1-base/felucca-bsp): a single-part synth, OP-1
 style -- one screen per function (SEQ, ARP, SEL, ENV, EDIT, LFO, FX, GLO, plus a plain HOME status screen), a
 knob-per-function page, mostly plain text -- plus a visualization filling most of the center of most screens

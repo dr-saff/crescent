@@ -38,6 +38,10 @@ loader_font = ["BarlowSemiCondensed-Bold.ttf", "BarlowSemiCondensed-SemiBold.ttf
 cxx = [
     "crescent/plaits_wrap.cc",
     "crescent/clouds_reverb_wrap.cc",
+    "crescent/cloudy_wrap.cc",
+    "third_party/vendor/mutable-instruments/clouds/dsp/correlator.cc",
+    "third_party/vendor/mutable-instruments/clouds/dsp/pvoc/frame_transformation.cc",
+    "third_party/vendor/mutable-instruments/clouds/resources.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/virtual_analog_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/waveshaping_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/fm_engine.cc",

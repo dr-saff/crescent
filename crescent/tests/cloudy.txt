@@ -1,0 +1,235 @@
+# Cloudy suite: all 4 Cloudy modes (Granular, Stretch, Looping Delay, Spectral), Beady,
+# OCT- + OCT+ Freeze chord (no octave shift), and ALGORITHM Pitch (-24..+24 st, no shift button).
+
+# --- 1. Single OCT taps shift octave; staggered OCT- + OCT+ chord toggles FREEZE without shifting octave ---
+expect octave 0
+expect fx_freeze 0
+tap OCT+
+wait 30
+expect octave 1
+expect fx_freeze 0
+tap OCT-
+wait 30
+expect octave 0
+expect fx_freeze 0
+
+press OCT-
+wait 30
+press OCT+
+wait 30
+release OCT-
+wait 30
+release OCT+
+wait 30
+expect octave 0
+expect fx_freeze 1
+
+press OCT+
+wait 30
+press OCT-
+wait 30
+release OCT+
+wait 30
+release OCT-
+wait 30
+expect octave 0
+expect fx_freeze 0
+
+# Give notes a sustained envelope so FX buffers fill cleanly
+tap ENV
+wait 30
+turn K3 80
+wait 30
+
+# --- 2. CLOUDY GRANULAR (fx_algo 2): ALGORITHM PITCH + FREEZE ---
+tap FX
+wait 30
+turn PRESET 2
+wait 1100
+expect fx_algo 2
+turn SELECT 35
+turn K3 30
+turn ALGO 7
+wait 30
+expect fx_pitch 7
+peakreset
+key 7 down
+wait 400
+# Freeze while note is playing
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 30
+expect fx_freeze 1
+expect octave 0
+key 7 up
+wait 600
+shot cloudy_granular_frozen.png
+# Frozen grain cloud must still emit audio after key release
+peakreset
+wait 350
+expect peak_db_max -0.2
+expect peak_db_min -45
+
+# Reset pitch to 0
+turn ALGO -7
+wait 30
+expect fx_pitch 0
+
+# --- 3. CLOUDY STRETCH (fx_algo 3): live WSOLA pitch shift + frozen scrub ---
+turn PRESET 1
+wait 1100
+expect fx_algo 3
+expect fx_freeze 0
+turn SELECT 45
+turn K1 -100
+turn K1 25
+turn K2 -100
+turn K2 55
+turn K3 -100
+turn K3 35
+turn K4 -100
+turn K4 40
+turn ALGO 5
+wait 30
+expect fx_pitch 5
+peakreset
+key 4 down
+wait 500
+shot cloudy_stretch_live.png
+wav cloudy_stretch.wav
+wait 400
+wavstop
+expect peak_db_max -0.2
+expect peak_db_min -40
+
+# Freeze Cloudy Stretch and verify sustained output after key release
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 30
+expect fx_freeze 1
+expect octave 0
+key 4 up
+wait 500
+turn K1 20
+wait 1100
+shot cloudy_stretch_frozen.png
+peakreset
+wait 350
+expect peak_db_max -0.2
+expect peak_db_min -45
+
+turn ALGO -5
+wait 30
+expect fx_pitch 0
+
+# --- 4. CLOUDY LOOPING DELAY (fx_algo 4): live pitched delay + frozen micro-looper ---
+turn PRESET 1
+wait 1100
+expect fx_algo 4
+expect fx_freeze 0
+turn SELECT 45
+turn K1 -100
+turn K1 22
+turn K2 -100
+turn K2 45
+turn K3 -100
+turn K3 55
+turn K4 -100
+turn K4 40
+turn ALGO 12
+wait 30
+expect fx_pitch 12
+peakreset
+key 10 down
+wait 450
+shot cloudy_loop_live.png
+wav cloudy_loop.wav
+wait 400
+wavstop
+expect peak_db_max -0.2
+expect peak_db_min -40
+
+# Freeze into seamless micro-looper
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 30
+expect fx_freeze 1
+key 10 up
+wait 500
+turn ALGO -12
+wait 1100
+shot cloudy_loop_frozen.png
+peakreset
+wait 400
+expect peak_db_max -0.2
+expect peak_db_min -45
+
+# --- 5. CLOUDY SPECTRAL (fx_algo 5): 22.05 kHz 2048-pt pipelined STFT + spectral freeze ---
+turn PRESET 1
+wait 1100
+expect fx_algo 5
+expect fx_freeze 0
+turn SELECT 50
+turn K1 -100
+turn K1 30
+turn K2 -100
+turn K2 55
+turn K3 -100
+turn K3 65
+turn K4 -100
+turn K4 50
+peakreset
+key 7 down
+key 11 down
+wait 600
+shot cloudy_spectral_live.png
+wav cloudy_spectral.wav
+wait 450
+wavstop
+expect peak_db_max -0.2
+expect peak_db_min -40
+
+# Freeze spectral textures, release keys, let synth decay completely, verify frozen spectral pad sustains
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 30
+expect fx_freeze 1
+expect octave 0
+key 7 up
+key 11 up
+wait 650
+turn K2 15
+wait 1100
+shot cloudy_spectral_frozen.png
+peakreset
+wav cloudy_spectral_frozen.wav
+wait 450
+wavstop
+expect peak_db_max -0.2
+expect peak_db_min -45
+
+# --- 6. BEADY (fx_algo 6): reachable right after Cloudy Spectral ---
+turn PRESET 1
+wait 1100
+expect fx_algo 6
+expect fx_freeze 0

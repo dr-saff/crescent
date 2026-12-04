@@ -40,21 +40,21 @@ what the screen is; on HOME, what the whole synth is.
   - SELECT moves the step cursor. It shows on the grid, so it needs no popup.
   - ALGORITHM DIRECTION *(new)*: forward, backward, ping-pong, random.
 
-### ARP (PRESET: OFF / ARP / TURING / MARBLES / RAINTREE / DRONE)
+### ARP (PRESET: OFF / ARP / TURING / MARBLY / RAINTREE / DRONE)
 
 - ARP: K1 RATE, K2 OCTAVES, K3 GATE, K4 DIRECTION. SELECT HOLD. ALGORITHM SWING *(new)*.
 - TURING: K1 PROB, K2 RANGE, K3 ACCENT, K4 LEGATO. SELECT LENGTH. ALGORITHM RATE (1/16 .. 1 bar): the
   "TURING-8th" variant, without a second algorithm.
-- MARBLES: K1 RATE, K2 DEJA VU, K3 SPREAD, K4 BIAS. SELECT LENGTH. ALGORITHM JITTER *(new: the module's timing
+- MARBLY: K1 RATE, K2 DEJA VU, K3 SPREAD, K4 BIAS. SELECT LENGTH. ALGORITHM JITTER *(new: timing
   looseness, strict grid to drunk)*; or STEPS (how firmly notes snap to the held chord).
 - DRONE (added after this proposal): K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH, SELECT DEST already; ALGORITHM
-  could take SMOOTH (steps to glides, as the module's STEPS knob) or its own second destination.
+  could take SMOOTH (steps to glides) or its own second destination.
 - RAINTREE: K1 SPEED, K2 CENTRE, K3 SPREAD, K4 BEND. SELECT TREE. ALGORITHM GROW: each click grows a new tree
   of the same type from a fresh seed.
 
 ### SEL (PRESET: the oscillator)
 
-- K1-K3 the engine's parameters, K4 AUX on the Plaits engines.
+- K1-K3 the engine's parameters, K4 AUX on the Plaity engines.
 - SELECT TUNE *(new: +-12 semitones)*.
 - ALGORITHM GLIDE *(new: portamento time)*; matters most in MONO and UNISON.
 
@@ -64,7 +64,7 @@ what the screen is; on HOME, what the whole synth is.
 - SELECT SHAPE (the curve).
 - ALGORITHM: AMP RETRIGGER (on / legato); FILTER AMOUNT.
 
-### EDIT, the filter (PRESET: the filter type *(new: LP12, LP24, BP, HP)*)
+### EDIT, the filter (PRESET: the filter type: LP12, LP24, BP, HP, NOTCH, COMB)
 
 - K1 CUT, K2 RES, K3 ENV AMT, K4 DRIVE. ENV AMT is a sweep you play: onto a knob.
 - SELECT KEY tracking (a setup value).
@@ -77,18 +77,19 @@ ALGORITHM is always the shape's setup value, which frees knobs:
 - TRI / SQUARE: K1 RATE, K2 FADE *(new: fades in after a note starts)*. ALGORITHM RETRIG *(new: free, or
   restarted by each key)*.
 - TURING: K1 PROB, K2 SLEW *(new: smooth to stepped)*, K3 RATE. ALGORITHM LENGTH.
-- MARBLES: K1 RATE, K2 DEJA VU, K3 SPREAD (its own knob again, no longer riding on DEPTH). ALGORITHM LENGTH.
+- MARBLY: K1 RATE, K2 DEJA VU, K3 SPREAD (its own knob again, no longer riding on DEPTH). ALGORITHM LENGTH.
 - ASR: K1 ATK, K2 SUS, K3 REL. ALGORITHM SLOPE (back).
 - Every shape: K4 DEPTH, SELECT DEST.
 
-### FX (PRESET: CLIP / REVERB / CLOUDS / BEADS; SELECT is MIX on every one)
+### FX (PRESET: DISTORT / REVERB / CLOUDY GRANULAR / CLOUDY STRETCH / CLOUDY LOOPING DELAY / CLOUDY SPECTRAL / BEADY / PING PONG; SELECT is MIX on every one)
 
-- CLOUDS: K1 POSITION, K2 SIZE, K3 DENSITY, K4 TEXTURE. ALGORITHM PITCH (+-2 octaves, in semitones). The
-  module's FEEDBACK and FREEZE are left (see open questions).
-- BEADS: K1 TIME, K2 SIZE, K3 DENSITY, K4 FEEDBACK. ALGORITHM PITCH (back). SHAPE (the grain envelope) next in
-  line.
-- REVERB: K1 DECAY, K2 DAMPING, K3 DIFFUSION *(new)*. ALGORITHM input gain (how hard it is driven).
-- CLIP: K1 DRIVE, K2 LEVEL, K3 TONE *(new)*. ALGORITHM the curve: soft, hard, fold.
+- **CLOUDY GRANULAR:** K1 POSITION, K2 SIZE, K3 DENSITY, K4 TEXTURE. ALGORITHM PITCH (+-2 octaves, in semitones). OCT- + OCT+ chord toggles FREEZE.
+- **CLOUDY STRETCH:** K1 POSITION, K2 SIZE, K3 FEEDBACK, K4 TEXTURE (LP/HP + diffuser). ALGORITHM PITCH. OCT- + OCT+ chord toggles FREEZE.
+- **CLOUDY LOOPING DELAY:** K1 TIME (START when frozen), K2 SIZE (LENGTH when frozen), K3 FEEDBACK, K4 TEXTURE. ALGORITHM PITCH. OCT- + OCT+ chord toggles FREEZE.
+- **CLOUDY SPECTRAL:** K1 POSITION (6 spectral textures), K2 WARP, K3 DENSITY, K4 TEXTURE (quantize/filter). ALGORITHM PITCH. OCT- + OCT+ chord toggles FREEZE.
+- **BEADY:** K1 TIME, K2 SIZE (DELAY at max), K3 DENSITY, K4 FEEDBACK. ALGORITHM PITCH. OCT- + OCT+ chord toggles FREEZE.
+- **REVERB:** K1 DECAY, K2 HI DAMP, K3 LO DAMP, K4 WIDTH.
+- **DISTORT:** K1 DRIVE (RATE on Bitcrush), K2 LEVEL, K3 TONE (BITS on Bitcrush), K4 TONE (Bitcrush). ALGORITHM selects the 6 curves.
 
 ### GLO
 
@@ -104,9 +105,8 @@ One list of every setting with its value: PRESET moves the cursor, SELECT edits.
 3. **The popup:** only the control being turned (proposed), or both SELECT and ALGORITHM together? How long
    does it stay (1.5 s proposed)?
 4. **Real presets on HOME's PRESET:** how many slots? Does SAVE write to the slot shown?
-5. **MARBLES' ALGORITHM:** JITTER or STEPS?
-6. **CLOUDS' FEEDBACK and FREEZE:** FREEZE wants a button. Could REC toggle it while on the FX screen? FEEDBACK
-   could share ALGORITHM with PITCH (a two-item page) or wait.
+5. **MARBLY's ALGORITHM:** JITTER or STEPS?
+6. **CLOUDY FREEZE and PITCH (resolved):** FREEZE is toggled by pressing OCT- and OCT+ together (suppressing octave shifts), and ALGORITHM controls PITCH (-24..+24 st) across all 4 Cloudy modes and Beady — no shift button needed.
 7. **ENV FILTER:** is a second envelope worth its cost (an envelope per voice, per sample; the voices are the
    first core's whole load now, 50-70 %)?
 8. **The order of work.** First the remap alone (mechanical: input, drawing, tests, docs move together), then

@@ -286,17 +286,17 @@ static void fx_grain_write(fx_state_t *fx, float in)
     if (++fx->grain_write >= FX_GRAIN_BUF_LEN) fx->grain_write = 0;
 }
 
-/* The grain engine shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS: writes `in` into the capture ring, spawns a new
- * grain at `rate_hz` into whichever pool slot just finished, each one centered `center_back` samples into the
- * past with a little randomized jitter on its position/size/pitch (the brief's "randomized position/size/
- * pitch"), and overlap-adds every currently active grain through a plain raised-cosine window (no LUT). */
+/* The grain engine shared by Cloudy Granular (FX_GRAIN_CLOUD) and Beady (FX_GRAIN_BEADS): writes `in` into the
+ * capture ring (unless frozen), spawns a new grain at `rate_hz` into whichever pool slot just finished, each one
+ * centered `center_back` samples into the past with randomized jitter, and overlap-adds through a Hann window. */
 static float fx_grain_common(fx_state_t *fx, float in, float center_back, float size_s, float rate_hz,
-                              float pitch, float pitch_spread, float pos_spread_s, int random_rate, float edge)
+                              float pitch, float pitch_spread, float pos_spread_s, int random_rate, float edge,
+                              int freeze)
 {
     float out = 0.0f, wsum = 0.0f;
     int i;
 
-    fx_grain_write(fx, in);
+    if (!freeze) fx_grain_write(fx, in);
 
     fx->grain_next_spawn -= 1.0f;
     if (fx->grain_next_spawn <= 0.0f && rate_hz > 0.01f) {
@@ -309,6 +309,7 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
                 if (back > (float)(FX_GRAIN_BUF_LEN - 2)) back = (float)(FX_GRAIN_BUF_LEN - 2);
                 g->pos = back;
                 g->pitch = pitch + (fx_randf(fx) * 2.0f - 1.0f) * pitch_spread;
+                if (g->pitch < 0.125f) g->pitch = 0.125f;
                 g->len = (size_s * (0.85f + fx_randf(fx) * 0.3f)) * 44100.0f; /* +-15% random size */
                 g->age = 0.0f;
                 g->wc = 1.0f; g->ws = 0.0f;
@@ -327,7 +328,7 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
         float window, s;
         if (g->len <= 0.0f || g->age >= g->len) continue;
         window = 0.5f - 0.5f * g->wc; /* Hann: crossfades every grain in and out */
-        if (edge > 1.0f) { window *= edge; if (window > 1.0f) window = 1.0f; } /* CLOUD TEXTURE: steeper, flat-topped */
+        if (edge > 1.0f) { window *= edge; if (window > 1.0f) window = 1.0f; } /* CLOUDY TEXTURE: steeper, flat-topped */
         wsum += window;
         {   /* the phasor one step on: 4 multiplies instead of a cosine and a division */
             float c = g->wc * g->rc - g->ws * g->rs;
@@ -336,11 +337,9 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
         }
         s = fx_grain_read(fx, g->pos);
         out += s * window;
-        /* pos is the distance behind the write head, which moves on a sample: the read moves on `pitch` samples.
-         * (Was pos -= pitch: the read moved 1 + pitch, every grain an octave up.) */
-        g->pos += 1.0f - g->pitch;
-        if (g->pos < 1.0f) g->pos += (float)(FX_GRAIN_BUF_LEN - 2); /* ran off the live edge: wrap to stale
-            material rather than read undefined samples -- only reachable at small POSITION + large SIZE */
+        /* pos is distance behind write head: when live, head advances +1/sample; when frozen, head stays put. */
+        g->pos += (freeze ? 0.0f : 1.0f) - g->pitch;
+        if (g->pos < 1.0f) g->pos += (float)(FX_GRAIN_BUF_LEN - 2);
         else if (g->pos > (float)(FX_GRAIN_BUF_LEN - 2)) g->pos -= (float)(FX_GRAIN_BUF_LEN - 2);
         g->age += 1.0f;
     }
@@ -351,8 +350,7 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
     return out * fx->grain_gain;
 }
 
-/* Clouds' diffuser (its TEXTURE's top quarter smears the grains into a wash): four allpasses end to end, the
- * lengths Clouds' own (126, 180, 269, 444 at its 32 kHz), scaled to 44.1 kHz and made coprime-ish; 16-bit. */
+/* Cloudy's diffuser (TEXTURE's top quarter smears the grains into a wash): four allpasses end to end, 16-bit. */
 static const uint16_t DIFF_LEN[4] = {113, 162, 241, 399};
 static float fx_diffuse(fx_state_t *fx, float x)
 {
@@ -371,10 +369,8 @@ static float fx_diffuse(fx_state_t *fx, float x)
     return x;
 }
 
-/* Clouds-in-spirit, its controls: K1 POSITION where in the last 1.7 s the grains are centred, K2 SIZE each grain's
- * length (20 ms .. the whole buffer, 1.7 s), K3 DENSITY bipolar as on Clouds (noon none, clockwise at random times,
- * counterclockwise steady, faster outward), K4 TEXTURE the grains' envelope from near-square (0) to a smooth bell
- * (75 %), and past 75 % the diffuser blended in. The grains' levels are evened out by their overlap. */
+/* Cloudy Granular: K1 POSITION, K2 SIZE, K3 DENSITY (bipolar), K4 TEXTURE (window shape + diffuser), ALGORITHM PITCH,
+ * OCT- + OCT+ FREEZE. */
 float fx_cloud_size_s(float k2) { return 0.02f * fm_exp2f(k2 * 6.4f); }         /* 20 ms .. ~1.7 s */
 float fx_density_hz(float k3)
 {
@@ -388,10 +384,11 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in, float *w
     float size_s = fx_cloud_size_s(p->fx_k[1]);
     float center_back = 100.0f + p->fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~1.7 s ago */
     float tex = p->fx_k[3], mix = p->fx_mix, wet;
+    float pitch = p->fx_pitch == 0 ? 1.0f : fm_exp2f((float)p->fx_pitch * (1.0f / 12.0f));
     float edge = tex < 0.75f ? 1.0f + (1.0f - tex / 0.75f) * 15.0f : 1.0f;
     if (center_back > (float)(FX_GRAIN_BUF_LEN - 4)) center_back = (float)(FX_GRAIN_BUF_LEN - 4);
-    wet = fx_grain_common(fx, in, center_back, size_s, fx_density_hz(p->fx_k[2]), 1.0f, 0.02f,
-                          size_s * 0.4f, p->fx_k[2] > 0.5f, edge) * 0.7f;
+    wet = fx_grain_common(fx, in, center_back, size_s, fx_density_hz(p->fx_k[2]), pitch, 0.02f * pitch,
+                          size_s * 0.4f, p->fx_k[2] > 0.5f, edge, p->fx_freeze) * 0.7f;
     if (tex > 0.75f) {
         float dmix = (tex - 0.75f) * 4.0f;
         wet += (fx_diffuse(fx, wet) - wet) * dmix;
@@ -400,38 +397,50 @@ static float fx_grain_cloud(fx_state_t *fx, const patch_t *p, float in, float *w
     return in * (1.0f - mix) + *wet_aud;
 }
 
-/* Beads-in-spirit (the module's manual's controls, PITCH left out for now): K1 TIME how far back the grains read
- * (10 ms .. 1.75 s), K2 SIZE each grain's length (30 ms .. 1.7 s, independent of the rate: they were tied, 13..130
- * ms), K3 DENSITY bipolar as on Beads: noon none, clockwise at random times, counterclockwise at a steady rate,
- * faster outward (0.5 .. 128 Hz), K4 FEEDBACK (to endless repeats, held by the ring's soft limit). SIZE fully
- * clockwise is Beads' delay mode: one tap reading the tape forever at TIME (slewed: moving it bends the pitch, as
- * a tape would); DENSITY rests. */
+/* Beady: K1 TIME, K2 SIZE (fully clockwise = delay mode), K3 DENSITY (bipolar), K4 FEEDBACK, ALGORITHM PITCH,
+ * OCT- + OCT+ FREEZE. */
 float fx_beads_time_s(float k1) { return 0.01f * fm_exp2f(k1 * 7.45f); }        /* 10 ms .. ~1.75 s; noon ~130 ms */
 float fx_beads_size_s(float k2) { return 0.03f * fm_exp2f(k2 / FX_BEADS_DELAY_K * 5.8f); } /* 30 ms .. ~1.67 s */
 
 static float fx_grain_beads(fx_state_t *fx, const patch_t *p, float in, float *wet_aud)
 {
     float back = fx_beads_time_s(p->fx_k[0]) * 44100.0f, mix = p->fx_mix, wet;
+    float pitch = p->fx_pitch == 0 ? 1.0f : fm_exp2f((float)p->fx_pitch * (1.0f / 12.0f));
     if (back > (float)(FX_GRAIN_BUF_LEN - 4)) back = (float)(FX_GRAIN_BUF_LEN - 4);
     if (p->fx_k[1] >= FX_BEADS_DELAY_K) { /* delay mode */
         fx->bd_back += (back - fx->bd_back) * 0.0002f;
         wet = fx_grain_read(fx, fx->bd_back);
-        fx_grain_write(fx, in + wet * p->fx_k[3]);
-        /* the grains a switch to delay mode left playing simply stop: the tap takes over */
+        if (!p->fx_freeze) fx_grain_write(fx, in + wet * p->fx_k[3]);
     } else {
         fx->bd_back = back;
         wet = fx_grain_common(fx, in + fx->grain_fb * p->fx_k[3], back, fx_beads_size_s(p->fx_k[1]),
-                              fx_density_hz(p->fx_k[2]), 1.0f, 0.0f, 0.0f, p->fx_k[2] > 0.5f, 1.0f) * 0.7f;
+                              fx_density_hz(p->fx_k[2]), pitch, 0.0f, 0.0f, p->fx_k[2] > 0.5f, 1.0f,
+                              p->fx_freeze) * 0.7f;
         fx->grain_fb = wet;
     }
     *wet_aud = wet * mix;
     return in * (1.0f - mix) + *wet_aud;
 }
 
-/* K4, always present regardless of FX_ALGORITHM: the one-knob reverb send of Mutable Instruments Clouds, applied
- * in series after whichever algorithm just ran. The knob maps exactly as Clouds' own REVERB knob does
- * (clouds/dsp/granular_processor.cc: amount = r * 0.54, time = 0.35 + 0.63 * r, diffusion 0.7, input gain 0.2),
- * the lp at Clouds' value for a mid FEEDBACK (0.6 + 0.37 * 0.5): the mapping VCV Rack's Clouds also plays. */
+/* Cloudy Stretch / Looping Delay / Spectral (lib/cloudy_fx.h, aliased inside fx->grain_buf: 0 extra SRAM). */
+static float fx_cloudy_wrapped(fx_state_t *fx, const patch_t *p, int mode, float in, float *out_r, float *wet_aud)
+{
+    cloudy_params_t cp;
+    float wl = 0.0f, wr = 0.0f, mix = p->fx_mix;
+    cp.position = p->fx_k[0];
+    cp.size = p->fx_k[1];
+    cp.k3 = p->fx_k[2];
+    cp.texture = p->fx_k[3];
+    cp.pitch_st = (float)p->fx_pitch;
+    cp.freeze = p->fx_freeze;
+    cp.mode = (uint8_t)mode;
+    cloudy_fx_process(fx->grain_buf, &cp, in, &wl, &wr);
+    *wet_aud = 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix;
+    *out_r = in * (1.0f - mix) + wr * mix;
+    return in * (1.0f - mix) + wl * mix;
+}
+
+/* HOME K4: the one-knob Cloudy reverb send, applied in series after whichever FX algorithm just ran. */
 static void fx_reverb_send(fx_state_t *fx, float send01, float *l, float *r)
 {
     if (send01 <= 0.001f) return; /* bypassed: no DSP cost when the send is fully off */
@@ -450,11 +459,21 @@ float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, 
 {
     float out, r, wet_aud = 0.0f, ai = fm_fabsf(in);
     (void)sample_rate;
-    if (p->fx_algo != fx->last_algo) { /* the ring is shared: what one left would play out of the other */
-        uint32_t j;
-        for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0;
-        fx->pp_back = fx_pp_time_s(p->fx_k[0], p->tempo_bpm) * 44100.0f;
-        fx->pp_lp[0] = fx->pp_lp[1] = 0.0f;
+    if (p->fx_algo != fx->last_algo) { /* the ring/workspace is shared: re-init cleanly on mode change */
+        if (p->fx_algo == FX_CLOUDY_STRETCH)
+            cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_STRETCH);
+        else if (p->fx_algo == FX_CLOUDY_LOOP)
+            cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_LOOP);
+        else if (p->fx_algo == FX_CLOUDY_SPECTRAL)
+            cloudy_fx_init(fx->grain_buf, sizeof(fx->grain_buf), CLOUDY_MODE_SPECTRAL);
+        else {
+            uint32_t j;
+            for (j = 0; j < FX_GRAIN_BUF_LEN; j++) fx->grain_buf[j] = 0;
+            for (j = 0; j < FX_N_GRAINS; j++) fx->grains[j].len = 0.0f;
+            fx->grain_fb = 0.0f;
+            fx->pp_back = fx_pp_time_s(p->fx_k[0], p->tempo_bpm) * 44100.0f;
+            fx->pp_lp[0] = fx->pp_lp[1] = 0.0f;
+        }
         fx->last_algo = p->fx_algo;
     }
     fx_env_step(&fx->env_in, ai, 0.015f, 0.00022f);
@@ -467,6 +486,18 @@ float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, 
         out = fx_grain_cloud(fx, p, in, &wet_aud);
         r = out;
         fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+        break;
+    case FX_CLOUDY_STRETCH:
+        out = fx_cloudy_wrapped(fx, p, CLOUDY_MODE_STRETCH, in, &r, &wet_aud);
+        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00014f);
+        break;
+    case FX_CLOUDY_LOOP:
+        out = fx_cloudy_wrapped(fx, p, CLOUDY_MODE_LOOP, in, &r, &wet_aud);
+        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00014f);
+        break;
+    case FX_CLOUDY_SPECTRAL:
+        out = fx_cloudy_wrapped(fx, p, CLOUDY_MODE_SPECTRAL, in, &r, &wet_aud);
+        fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00012f);
         break;
     case FX_GRAIN_BEADS:
         out = fx_grain_beads(fx, p, in, &wet_aud);

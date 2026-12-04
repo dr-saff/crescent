@@ -1,14 +1,14 @@
-# Crescent Marbles Sequencer — Design Decisions
+# Crescent Marbly Sequencer — Design Decisions
 
-This document records the design decisions, tradeoffs, and revisit candidates for Crescent's **MARBLES** sub-mode (`ARP_MARBLES`, adapted from Mutable Instruments Marbles) and the accompanying keyboard smart-hold fixes.
+This document records the design decisions, tradeoffs, and revisit candidates for Crescent's **MARBLY** sub-mode (`ARP_MARBLES`, an FM-1 homage inspired by Mutable Instruments Marbles) and the accompanying keyboard smart-hold fixes.
 
 ---
 
 ## 1. Scope & Reduction from Eurorack Marbles
 
-Mutable Instruments Marbles has 3 gate outputs (`t1/t2/t3`), 3 X CV outputs (`X1/X2/X3`), a Y smooth random output, 7 knobs, and 7 mode buttons. Crescent's `ARP` screen has **5 encoders** (`SELECT`, `K1`–`K4`; `ALGORITHM` picks the ARP sub-mode) plus a **240×240 LCD**.
+Mutable Instruments Marbles has 3 gate outputs (`t1/t2/t3`), 3 X CV outputs (`X1/X2/X3`), a Y smooth random output, 7 knobs, and 7 mode buttons. Crescent's `ARP` screen has **5 encoders** (`SELECT`, `K1`–`K4`; `PRESET` picks the ARP sub-mode) plus a **240×240 LCD**.
 
-- **Single mono gate + pitch output**: Dropped `t2/t3`, `X2/X3`, and the entire `Y` generator. `ARP_MARBLES` is strictly **monophonic** — each new trigger sends `voice_note_off` for `arp.sounding_note` before `voice_note_on` for the next note.
+- **Single mono gate + pitch output**: Dropped `t2/t3`, `X2/X3`, and the entire `Y` generator. `MARBLY` (`ARP_MARBLES`) is strictly **monophonic** — each new trigger sends `voice_note_off` for `arp.sounding_note` before `voice_note_on` for the next note.
 - **No external CV processing, slew/lag (`STEPS`), or scale recording**: Pitch quantization always uses the **held/latched keyboard notes** directly, matching `TURING` and `ARP`.
 - **Freestanding C99 reimplementation (`lib/marbles_seq.h`)**: Informed by reading `third_party/vendor/mutable-instruments/marbles/random/{random_sequence,distributions}.h`, implemented cleanly in pure C99 using `fastmath.h` with zero lookup tables and minimal RAM/stack footprint.
 
@@ -18,7 +18,7 @@ Mutable Instruments Marbles has 3 gate outputs (`t1/t2/t3`), 3 X CV outputs (`X1
 
 | Control | Parameter | Range / Default | Behavior |
 |---|---|---|---|
-| `ALGORITHM` | ARP Sub-mode | `DISABLED / ARP / TURING / RAINTREE / MARBLES` | Selects `MARBLES` (5th slot) |
+| `PRESET` | ARP Sub-mode | `DISABLED / ARP / TURING / RAINTREE / MARBLY / DRONE` | Selects `MARBLY` (5th slot) |
 | `SELECT` | `LENGTH` | `1..16` (default `8`) | Active loop length for both `gate_seq` and `note_seq` |
 | `K1` | `GATES` | `0%..100%` (default `50%`) | Metric-locked Clusters density + granularity (reshape only) |
 | `K2` | `DEJA VU` | `0%..100%` (default `50%` = `LOCK`) | `0%..46%` mutate ← `46%..54%` locked notch → `54%..100%` shuffle |

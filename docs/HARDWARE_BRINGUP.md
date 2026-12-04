@@ -318,12 +318,24 @@ Found on hardware, not on host/web:
   - *Also works:* a MIDI DIN cable with a Type B adapter at the Kastle and a Type A one at the FM-1 (they swap tip and
     ring), with − patched to SYNC OUT R (the FM-1's tip held low). The pulse's start is seen. See `docs/ANALOG_CLOCK.md`.
 
+- **All 4 Cloudy modes + homage renames (`Cloudy`, `Beady`, `Plaity`, `Marbly`) built for real hardware (2026-12-03):**
+  - Renamed Mutable Instruments-inspired features thoroughly across UI and docs to **Plaity** (24 SEL engines,
+    labeled `PLAITY` on SEL), **Marbly** (`ARP` and `LFO`), **Beady** (`FX`), and **Cloudy** (`CLOUDY GRANULAR`,
+    `CLOUDY STRETCH`, `CLOUDY LOOPING DELAY`, `CLOUDY SPECTRAL`, plus the shared Cloudy reverb).
+  - Ported Stretch (`CloudyWSOLAPlayer` + vendored `clouds::Correlator`), Looping Delay (`clouds::LoopingSamplePlayer`
+    + `clouds::PitchShifter`), and Spectral (`stmlib::ShyFFT` + `clouds::FrameTransformation`, 2× decimated to
+    22.05 kHz at 2048-pt FFT, pipelined 1 stage per 256-sample Core-2 audio block so peak work stays ~1 ms) in
+    `crescent/cloudy_wrap.cc` / `lib/cloudy_fx.h`, aliasing `fx->grain_buf` (~155 KiB).
+  - Added `OCT-` + `OCT+` chord Freeze toggle (suppressing octave changes) and `ALGORITHM` Pitch (-24..+24 st) across
+    all 4 Cloudy modes and Beady — zero shift button needed.
+  - Real FM-1 device build verified: `crescent.bin` 479,888 B, SRAM 466,732 B of 475,136 B (+16 B over prior build;
+    8,404 B free, 8,192 B kept spare), zero soft-double/soft-single routines, all safety checks pass.
+
 Still to check:
 
 - [ ] User flashes it (with the exact command Phase 4 documented).
-- [ ] Confirm boot, confirm audio across a few SEL algorithms (including at least one Plaits
-      engine and one stand-in oscillator), confirm no crashes/xruns under the Phase 3 worst-case
-      scenario, confirm all 9 screens render correctly on the real panel.
+- [ ] Confirm boot, confirm audio across Plaity engines and all 4 Cloudy modes (including Cloudy Spectral CPU load
+      on Core 2, and `OCT-`+`OCT+` Freeze), confirm no crashes/xruns under worst-case load, confirm all screens render.
 - [ ] Record what actually happened here, including anything that worked on host/web but not on
       hardware — that's exactly the kind of gap this whole document exists to catch early next
       time.

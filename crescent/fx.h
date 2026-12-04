@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 the Crescent project */
 /* FX: one shared master-bus effect (not per-voice), picked by PRESET: Typhon-inspired multi-mode distortion/bitcrush
- * (ALGORITHM switches curves), Mutable Instruments Clouds' reverb (lib/clouds_reverb.h), or Clouds/Beads granular. */
+ * (ALGORITHM switches curves), Cloudy reverb (lib/clouds_reverb.h), four Cloudy modes (Granular, Stretch, Looping Delay,
+ * Spectral), Beady granular/delay, and stereo Ping Pong delay. */
 #pragma once
 #include "state.h"
+#include "cloudy_fx.h"
 
 void fx_init(fx_state_t *fx);
 
-/* in: one mono sample (the mixed voices). Returns the processed mono sample; the caller writes it to both
- * output channels (this alpha has no per-effect stereo width control). */
+/* in: one mono sample (the mixed voices). Returns L; writes R to *out_r. */
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, float *out_r); /* returns L */
 /* FX_PINGPONG's TIME: K1 picks a note value (at the tempo, up to the ring's 0.9 s) */
 #define FX_PP_N_TIMES 11
@@ -21,9 +22,18 @@ int   fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2);
 float fx_crush_rate_hz(float k0);
 float fx_crush_bits(float k2);
 float fx_dist_tone_hz(float tone, int *is_hp); /* 0.0f = flat bypass; *is_hp=1 pre-HPF, 0 post-LPF */
-/* BEADS' knobs in their units (the FX screen shows them): K2 at FX_BEADS_DELAY_K and up is its delay mode */
+/* BEADY's knobs in their units (the FX screen shows them): K2 at FX_BEADS_DELAY_K and up is its delay mode */
 #define FX_BEADS_DELAY_K 0.97f
 float fx_beads_time_s(float k1);
 float fx_beads_size_s(float k2);
-float fx_density_hz(float k3);   /* BEADS' and CLOUD's bipolar DENSITY: 0 at noon */
+float fx_density_hz(float k3);   /* BEADY's and CLOUDY GRANULAR's bipolar DENSITY: 0 at noon */
 float fx_cloud_size_s(float k2);
+static inline int fx_is_cloudy_wrap(uint8_t algo)
+{
+    return algo == FX_CLOUDY_STRETCH || algo == FX_CLOUDY_LOOP || algo == FX_CLOUDY_SPECTRAL;
+}
+static inline int fx_has_pitch_freeze(uint8_t algo)
+{
+    return algo == FX_GRAIN_CLOUD || algo == FX_CLOUDY_STRETCH || algo == FX_CLOUDY_LOOP
+        || algo == FX_CLOUDY_SPECTRAL || algo == FX_GRAIN_BEADS;
+}

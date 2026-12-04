@@ -44,6 +44,8 @@ static void patch_defaults(patch_t *p)
     p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->reverb_send = 0.3f;
     p->fx_algo = FX_DISTORT;
     p->fx_dist_type = DIST_SCURVE;
+    p->fx_pitch = 0;
+    p->fx_freeze = 0;
     for (i = 0; i < 4; i++) p->fx_k[i] = 0.3f;
     p->fx_k[1] = 1.0f; /* distort's K2 (output level) at unity by default */
     p->fx_mix = 0.0f; /* FX's SELECT: fully dry by default (the user's call, after the first real device) */
@@ -120,26 +122,31 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PH DIST", "TERRAIN", "STR MCH", "CHIPTUNE", "SIX-OP 1", "SIX-OP 2", "SIX-OP 3", "SAMPLER"
 };
 static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "HP 12", "NOTCH", "COMB"};
-static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLES", "DRONE"};
+static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
-static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "TURING", "MARBLES", "ASR", "STEPS"};
+static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "TURING", "MARBLY", "ASR", "STEPS"};
 static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
 static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
 static const char *const LFODEST_NAMES[N_LFODEST] = {
     "NONE", "CUTOFF", "OSC K1", "OSC K2", "OSC K3", "OSC K4", "FX K1", "FX K2", "FX K3", "FX K4"
 };
-static const char *const FX_NAMES[N_FX] = {"DISTORT", "REVERB", "CLOUDS", "BEADS", "PING PONG"}; /* DELAY dropped for RAM,
-    docs/HARDWARE_BRINGUP.md Phase 2 -- revisit once there's RAM to spare */
+static const char *const FX_NAMES[N_FX] = {
+    "DISTORT", "REVERB", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
+    "BEADY", "PING PONG"
+}; /* DELAY dropped for RAM, docs/HARDWARE_BRINGUP.md Phase 2 -- revisit once there's RAM to spare */
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
-/* K4 is free on REVERB and distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
+/* K4 is free on distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
 static const char *const FX_K_LABELS[N_FX][4] = {
     {"DRIVE", "LEVEL", "TONE", ""},
     {"DECAY", "HI DAMP", "LO DAMP", "WIDTH"},
-    {"POSITION", "SIZE", "DENSITY", "TEXTURE"},
-    {"TIME", "SIZE", "DENSITY", "FEEDBACK"}, /* BEADS (in its delay mode, SIZE fully up, DENSITY rests) */
-    {"TIME", "FEEDBACK", "TONE", "WIDTH"},   /* PING PONG */
+    {"POSITION", "SIZE", "DENSITY", "TEXTURE"},  /* CLOUDY GRANULAR */
+    {"POSITION", "SIZE", "FEEDBACK", "TEXTURE"}, /* CLOUDY STRETCH */
+    {"TIME", "SIZE", "FEEDBACK", "TEXTURE"},     /* CLOUDY LOOPING DELAY */
+    {"POSITION", "WARP", "DENSITY", "TEXTURE"},  /* CLOUDY SPECTRAL */
+    {"TIME", "SIZE", "DENSITY", "FEEDBACK"},     /* BEADY (SIZE fully up = delay mode) */
+    {"TIME", "FEEDBACK", "TONE", "WIDTH"},       /* PING PONG */
 };
 static const char *const DIST_CRUSH_LABELS[4] = {"RATE", "LEVEL", "BITS", "TONE"};
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
@@ -189,6 +196,8 @@ static void settings_load(void)
     if (patch.filter_type >= N_FILTER) patch.filter_type = FILTER_LP12;
     if (patch.fx_algo >= N_FX) patch.fx_algo = FX_DISTORT;
     if (patch.fx_dist_type >= N_DIST) patch.fx_dist_type = DIST_SCURVE;
+    if (patch.fx_pitch < -24 || patch.fx_pitch > 24) patch.fx_pitch = 0;
+    patch.fx_freeze = 0; /* never boot frozen onto an empty audio buffer */
     if (n_inst > 0u && patch.sampler_inst >= n_inst) patch.sampler_inst = 0;
     voice_set_sampler_bank(voices, bank);
     voice_set_mode(voices, patch.voice_mode);
@@ -330,6 +339,7 @@ static void note_off(int8_t note, uint32_t now_ms)
 
 /* ------------------------------------------------------------------- input --- */
 static int8_t octave = 0;
+static uint8_t oct_chord_used = 0; /* 1 after OCT- + OCT+ chord toggled Freeze, suppresses octave step on release */
 
 static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
 {
@@ -678,17 +688,30 @@ static int input_lfo(uint32_t k, int32_t e)
 }
 
 
-/* PRESET picks FX family; SELECT = MIX; ALGORITHM cycles distortion/bitcrush curves on FX_DISTORT; K1-K4 per mode. */
+/* PRESET picks FX family; SELECT = MIX; ALGORITHM cycles distortion/bitcrush curves on FX_DISTORT or PITCH (-24..+24 st)
+ * on Cloudy/Beady FX; K1-K4 per mode; OCT- + OCT+ chord toggles FREEZE. */
 static int input_fx(uint32_t k, int32_t e)
 {
-    if (k == EN_PRESET && e) { patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX); touch_list("FX ALGORITHM", LIST_FX); return 1; }
-    if (k == EN_SELECT && e) { patch.fx_mix = step01(patch.fx_mix, e, 0.02f); touch_param("MIX"); return 1; }
-    if (k == EN_ALGO && e && patch.fx_algo == FX_DISTORT) {
-        patch.fx_dist_type = (uint8_t)step_enum(patch.fx_dist_type, e, N_DIST);
-        touch_param(DIST_NAMES[patch.fx_dist_type]);
+    if (k == EN_PRESET && e) {
+        patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX);
+        patch.fx_freeze = 0; /* switching FX clears freeze so a fresh mode doesn't lock an empty buffer */
+        touch_list("FX ALGORITHM", LIST_FX);
         return 1;
     }
-    /* K1-K4 the algorithm's own (the reverb send moved to GLO REVERB, freeing K4) */
+    if (k == EN_SELECT && e) { patch.fx_mix = step01(patch.fx_mix, e, 0.02f); touch_param("MIX"); return 1; }
+    if (k == EN_ALGO && e) {
+        if (patch.fx_algo == FX_DISTORT) {
+            patch.fx_dist_type = (uint8_t)step_enum(patch.fx_dist_type, e, N_DIST);
+            touch_param(DIST_NAMES[patch.fx_dist_type]);
+            return 1;
+        }
+        if (fx_has_pitch_freeze(patch.fx_algo)) {
+            patch.fx_pitch = (int8_t)clampi((int32_t)patch.fx_pitch + e, -24, 24);
+            touch_param("PITCH");
+            return 1;
+        }
+    }
+    /* K1-K4 the algorithm's own (the reverb send moved to HOME K4, freeing K4) */
     if (k >= EN_K1 && k <= EN_K4) {
         const char *lbl = fx_k_label(patch.fx_algo, patch.fx_dist_type, (int)(k - EN_K1));
         if (lbl[0]) {
@@ -736,7 +759,7 @@ static int input_glo(uint32_t k, int32_t e)
 static uint32_t static_attacks_mark; /* test hook: app_expect's attacks_mark / attacks_since */
 
 /* The keys whose notes are latched, so they stay lit after release: the arp's pitch pool (ARP, TURING,
- * MARBLES, RAINTREE) or, with the arp off, KEYS' chord hold. Notes off the panel at the current octave stay dark. */
+ * MARBLY, RAINTREE) or, with the arp off, KEYS' chord hold. Notes off the panel at the current octave stay dark. */
 static uint32_t latched_keys(void)
 {
     uint32_t bits = 0;
@@ -765,12 +788,35 @@ static void input(void)
         uint32_t bit = 1u << k;
         if ((keys & bit) && !(ui_keys & bit)) { live_keys |= bit; handle_key(k, 1, live_keys, now); }
     }
+    {   /* OCT- + OCT+ pressed together toggles FX Freeze without shifting octave; single OCT taps shift on release. */
+        uint32_t oct_both = (1u << B_OCTDN) | (1u << B_OCTUP);
+        if ((btn & oct_both) == oct_both) {
+            if (!oct_chord_used) {
+                oct_chord_used = 1;
+                patch.fx_freeze = (uint8_t)(!patch.fx_freeze);
+                app_say("FREEZE", patch.fx_freeze ? "ON" : "OFF");
+                ui_redraw = 1;
+            }
+        } else {
+            if (!oct_chord_used) {
+                if ((ui_btn & (1u << B_OCTDN)) && !(btn & (1u << B_OCTDN)) && !(btn & (1u << B_OCTUP))) {
+                    octave = (int8_t)clampi(octave - 1, -3, 3);
+                    app_say("OCTAVE", "");
+                    ui_redraw = 1;
+                } else if ((ui_btn & (1u << B_OCTUP)) && !(btn & (1u << B_OCTUP)) && !(btn & (1u << B_OCTDN))) {
+                    octave = (int8_t)clampi(octave + 1, -3, 3);
+                    app_say("OCTAVE", "");
+                    ui_redraw = 1;
+                }
+            }
+            if (!(btn & oct_both)) oct_chord_used = 0;
+        }
+    }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
+        if (k == B_OCTDN || k == B_OCTUP) continue; /* handled above (single release = octave, chord = freeze) */
         if (!(btn & bit) || (ui_btn & bit)) continue;
-        if (k == B_OCTDN) { octave = (int8_t)clampi(octave - 1, -3, 3); app_say("OCTAVE", ""); }
-        else if (k == B_OCTUP) { octave = (int8_t)clampi(octave + 1, -3, 3); app_say("OCTAVE", ""); }
-        else if (k == B_PLAY) {
+        if (k == B_PLAY) {
             uint32_t f = plat_lock();
             seq_play(&seq, &arp, voices, !seq.running);
             /* PLAY/STOP doubles as panic: the one reliable way to silence a stuck note (a KEYS/chord-hold latch,
@@ -802,8 +848,8 @@ static void input(void)
         ui_turns[k] += e;
         ui_turned_at[k] = plat_ms();
         ui_redraw = 1;
-        /* PRESET picks each screen's type from a menu (what ALGORITHM did, docs/UI_REDESIGN.md); ALGORITHM: nothing
-         * yet (to become each screen's hidden setup parameter) */
+        /* PRESET picks each screen's type from a menu (what ALGORITHM did, docs/UI_REDESIGN.md); ALGORITHM holds
+         * per-screen secondary controls (DISTORT mode, Cloudy/Beady PITCH, LFO STEPS cursor). */
         switch (screen) {
         case SCR_SEQ: patch_dirty |= (uint8_t)input_seq(k, e); break;
         case SCR_ARP: patch_dirty |= (uint8_t)input_arp(k, e); break;
@@ -813,7 +859,7 @@ static void input(void)
         case SCR_LFO: patch_dirty |= (uint8_t)input_lfo(k, e); break;
         case SCR_FX: patch_dirty |= (uint8_t)input_fx(k, e); break;
         case SCR_GLO: patch_dirty |= (uint8_t)input_glo(k, e); break;
-        case SCR_HOME: /* K4: the global reverb send (the Clouds reverb after every FX) */
+        case SCR_HOME: /* K4: the global reverb send (the Cloudy reverb after every FX) */
             if (k == EN_K4) { patch.reverb_send = step01(patch.reverb_send, e, 0.02f); patch_dirty = 1; }
             break;
         default: break;
@@ -823,7 +869,12 @@ static void input(void)
     ui_keys = keys;
     ui_btn = btn;
     plat_glow(1);
-    plat_leds(btn | (patch_dirty ? 1u << B_SAVE : 0u) | (seq.running ? LED_PLAY_GREEN : 0u), keys | latched_keys());
+    {
+        uint32_t freeze_leds = (patch.fx_freeze && fx_has_pitch_freeze(patch.fx_algo))
+                             ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
+        plat_leds(btn | freeze_leds | (patch_dirty ? 1u << B_SAVE : 0u) | (seq.running ? LED_PLAY_GREEN : 0u),
+                  keys | latched_keys());
+    }
 }
 
 void app_input_only(void) { input(); }
@@ -1232,7 +1283,10 @@ static void draw_ctl_popup(uint32_t now)
  * it already, the widest, FEEDBACK, 50 px of a 58 px column) */
 static void title(const char *algo)
 {
-    if (algo) cv_text(232 - text_w(&FONT_B, algo), 6, &FONT_B, algo, CR_YELLOW);
+    if (algo) {
+        const felucca_font_t *f = text_w(&FONT_B, algo) > 224 ? &FONT_S : &FONT_B;
+        cv_text(232 - text_w(f, algo), 6, f, algo, CR_YELLOW);
+    }
 }
 
 /* Every option in a named-choice list (mode, algorithm, direction...), the current one highlighted (filled,
@@ -1897,6 +1951,8 @@ static void draw_sel_screen(void)
 {
     int32_t i;
     title(OSC_NAMES[patch.osc_algo]);
+    if (osc_is_plaits(patch.osc_algo))
+        cv_text(232 - text_w(&FONT_XS, "PLAITY"), 22, &FONT_XS, "PLAITY", C_GRAY);
     if (patch.osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
         uint32_t n_inst = sampler_bank_n_inst(bank);
@@ -2291,7 +2347,7 @@ static void draw_beads_knobs(void)
     knob(1, "SIZE", patch.fx_k[1], t);
     density_knob();
 }
-/* CLOUD's knobs in their units: POSITION (how far back), SIZE, DENSITY, TEXTURE (DIFF past 75 %: the diffuser) */
+/* CLOUDY GRANULAR's knobs in their units: POSITION, SIZE, DENSITY, TEXTURE (DIFF past 75 %: the diffuser) */
 static void draw_cloud_knobs(void)
 {
     char t[16];
@@ -2303,6 +2359,84 @@ static void draw_cloud_knobs(void)
     itoa_dec((int32_t)(patch.fx_k[3] * 100.0f + 0.5f), t);
     str_append(t, patch.fx_k[3] > 0.75f ? "% DIFF" : "%");
     knob(3, "TEXTURE", patch.fx_k[3], t);
+}
+static void fmt_pitch_st(char *t, int8_t st)
+{
+    if (st == 0) { str_set(t, "0 ST"); return; }
+    if (st > 0) { t[0] = '+'; itoa_dec(st, t + 1); }
+    else itoa_dec(st, t);
+    str_append(t, " ST");
+}
+static void draw_cloudy_tex_knob(int32_t col, float tex)
+{
+    char t[16];
+    if (tex > 0.75f) {
+        itoa_dec((int32_t)((tex - 0.75f) * 400.0f + 0.5f), t);
+        str_append(t, "% DIFF");
+    } else if (tex < 0.35f) {
+        str_set(t, "LP ");
+        { char n[8]; itoa_dec((int32_t)(tex / 0.375f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
+    } else if (tex > 0.42f) {
+        str_set(t, "HP ");
+        { char n[8]; itoa_dec((int32_t)((tex - 0.375f) / 0.375f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
+    } else {
+        str_set(t, "FLAT");
+    }
+    knob(col, "TEXTURE", tex, t);
+}
+static void draw_cloudy_stretch_knobs(void)
+{
+    char t[16];
+    fmt_time(t, patch.fx_k[0] * (70000.0f / 44100.0f));
+    knob(0, "POSITION", patch.fx_k[0], t);
+    fmt_time(t, 0.008f + patch.fx_k[1] * patch.fx_k[1] * 0.085f);
+    knob(1, "SIZE", patch.fx_k[1], t);
+    knob_pct(2, "FEEDBACK", patch.fx_k[2]);
+    draw_cloudy_tex_knob(3, patch.fx_k[3]);
+}
+static void draw_cloudy_loop_knobs(void)
+{
+    char t[16];
+    const float max_s = 66000.0f / 44100.0f;
+    fmt_time(t, patch.fx_k[0] * max_s);
+    knob(0, patch.fx_freeze ? "START" : "TIME", patch.fx_k[0], t);
+    {
+        float d = patch.fx_k[1];
+        float len_s = (0.01f + 0.99f * d * d * d) * max_s;
+        fmt_time(t, len_s);
+        knob(1, patch.fx_freeze ? "LENGTH" : "SIZE", patch.fx_k[1], t);
+    }
+    knob_pct(2, "FEEDBACK", patch.fx_k[2]);
+    draw_cloudy_tex_knob(3, patch.fx_k[3]);
+}
+static void draw_cloudy_spectral_knobs(void)
+{
+    char t[16];
+    int32_t slot = 1 + (int32_t)(patch.fx_k[0] * 5.0f + 0.5f);
+    if (slot > 6) slot = 6;
+    str_set(t, "TEX ");
+    { char n[4]; itoa_dec(slot, n); str_append(t, n); }
+    knob(0, "POSITION", patch.fx_k[0], t);
+    {
+        int32_t w = (int32_t)((patch.fx_k[1] - 0.5f) * 200.0f);
+        if (w > -5 && w < 5) str_set(t, "FLAT");
+        else { if (w > 0) { t[0] = '+'; itoa_dec(w, t + 1); } else itoa_dec(w, t); str_append(t, "%"); }
+        knob(1, "WARP", patch.fx_k[1], t);
+    }
+    knob_pct(2, "DENSITY", patch.fx_k[2]);
+    {
+        float q = patch.fx_k[3];
+        if (q < 0.48f) {
+            str_set(t, "Q ");
+            { char n[8]; itoa_dec((int32_t)((0.48f - q) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
+        } else if (q > 0.52f) {
+            str_set(t, "F ");
+            { char n[8]; itoa_dec((int32_t)((q - 0.52f) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
+        } else {
+            str_set(t, "CLEAN");
+        }
+        knob(3, "TEXTURE", q, t);
+    }
 }
 
 static void fmt_hz_short(char *t, float hz)
@@ -2911,6 +3045,169 @@ static void draw_fx_pingpong(void)
         cv_rect(x - 1, cy - h, 3, 2 * h + 1, col);
     }
 }
+/* CLOUDY STRETCH: WSOLA twin overlapping triangular splice windows over a buffer ribbon; K1 POSITION slides the
+ * splice pair, K2 SIZE widens the windows, K3 FEEDBACK adds trailing ghosts; green when active/frozen. */
+static void draw_fx_cloudy_stretch(void)
+{
+    cloudy_viz_t viz;
+    const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
+    const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
+    const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
+    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], fb = patch.fx_k[2];
+    int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
+    int32_t win_w = 18 + (int32_t)(size01 * 56.0f);
+    int32_t cx = x0 + (int32_t)(pos01 * (float)(w - win_w)) + win_w / 2;
+    int32_t i, px = x0, py = cy;
+    cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_STRETCH, &viz);
+
+    /* Tape rail */
+    cv_line(x0, cy, x1, cy, C_LINE);
+    outline(x0, cy - hmax, w, hmax * 2, C_LINE);
+
+    /* Subtle ribbon wave reacting to audio / pitch ratio */
+    {
+        float pitch_s = 1.0f + (float)patch.fx_pitch * 0.04f;
+        float amp = (live ? (0.35f + 0.55f * fm_clampf(fx.env_wet * 5.0f, 0.0f, 1.0f)) : 0.16f) * (float)hmax;
+        float ph = live ? fx_wet_phase * 2.5f : 0.0f;
+        for (i = 0; i <= 48; i++) {
+            float u = (float)i / 48.0f;
+            int32_t x = x0 + (int32_t)(u * (float)w);
+            int32_t y = cy - (int32_t)(fm_sinf(u * 18.0f * pitch_s + ph) * amp * (0.4f + 0.6f * fm_sinf(u * FM_PI)));
+            if (i > 0) cv_line(px, py, x, y, fb > 0.4f ? CR_YELLOW_DIM : C_DIM);
+            px = x; py = y;
+        }
+    }
+
+    /* Twin overlapping WSOLA triangle windows (half-window phase staggered) */
+    {
+        int32_t half = win_w / 2;
+        int32_t a0 = cx - win_w, a1 = cx, a_mid = cx - half;
+        int32_t b0 = cx - half, b1 = cx + half, b_mid = cx;
+        int32_t th = hmax - 4;
+        uint16_t ca = patch.fx_freeze ? CR_GREEN : (live ? CR_YELLOW : CR_YELLOW_DIM);
+        uint16_t cb = live ? CR_GREEN : CR_GREEN_DIM;
+        if (a0 < x0) a0 = x0;
+        if (b1 > x1) b1 = x1;
+        cv_line(a0, cy + th / 2, a_mid, cy - th, ca);
+        cv_line(a_mid, cy - th, a1, cy + th / 2, ca);
+        cv_line(b0, cy + th / 2, b_mid, cy - th, cb);
+        cv_line(b_mid, cy - th, b1, cy + th / 2, cb);
+        /* Splice point caret */
+        cv_line(cx, cy - th - 2, cx, cy + th / 2 + 2, CR_WHITE);
+    }
+
+    /* Live write/correlator tick on the bottom rail */
+    if (viz.active) {
+        int32_t hx = x0 + (int32_t)(fm_clampf(viz.head01, 0.0f, 1.0f) * (float)w);
+        int32_t sx = x0 + (int32_t)(fm_clampf(viz.play01, 0.0f, 1.0f) * (float)w);
+        cv_line(hx, cy + hmax - 5, hx, cy + hmax, patch.fx_freeze ? C_DIM : C_GRAY);
+        cv_rect(sx - 1, cy + hmax - 4, 3, 4, live ? CR_GREEN : CR_GREEN_DIM);
+    }
+}
+
+/* CLOUDY LOOPING DELAY: live mode shows tape delay rail + decaying feedback taps; frozen mode turns into a
+ * bright green micro-looper bracket [START .. START+LENGTH] with a sweeping playhead. */
+static void draw_fx_cloudy_loop(void)
+{
+    cloudy_viz_t viz;
+    const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
+    const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
+    const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
+    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], fb = patch.fx_k[2];
+    int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
+    cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_LOOP, &viz);
+
+    outline(x0, cy - hmax, w, hmax * 2, C_LINE);
+    cv_line(x0, cy, x1, cy, C_LINE);
+
+    if (patch.fx_freeze) {
+        float len01 = 0.05f + 0.90f * (0.01f + 0.99f * size01 * size01 * size01);
+        float start01 = pos01 * (1.0f - len01);
+        int32_t lx0 = x0 + (int32_t)(start01 * (float)w);
+        int32_t lx1 = lx0 + (int32_t)(len01 * (float)w);
+        if (lx1 < lx0 + 6) lx1 = lx0 + 6;
+        if (lx1 > x1) lx1 = x1;
+        /* Frozen loop bracket */
+        outline(lx0, cy - hmax + 4, lx1 - lx0, (hmax - 4) * 2, CR_GREEN);
+        /* Sweeping playhead inside the frozen loop */
+        {
+            float spd = fm_exp2f((float)patch.fx_pitch * (1.0f / 12.0f));
+            float phase = fx_wet_phase * (0.4f + 1.2f * spd) / (len01 + 0.08f);
+            phase -= fm_floorf(phase);
+            {
+                int32_t px = lx0 + 1 + (int32_t)(phase * (float)(lx1 - lx0 - 2));
+                cv_line(px, cy - hmax + 5, px, cy + hmax - 5, CR_WHITE);
+            }
+        }
+    } else {
+        /* Live tape delay: echo bars spaced by TIME, heights by FEEDBACK */
+        int32_t n_taps = 1 + (int32_t)(fb * 7.0f), k;
+        float gap = 14.0f + pos01 * 38.0f;
+        float a = 1.0f;
+        int32_t active_k = live ? (int32_t)(fx_wet_phase * (1.5f + 2.5f * (1.0f - pos01))) % (n_taps + 1) : -1;
+        cv_line(x0 + 8, cy - hmax + 4, x0 + 8, cy + hmax - 4, CR_WHITE); /* dry tap */
+        for (k = 1; k <= n_taps; k++) {
+            int32_t tx = x0 + 8 + (int32_t)((float)k * gap);
+            int32_t th = (int32_t)(a * (float)(hmax - 6));
+            uint16_t col = (k == active_k) ? CR_GREEN : (k <= 2 ? CR_YELLOW : CR_YELLOW_DIM);
+            if (tx > x1 - 4 || th < 2) break;
+            cv_rect(tx - 1, cy - th, 3, th * 2 + 1, col);
+            a *= (0.35f + 0.60f * fb);
+        }
+    }
+
+    if (viz.active) {
+        int32_t hx = x0 + (int32_t)(fm_clampf(viz.head01, 0.0f, 1.0f) * (float)w);
+        cv_line(hx, cy + hmax - 4, hx, cy + hmax, patch.fx_freeze ? CR_GREEN_DIM : C_GRAY);
+    }
+}
+
+/* CLOUDY SPECTRAL: 16-band live FFT spectrum from cloudy_fx_viz(), polynomial WARP curve overlay,
+ * 6 texture-slot indicators along the bottom rail, and crystalline green peak caps when FROZEN. */
+static void draw_fx_cloudy_spectral(void)
+{
+    cloudy_viz_t viz;
+    const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
+    const int32_t y0 = FX_VIZ_Y0 + 18, y1 = FX_VIZ_Y1 - 10, h = y1 - y0;
+    int32_t b, bw = (w - 15 * 2) / 16;
+    int32_t slot = (int32_t)(patch.fx_k[0] * 5.0f + 0.5f);
+    float warp = (patch.fx_k[1] - 0.5f) * 2.0f;
+    cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_SPECTRAL, &viz);
+    if (bw < 6) bw = 6;
+
+    /* Baseline */
+    cv_line(x0, y1, x1, y1, C_LINE);
+
+    /* Subtle WARP tilt line behind the spectrum */
+    {
+        int32_t wy0 = y0 + h / 2 + (int32_t)(warp * (float)(h / 3));
+        int32_t wy1 = y0 + h / 2 - (int32_t)(warp * (float)(h / 3));
+        cv_line(x0, wy0, x1, wy1, C_LINE);
+    }
+
+    /* 16 real FFT magnitude bars */
+    for (b = 0; b < 16; b++) {
+        int32_t bx = x0 + b * (bw + 2);
+        int32_t bh = viz.active ? ((int32_t)viz.spec[b] * h) / 255 : 0;
+        if (bh < 2) bh = 2;
+        if (bh > h) bh = h;
+        {
+            uint16_t bar_col = patch.fx_freeze ? CR_GREEN_DIM : (bh > h / 2 ? CR_YELLOW : CR_YELLOW_DIM);
+            uint16_t cap_col = patch.fx_freeze ? CR_GREEN : (bh > 4 ? CR_WHITE : CR_YELLOW_DIM);
+            cv_rect(bx, y1 - bh, bw, bh, bar_col);
+            cv_rect(bx, y1 - bh, bw, 2, cap_col);
+        }
+    }
+
+    /* 6 spectral texture slots along the bottom rail */
+    for (b = 0; b < 6; b++) {
+        int32_t sx = x0 + 18 + b * ((w - 36) / 5);
+        int on = (b == slot);
+        if (on) cv_rect(sx - 3, y1 + 4, 7, 4, patch.fx_freeze ? CR_GREEN : CR_YELLOW);
+        else outline(sx - 3, y1 + 4, 7, 4, C_DIM);
+    }
+}
+
 static void draw_fx_screen(void)
 {
     int32_t i;
@@ -2921,16 +3218,35 @@ static void draw_fx_screen(void)
         const char *mode = DIST_NAMES[dt];
         cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_WHITE);
         algo_knob("MODE", (float)dt / (float)(N_DIST - 1), mode);
+    } else if (fx_has_pitch_freeze(patch.fx_algo)) {
+        char pt[16];
+        fmt_pitch_st(pt, patch.fx_pitch);
+        algo_knob("PITCH", ((float)patch.fx_pitch + 24.0f) / 48.0f, pt);
+        if (patch.fx_pitch != 0)
+            cv_text(232 - text_w(&FONT_XS, pt), 22, &FONT_XS, pt, CR_WHITE);
+        if (patch.fx_freeze) {
+            uint32_t now_ms = plat_ms();
+            if (!ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms)) {
+                outline(6, 4, 52, 16, CR_GREEN);
+                cv_text(11, 6, &FONT_XS, "FREEZE", CR_GREEN);
+            }
+        }
     }
     switch (patch.fx_algo) {
     case FX_REVERB: draw_fx_reverb(); break;
     case FX_GRAIN_CLOUD: draw_fx_cloud(); break;
+    case FX_CLOUDY_STRETCH: draw_fx_cloudy_stretch(); break;
+    case FX_CLOUDY_LOOP: draw_fx_cloudy_loop(); break;
+    case FX_CLOUDY_SPECTRAL: draw_fx_cloudy_spectral(); break;
     case FX_GRAIN_BEADS: draw_fx_beads(); break;
     case FX_PINGPONG: draw_fx_pingpong(); break;
     default: draw_fx_distort(); break;
     }
     if (patch.fx_algo == FX_GRAIN_BEADS) draw_beads_knobs();
     else if (patch.fx_algo == FX_GRAIN_CLOUD) draw_cloud_knobs();
+    else if (patch.fx_algo == FX_CLOUDY_STRETCH) draw_cloudy_stretch_knobs();
+    else if (patch.fx_algo == FX_CLOUDY_LOOP) draw_cloudy_loop_knobs();
+    else if (patch.fx_algo == FX_CLOUDY_SPECTRAL) draw_cloudy_spectral_knobs();
     else if (patch.fx_algo == FX_DISTORT) draw_dist_knobs();
     else if (patch.fx_algo == FX_PINGPONG) {
         knob(0, "TIME", patch.fx_k[0], FX_PP_TIME_NAMES[fx_pp_time_idx(patch.fx_k[0])]);
@@ -3180,11 +3496,11 @@ void app_frame(void)
         }
     }
     {
-        int fx_granular = patch.fx_algo == FX_GRAIN_CLOUD || patch.fx_algo == FX_GRAIN_BEADS;
+        int fx_granular = fx_has_pitch_freeze(patch.fx_algo);
         int fx_anim = screen == SCR_FX && (!fx_granular || fx_audio_active());
         screen_animating = !(boot_splash_until && now < boot_splash_until) &&
             ((screen == SCR_ARP && arp.mode != ARP_DISABLED) || screen == SCR_LFO ||
-             fx_anim ||                               /* FX: DISTORT/REVERB live; CLOUDS/BEADS only with audio in/out */
+             fx_anim ||                               /* FX: DISTORT/REVERB live; Cloudy/Beady only with audio in/out */
              (screen == SCR_SEL && (sel_preview_dirty || (patch.osc_algo == OSC_SAMPLER && voice_any_active(voices)))) ||
              screen == SCR_HOME ||                    /* the live CPU / late readout */
              (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO)) || /* the jack's pulses, a synced tempo */
@@ -3202,7 +3518,7 @@ void app_frame(void)
     {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
         static uint8_t live_was_active;
         uint8_t live = ((screen == SCR_EDIT || (screen == SCR_SEL && patch.osc_algo == OSC_SAMPLER)) && voice_any_active(voices))
-                    || (screen == SCR_FX && (patch.fx_algo == FX_GRAIN_CLOUD || patch.fx_algo == FX_GRAIN_BEADS) && fx_audio_active());
+                    || (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo) && fx_audio_active());
         if (live_was_active && !live) ui_redraw = 1;
         live_was_active = live;
     }
@@ -3257,6 +3573,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sampler_bank_user")) *got = (sampler_active_bank() != CRESCENT_FACTORY_BANK);
     else if (!strcmp(what, "fx_algo")) *got = patch.fx_algo;
     else if (!strcmp(what, "fx_dist_type")) *got = patch.fx_dist_type;
+    else if (!strcmp(what, "fx_pitch")) *got = patch.fx_pitch;
+    else if (!strcmp(what, "fx_freeze")) *got = patch.fx_freeze;
     else if (!strcmp(what, "osc_aux_mix_pct")) *got = (int)(patch.osc_aux_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_type")) *got = patch.filter_type;
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
