@@ -32,7 +32,7 @@ wait 30
 tap SEL
 wait 30
 expect osc_algo 7
-turn PRESET -12
+turn PRESET -13
 wait 1550
 shot sel.png
 expect osc_algo 0
@@ -44,13 +44,13 @@ expect osc_aux_mix_pct 0
 
 # SEL's waveform preview renders real oscillator waveforms: VIRT AN's shape, then FM's (a
 # visibly different waveform), then its HARM knob turned (the same algorithm, a different waveform)
-turn PRESET 9
+turn PRESET 10
 wait 1550
 shot sel_wave_fm.png
 turn K3 30
 wait 30
 shot sel_wave_fm_mod.png
-turn PRESET -9
+turn PRESET -10
 wait 1550
 expect osc_algo 0
 
@@ -366,7 +366,7 @@ expect peak_db_min -40
 turn PRESET 2
 wait 30
 expect osc_algo 1
-turn PRESET 7
+turn PRESET 8
 wait 30
 expect osc_algo 2
 key 7 down
@@ -379,7 +379,7 @@ wait 50
 turn PRESET 1
 wait 30
 expect osc_algo 3
-turn PRESET -7
+turn PRESET -8
 wait 30
 expect osc_algo 4
 turn PRESET -6
@@ -500,7 +500,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -13
+turn PRESET -14
 wait 1550
 expect osc_algo 13
 peakreset
@@ -605,7 +605,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 12
+turn PRESET 13
 wait 1550
 expect osc_algo 20
 peakreset

@@ -553,7 +553,7 @@ static int save_log_write_slot(uint32_t off, uint32_t total)
 static void save_log_boot_load(void)
 {
     uint32_t sec, slot, best_sec = 0u, best_slot = 0u, best_seq = 0u;
-    save_log_hdr_t best_h;
+    save_log_hdr_t best_h = {0};
     save_log_sec = 0u;
     save_log_slot = 0u;
     save_log_seq = 0u;
