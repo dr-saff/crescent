@@ -190,7 +190,7 @@ static void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int 
             vv->filter_div = 0;
             voice_freq(vv, vv->pitch_cur, 44100.0f);
             plaits_voice_note_on(vv->plaits_storage.bytes, vv->pitch_cur);
-            osc_sampler_note_on(&vv->sampler, vv->pitch_cur, 44100.0f);
+            osc_sampler_note_on_glide(&vv->sampler, vv->pitch_target, vv->pitch_cur, 44100.0f);
             envelope_adsr_gate_on(&vv->env);
         } else if (!glide) {
             voice_freq(vv, note_f, 44100.0f);
@@ -254,7 +254,7 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     voice_attacks++;
     voice_freq(&v[i], v[i].pitch_cur, 44100.0f);
     plaits_voice_note_on(v[i].plaits_storage.bytes, v[i].pitch_cur);
-    osc_sampler_note_on(&v[i].sampler, v[i].pitch_cur, 44100.0f);
+    osc_sampler_note_on_glide(&v[i].sampler, v[i].pitch_target, v[i].pitch_cur, 44100.0f);
     envelope_adsr_gate_on(&v[i].env);
     return i;
 }

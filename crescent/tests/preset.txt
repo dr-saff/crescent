@@ -44,27 +44,29 @@ expect osc_k2_pct 35
 expect osc_k3_pct 60
 expect osc_k4_pct 40
 expect osc_aux_mix_pct 40
-# Step to SAMPLER (MODAL is pos 7 in OSC_ORDER, SAMPLER is pos 24 -> -8 wraps to 24)
+# Step to SAMPLER (MODAL is pos 7 in OSC_ORDER, SAMPLER is pos 24 -> -8 wraps to 24):
+# loads instrument defaults (E.PIANO: 0/32/92/35%) so loop points are valid immediately
 turn PRESET -9
 wait 30
 expect osc_algo 24
-expect osc_k1_pct 70
-expect osc_k2_pct 35
-expect osc_k3_pct 60
-expect osc_k4_pct 40
-expect osc_aux_mix_pct 40
-# Adjust K4 on SAMPLER (1% per click -> +15 = 55%) and step past SAMPLER to PLAITY ADDITIVE (pos 0 -> algo 8)
+expect osc_k1_pct 0
+expect osc_k2_pct 32
+expect osc_k3_pct 92
+expect osc_k4_pct 35
+expect osc_aux_mix_pct 35
+# Adjust K4 on SAMPLER (1% per click -> +15 = 50%) and step past SAMPLER to PLAITY ADDITIVE (pos 0 -> algo 8):
+# Plaits K1-K4 & AUX are restored cleanly from before entering SAMPLER
 turn K4 15
 wait 30
-expect osc_k4_pct 55
+expect osc_k4_pct 50
 turn PRESET 2
 wait 30
 expect osc_algo 8
 expect osc_k1_pct 70
 expect osc_k2_pct 35
 expect osc_k3_pct 60
-expect osc_k4_pct 55
-expect osc_aux_mix_pct 55
+expect osc_k4_pct 40
+expect osc_aux_mix_pct 40
 
 # Swapping FX type preserves K1-K4, MIX (SELECT), and PITCH (ALGO)
 tap FX

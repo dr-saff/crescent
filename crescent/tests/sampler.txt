@@ -11,7 +11,7 @@ wait 30
 turn K3 40
 wait 30
 
-# Select SAMPLER on SEL (from default MODAL=7 -> turn PRESET -8 wraps to 24)
+# Select SAMPLER on SEL (from default MODAL=7 -> turn PRESET -9 wraps to 24)
 tap SEL
 wait 30
 turn PRESET -9
@@ -20,6 +20,11 @@ expect osc_algo 24
 expect sampler_inst 0
 expect sampler_n_inst 6
 expect sampler_bank_user 0
+# Switching directly from Plaits must load E.PIANO defaults (not Plaits L.START 55% > L.END 30%)
+expect osc_k1_pct 0
+expect osc_k2_pct 32
+expect osc_k3_pct 92
+expect osc_k4_pct 35
 shot sampler_epiano_idle.png
 
 # Play sustained C4 note on multi-sampled E.PIANO (>800ms -> crosses loop wrap cleanly)
@@ -27,6 +32,8 @@ peakreset
 key 12 down
 wav sampler_epiano.wav
 wait 450
+expect sampler_v0_root 60
+expect sampler_v0_loop_frames >1000
 shot sampler_epiano_live.png
 wait 450
 wavstop
@@ -34,6 +41,45 @@ key 12 up
 expect peak_db_max -0.3
 expect peak_db_min -40
 wait 400
+
+# Portamento across E.PIANO keyzones: MONO + glide from F3 (key 0, root 48) to C5 (key 19, root 72)
+# must select the target note's keyzone (root 72) while gliding up from pitch_cur
+tap GLO
+wait 30
+turn PRESET 1
+wait 30
+turn SELECT 1
+wait 30
+expect voice_mode 1
+tap ENV
+wait 30
+turn ALGO 40
+wait 30
+expect portamento_pct 80
+key 0 down
+wait 100
+expect sampler_v0_root 48
+key 0 up
+wait 30
+key 19 down
+wait 60
+expect sampler_v0_root 72
+expect voice0_pitch_cent >5350
+expect voice0_pitch_cent <7150
+wait 600
+expect voice0_pitch_cent >7100
+key 19 up
+wait 300
+# Restore POLY mode and portamento OFF for remaining sampler tests
+turn ALGO -50
+wait 30
+tap GLO
+wait 30
+turn SELECT -1
+wait 30
+expect voice_mode 0
+tap SEL
+wait 30
 
 # Play multi-octave chord (C3 + C4 + G4) across E.PIANO keyzones
 peakreset

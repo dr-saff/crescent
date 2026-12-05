@@ -319,9 +319,9 @@ static inline void osc_sampler_set_pitch(osc_sampler_t *s, float note_f, float o
     s->step = fm_clampf(ratio, 0.03125f, 8.0f);
 }
 
-static inline void osc_sampler_note_on(osc_sampler_t *s, float note_f, float out_sr)
+static inline void osc_sampler_note_on_glide(osc_sampler_t *s, float zone_note_f, float pitch_note_f, float out_sr)
 {
-    int note_i = (int)fm_floorf(note_f + 0.5f);
+    int note_i = (int)fm_floorf(zone_note_f + 0.5f);
     const sampler_zone_t *z;
     if (!s->bank) { s->active = 0; s->zone = 0; return; }
     z = sampler_bank_find_zone(s->bank, s->inst_idx, note_i);
@@ -331,9 +331,14 @@ static inline void osc_sampler_note_on(osc_sampler_t *s, float note_f, float out
     s->gain = (float)z->gain_q12 * (1.0f / 4096.0f);
     sampler_resolve_points(s->bank, z, s->k_start, s->k_lstart, s->k_lend, s->k_xfade,
                            s->zc_snap, &s->start_f, &s->lstart_f, &s->lend_f, &s->xfade_f);
-    osc_sampler_set_pitch(s, note_f, out_sr);
+    osc_sampler_set_pitch(s, pitch_note_f, out_sr);
     s->pos = (float)s->start_f;
     s->active = 1;
+}
+
+static inline void osc_sampler_note_on(osc_sampler_t *s, float note_f, float out_sr)
+{
+    osc_sampler_note_on_glide(s, note_f, note_f, out_sr);
 }
 
 /* Render one mono sample with 4-point Hermite cubic interpolation and clickless self-loop crossfade. */

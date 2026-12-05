@@ -244,6 +244,10 @@ static const uint8_t *sampler_active_bank(void)
     return CRESCENT_FACTORY_BANK;
 }
 
+static float plaits_k_stash[4];
+static float plaits_aux_stash;
+static uint8_t plaits_k_stashed;
+
 static void sampler_load_inst_defaults(uint8_t idx)
 {
     const uint8_t *bank = sampler_active_bank();
@@ -255,11 +259,33 @@ static void sampler_load_inst_defaults(uint8_t idx)
     patch.osc_k[3] = (float)inst->def_xfade * (1.0f / 65535.0f);
 }
 
+static void osc_handle_sampler_transition(uint8_t prev, uint8_t next)
+{
+    if (next == OSC_SAMPLER && prev != OSC_SAMPLER) {
+        int i;
+        for (i = 0; i < 4; i++) plaits_k_stash[i] = patch.osc_k[i];
+        plaits_aux_stash = patch.osc_aux_mix;
+        plaits_k_stashed = 1;
+        voice_set_sampler_bank(voices, sampler_active_bank());
+        sampler_load_inst_defaults(patch.sampler_inst);
+        patch.osc_aux_mix = patch.osc_k[3];
+    } else if (prev == OSC_SAMPLER && next != OSC_SAMPLER) {
+        if (plaits_k_stashed) {
+            int i;
+            for (i = 0; i < 4; i++) patch.osc_k[i] = plaits_k_stash[i];
+            patch.osc_aux_mix = plaits_aux_stash;
+        } else {
+            patch.osc_aux_mix = patch.osc_k[3];
+        }
+    }
+}
+
 /* --------------------------------------------------------------- settings --- */
 static void patch_apply_loaded(int n)
 {
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
+    plaits_k_stashed = 0;
     if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 &&
          n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
@@ -933,12 +959,7 @@ static void midi_apply_pending(void)
         uint8_t prev = patch.osc_algo;
         midi_pending_osc = -1;
         patch.osc_algo = (uint8_t)osc;
-        if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
-            voice_set_sampler_bank(voices, sampler_active_bank());
-            patch.osc_k[3] = patch.osc_aux_mix;
-        } else if (prev == OSC_SAMPLER && patch.osc_algo != OSC_SAMPLER) {
-            patch.osc_aux_mix = patch.osc_k[3];
-        }
+        osc_handle_sampler_transition(prev, patch.osc_algo);
         voice_set_algo(voices, patch.osc_algo);
         voice_apply_osc_k(voices, &patch);
         sel_preview_dirty = 1;
@@ -1174,12 +1195,7 @@ static int input_sel(uint32_t k, int32_t e)
         {
             uint8_t prev = patch.osc_algo;
             patch.osc_algo = OSC_ORDER[step_enum(osc_order_pos(patch.osc_algo), d, N_OSC)];
-            if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
-                voice_set_sampler_bank(voices, sampler_active_bank());
-                patch.osc_k[3] = patch.osc_aux_mix;
-            } else if (prev == OSC_SAMPLER && patch.osc_algo != OSC_SAMPLER) {
-                patch.osc_aux_mix = patch.osc_k[3];
-            }
+            osc_handle_sampler_transition(prev, patch.osc_algo);
             voice_set_algo(voices, patch.osc_algo);
             voice_apply_osc_k(voices, &patch);
             sel_preview_dirty = 1;
@@ -5318,6 +5334,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sampler_inst")) *got = patch.sampler_inst;
     else if (!strcmp(what, "sampler_n_inst")) *got = (int)sampler_bank_n_inst(sampler_active_bank());
     else if (!strcmp(what, "sampler_bank_user")) *got = (sampler_active_bank() != CRESCENT_FACTORY_BANK);
+    else if (!strcmp(what, "sampler_v0_root")) *got = voices[0].sampler.zone ? (int)voices[0].sampler.zone->root_note : -1;
+    else if (!strcmp(what, "sampler_v0_loop_frames")) *got = (voices[0].sampler.zone && voices[0].sampler.lend_f > voices[0].sampler.lstart_f) ? (int)(voices[0].sampler.lend_f - voices[0].sampler.lstart_f) : 0;
     else if (!strcmp(what, "fx_algo")) *got = patch.fx_algo;
     else if (!strcmp(what, "fx_dist_type")) *got = patch.fx_dist_type;
     else if (!strcmp(what, "fx_pitch")) *got = patch.fx_pitch;
