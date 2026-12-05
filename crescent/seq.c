@@ -39,7 +39,7 @@ static void playing_off(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 void seq_init(seq_t *s)
 {
     int i;
-    s->mode = SEQ_KEYS;
+    s->mode = SEQ_STEP;
     s->chord_hold = 0;
     s->chord_release_note = NOTE_NONE;
     s->held_keys_phys = 0;
@@ -53,6 +53,15 @@ void seq_init(seq_t *s)
     s->rate = SEQRATE_16;
     s->clock_phase = 0.0f;
     for (i = 0; i < NSTEPS; i++) { int j; for (j = 0; j < STEP_NOTES; j++) s->steps[i].notes[j] = NOTE_NONE; }
+}
+
+int seq_has_notes(const seq_t *s)
+{
+    int i, j;
+    for (i = 0; i < s->length; i++)
+        for (j = 0; j < STEP_NOTES; j++)
+            if (s->steps[i].notes[j] != NOTE_NONE) return 1;
+    return 0;
 }
 
 void seq_set_mode(seq_t *s, uint8_t mode) { s->mode = mode % N_SEQMODE; }
@@ -110,7 +119,7 @@ void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
     }
 }
 
-void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, uint32_t now_ms)
+void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, int can_edit_step, uint32_t now_ms)
 {
     uint32_t prev_phys = s->held_keys_phys;
     s->held_keys_phys = phys_keys;
@@ -157,16 +166,16 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
 
     /* STEP mode. Every key sounds while held (through the arp, as KEYS mode would), so entering and recording
      * steps is heard, and playing along over a running pattern works. Then, on the press:
-     *   stopped:        the note goes into the step under the cursor (SELECT), or out of it if it was there: a
-     *                   chord is entered a key at a time (STEP_NOTES at most)
-     *   running + REC:  the note joins the nearest step: this one in its first half, the next one in its second
-     *                   half (quantized, no micro-timing)
-     *   running only:   just played along, nothing written */
+     *   stopped + SEQ screen: the note goes into the step under the cursor (K1), or out of it if it was there
+     *   running + REC:        the note joins the nearest step: this one in its first half, the next one in its
+     *                         second half (quantized, no micro-timing)
+     *   other screens / play: just played live, nothing written into the step sequence */
     arp_note_key(a, v, note, on, now_ms);
     if (!on)
         return;
     if (!s->running) {
-        step_toggle(&s->steps[s->edit_step], note);
+        if (can_edit_step)
+            step_toggle(&s->steps[s->edit_step], note);
     } else if (s->recording) {
         uint8_t q = s->clock_phase < 0.5f ? s->playhead : (uint8_t)((s->playhead + 1) % s->length);
         int i;

@@ -8,7 +8,7 @@ shot home.png
 tap SEQ
 wait 30
 shot seq_keys.png
-expect seq_mode 0
+expect seq_mode 1
 
 tap ARP
 wait 30
@@ -667,6 +667,8 @@ expect peak_db_min -40
 
 # PLAY/STOP stops the arp and releases all held/latched notes & voices; GLO -> PANIC also clears all.
 tap SEQ
+wait 30
+turn PRESET -1
 wait 950
 turn K4 1
 wait 50

@@ -446,7 +446,7 @@ static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
 {
     int8_t note = (int8_t)(53 + (int32_t)k + 12 * octave); /* key 0 = F3, as the panel's PLAT_WHITE/BLACK_KEYS */
     uint32_t f = plat_lock();
-    seq_key_event(&seq, &arp, voices, note, on, cur_keys, now_ms); /* both edges, every mode: STEP sounds keys too */
+    seq_key_event(&seq, &arp, voices, note, on, cur_keys, screen == SCR_SEQ, now_ms);
     plat_unlock(f);
 }
 
@@ -1256,9 +1256,10 @@ static void input(void)
         if (!(btn & bit) || (ui_btn & bit)) continue;
         if (k == B_PLAY) {
             /* PLAY/STOP stops the arp and releases all held/latched notes and voices. In STEP mode it toggles
-             * the step sequencer (clearing any prior latched notes first); in KEYS mode it acts as a clean stop. */
+             * the step sequencer (except when stopped with an empty pattern while stopping an active arp off-screen). */
             uint32_t f = plat_lock();
-            int next_run = (seq.mode == SEQ_STEP) ? !seq.running : 0;
+            int next_run = (seq.mode == SEQ_STEP && !seq.running &&
+                            (screen == SCR_SEQ || seq_has_notes(&seq) || arp.held_n == 0)) ? 1 : 0;
             seq_chord_release(&seq, &arp, voices, now);
             arp_panic(&arp, voices);
             voice_all_off(voices);

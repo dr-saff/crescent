@@ -12,10 +12,10 @@ shot preset_arp.png
 tap SEQ
 turn ALGO 1
 wait 30
-expect seq_mode 0
+expect seq_mode 1
 turn PRESET 1
 wait 30
-expect seq_mode 1
+expect seq_mode 0
 tap GLO
 turn ALGO 1
 wait 30

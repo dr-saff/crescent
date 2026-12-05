@@ -5,8 +5,6 @@ tap ARP
 turn PRESET -2
 wait 30
 tap SEQ
-wait 30
-turn PRESET 1
 wait 1600
 expect seq_mode 1
 key 0 down

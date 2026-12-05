@@ -152,6 +152,8 @@ turn PRESET -2
 wait 30
 expect arp_mode 0
 tap SEQ
+turn PRESET -1
+wait 30
 turn K4 1
 wait 30
 key 0 down
