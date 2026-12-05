@@ -4,7 +4,23 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
-## `v0.8.0` (Current)
+## `v0.8.1` (Current — Public Alpha)
+
+- **`STEP` Sequencer Keyboard LEDs, `REC` Feedback & Independent Step Editing:**
+  - Keyboard LEDs now display the held notes of the current sequencer step (or the edited step when `REC` is active).
+  - `REC` button LED is completely off when recording is off and fully lit red when recording in `STEP` mode.
+  - With `REC` off during playback, playing extra keys adds them temporarily to the active arpeggiator input without altering any sequencer step; returning to that step on the next loop plays only its stored notes.
+  - With `REC` on, pressing unlit keys adds notes to the target step (and live arp input) and pressing lit keys removes them from both the step and the live arp input.
+  - Turning `K1` pins and edits any step independently of the playhead even while `PLAY` is running, showing the white edit cursor alongside the green playhead.
+- **Glitch-Free `SAVE` (Zero Audio Clicks, Zero LED/Screen Flicker):**
+  - Replaced dual-sector-erase `SAVE` with an append-only 32-slot NOR save log across Crescent's existing save sectors (pre-erased at boot before audio starts, with transparent migration of existing `v0.8.0` saves and no-op skip on unchanged saves), eliminating runtime 4 KiB sector erases and `audio_silence()` dropouts.
+  - Blanked multiplexed LED lines around flash transactions so no LED column flares while `TIMER5` is paused.
+- **Web Installer `latest (unstable)` Slot:** Added a permanent, non-persisted `latest (unstable)` option in the Web Installer alongside numbered release history.
+- **Hardware Stress-Test Verified:** Zero `LATE` blocks, zero dropped frames, 87% peak CPU across the full FM-1 hardware soak test (`tools/run_stress.sh`), and 19/19 host tests passing.
+
+---
+
+## `v0.8.0`
 
 - **Dual Series Stereo FX (`FX` + `HOME`) & `NONE` Bypass:** Both `FX` (FX1) and `HOME` (FX2, defaulting to Cloudy Reverb) now host the full stereo FX suite (`NONE` zero-CPU bypass, `DISTORT`, `CLOUDY GRANULAR`, `CLOUDY STRETCH`, `CLOUDY LOOPING DELAY`, `CLOUDY SPECTRAL` [exclusive to one slot], `BEADY`, `PING PONG`, and `REVERB`) with per-slot `OCT-`+`OCT+` Freeze, `ALGORITHM` Pitch/Curve, and Core-2 offload for dual FX + Voice 3 + master 10 Hz stereo DC blocker.
 - **Analogue Filter Overdrive & Screaming Self-Oscillation (`EDIT`):** Split `DRIVE` into bounded pre-filter warmth plus heavy post-filter asymmetric overdrive (Sub 37 / MS-20 / 303 topology) so high resonance screams directly into grit without choking; expanded self-oscillation headroom across `LP12`, `LP24`, `BP12`, `HP12`, `NOTCH`, and `COMB`; added electric green-to-white high-resonance glow on the filter curve.

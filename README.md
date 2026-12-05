@@ -53,13 +53,13 @@
 
 ---
 
-## Latest Release: `v0.8.0`
+## Latest Release: `v0.8.1` (Public Alpha)
 
-- **Dual Series Stereo FX (`FX` + `HOME`) & `NONE` Bypass:** Full FX suite on both slots (with `NONE` zero-CPU bypass and Core-2 offload for dual FX + Voice 3 + 10 Hz stereo DC blocker).
-- **Pre+Post Analogue Filter Overdrive & Self-Oscillating Resonance (`EDIT`):** Screaming self-oscillation across all filter modes feeding directly into asymmetric post-filter overdrive, plus electric high-resonance curve glow and much dirtier 6-mode `DISTORT` curves.
-- **Portamento (`ENV → ALGORITHM` / CC 5), `STEP` Default & UX Polish:** Exponential glide (`5 ms – 1.5 s`), first-click list peek across all `PRESET`/`SELECT` menus, single-note tap-to-release hold, clean idle clock/visual freeze, speaker mute during USB audio recording, auto-scaled `ARPEGGIATE` pitch display, and Marbly marble-reload animations.
+- **`STEP` Sequencer Keyboard Display, `REC` LED & Independent Step Editing:** Keyboard displays the current step's held notes; `REC` off adds live keys to the arp input without modifying steps (`REC` LED off); `REC` on (`REC` LED full red) adds/removes notes from both step and arp; turn `K1` to edit any step independently even while `PLAY` is running.
+- **Glitch-Free `SAVE`:** Append-only 32-slot NOR save log (pre-erased at boot with automatic migration from `v0.8.0`) + LED line blanking eliminates audio clicks/dropouts and LED flicker when saving mid-performance.
+- **Dual Series Stereo FX (`FX` + `HOME`), Pre+Post Analogue Filter Overdrive & Portamento:** Full 8-FX suite + `NONE` bypass on both Core-2 slots, screaming filter self-oscillation into asymmetric overdrive, 6-curve `DISTORT`, exponential `ENV` portamento (`CC 5`), 44.1 kHz stereo USB audio recording, and verified hardware soak test (0 `LATE`, 0 dropped, 87% peak CPU).
 
-See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
+See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v0.8.1`, `v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
 
 ---
 

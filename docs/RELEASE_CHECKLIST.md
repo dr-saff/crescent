@@ -1,8 +1,8 @@
 # Crescent Public Alpha Launch Checklist (`dr-saff/crescent`)
 
-Living checklist for cutting the **`v0.8.0`** public alpha release of Crescent under **Dr. Saff**
-(`https://github.com/dr-saff/crescent`), republishing the browser emulator & Web MIDI installer on GitHub Pages,
-and listing it on FM-1 firmware hubs.
+Living checklist for the **`v0.8.1`** public alpha release of Crescent under **Dr. Saff**
+(`https://github.com/dr-saff/crescent`), browser emulator & Web MIDI installer on GitHub Pages,
+and listing on FM-1 firmware hubs.
 
 ---
 
@@ -16,27 +16,21 @@ and listing it on FM-1 firmware hubs.
   - Full attributions in `CREDITS.md` and `LICENSING.md` (MPL-2.0 app/platform + MIT vendored Mutable Instruments Plaits/Clouds DSP).
   - Schema-valid `firmware.json` synced with `crescent/fm1.toml`, plus 240×240 showcase screenshots in `docs/img/` and `crescent/docs/img/`.
 - [x] **Public documentation refreshed**
-  - Updated `README.md`, `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`, `crescent/fm1.toml`, `firmware.json`, and `CLAUDE.md` to cover dual series FX (`FX1` + `FX2` with `NONE` bypass), split pre+post analogue filter overdrive & self-oscillation, extended distortion drive, `ENV` portamento, `STEP` default mode, first-click list peek, Marbly/Arp visual updates, and 44.1 kHz stereo USB audio recording.
+  - Updated `README.md`, `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`, `crescent/fm1.toml`, `firmware.json`, and `CLAUDE.md` to cover dual series FX (`FX1` + `FX2` with `NONE` bypass), split pre+post analogue filter overdrive & self-oscillation, extended distortion drive, `ENV` portamento, `STEP` sequencer LED/REC/independent editing, glitch-free append-only `SAVE`, first-click list peek, Marbly/Arp visual updates, and 44.1 kHz stereo USB audio recording.
 - [x] **Live GitHub Pages site, WASM emulator & Web MIDI installer**
-  - `https://dr-saff.github.io/crescent/`, `/emu/`, `/install/` (with version picker + build hash), and `/manual/` live via `tools/publish_site.sh`.
-- [x] **Hardware bring-up & automated stress-test harness**
-  - Verified on physical FM-1 hardware (4-voice polyphony with 3-voice cap on heaviest engines, Core-2 offload for dual FX + Voice 3 + 10 Hz DC blocker, USB audio recording as `CRESCENT FM-1`, automatic speaker mute while USB streaming, and `tools/fm1_stress_test.py` / `tools/run_stress.sh`).
-  - All 18 host tests pass (`alpha..voices`); FM-1 firmware builds cleanly with zero warnings, single-precision FPU only, and ~27 KiB free SRAM.
+  - `https://dr-saff.github.io/crescent/`, `/emu/`, `/install/` (with version picker + build hash + permanent non-persisted `latest (unstable)` slot), and `/manual/` live via `tools/publish_site.sh`.
+- [x] **Hardware bring-up, soak test & `v0.8.1` Public Alpha Release**
+  - Verified on physical FM-1 hardware (`tools/run_stress.sh`: **0 `LATE`, 0 dropped, 87% peak CPU**; 4-voice polyphony with 3-voice cap on heaviest engines, Core-2 offload for dual FX + Voice 3 + 10 Hz DC blocker, USB audio recording as `CRESCENT FM-1`, automatic speaker mute while USB streaming).
+  - All 19 host tests pass (`alpha..voices`, including `step.txt` and `save.txt`); FM-1 firmware builds cleanly with zero warnings, single-precision FPU only, and ~27 KiB free SRAM.
+  - Built and tagged **`v0.8.1`**, published `crescent-0.8.1.fwsc` + `firmware.json` to GitHub Releases and `gh-pages`.
 
 ---
 
-## Remaining Before `v0.8.0` Alpha Release
+## Remaining Public Launch Steps
 
-- [ ] **1. Cut `v0.8.0`, run final hardware soak test & republish `gh-pages`**
-  - Ships with the built-in 6-instrument procedural factory sample bank (`crescent/sampler_bank.h`, 100% MPL-2.0 safe).
-  - Update `CHANGELOG.md` and `README.md` release notes for `v0.8.0`.
-  - Build release package (`tools/build.py crescent --release 0.8.0`), run final hardware smoke & stress test (`tools/run_stress.sh` + `fm1_remote.py crashes`).
-  - Republish `gh-pages` (`tools/publish_site.sh crescent 0.8.0 crescent/build/crescent-0.8.0.fwsc`) so the Web Installer & browser emulator match `v0.8.0`.
-  - Tag `v0.8.0` and create the GitHub Release attaching `crescent-0.8.0.fwsc` and `firmware.json`.
-
-- [ ] **2. Submit to FM-1 Firmware Hubs & announce**
+- [ ] **Submit to FM-1 Firmware Hubs & announce**
   - Confirm `id_prefix = "FM-1_90"` has no Firmware Hub collision.
-  - Submit `https://github.com/dr-saff/crescent` (`firmware.json` + `v0.8.0` release) to **The Firmware Hub**, **RemoteFM1**, and **M-Flasher** (schema in `docs/FIRMWARE-JSON.md`).
+  - Submit `https://github.com/dr-saff/crescent` (`firmware.json` + `v0.8.1` release) to **The Firmware Hub**, **RemoteFM1**, and **M-Flasher** (schema in `docs/FIRMWARE-JSON.md`).
   - Announce on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
 
 ---
