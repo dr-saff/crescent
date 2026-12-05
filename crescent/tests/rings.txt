@@ -1,0 +1,165 @@
+# Mutable Instruments Rings Voice (OSC_RINGS = 25) + FX (FX_RINGS = 11):
+# Tests all 4 Voice models (MODAL, SYMPATH, STRING, FM VOICE), Plaits -> Rings (FX1) -> Clouds (FX2)
+# classic signal chain, one-slot exclusivity, live visuals, and SAVE+reboot persistence.
+wait 2200
+
+# Turn off default TURING arp and lengthen ADSR sustain/release so resonator rings cleanly
+tap ARP
+turn PRESET -3
+wait 30
+expect arp_mode 0
+tap ENV
+turn K3 30
+turn K4 15
+wait 30
+
+# --- 1. Rings Voice Mode (OSC_RINGS = 25) ---
+# From default MODAL (pos 7 in OSC_ORDER), wrap backward -9 (peek, 6..0, 25) -> OSC_RINGS (25)
+tap SEL
+turn PRESET -9
+wait 1100
+expect osc_algo 25
+expect rings_model 0
+
+# Model 0: MODAL
+peakreset
+key 12 down
+wait 450
+shot rings_voice_modal.png
+key 12 up
+wait 350
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Model 1: SYMPATHETIC STRINGS
+turn SELECT 1
+wait 1100
+expect rings_model 1
+peakreset
+key 7 down
+wait 450
+shot rings_voice_sympath.png
+key 7 up
+wait 350
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Model 2: MODULATED STRING
+turn SELECT 1
+wait 1100
+expect rings_model 2
+peakreset
+key 12 down
+wait 450
+key 12 up
+wait 350
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Model 3: FM VOICE
+turn SELECT 1
+wait 1100
+expect rings_model 3
+peakreset
+key 12 down
+wait 450
+key 12 up
+wait 350
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Switch back to Plaits VA (pos 21) -> verify clean Plaits -> Rings (FX1) -> Clouds Reverb (FX2) chain!
+turn PRESET -5
+wait 1100
+expect osc_algo 0
+
+# --- 2. Rings FX Mode (FX_RINGS = 11) ---
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward -4 (peek, 1, 0, 11) -> FX_RINGS (11)
+tap FX
+turn PRESET -4
+wait 30
+expect fx_algo 11
+shot fx_rings_menu.png
+wait 1100
+
+# Set MIX 75%, STRUCT 45%, BRIGHT 65%, DAMP 70%, TUNE 0st (noon 50%)
+turn SELECT 18
+turn K1 15
+turn K2 20
+turn K3 0
+turn K4 -10
+wait 1100
+
+# FX Model 0: MODAL
+peakreset
+key 12 down
+wait 450
+shot fx_rings_modal.png
+key 12 up
+wait 400
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# FX Model 1: SYMPATH (6-string chord bank)
+turn ALGO 1
+wait 1100
+expect fx_dist_type 1
+peakreset
+key 7 down
+wait 450
+shot fx_rings_sympath.png
+key 7 up
+wait 450
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# FX Model 2: STRING (2-string stereo modulated string)
+turn ALGO 1
+wait 1100
+expect fx_dist_type 2
+peakreset
+key 12 down
+wait 450
+key 12 up
+wait 400
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# FX Model 3: FM VOICE
+turn ALGO 1
+wait 1100
+expect fx_dist_type 3
+peakreset
+key 12 down
+wait 450
+key 12 up
+wait 400
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# One-slot exclusivity: FX1 holds FX_RINGS (11), so FX2 scrolling forward from REVERB (pos 9) -> RING MOD (pos 10) -> skips RINGS (11) -> lands on NONE (pos 0)!
+tap HOME
+turn PRESET 2
+wait 30
+expect fx2_algo 10
+turn PRESET 1
+wait 30
+expect fx2_algo 8
+
+# Switch SEL back to OSC_RINGS (model 1 SYMPATH), SAVE + reboot, and confirm full persistence
+tap SEL
+turn PRESET 5
+wait 30
+expect osc_algo 25
+turn SELECT -2
+wait 30
+expect rings_model 1
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 50
+expect osc_algo 25
+expect rings_model 1
+expect fx_algo 11
+expect fx_dist_type 3

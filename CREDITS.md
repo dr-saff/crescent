@@ -35,6 +35,11 @@
     (`crescent/clouds_reverb_wrap.cc` / `lib/clouds_reverb.h`) and the core DSP behind **Cloudy Stretch**,
     **Cloudy Looping Delay**, and **Cloudy Spectral** (`crescent/cloudy_wrap.cc` / `lib/cloudy_fx.h`, tailored for
     the FM-1's SRAM and second-core budget).
+  - **Rings** DSP (unmodified from `third_party/vendor/mutable-instruments/rings` + `stmlib`): its Modal
+    Resonator, Karplus-Strong Sympathetic & Modulated String, Plucker, and Resonant FM Voice powering both
+    Crescent's **Rings** synth voice engine (`OSC_RINGS`) and **Rings** stereo FX slot (`FX_RINGS`) via
+    `crescent/rings_wrap.cc` / `lib/rings_dsp.h`, placement-new'd into existing voice and FX workspaces with
+    zero extra SRAM.
   - Inspiration for Crescent's original C99 homages **Cloudy Granular** (Clouds texture granulator), **Beady**
     (Beads granular/delay), and **Marbly** (Marbles Deja Vu clusters/Beta pitch sequencer, `lib/marbles_seq.h`).
 - **Tom Whitwell / Music Thing Modular**: inspiration for Crescent's original C99 **Turing** shift-register

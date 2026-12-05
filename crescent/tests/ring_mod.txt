@@ -8,9 +8,9 @@ turn PRESET -3
 wait 30
 expect arp_mode 0
 
-# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 3 clicks (incl peek) -> pos 10 (FX_RING_MOD = 10)
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 4 steps (incl peek -> -5) -> pos 10 (FX_RING_MOD = 10)
 tap FX
-turn PRESET -4
+turn PRESET -5
 wait 30
 expect fx_algo 10
 shot fx_ring_mod_menu.png

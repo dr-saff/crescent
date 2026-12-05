@@ -12,6 +12,7 @@
 #include "marbles_seq.h"
 #include "clouds_reverb.h"
 #include "plaits_voice.h"
+#include "rings_dsp.h"
 
 #define POLY 4 /* 4 voices (restored from 3 after unifying Plaits per-voice storage from 32 KiB -> 18 KiB;
     voice_max_poly() caps the heaviest physical-modelling/dual-circuit engines to 3 voices on Core 1) */
@@ -34,8 +35,8 @@ enum { RT_BROAD_OAK, RT_TALL_CONIFER, RT_WEEPING_WILLOW, RT_DESERT_SCRUB, RT_LIG
 enum { ARPDIR_UP, ARPDIR_DOWN, ARPDIR_ASPLAYED, ARPDIR_RANDOM, N_ARPDIR };
 #define N_ARPSUBDIV 4                      /* 1/4, 1/8, 1/16, 1/8T: arp.c's SUBDIV_TICKS */
 
-/* SEL: PRESET cycles engines: 24 Plaity (Mutable Instruments Plaits) engines (lib/plaits_voice.h)
- * and OSC_SAMPLER (lib/osc_sampler.h). */
+/* SEL: PRESET cycles engines: 24 Plaity (Mutable Instruments Plaits) engines (lib/plaits_voice.h),
+ * OSC_SAMPLER (lib/osc_sampler.h), and OSC_RINGS (Mutable Instruments Rings, lib/rings_dsp.h). */
 enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_GRAIN, OSC_PLAITS_WAVETABLE, OSC_PLAITS_STRING,
        OSC_PLAITS_SWARM, OSC_PLAITS_MODAL, OSC_PLAITS_ADDITIVE,
@@ -44,7 +45,7 @@ enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_SPEECH, OSC_PLAITS_VIRTUAL_ANALOG_VCF, OSC_PLAITS_PHASE_DISTORTION,
        OSC_PLAITS_WAVE_TERRAIN, OSC_PLAITS_STRING_MACHINE, OSC_PLAITS_CHIPTUNE,
        OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
-       OSC_SAMPLER,
+       OSC_SAMPLER, OSC_RINGS,
        N_OSC };
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG && algo <= OSC_PLAITS_SIX_OP_3; }
 static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRTUAL_ANALOG; }
@@ -69,8 +70,8 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_SEQ_LEN, LFODEST_SEQ_RATE, LFODEST_FX2_KA,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
-       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
-    both able to run all effects or bypass (FX_NONE); Cloudy Spectral restricted to at most one slot. */
+       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
+    both able to run all effects or bypass (FX_NONE); Cloudy Spectral and Rings restricted to at most one slot. */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
 enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
@@ -278,6 +279,7 @@ typedef struct {
     fx_slot_t slot[2];                 /* slot[0] = FX (FX1), slot[1] = HOME (FX2) */
     float dc_x[2], dc_y[2];            /* 10 Hz stereo master DC blocker (runs on Core 2 after FX2) */
     float rm_track_hz;                 /* last played MIDI note frequency (Hz) for FX_RING_MOD TRACK mode */
+    float rm_track_note;               /* last played MIDI note number (default 60.0f) for FX_RINGS tuning */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */
@@ -338,10 +340,14 @@ typedef struct {
     /* added 2026-12-05: ENV ALGORITHM (KA) portamento / glide amount (0 = OFF .. 1 = ~1.5 s).
      * Patches saved before (PATCH_SIZE_V4 bytes) load with portamento = 0.0f. */
     float portamento;
+    /* added 2026-12-05: OSC_RINGS resonator model (RINGS_MODEL_*).
+     * Patches saved before (PATCH_SIZE_V5 bytes) load with rings_model = RINGS_MODEL_MODAL (0). */
+    uint8_t rings_model;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V3 ((__builtin_offsetof(patch_t, rev_width) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V4 ((__builtin_offsetof(patch_t, fx2_freeze) + 1u + 3u) & ~3u)
+#define PATCH_SIZE_V5 ((__builtin_offsetof(patch_t, portamento) + sizeof(float) + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

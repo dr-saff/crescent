@@ -113,7 +113,7 @@ shot home_fx2_menu.png
 wait 1100
 shot home_fx2_none.png
 tap FX
-turn PRESET 3
+turn PRESET 4
 wait 30
 expect fx_algo 8
 peakreset

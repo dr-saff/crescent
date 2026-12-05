@@ -19,6 +19,7 @@ extern uint32_t voice_attacks; /* note-ons so far (a legato glide is not one): f
 /* Call whenever the SEL screen's ALGORITHM changes: (re)selects the active Plaits engine on every voice
  * (harmless/cheap for the three non-Plaits stand-ins). Follow with voice_apply_osc_k to push the current K1-4. */
 void voice_set_algo(voice_t v[POLY], int algo);
+void voice_set_rings_model(voice_t v[POLY], uint8_t model);
 
 /* Recomputes every voice's filter target and oscillator K-parameters from the patch (call whenever a knob that
  * affects them changes, and once at init/load). sample_rate: 44100.0f. */

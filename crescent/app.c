@@ -82,6 +82,7 @@ static void patch_defaults(patch_t *p)
     reverb_defaults(p);
     fx2_defaults(p);
     p->portamento = 0.0f;
+    p->rings_model = RINGS_MODEL_MODAL;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -153,7 +154,7 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY STRING", "PLAITY SWARM", "PLAITY MODAL", "PLAITY ADDITIVE", "PLAITY CHORD",
     "PLAITY NOISE", "PLAITY PARTICLE", "PLAITY BASS DR", "PLAITY SNARE", "PLAITY HI-HAT",
     "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
-    "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3", "SAMPLER"
+    "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3", "SAMPLER", "RINGS"
 };
 /* Alphabetical display & PRESET-scroll order for SEL (keeps OSC_* enum IDs stable for saved patches). */
 static const uint8_t OSC_ORDER[N_OSC] = {
@@ -164,7 +165,7 @@ static const uint8_t OSC_ORDER[N_OSC] = {
     OSC_PLAITS_SNARE_DRUM, OSC_PLAITS_SPEECH, OSC_PLAITS_STRING_MACHINE,
     OSC_PLAITS_STRING, OSC_PLAITS_SWARM, OSC_PLAITS_WAVE_TERRAIN,
     OSC_PLAITS_VIRTUAL_ANALOG_VCF, OSC_PLAITS_VIRTUAL_ANALOG,
-    OSC_PLAITS_WAVESHAPING, OSC_PLAITS_WAVETABLE, OSC_SAMPLER
+    OSC_PLAITS_WAVESHAPING, OSC_PLAITS_WAVETABLE, OSC_SAMPLER, OSC_RINGS
 };
 static int32_t osc_order_pos(uint8_t algo)
 {
@@ -198,12 +199,16 @@ static const char *const LFODEST_NAMES[N_LFODEST] = {
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD"
-}; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral restricted to one slot. */
+    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGS"
+}; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Rings restricted to one slot. */
 static const uint8_t FX_ORDER[N_FX] = {
     FX_NONE, FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP,
-    FX_CLOUDY_SPECTRAL, FX_GRAIN_BEADS, FX_PINGPONG, FX_TAPE_DELAY, FX_REVERB, FX_RING_MOD
+    FX_CLOUDY_SPECTRAL, FX_GRAIN_BEADS, FX_PINGPONG, FX_TAPE_DELAY, FX_REVERB, FX_RING_MOD, FX_RINGS
 };
+static inline int fx_is_exclusive(uint8_t algo)
+{
+    return algo == FX_CLOUDY_SPECTRAL || algo == FX_RINGS;
+}
 static int fx_order_pos(uint8_t algo)
 {
     int i;
@@ -213,6 +218,7 @@ static int fx_order_pos(uint8_t algo)
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
 static const char *const TAPE_MODE_NAMES[N_TAPE_MODE] = {"FREE", "SYNC"};
 static const char *const RM_MODE_NAMES[N_RM_MODE] = {"FREE", "TRACK"};
+static const char *const RINGS_MODEL_NAMES[N_RINGS_MODEL] = {"MODAL", "SYMPATH", "STRING", "FM VOICE"};
 /* K4 is free on distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
 static const char *const FX_K_LABELS[N_FX][4] = {
     {"DRIVE", "LEVEL", "TONE", ""},
@@ -226,6 +232,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"", "", "", ""},                            /* NONE (bypass) */
     {"TIME", "FEEDBACK", "WEAR", "TONE"},        /* TAPE DELAY */
     {"FREQ", "WAVE", "SPREAD", "TONE"},          /* RING MOD */
+    {"STRUCT", "BRIGHT", "DAMP", "TUNE"},        /* RINGS */
 };
 static const char *const DIST_CRUSH_LABELS[4] = {"RATE", "LEVEL", "BITS", "TONE"};
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
@@ -290,16 +297,21 @@ static void patch_apply_loaded(int n)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     plaits_k_stashed = 0;
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 &&
-         n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V5 && n != (int)PATCH_SIZE_V4 &&
+         n != (int)PATCH_SIZE_V3 && n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) ||
+        patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
     else {
         if (n == (int)PATCH_SIZE_V1) lfo_steps_defaults(&patch); /* saved before STEPS LFO */
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2) reverb_defaults(&patch); /* saved before HOME reverb */
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3) fx2_defaults(&patch); /* saved before dual FX */
-        if (n != (int)sizeof patch) patch.portamento = 0.0f; /* saved before ENV KA portamento */
+        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 || n == (int)PATCH_SIZE_V4)
+            patch.portamento = 0.0f; /* saved before ENV KA portamento */
+        if (n != (int)sizeof patch)
+            patch.rings_model = RINGS_MODEL_MODAL; /* saved before OSC_RINGS */
     }
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
+    if (patch.rings_model >= N_RINGS_MODEL) patch.rings_model = RINGS_MODEL_MODAL;
     if (patch.lfo_st_length < 1 || patch.lfo_st_length > LFO_STEPS_MAX) patch.lfo_st_length = 8;
     if (patch.lfo_shape >= N_LFOSHAPE) patch.lfo_shape = LFO_TRIANGLE;
     if (patch.lfo_dest >= N_LFODEST) patch.lfo_dest = LFODEST_NONE;
@@ -311,8 +323,8 @@ static void patch_apply_loaded(int n)
     if (patch.fx2_algo >= N_FX) patch.fx2_algo = FX_REVERB;
     if (patch.fx2_dist_type >= N_DIST) patch.fx2_dist_type = DIST_SCURVE;
     if (patch.fx2_pitch < -24 || patch.fx2_pitch > 24) patch.fx2_pitch = 0;
-    if (patch.fx_algo == FX_CLOUDY_SPECTRAL && patch.fx2_algo == FX_CLOUDY_SPECTRAL)
-        patch.fx2_algo = FX_REVERB; /* Spectral exclusivity invariant */
+    if (fx_is_exclusive(patch.fx_algo) && patch.fx2_algo == patch.fx_algo)
+        patch.fx2_algo = FX_REVERB; /* One-slot exclusivity invariant */
     {
         int fi;
         for (fi = 0; fi < 4; fi++) patch.fx_k[fi] = fm_clampf(patch.fx_k[fi], 0.0f, 1.0f);
@@ -334,6 +346,7 @@ static void patch_apply_loaded(int n)
     voice_set_sampler_bank(voices, bank);
     voice_set_mode(voices, patch.voice_mode);
     voice_set_filter_type(voices, patch.filter_type);
+    voice_set_rings_model(voices, patch.rings_model);
     voice_set_algo(voices, patch.osc_algo);
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
@@ -862,7 +875,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     /* Dual Master FX: FX1 (CC 87..90, 92..95) + FX2 / HOME (CC 91, 96..101, 113) */
     case 87: {
         uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
-        if (next == FX_CLOUDY_SPECTRAL && patch.fx2_algo == FX_CLOUDY_SPECTRAL) break;
+        if (fx_is_exclusive(next) && patch.fx2_algo == next) break;
         patch.fx_algo = next;
         patch.fx_freeze = 0;
         break;
@@ -880,6 +893,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_TAPE_MODE - 1);
         else if (patch.fx_algo == FX_RING_MOD)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
+        else if (patch.fx_algo == FX_RINGS)
+            patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
         else
             patch.fx_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
         break;
@@ -890,7 +905,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 99: patch.rev_width = v01; break;
     case 100: {
         uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
-        if (next == FX_CLOUDY_SPECTRAL && patch.fx_algo == FX_CLOUDY_SPECTRAL) break;
+        if (fx_is_exclusive(next) && patch.fx_algo == next) break;
         patch.fx2_algo = next;
         patch.fx2_freeze = 0;
         break;
@@ -902,6 +917,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_TAPE_MODE - 1);
         else if (patch.fx2_algo == FX_RING_MOD)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
+        else if (patch.fx2_algo == FX_RINGS)
+            patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
         else
             patch.fx2_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
         break;
@@ -994,17 +1011,24 @@ static void midi_apply_pending(void)
         ui_redraw = 1;
     }
     if (samp >= 0) {
-        const uint8_t *bank = sampler_active_bank();
-        int32_t n_inst = (int32_t)sampler_bank_n_inst(bank);
         midi_pending_sampler = -1;
-        if (n_inst > 0) {
-            patch.sampler_inst = (uint8_t)clampi((int32_t)samp, 0, n_inst - 1);
-            voice_set_sampler_bank(voices, bank);
-            sampler_load_inst_defaults(patch.sampler_inst);
-            patch.osc_aux_mix = patch.osc_k[3];
-            voice_apply_osc_k(voices, &patch);
+        if (patch.osc_algo == OSC_RINGS) {
+            patch.rings_model = (uint8_t)clampi((int32_t)samp, 0, N_RINGS_MODEL - 1);
+            voice_set_rings_model(voices, patch.rings_model);
             sel_preview_dirty = 1;
             ui_redraw = 1;
+        } else {
+            const uint8_t *bank = sampler_active_bank();
+            int32_t n_inst = (int32_t)sampler_bank_n_inst(bank);
+            if (n_inst > 0) {
+                patch.sampler_inst = (uint8_t)clampi((int32_t)samp, 0, n_inst - 1);
+                voice_set_sampler_bank(voices, bank);
+                sampler_load_inst_defaults(patch.sampler_inst);
+                patch.osc_aux_mix = patch.osc_k[3];
+                voice_apply_osc_k(voices, &patch);
+                sel_preview_dirty = 1;
+                ui_redraw = 1;
+            }
         }
     }
     if (topo >= 0) {
@@ -1304,6 +1328,7 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 2 */
     {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 3 */
     {"START", "L.START", "L.END", "XFADE"}, /* SAMPLER */
+    {"STRUCT", "BRIGHT", "DAMP", "POS"}, /* RINGS */
 };
 
 static int input_sel(uint32_t k, int32_t e)
@@ -1335,6 +1360,14 @@ static int input_sel(uint32_t k, int32_t e)
             sel_preview_dirty = 1;
             return 1;
         }
+    }
+    if ((k == EN_SELECT || k == EN_ALGO) && e && patch.osc_algo == OSC_RINGS) {
+        patch.rings_model = (uint8_t)step_enum(patch.rings_model, e, N_RINGS_MODEL);
+        voice_set_rings_model(voices, patch.rings_model);
+        voice_apply_osc_k(voices, &patch);
+        touch_param(RINGS_MODEL_NAMES[patch.rings_model]);
+        sel_preview_dirty = 1;
+        return 1;
     }
     /* K4 = AUX mix, Plaits engines only (docs/ALPHA.md; was SELECT, moved on the user's request): Engine::Render()
      * always produces a second `aux` signal, blended in additively by plaits_voice_render. SELECT stays inert. */
@@ -1504,15 +1537,15 @@ static uint8_t fx_step_algo(uint8_t cur, int32_t e, uint8_t other_algo)
     int32_t pos = fx_order_pos(cur);
     while (steps-- > 0) {
         pos = (pos + dir + N_FX) % N_FX;
-        if (FX_ORDER[pos] == FX_CLOUDY_SPECTRAL && other_algo == FX_CLOUDY_SPECTRAL)
+        if (fx_is_exclusive(FX_ORDER[pos]) && other_algo == FX_ORDER[pos])
             pos = (pos + dir + N_FX) % N_FX;
     }
     return FX_ORDER[pos];
 }
 
-/* PRESET picks FX family (skipping Cloudy Spectral if the other slot holds it); SELECT = MIX; ALGORITHM cycles
- * distortion/bitcrush curves on FX_DISTORT or PITCH (-24..+24 st) on Cloudy/Beady FX; K1-K4 per mode;
- * OCT- + OCT+ chord toggles FREEZE. Works identically for slot 0 (FX1 on FX) and slot 1 (FX2 on HOME). */
+/* PRESET picks FX family (skipping Cloudy Spectral/Rings if the other slot holds it); SELECT = MIX; ALGORITHM cycles
+ * distortion/bitcrush curves on FX_DISTORT, modes on TAPE/RING/RINGS, or PITCH (-24..+24 st) on Cloudy/Beady FX;
+ * K1-K4 per mode; OCT- + OCT+ chord toggles FREEZE. Works identically for slot 0 (FX1) and slot 1 (FX2/HOME). */
 static int input_fx_slot(int slot, uint32_t k, int32_t e)
 {
     uint8_t *algo = slot ? &patch.fx2_algo : &patch.fx_algo;
@@ -1557,6 +1590,12 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
             uint8_t cur_rm = (*dist == RM_TRACK) ? RM_TRACK : RM_FREE;
             *dist = (uint8_t)step_enum(cur_rm, e, N_RM_MODE);
             touch_param(RM_MODE_NAMES[*dist]);
+            return 1;
+        }
+        if (*algo == FX_RINGS) {
+            uint8_t cur_rg = *dist < N_RINGS_MODEL ? *dist : RINGS_MODEL_MODAL;
+            *dist = (uint8_t)step_enum(cur_rg, e, N_RINGS_MODEL);
+            touch_param(RINGS_MODEL_NAMES[*dist]);
             return 1;
         }
         if (fx_has_pitch_freeze(*algo)) {
@@ -2064,7 +2103,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         fx_job_patch = patch;
         fx_job_n = n;
         cpu2_do_v3 = 0;
-        if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD) {
+        if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD ||
+            patch.fx_algo == FX_RINGS || patch.fx2_algo == FX_RINGS) {
             int vi, best_note = NOTE_NONE;
             uint32_t best_age = 0u;
             for (vi = 0; vi < POLY; vi++) {
@@ -2534,7 +2574,7 @@ static void draw_hot_list(void)
             uint8_t id = FX_ORDER[top + i];
             int32_t ry = 36 + i * LIST_ROW_H;
             int on = (id == cur);
-            int locked = (id == FX_CLOUDY_SPECTRAL && other == FX_CLOUDY_SPECTRAL);
+            int locked = fx_is_exclusive(id) && other == id;
             if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
             cv_text(12, ry + 2, &FONT_S, FX_NAMES[id], on ? C_BLACK : (locked ? C_DIM : CR_YELLOW_DIM));
             if (locked) {
@@ -3357,7 +3397,7 @@ static void sel_osc_k_now(float k[4])
 {
     int i;
     for (i = 0; i < 3; i++) k[i] = fm_clampf(patch.osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)), 0.0f, 1.0f);
-    k[3] = fm_clampf((patch.osc_algo == OSC_SAMPLER ? patch.osc_k[3] : patch.osc_aux_mix) + mod_now(LFODEST_OSCK4),
+    k[3] = fm_clampf((osc_is_plaits(patch.osc_algo) ? patch.osc_aux_mix : patch.osc_k[3]) + mod_now(LFODEST_OSCK4),
                      0.0f, 1.0f);
 }
 /* modulated: redrawn when the knobs have moved (fast now that engine teardown & long warmup are gone) */
@@ -3438,6 +3478,49 @@ static void sel_render_preview(void)
         }
         plaits_voice_note_off(pv->plaits_storage.bytes);
         plaits_voice_set_params(pv->plaits_storage.bytes, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
+        f = plat_lock();
+        pv->note = NOTE_NONE;
+        pv->age = saved_age;
+        plat_unlock(f);
+    } else if (patch.osc_algo == OSC_RINGS) {
+        voice_t *pv = 0;
+        uint32_t done = 0, saved_age = 0;
+        uint32_t f = plat_lock();
+        int busy, vi;
+        for (vi = POLY - 1; vi >= 0 && !pv; vi--)
+            if (voices[vi].note == NOTE_NONE) pv = &voices[vi];
+        busy = pv == 0;
+        if (pv) saved_age = pv->age;
+        if (!busy) {
+            pv->note = NOTE_NONE - 1;
+            pv->age = 0xFFFFFFFFu;
+        }
+        plat_unlock(f);
+        if (busy) return;
+        {
+            float raw[SEL_PREVIEW_N + SEL_PREVIEW_TRIG];
+            uint32_t total = SEL_PREVIEW_N + SEL_PREVIEW_TRIG, trig = 0u;
+            rings_voice_set_params(pv->plaits_storage.bytes, k[0], k[1], k[2], k[3]);
+            rings_voice_note_on(pv->plaits_storage.bytes, 69.0f + 12.0f * fm_log2f(hz / 440.0f), 0.9f);
+            while (done < 72u) {
+                float scratch[RINGS_RENDER_BLOCK];
+                rings_voice_render(pv->plaits_storage.bytes, scratch, RINGS_RENDER_BLOCK);
+                done += RINGS_RENDER_BLOCK;
+            }
+            done = 0u;
+            while (done < total) {
+                uint32_t n = total - done;
+                if (n > RINGS_RENDER_BLOCK) n = RINGS_RENDER_BLOCK;
+                rings_voice_render(pv->plaits_storage.bytes, raw + done, n);
+                done += n;
+            }
+            for (done = 1u; done < SEL_PREVIEW_TRIG; done++) {
+                if (raw[done - 1u] <= 0.0f && raw[done] > 0.0f) { trig = done; break; }
+            }
+            for (i = 0; i < SEL_PREVIEW_N; i++) sel_preview[i] = raw[trig + (uint32_t)i];
+            rings_voice_set_params(pv->plaits_storage.bytes,
+                                   patch.osc_k[0], patch.osc_k[1], patch.osc_k[2], patch.osc_k[3]);
+        }
         f = plat_lock();
         pv->note = NOTE_NONE;
         pv->age = saved_age;
@@ -3609,6 +3692,14 @@ static void draw_sel_screen(void)
         float frac = n_inst > 1u ? (float)patch.sampler_inst / (float)(n_inst - 1u) : 0.0f;
         select_knob("SAMPLE", frac, inst ? inst->name : "NONE");
         draw_sel_sampler();
+    } else if (patch.osc_algo == OSC_RINGS) {
+        uint8_t rm = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
+        const char *mname = RINGS_MODEL_NAMES[rm];
+        float frac = (float)rm / (float)(N_RINGS_MODEL - 1);
+        cv_text(232 - text_w(&FONT_XS, mname), 22, &FONT_XS, mname, CR_WHITE);
+        select_knob("MODEL", frac, mname);
+        algo_knob("MODEL", frac, mname);
+        draw_sel_waveform();
     } else {
         draw_sel_waveform();
     }
@@ -5156,6 +5247,88 @@ static void draw_ring_mod_knobs(int slot)
     knob_pct(2, "SPREAD", fx_slot_k(slot, 2));
     knob_pct(3, "TONE", fx_slot_k(slot, 3));
 }
+
+/* RINGS: in SYMPATH/STRING modes, 6 or 2 vibrating horizontal harmonic strings plucked by live audio;
+ * in MODAL/FM modes, concentric acoustic resonance rings & stretched harmonic mode bars reacting to
+ * STRUCTURE, BRIGHTNESS, DAMPING, and live audio excitation. */
+static void draw_fx_rings(int slot)
+{
+    const fx_slot_t *fs = &fx.slot[slot];
+    uint8_t rm = fx_slot_dist(slot);
+    float st = fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f);
+    float br = fm_clampf(fx_slot_k_eff(slot, 1), 0.0f, 1.0f);
+    float dp = fm_clampf(fx_slot_k_eff(slot, 2), 0.0f, 1.0f);
+    int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
+    float env = fm_sqrtf(fm_clampf((fs->env_wet + fs->env_in) * 6.5f, 0.0f, 1.0f));
+    const int32_t x0 = FX_VIZ_X0 + 8, x1 = FX_VIZ_X1 - 8, w = x1 - x0;
+    const int32_t cx = 120, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
+    int32_t i, s;
+
+    if (rm >= N_RINGS_MODEL) rm = RINGS_MODEL_MODAL;
+
+    if (rm == RINGS_MODEL_SYMPATHETIC || rm == RINGS_MODEL_STRING) {
+        int n_str = (rm == RINGS_MODEL_SYMPATHETIC) ? 6 : 2;
+        int32_t span_y = (n_str == 6) ? 74 : 34;
+        int32_t y_top = cy - span_y / 2;
+        /* Left & right bridge rails */
+        cv_line(x0, y_top - 4, x0, y_top + span_y + 4, C_GRAY);
+        cv_line(x1, y_top - 4, x1, y_top + span_y + 4, C_GRAY);
+        for (s = 0; s < n_str; s++) {
+            int32_t sy = y_top + (n_str > 1 ? (s * span_y) / (n_str - 1) : 0);
+            float amp = (1.5f + (n_str == 6 ? 6.5f : 13.0f) * env * (0.4f + 0.6f * dp));
+            float harm = 1.0f + (float)((s + (int)(st * 4.0f)) % 3);
+            float ph = fx_wet_phase[slot] * (6.0f + 1.8f * (float)s) + (float)s * 1.1f;
+            uint16_t col = live ? ((s & 1) ? CR_GREEN : CR_YELLOW)
+                                : (br > 0.4f ? CR_YELLOW_DIM : C_DIM);
+            int32_t px = x0, py = sy;
+            for (i = 0; i <= 48; i++) {
+                float u = (float)i / 48.0f;
+                float win = fm_sinf(u * 3.14159265f);
+                float defl = live ? (amp * win * fm_sinf(u * harm * 3.14159265f) * fm_cosf(ph)) : 0.0f;
+                int32_t x = x0 + (i * w) / 48;
+                int32_t y = sy + (int32_t)fm_floorf(defl + 0.5f);
+                if (i > 0) cv_line(px, py, x, y, col);
+                px = x; py = y;
+            }
+            cv_rect(x0 - 1, sy - 1, 3, 3, live ? CR_WHITE : C_GRAY);
+            cv_rect(x1 - 1, sy - 1, 3, 3, live ? CR_WHITE : C_GRAY);
+        }
+    } else {
+        /* MODAL / FM VOICE: concentric stretched resonance rings + central strike node */
+        int n_rings = 6;
+        float max_r = 36.0f + 8.0f * dp;
+        float stretch = 0.72f + 0.65f * st;
+        for (s = 0; s < n_rings; s++) {
+            float u = (float)(s + 1) / (float)n_rings;
+            float r = 7.0f + (max_r - 7.0f) * fm_exp2f((u - 1.0f) * (2.2f - 1.0f * st));
+            float rx = r * (1.25f + 0.15f * env);
+            float ry = r * (0.85f + 0.12f * env);
+            float wobble = live ? (env * (1.2f + 2.2f * br) * fm_sinf(fx_wet_phase[slot] * (5.0f + (float)s * stretch))) : 0.0f;
+            int pts = 36 + s * 10;
+            uint16_t col = (s == 0 && live) ? CR_WHITE
+                         : (live && (s & 1) ? CR_GREEN : (u <= 0.35f + 0.65f * br ? (live ? CR_YELLOW : CR_YELLOW_DIM) : C_DIM));
+            for (i = 0; i < pts; i++) {
+                float a = FM_TWO_PI * (float)i / (float)pts;
+                float mod = 1.0f + 0.04f * wobble * fm_sinf(a * (float)(2 + s));
+                fx_pset(cx + (int32_t)fm_floorf(rx * mod * fm_cosf(a) + 0.5f),
+                        cy + (int32_t)fm_floorf(ry * mod * fm_sinf(a) + 0.5f), col);
+            }
+        }
+        cv_rect(cx - 2, cy - 2, 5, 5, live ? CR_GREEN : CR_YELLOW_DIM);
+    }
+}
+
+static void draw_rings_knobs(int slot)
+{
+    float k3 = fx_slot_k(slot, 3);
+    int8_t st = (int8_t)fm_floorf(fx_rings_tune_st(k3) + (fx_rings_tune_st(k3) >= 0.0f ? 0.5f : -0.5f));
+    char t3[16];
+    knob_pct(0, "STRUCT", fx_slot_k(slot, 0));
+    knob_pct(1, "BRIGHT", fx_slot_k(slot, 1));
+    knob_pct(2, "DAMP", fx_slot_k(slot, 2));
+    fmt_pitch_st(t3, st);
+    knob(3, "TUNE", k3, t3);
+}
 /* CLOUDY STRETCH (Tape + Bracket): plots the real captured audio buffer (oldest left -> newest right)
  * with a crisp [ ] scrub bracket for K1 POSITION & K2 SIZE, a green playhead sweeping at pitch speed,
  * and subtle diffuser mist dots past 75% K4 TEXTURE. FREEZE locks the waveform in place and lights it green. */
@@ -5381,6 +5554,11 @@ static void draw_fx_screen(int slot)
         const char *mode = RM_MODE_NAMES[rm];
         cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_WHITE);
         algo_knob("MODE", (float)rm, mode);
+    } else if (algo == FX_RINGS) {
+        uint8_t rg = dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL;
+        const char *mode = RINGS_MODEL_NAMES[rg];
+        cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_WHITE);
+        algo_knob("MODEL", (float)rg / (float)(N_RINGS_MODEL - 1), mode);
     } else if (fx_has_pitch_freeze(algo)) {
         char pt[16];
         fmt_pitch_st(pt, pitch);
@@ -5405,6 +5583,7 @@ static void draw_fx_screen(int slot)
     case FX_PINGPONG: draw_fx_pingpong(slot); break;
     case FX_TAPE_DELAY: draw_fx_tape_delay(slot); break;
     case FX_RING_MOD: draw_fx_ring_mod(slot); break;
+    case FX_RINGS: draw_fx_rings(slot); break;
     case FX_REVERB: draw_fx_reverb(slot); break;
     default: draw_fx_distort(slot); break;
     }
@@ -5416,6 +5595,7 @@ static void draw_fx_screen(int slot)
     else if (algo == FX_DISTORT) draw_dist_knobs(slot);
     else if (algo == FX_TAPE_DELAY) draw_tape_delay_knobs(slot);
     else if (algo == FX_RING_MOD) draw_ring_mod_knobs(slot);
+    else if (algo == FX_RINGS) draw_rings_knobs(slot);
     else if (algo == FX_PINGPONG) {
         knob(0, "TIME", fx_slot_k(slot, 0), FX_PP_TIME_NAMES[fx_pp_time_idx(fx_slot_k(slot, 0))]);
         for (i = 1; i < 4; i++) knob_pct(i, FX_K_LABELS[FX_PINGPONG][i], fx_slot_k(slot, (int)i));
@@ -5876,6 +6056,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "octave")) *got = octave;
     else if (!strcmp(what, "dirty")) *got = patch_dirty;
     else if (!strcmp(what, "osc_algo")) *got = patch.osc_algo;
+    else if (!strcmp(what, "rings_model")) *got = patch.rings_model;
     else if (!strcmp(what, "sampler_inst")) *got = patch.sampler_inst;
     else if (!strcmp(what, "sampler_n_inst")) *got = (int)sampler_bank_n_inst(sampler_active_bank());
     else if (!strcmp(what, "sampler_bank_user")) *got = (sampler_active_bank() != CRESCENT_FACTORY_BANK);

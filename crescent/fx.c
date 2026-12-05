@@ -50,12 +50,22 @@ void fx_init(fx_state_t *fx)
     fx->dc_x[0] = fx->dc_x[1] = 0.0f;
     fx->dc_y[0] = fx->dc_y[1] = 0.0f;
     fx->rm_track_hz = 261.6256f; /* C4 default until first note plays */
+    fx->rm_track_note = 60.0f;
 }
 
 void fx_set_track_note(fx_state_t *fx, int note)
 {
-    if (note >= 0 && note <= 127)
+    if (note >= 0 && note <= 127) {
+        fx->rm_track_note = (float)note;
         fx->rm_track_hz = 440.0f * fm_exp2f((float)(note - 69) * (1.0f / 12.0f));
+    }
+}
+
+float fx_rings_tune_st(float k3)
+{
+    float k = fm_clampf(k3, 0.0f, 1.0f);
+    if (k >= 0.49f && k <= 0.51f) return 0.0f; /* clean noon detent for exact unison */
+    return (k - 0.5f) * 48.0f; /* -24 .. +24 semitones */
 }
 
 /* Dreadbox Typhon / Sinevibes FX1-inspired Distortion & Bit Crush suite:
@@ -602,6 +612,9 @@ static void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, fl
         cloudy_fx_init(s->mem.grain_buf, sizeof(s->mem.grain_buf), CLOUDY_MODE_LOOP);
     } else if (algo == FX_CLOUDY_SPECTRAL) {
         cloudy_fx_init(s->mem.grain_buf, sizeof(s->mem.grain_buf), CLOUDY_MODE_SPECTRAL);
+    } else if (algo == FX_RINGS) {
+        rings_fx_init(s->mem.grain_buf, sizeof(s->mem.grain_buf),
+                      sub_mode < N_RINGS_MODEL ? (int)sub_mode : RINGS_MODEL_MODAL);
     } else if (algo == FX_DISTORT) {
         int c;
         for (c = 0; c < 2; c++) {
@@ -683,7 +696,7 @@ static void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
 
 static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_dist, int8_t pitch_i,
                                   uint8_t fx_freeze, const float base_k[4], float base_mix, float tempo_bpm,
-                                  float track_hz, float *buf_l, float *buf_r, int mono_in,
+                                  float track_hz, float track_note, float *buf_l, float *buf_r, int mono_in,
                                   const float *lfo, int sl, float dr0, float dr1, int sd, uint32_t n)
 {
     float cur_k[4] = {base_k[0], base_k[1], base_k[2], base_k[3]};
@@ -731,6 +744,53 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         for (i = 0; i < n; i += 8u) {
             float mag = 0.5f * (fm_fabsf(buf_l[i]) + fm_fabsf(buf_r[i])) * cur_mix;
             fx_env_step(&s->env_wet, mag, 0.105f, 0.00112f);
+        }
+        return;
+    }
+
+    if (fx_algo == FX_RINGS) {
+        rings_fx_params_t rp;
+        float wet_l[64], wet_r[64], in_m[64];
+        float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
+        float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
+        uint8_t rmodel = base_dist < N_RINGS_MODEL ? base_dist : RINGS_MODEL_MODAL;
+        uint32_t off = 0u;
+        if (sl >= 0 && sl < 4) cur_k[sl] = fm_clampf(cur_k[sl] + mid_lfo, 0.0f, 1.0f);
+        if (sd >= 0 && sd < 4) cur_k[sd] = fm_clampf(cur_k[sd] + mid_dr, 0.0f, 1.0f);
+
+        rp.structure = cur_k[0];
+        rp.brightness = cur_k[1];
+        rp.damping = cur_k[2];
+        rp.tune_st = fx_rings_tune_st(cur_k[3]);
+        rp.base_note = track_note;
+        rp.model = rmodel;
+        while (off < n) {
+            uint32_t chunk = n - off;
+            const float *src;
+            if (chunk > 64u) chunk = 64u;
+            if (mono_in) {
+                src = buf_l + off;
+            } else {
+                for (i = 0; i < chunk; i++) in_m[i] = 0.5f * (buf_l[off + i] + buf_r[off + i]);
+                src = in_m;
+            }
+            rings_fx_process_block(s->mem.grain_buf, &rp, src, wet_l, wet_r, chunk);
+            for (i = 0; i < chunk; i++) {
+                float dl = buf_l[off + i], dr = buf_r[off + i];
+                float mix = base_mix;
+                float wl = wet_l[i], wr = wet_r[i];
+                if (sl == 4 && lfo) mix += lfo[off + i];
+                if (sd == 4) mix += dr0 + dd * (float)(off + i);
+                mix = fm_clampf(mix, 0.0f, 1.0f);
+                if ((i & 7u) == 0u) {
+                    float mag = mono_in ? fm_fabsf(dl) : 0.5f * (fm_fabsf(dl) + fm_fabsf(dr));
+                    fx_env_step(&s->env_in, mag, 0.11f, 0.00176f);
+                    fx_env_step(&s->env_wet, 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix, 0.105f, 0.00112f);
+                }
+                buf_l[off + i] = dl + (wl - dl) * mix;
+                buf_r[off + i] = dr + (wr - dr) * mix;
+            }
+            off += chunk;
         }
         return;
     }
@@ -988,8 +1048,9 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
     if (n == 0u) return;
     if (n > 256u) n = 256u;
 
-    /* Spectral exclusivity belt-and-suspenders guard (also enforced in UI, MIDI, and settings_load). */
-    if (fx1_algo == FX_CLOUDY_SPECTRAL && fx2_algo == FX_CLOUDY_SPECTRAL)
+    /* One-slot exclusivity belt-and-suspenders guard (also enforced in UI, MIDI, and settings_load). */
+    if ((fx1_algo == FX_CLOUDY_SPECTRAL && fx2_algo == FX_CLOUDY_SPECTRAL) ||
+        (fx1_algo == FX_RINGS && fx2_algo == FX_RINGS))
         fx2_algo = FX_REVERB;
 
     /* Copy mono voices into stereo L buffer (R buffer already holds mono input in dry_and_r). */
@@ -997,12 +1058,14 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
 
     /* Slot 0: FX1 (mono voice input -> stereo L/R). */
     fx_slot_process_block(&fx->slot[0], fx1_algo, p_in->fx_dist_type, p_in->fx_pitch, p_in->fx_freeze,
-                          p_in->fx_k, p_in->fx_mix, p_in->tempo_bpm, fx->rm_track_hz, out_l, dry_and_r, 1,
+                          p_in->fx_k, p_in->fx_mix, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                          out_l, dry_and_r, 1,
                           lfo, fx_dest_slot0(lfo_dest), dr0, dr1, fx_dest_slot0(dr_dest), n);
 
     /* Slot 1: FX2 / HOME (stereo L/R -> stereo L/R in series after FX1). */
     fx_slot_process_block(&fx->slot[1], fx2_algo, p_in->fx2_dist_type, p_in->fx2_pitch, p_in->fx2_freeze,
-                          fx2_k, p_in->reverb_send, p_in->tempo_bpm, fx->rm_track_hz, out_l, dry_and_r, 0,
+                          fx2_k, p_in->reverb_send, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                          out_l, dry_and_r, 0,
                           lfo, fx_dest_slot1(lfo_dest), dr0, dr1, fx_dest_slot1(dr_dest), n);
 
     /* Master 10 Hz stereo DC blocker (runs on Core 2 after FX2 to eliminate asymmetric engine/granular drift). */

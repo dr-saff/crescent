@@ -11,10 +11,10 @@ wait 30
 turn K3 40
 wait 30
 
-# Select SAMPLER on SEL (from default MODAL=7 -> turn PRESET -9 wraps to 24)
+# Select SAMPLER on SEL (from default MODAL=7 -> turn PRESET -10 wraps past RINGS(25) to SAMPLER(24))
 tap SEL
 wait 30
-turn PRESET -9
+turn PRESET -10
 wait 1550
 expect osc_algo 24
 expect sampler_inst 0
