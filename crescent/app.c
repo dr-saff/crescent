@@ -2088,8 +2088,9 @@ static uint8_t arp_score_write;
 static int8_t arp_score_last_note;
 static void draw_arp_score(void)
 {
-    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
+    const int32_t x0 = 8, y0 = CONTENT_Y0 + 6, x1 = 232, y1 = CONTENT_Y1 - 6;
     int running = arp.held_n > 0;
+    int lo = 127, hi = 0, span;
     int i;
     if (arp.sounding_note != arp_score_last_note) {
         arp_score_last_note = arp.sounding_note;
@@ -2098,6 +2099,35 @@ static void draw_arp_score(void)
             arp_score_write = (uint8_t)((arp_score_write + 1) % ARP_SCORE_N);
         }
     }
+    for (i = 0; i < ARP_SCORE_N; i++) {
+        int8_t note = arp_score_hist[i];
+        if (note > 0) {
+            if (note < lo) lo = note;
+            if (note > hi) hi = note;
+        }
+    }
+    if (running) {
+        int octs = arp.octaves >= 1 ? (int)arp.octaves : 1;
+        for (i = 0; i < ARP_MAX_HELD; i++) {
+            int8_t note = arp.held[i];
+            if (note != NOTE_NONE) {
+                int top = (int)note + 12 * (octs - 1);
+                if (note < lo) lo = note;
+                if (top > hi) hi = top;
+            }
+        }
+    }
+    if (lo > hi) { lo = 36; hi = 84; }
+    else {
+        lo -= 2;
+        hi += 2;
+        if (hi - lo < 12) {
+            int mid = (lo + hi) / 2;
+            lo = mid - 6;
+            hi = lo + 12;
+        }
+    }
+    span = hi - lo;
     cv_line(x0, (y0 + y1) / 2, x1, (y0 + y1) / 2, C_LINE);
     for (i = 0; i < ARP_SCORE_N; i++) {
         int idx = (int)((arp_score_write + i) % ARP_SCORE_N); /* oldest..newest, left to right */
@@ -2105,10 +2135,9 @@ static void draw_arp_score(void)
         float frac;
         int32_t x, y;
         if (note == 0) continue; /* never written yet */
-        frac = fm_clampf((float)(note - 36) / 48.0f, 0.0f, 1.0f); /* a 4-octave window, roughly this engine's
-            playable range (handle_key's key 0 = F3 = note 53, +-3 octaves) */
+        frac = fm_clampf((float)((int)note - lo) / (float)span, 0.0f, 1.0f);
         x = x0 + (i * (x1 - x0)) / (ARP_SCORE_N - 1);
-        y = y1 - (int32_t)(frac * (float)(y1 - y0));
+        y = y1 - (int32_t)(frac * (float)(y1 - y0) + 0.5f);
         cv_rect(x - 2, y - 2, 4, 4, !running ? CR_YELLOW_DIM : (i == ARP_SCORE_N - 1 ? CR_GREEN : CR_YELLOW));
     }
 }
