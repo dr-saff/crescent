@@ -3109,10 +3109,11 @@ static void edit_render_response(float cutoff_hz, float reso)
             edit_resp[i] = filter_multi_comb_mag(cutoff_hz, reso, edit_resp_freq[i], 44100.0f);
     } else if (patch.filter_type == FILTER_LP24) {
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
-        float lad_k = reso * 4.65f;
+        float lad_k = reso * 4.75f;
         float lad_k_plot = lad_k < 3.94f ? lad_k : 3.94f; /* cap linear plot just under self-osc pole */
-        float kc = lad_k < 3.2f ? lad_k : 3.2f;
-        float lad_comp = 1.0f + kc * 0.55f;
+        float kc = lad_k < 3.0f ? lad_k : 3.0f;
+        float taper = reso > 0.65f ? (1.0f - 0.55f * (reso - 0.65f) * (1.0f / 0.35f)) : 1.0f;
+        float lad_comp = 1.0f + kc * 0.40f * taper;
         for (i = 0; i < EDIT_RESP_N; i++) {
             float r = edit_resp_gf[i] * inv_gc;
             float r2 = r * r;
@@ -3125,8 +3126,9 @@ static void edit_render_response(float cutoff_hz, float reso)
         /* Cytomic TPT SVF (LP12, BP12, HP12, NOTCH): exact bilinear-warped magnitude */
         float u = 1.0f - reso;
         float r2s = reso * reso;
-        float k_raw = 2.0f * u * u - 0.08f * (r2s * r2s);
+        float k_raw = 2.0f * u * u - 0.24f * (r2s * r2s);
         float k = k_raw > 0.025f ? k_raw : 0.025f; /* clamp linear plot cleanly at self-oscillation */
+        float in_g = reso > 0.60f ? (1.0f - 0.35f * (reso - 0.60f) * (1.0f / 0.40f)) : 1.0f;
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
         uint8_t ft = patch.filter_type;
         for (i = 0; i < EDIT_RESP_N; i++) {
@@ -3135,7 +3137,7 @@ static void edit_render_response(float cutoff_hz, float reso)
             float a = 1.0f - r2;
             float kr = k * r;
             float den = fm_sqrtf(a * a + kr * kr);
-            float num = ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? (k_raw > 0.14f ? k_raw : 0.14f) * r : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f;
+            float num = (ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? (k_raw > 0.36f ? k_raw : 0.36f) * r : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f) * in_g;
             edit_resp[i] = den > 1e-4f ? (num / den) : 10.0f;
         }
     }

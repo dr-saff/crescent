@@ -379,9 +379,13 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     float base_cutoff = p->filter_cutoff_hz;
     float base_reso = p->filter_reso;
     float base_drive = p->filter_drive;
-    float base_drive_gain = base_drive > 0.0f ? fm_exp2f(base_drive * 5.2f) : 1.0f;
-    float base_drive_asym = 0.28f * base_drive;
-    float base_drive_dc = base_drive > 0.0f ? filter_fast_tanh(base_drive_asym) : 0.0f;
+    float base_pre_gain = 1.0f + 4.5f * base_drive;
+    float base_pre_asym = 0.16f * base_drive;
+    float base_pre_dc = base_drive > 0.0f ? filter_fast_tanh(base_pre_asym) : 0.0f;
+    float base_post_gain = base_drive > 0.0f ? fm_exp2f(base_drive * 4.5f) : 1.0f;
+    float base_post_asym = 0.28f * base_drive;
+    float base_post_dc = base_drive > 0.0f ? filter_fast_tanh(base_post_asym) : 0.0f;
+    float base_post_norm = (1.0f + 0.35f * base_drive) / (1.0f + base_post_dc);
     float base_kt = p->filter_keytrack;
     float base_env_amt = p->filter_env_amt;
     float porta_alpha = 1.0f;
@@ -422,7 +426,8 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
         float sum = 0.0f;
         float lfo_cutoff_hz = 0.0f;
         float eff_reso = base_reso, eff_drive = base_drive, eff_keytrack = base_kt, eff_env_amt = base_env_amt;
-        float s_drive_gain = base_drive_gain, s_drive_asym = base_drive_asym, s_drive_dc = base_drive_dc;
+        float s_pre_gain = base_pre_gain, s_pre_asym = base_pre_asym, s_pre_dc = base_pre_dc;
+        float s_post_gain = base_post_gain, s_post_asym = base_post_asym, s_post_dc = base_post_dc, s_post_norm = base_post_norm;
         float mk[4], aux_mix = p->osc_aux_mix;
         const float *pmk = 0;
         float ea = 0.0f, ed = 0.0f, es = 0.0f, er = 0.0f, eshp = 0.0f;
@@ -440,9 +445,13 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
             md = mod_at(&m, LFODEST_FLT_DRIVE);
             if (md != 0.0f) {
                 eff_drive = fm_clampf(base_drive + md, 0.0f, 1.0f);
-                s_drive_gain = eff_drive > 0.0f ? fm_exp2f(eff_drive * 5.2f) : 1.0f;
-                s_drive_asym = 0.28f * eff_drive;
-                s_drive_dc = eff_drive > 0.0f ? filter_fast_tanh(s_drive_asym) : 0.0f;
+                s_pre_gain = 1.0f + 4.5f * eff_drive;
+                s_pre_asym = 0.16f * eff_drive;
+                s_pre_dc = eff_drive > 0.0f ? filter_fast_tanh(s_pre_asym) : 0.0f;
+                s_post_gain = eff_drive > 0.0f ? fm_exp2f(eff_drive * 4.5f) : 1.0f;
+                s_post_asym = 0.28f * eff_drive;
+                s_post_dc = eff_drive > 0.0f ? filter_fast_tanh(s_post_asym) : 0.0f;
+                s_post_norm = (1.0f + 0.35f * eff_drive) / (1.0f + s_post_dc);
             }
             eff_keytrack = fm_clampf(base_kt + mod_at(&m, LFODEST_FLT_KEY), 0.0f, 1.0f);
             eff_env_amt = fm_clampf(base_env_amt + mod_at(&m, LFODEST_FLT_ENV), 0.0f, 1.0f);
@@ -505,14 +514,12 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 vv->note = NOTE_NONE; /* released and settled: free for the next steal */
 
             if (eff_drive > 0.0f || vv->accent > 0.0f) {
-                /* Asymmetric discrete-analogue pre-filter overdrive (1x .. 37x, up to 110x with accent):
-                 * injects warm 2nd-order even harmonics + fat odd saturation (exact DC cancelled) and drives
-                 * hotter into the filter's saturating transistor/OTA stages for aggressive analogue bass grit. */
-                float drive_amt = s_drive_gain * (1.0f + vv->accent * 2.0f);
-                float asym = s_drive_asym + 0.12f * vv->accent;
-                float dc = vv->accent > 0.0f ? filter_fast_tanh(asym) : s_drive_dc;
-                float sat = filter_fast_tanh(raw * drive_amt + asym) - dc;
-                raw = sat * (1.0f + 1.4f * eff_drive);
+                /* Pre-filter analogue input stage (bounded ceiling ~0.58): enriches oscillator harmonics
+                 * entering the filter without starving self-oscillation at high resonance. */
+                float pre_g = s_pre_gain + 2.5f * vv->accent;
+                float pre_a = s_pre_asym + 0.08f * vv->accent;
+                float pre_dc = vv->accent > 0.0f ? filter_fast_tanh(pre_a) : s_pre_dc;
+                raw = 0.58f * (filter_fast_tanh(raw * pre_g + pre_a) - pre_dc);
             }
 
             if (do_filter) {
@@ -524,8 +531,18 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 filter_multi_set(&vv->filter, ftype, cutoff, eff_reso, sample_rate);
             }
             filtered = filter_multi_process(&vv->filter, raw);
-            if (eff_drive > 0.0f || eff_reso > 0.70f)
-                filtered = 1.25f * filter_fast_tanh(filtered * 0.8f); /* analogue VCA soft stage: fat & loud, never harsh */
+            if (eff_drive > 0.0f || vv->accent > 0.0f) {
+                /* Post-filter asymmetric analogue overdrive (Sub 37 Multidrive / MS-20 / 303-into-overdrive):
+                 * feeds both the bassline AND screaming filter resonance straight into heavy grit (1x..22.6x,
+                 * up to 56x with accent), producing singing intermodulated acid overdrive. */
+                float post_g = s_post_gain * (1.0f + 1.5f * vv->accent);
+                float post_a = s_post_asym + 0.12f * vv->accent;
+                float post_dc = vv->accent > 0.0f ? filter_fast_tanh(post_a) : s_post_dc;
+                float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : s_post_norm;
+                filtered = (filter_fast_tanh(filtered * post_g + post_a) - post_dc) * post_norm;
+            } else if (eff_reso > 0.70f) {
+                filtered = 1.25f * filter_fast_tanh(filtered * 0.8f); /* clean VCA soft-limiter for 0%-drive self-osc */
+            }
             sum += filtered * env_val * vv->vel;
         }
         out[s] = sum * 0.5f; /* headroom across up to POLY voices */

@@ -31,7 +31,7 @@ enum {
 typedef struct {
     uint8_t type;
     /* Cytomic TPT SVF state (LP12, BP12, HP12, NOTCH) */
-    float g, k, a1, a2, a3;
+    float g, k, a1, a2, a3, svf_in_gain;
     float ic1eq, ic2eq;
     /* ZDF 4-pole ladder state (LP24) */
     float lad_G, lad_h, lad_G2, lad_G3, lad_k, lad_comp, lad_inv_den;
@@ -72,6 +72,7 @@ static inline void filter_multi_init(filter_multi_t *f, int16_t *comb_buf)
     f->comb_buf = comb_buf;
     f->type = FILTER_LP12;
     f->g = f->k = f->a1 = f->a2 = f->a3 = 0.0f;
+    f->svf_in_gain = 1.0f;
     f->lad_G = f->lad_G2 = f->lad_G3 = f->lad_k = 0.0f;
     f->lad_h = 1.0f;
     f->lad_comp = 1.0f;
@@ -121,25 +122,29 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
         float G = g / (1.0f + g);
         float G2 = G * G;
         float G4 = G2 * G2;
-        float kc;
+        float kc, taper;
         f->lad_G = G;
         f->lad_h = 1.0f - G;
         f->lad_G2 = G2;
         f->lad_G3 = G2 * G;
-        f->lad_k = resonance01 * 4.65f;                /* 0 .. 4.65: crosses 4.0 self-oscillation at ~86% RES */
-        kc = f->lad_k < 3.2f ? f->lad_k : 3.2f;
-        f->lad_comp = 1.0f + kc * 0.55f;               /* passband bass compensation without swamping self-osc */
+        f->lad_k = resonance01 * 4.75f;                /* 0 .. 4.75: crosses 4.0 self-oscillation at ~84% RES */
+        kc = f->lad_k < 3.0f ? f->lad_k : 3.0f;
+        /* Taper bass compensation gently above 65% RES so loud driven bass never starves ladder feedback */
+        taper = resonance01 > 0.65f ? (1.0f - 0.55f * (resonance01 - 0.65f) * (1.0f / 0.35f)) : 1.0f;
+        f->lad_comp = 1.0f + kc * 0.40f * taper;
         f->lad_inv_den = 1.0f / (1.0f + f->lad_k * G4);
         return;
     }
 
     /* Analogue nonlinear TPT Cytomic SVF (LP12, BP12, HP12, NOTCH):
-     * damping k = 2*(1-r)^2 - 0.08*r^4 crosses zero around 86% RES into screaming OTA/diode self-oscillation. */
+     * damping k = 2*(1-r)^2 - 0.24*r^4 crosses zero around 79% RES into fierce MS-20/OTA self-oscillation.
+     * Above 60% RES, gentle input compression keeps screaming resonance dominant into post-filter overdrive. */
     {
         float u = 1.0f - resonance01;
         float r2 = resonance01 * resonance01;
         f->g = fm_tanf(FM_PI * cutoff_hz / sample_rate);
-        f->k = 2.0f * u * u - 0.08f * (r2 * r2);
+        f->k = 2.0f * u * u - 0.24f * (r2 * r2);
+        f->svf_in_gain = resonance01 > 0.60f ? (1.0f - 0.35f * (resonance01 - 0.60f) * (1.0f / 0.40f)) : 1.0f;
         f->a1 = 1.0f / (1.0f + f->g * (f->g + f->k));
         f->a2 = f->g * f->a1;
         f->a3 = f->g * f->a2;
@@ -182,14 +187,13 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
             f->noise_state = f->noise_state * 1664525u + 1013904223u;
             u += ((float)((int32_t)(f->noise_state >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
         }
-        /* Analogue transistor-ladder core saturation: subtle asymmetric bias at the input summing junction
-         * (with exact DC cancelled) plus soft-limiting on stage 2 & 4 integrators locks screaming self-oscillation
-         * into a warm, liquid, harmonically rich tone without runaway. */
-        u = 2.1f * filter_fast_tanh(u * (1.0f / 2.1f) + 0.04f) - 0.083960f;
+        /* Analogue transistor-ladder core saturation: generous summing headroom (+/-2.6) keeps
+         * self-oscillation singing over driven basslines and feeding straight into post-filter grit. */
+        u = 2.6f * filter_fast_tanh(u * (1.0f / 2.6f) + 0.04f) - 0.103951f;
         v1 = (u - f->s1) * G;  y1 = v1 + f->s1; f->s1 = y1 + v1;
-        v2 = (y1 - f->s2) * G; y2 = v2 + f->s2; f->s2 = 2.2f * filter_fast_tanh((y2 + v2) * (1.0f / 2.2f));
+        v2 = (y1 - f->s2) * G; y2 = v2 + f->s2; f->s2 = 2.6f * filter_fast_tanh((y2 + v2) * (1.0f / 2.6f));
         v3 = (y2 - f->s3) * G; y3 = v3 + f->s3; f->s3 = y3 + v3;
-        v4 = (y3 - f->s4) * G; y4 = v4 + f->s4; f->s4 = 2.2f * filter_fast_tanh((y4 + v4) * (1.0f / 2.2f));
+        v4 = (y3 - f->s4) * G; y4 = v4 + f->s4; f->s4 = 2.6f * filter_fast_tanh((y4 + v4) * (1.0f / 2.6f));
         return fm_flush(y4);
     }
 
@@ -197,9 +201,10 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
     {
         float g = f->g;
         float bp_sq = f->ic1eq * f->ic1eq;
-        float k_nl = f->k + 0.14f * bp_sq; /* implicit OTA/diode resonance saturation: constant-level self-osc */
+        float k_nl = f->k + 0.07f * bp_sq; /* OTA/diode resonance saturation with wide headroom */
         float v3, v1, v2;
         if (k_nl > 4.0f) k_nl = 4.0f;
+        in *= f->svf_in_gain;
         if (f->k < 0.01f) {
             f->noise_state = f->noise_state * 1664525u + 1013904223u;
             in += ((float)((int32_t)(f->noise_state >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
@@ -213,11 +218,11 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
             v1 = f->a1 * f->ic1eq + f->a2 * v3;
             v2 = f->ic2eq + f->a2 * f->ic1eq + f->a3 * v3;
         }
-        f->ic1eq = 2.4f * filter_fast_tanh((2.0f * v1 - f->ic1eq) * (1.0f / 2.4f));
-        f->ic2eq = 2.4f * filter_fast_tanh((2.0f * v2 - f->ic2eq) * (1.0f / 2.4f));
+        f->ic1eq = 3.0f * filter_fast_tanh((2.0f * v1 - f->ic1eq) * (1.0f / 3.0f));
+        f->ic2eq = 3.0f * filter_fast_tanh((2.0f * v2 - f->ic2eq) * (1.0f / 3.0f));
         if (f->type == FILTER_BP12) {
-            float bp_g = f->k > 0.14f ? f->k : 0.14f;
-            return fm_flush(bp_g * v1);              /* constant 0 dB peak at low res; screams cleanly at high res */
+            float bp_g = f->k > 0.36f ? f->k : 0.36f;
+            return fm_flush(bp_g * v1);              /* constant 0 dB peak at low res; screams into overdrive at high res */
         }
         if (f->type == FILTER_HP12) {
             float hk = k_nl > 0.0f ? k_nl : 0.0f;
