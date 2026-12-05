@@ -33,6 +33,7 @@ import argparse
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -93,6 +94,58 @@ class AudioRecorder:
         except ImportError:
             pass
 
+    def input_devices(self):
+        return [(i, d) for i, d in enumerate(self.sd.query_devices()) if d["max_input_channels"] > 0]
+
+    def describe_inputs(self):
+        lines = [f"  {i}: {d['name']} ({d['max_input_channels']} in, {int(d['default_samplerate'])} Hz)"
+                 for i, d in self.input_devices()]
+        return "\n".join(lines) if lines else "  (none)"
+
+    def resolve(self):
+        """Pick and validate the input device before the run starts.
+
+        Accepts an index or a case-insensitive name substring. Without a device, looks for an FM-1/Crescent
+        input (USB audio) and returns None if there is none, rather than silently recording the default mic.
+        Raises SystemExit with the list of input devices when the requested device can't record.
+        """
+        if self.sd is None:
+            if sys.platform.startswith("linux"):
+                return self.device or "default"
+            raise SystemExit("Recording needs sounddevice + numpy: .venv/bin/pip install sounddevice numpy")
+        devs = self.sd.query_devices()
+        dev = self.device
+        if dev is None:
+            for i, d in self.input_devices():
+                if re.search(r"fm-?1|crescent", d["name"], re.I):
+                    dev = i
+                    break
+            else:
+                return None
+        elif str(dev).isdigit():
+            dev = int(dev)
+            if dev >= len(devs):
+                raise SystemExit(f"Audio device {dev} does not exist. Input devices:\n{self.describe_inputs()}")
+        else:
+            matches = [i for i, d in self.input_devices() if str(dev).lower() in d["name"].lower()]
+            if not matches:
+                raise SystemExit(f"No audio input device matches '{dev}'. Input devices:\n{self.describe_inputs()}")
+            dev = matches[0]
+        info = devs[dev]
+        if info["max_input_channels"] < 1:
+            raise SystemExit(f"Audio device {dev} ('{info['name']}') has no inputs. Input devices:\n"
+                             f"{self.describe_inputs()}\n"
+                             "Note: Crescent builds with usb_audio_in/out = false (crescent/fm1.toml), so the FM-1 "
+                             "itself shows no USB audio device; record its line out through an interface instead.")
+        self.channels = min(self.channels, info["max_input_channels"])
+        try:
+            self.sd.check_input_settings(device=dev, channels=self.channels, dtype="int16",
+                                         samplerate=self.samplerate)
+        except Exception:
+            self.samplerate = int(info["default_samplerate"])
+        self.device = dev
+        return f"{dev}: {info['name']} ({self.channels} ch, {self.samplerate} Hz)"
+
     def record_during(self, wav_path, fn):
         if self.sd is not None:
             frames = []
@@ -102,10 +155,7 @@ class AudioRecorder:
                     print(f"  [audio] {status}", file=sys.stderr)
                 frames.append(indata.copy())
 
-            dev = self.device
-            if isinstance(dev, str) and dev.isdigit():
-                dev = int(dev)
-            with self.sd.InputStream(device=dev, samplerate=self.samplerate,
+            with self.sd.InputStream(device=self.device, samplerate=self.samplerate,
                                      channels=self.channels, dtype="int16", callback=cb):
                 fn()
             data = self.np.concatenate(frames, axis=0) if frames else self.np.zeros((0, self.channels), dtype="int16")
@@ -476,11 +526,22 @@ def main():
                 print(f"  DIFF {name}: {msg}")
         return
 
+    if args.audio_device and not args.out_dir:
+        ap.error("--audio-device needs --out-dir")
+    recorder = None
+    if args.out_dir:
+        recorder = AudioRecorder(args.audio_device)
+        desc = recorder.resolve()  # validate before any MIDI is sent
+        if desc:
+            print(f"Recording from audio input {desc}")
+        else:
+            recorder = None
+            print("No FM-1 audio input found (Crescent builds with USB audio off): MIDI stress + crash check only. "
+                  "Pass --audio-device to record from a line-in interface.")
+        os.makedirs(args.out_dir, exist_ok=True)
+
     drv = CrescentDriver(args.port, channel=max(0, min(15, args.channel - 1)))
     print(f"Connected to FM-1 MIDI: {drv.name} (ch {drv.ch + 1})")
-    recorder = AudioRecorder(args.audio_device) if args.out_dir else None
-    if args.out_dir:
-        os.makedirs(args.out_dir, exist_ok=True)
 
     (crashes_before, _), _ = drv.read_crashes_and_stats()
     scenarios = build_scenarios(args.suite)
