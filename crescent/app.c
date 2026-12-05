@@ -2345,7 +2345,7 @@ static void draw_ctl_popup(uint32_t now)
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_REV_MIX));
         else if (screen == SCR_ARP && lfo_mods(LFODEST_ARPKS) &&
                  (arp.mode == ARP_TURING || arp.mode == ARP_MARBLES || arp.mode == ARP_DRONE))
-            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ARPKS) * (8.0f / 15.0f));
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ARPKS) * (8.0f / 63.0f));
         else if (screen == SCR_SEQ && seq.mode == SEQ_STEP && lfo_mods(LFODEST_SEQ_LEN))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
                        sel_pending.v + mod_now(LFODEST_SEQ_LEN) * (8.0f / (float)(NSTEPS - 2)));
@@ -2792,11 +2792,19 @@ static void draw_marbles(void)
     float y_min = marbles_shape(0.0f, eff_spread, eff_bias);
     float y_max = marbles_shape(1.0f, eff_spread, eff_bias);
     int tgt_lo, tgt_hi, vis_lo, vis_hi, n_semi;
-    float wheel_pos = m->started ? ((float)m->beat + arp.clock_phase + FLIGHT_LEAD) : 0.0f;
-    float sector_a = FM_TWO_PI / (float)L;
+    uint8_t cur_beat = m->started ? (uint8_t)(m->beat % L) : 0u;
+    uint8_t n_pages = (uint8_t)((L + 15u) / 16u);
+    uint8_t page = (uint8_t)(cur_beat / 16u);
+    uint8_t p_start = (uint8_t)(page * 16u);
+    uint8_t p_len = (uint8_t)(L - p_start);
+    float wheel_pos, sector_a;
     int any_flying = 0;
     int32_t i;
-    uint8_t s;
+    uint8_t s, s_loc;
+    if (p_len > 16u) p_len = 16u;
+    if (p_len < 1u) p_len = 1u;
+    wheel_pos = m->started ? ((float)(cur_beat - p_start) + arp.clock_phase + FLIGHT_LEAD) : 0.0f;
+    sector_a = FM_TWO_PI / (float)p_len;
 
     /* 1. Compute active target note span [tgt_lo..tgt_hi] and visible scrolling note window [vis_lo..vis_hi] */
     if (n_held > 0) {
@@ -2834,21 +2842,31 @@ static void draw_marbles(void)
         cv_pset(wx + (int32_t)fm_floorf((float)r_in * fm_cosf(a) + 0.5f),
                 wy + (int32_t)fm_floorf((float)r_in * fm_sinf(a) + 0.5f), C_DIM);
     }
-    if (L > 1u) {
-        for (s = 0; s < L; s++) {
-            float a = (wheel_pos - ((float)s - 0.5f)) * sector_a;
+    if (p_len > 1u) {
+        for (s_loc = 0; s_loc < p_len; s_loc++) {
+            float a = (wheel_pos - ((float)s_loc - 0.5f)) * sector_a;
             float ca = fm_cosf(a), sa = fm_sinf(a);
             int32_t x0 = wx + (int32_t)fm_floorf((float)r_in * ca + 0.5f);
             int32_t y0 = wy + (int32_t)fm_floorf((float)r_in * sa + 0.5f);
             int32_t x1 = wx + (int32_t)fm_floorf((float)(R - 1) * ca + 0.5f);
             int32_t y1 = wy + (int32_t)fm_floorf((float)(R - 1) * sa + 0.5f);
-            cv_line(x0, y0, x1, y1, s == 0u ? C_GRAY : C_LINE);
+            cv_line(x0, y0, x1, y1, s_loc == 0u ? C_GRAY : C_LINE);
         }
     } else {
-        /* LENGTH == 1: single rotating tempo hand so wheel motion stays visible */
+        /* LENGTH == 1 (or single-step final page): single rotating tempo hand so wheel motion stays visible */
         float a = wheel_pos * FM_TWO_PI;
         cv_line(wx + (int32_t)((float)r_in * fm_cosf(a)), wy + (int32_t)((float)r_in * fm_sinf(a)),
                 wx + (int32_t)((float)(R - 2) * fm_cosf(a)), wy + (int32_t)((float)(R - 2) * fm_sinf(a)), C_LINE);
+    }
+    if (n_pages > 1u) {
+        int32_t pw = (int32_t)n_pages * 5 + (int32_t)(n_pages - 1u) * 4;
+        int32_t px0 = wx - pw / 2, py0 = wy + R + 10;
+        uint8_t pg;
+        for (pg = 0; pg < n_pages; pg++) {
+            int32_t dx = px0 + (int32_t)pg * 9;
+            if (pg == page) cv_rect(dx, py0, 5, 5, (m->started && n_held > 0) ? CR_GREEN : CR_YELLOW);
+            else outline(dx, py0, 5, 5, CR_YELLOW_DIM);
+        }
     }
 
     /* 3. Populated gate compartments: seated marbles, empty sockets after 3 o'clock launch, and center-to-socket
@@ -2861,14 +2879,15 @@ static void draw_marbles(void)
             mb_viz_inited = 0;
             for (s = 0; s < MARBLES_MAX_LEN; s++) mb_viz_chg_ms[s] = 0u;
         }
-        for (s = 0; s < L; s++) {
+        for (s_loc = 0; s_loc < p_len; s_loc++) {
+            s = (uint8_t)(p_start + s_loc);
             float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
             uint8_t subdiv = marbles_step_subdiv(g_s, s, eff_gates);
-            float raw_steps = wheel_pos - (float)s;
-            float step_mod = raw_steps - fm_floorf(raw_steps / (float)L) * (float)L;
+            float raw_steps = wheel_pos - (float)s_loc;
+            float step_mod = raw_steps - fm_floorf(raw_steps / (float)p_len) * (float)p_len;
             float a_norm = step_mod * sector_a; /* [0, 2*PI): 0 = 3 o'clock, PI/2 = 6 o'clock */
             float ca = fm_cosf(a_norm), sa = fm_sinf(a_norm);
-            int small = (L >= 11u && subdiv >= 2u) || (subdiv >= 3u);
+            int small = (p_len >= 11u && subdiv >= 2u) || (subdiv >= 3u);
 
             if (!mb_viz_inited) {
                 mb_viz_sub[s] = subdiv;
@@ -3100,7 +3119,8 @@ static void draw_drone(void)
     int8_t ns[POLY], t;
 #define DR_SWAP(a, b) if ((uint8_t)ns[a] > (uint8_t)ns[b]) { t = ns[a]; ns[a] = ns[b]; ns[b] = t; }
     if (L != arp.dr_length) L = arp.dr_length; /* the next step applies it: show it now */
-    cw = (x1 - x0) / (L ? L : 1); if (cw > 28) cw = 28; /* across the width, centred */
+    if (L < 1) L = 1;
+    cw = (x1 - x0) / L; if (cw > 28) cw = 28; if (cw < 2) cw = 2; /* across the width, centred */
     xs = 120 - (cw * L) / 2;
     cv_line(x0, cy, x1, cy, C_LINE);
     int running = arp.held_n > 0;
@@ -3171,7 +3191,7 @@ static void draw_arp_screen(void)
         knob_pct(3, "BEND", arp.rt_bend);
         if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, arp.rt_bend + mod_now(LFODEST_ARPK4));
     } else if (arp.mode == ARP_MARBLES) {
-        select_num("LENGTH", (float)(arp.mb.length - 1) / 15.0f, 1, 16, "");
+        select_num("LENGTH", (float)(arp.mb.length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
         draw_marbles();
         knob_pct(0, "GATES", arp.mb.gates);
         if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.mb.gates + mod_now(LFODEST_ARPK1));
@@ -5589,6 +5609,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "mb_gates_pct")) *got = (int)(arp.mb.gates * 100.0f + 0.5f);
     else if (!strcmp(what, "mb_started")) *got = arp.mb.started;
     else if (!strcmp(what, "dr_div")) *got = arp.dr_div;
+    else if (!strcmp(what, "dr_length")) *got = arp.dr_length;
     else if (!strcmp(what, "dr_depth_pct")) *got = (int)(arp.dr_depth * 100.0f + 0.5f);
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;

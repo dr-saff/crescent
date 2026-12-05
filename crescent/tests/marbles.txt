@@ -106,3 +106,34 @@ turn PRESET -3
 wait 300
 expect arp_mode 0
 expect arp_held_n 0
+
+# 64-step MARBLY: verify L=16 and L=64 across page boundaries + SAVE+reboot
+turn PRESET 4
+wait 1200
+expect arp_mode 4
+turn SELECT 8
+wait 1550
+expect mb_length 16
+key 0 down
+key 4 down
+key 7 down
+wait 100
+key 0 up
+key 4 up
+key 7 up
+wait 400
+shot marbles_16.png
+turn SELECT 48
+wait 1550
+expect mb_length 64
+shot marbles_64_p1.png
+# Advance >16 eighth-note beats (~4.2s at 120 BPM) so auto-following wheel enters page 2
+wait 4500
+shot marbles_64_p2.png
+tap SAVE
+wait 100
+expect dirty 0
+reboot
+wait 2200
+expect arp_mode 4
+expect mb_length 64

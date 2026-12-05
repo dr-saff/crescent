@@ -112,3 +112,13 @@ expect lfo_tm_prob_pmil 5
 wait 200
 shot lfo_turing_64.png
 
+# LFO MARBLES 64 steps
+turn PRESET 2
+wait 1200
+expect lfo_shape 3
+turn K3 56
+wait 30
+expect lfo_mb_length 64
+wait 200
+shot lfo_marbles_64.png
+

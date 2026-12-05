@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include "fastmath.h"
 
-#define MARBLES_MAX_LEN 16
+#define MARBLES_MAX_LEN 64
 
 /* Locked center virtual notch on DEJA VU (0..1): 46%..54% locks both sequences completely. Half a 2% detent of
  * margin each side: 0.5 - 2 * 0.02 rounds to 0.45999998 in float, which left the notch one detent below the

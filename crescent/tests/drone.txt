@@ -77,3 +77,21 @@ turn PRESET -2
 wait 300
 expect arp_mode 4
 expect drone_notes 0
+
+# 64-step DRONE length + SAVE+reboot
+turn PRESET 1
+wait 1200
+expect arp_mode 5
+turn SELECT 56
+wait 1550
+expect dr_length 64
+tapkey 0
+wait 300
+shot drone_64.png
+tap SAVE
+wait 100
+expect dirty 0
+reboot
+wait 2200
+expect arp_mode 5
+expect dr_length 64
