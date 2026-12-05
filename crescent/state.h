@@ -69,8 +69,8 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_SEQ_LEN, LFODEST_SEQ_RATE, LFODEST_FX2_KA,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
-       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
-    both able to run all 8 effects (Cloudy Spectral restricted to at most one slot at a time). */
+       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
+    both able to run all 8 effects or bypass (FX_NONE); Cloudy Spectral restricted to at most one slot. */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
 enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };

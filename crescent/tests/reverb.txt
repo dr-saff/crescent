@@ -105,3 +105,20 @@ wait 600
 expect peak_db_max -0.3
 expect peak_db_min -40
 
+# Both FX2 (HOME) and FX1 (FX) can be disabled via PRESET -> NONE (8), passing clean dry audio through
+turn PRESET -1
+wait 30
+expect fx2_algo 8
+shot home_fx2_menu.png
+wait 1100
+shot home_fx2_none.png
+tap FX
+turn PRESET 1
+wait 30
+expect fx_algo 8
+peakreset
+tapkey 7
+wait 600
+expect peak_db_max -0.3
+expect peak_db_min -40
+

@@ -198,8 +198,18 @@ static const char *const LFODEST_NAMES[N_LFODEST] = {
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG", "REVERB"
-}; /* Both FX1 (FX) and FX2 (HOME) run all 8 algorithms (Cloudy Spectral restricted to one slot at a time). */
+    "BEADY", "PING PONG", "REVERB", "NONE"
+}; /* Both FX1 (FX) and FX2 (HOME) run all 8 algorithms or NONE (bypass); Cloudy Spectral restricted to one slot. */
+static const uint8_t FX_ORDER[N_FX] = {
+    FX_NONE, FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP,
+    FX_CLOUDY_SPECTRAL, FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB
+};
+static int fx_order_pos(uint8_t algo)
+{
+    int i;
+    for (i = 0; i < N_FX; i++) if (FX_ORDER[i] == algo) return i;
+    return 0;
+}
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
 /* K4 is free on distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
 static const char *const FX_K_LABELS[N_FX][4] = {
@@ -211,6 +221,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"TIME", "SIZE", "DENSITY", "FEEDBACK"},     /* BEADY (SIZE fully up = delay mode) */
     {"TIME", "FEEDBACK", "TONE", "WIDTH"},       /* PING PONG */
     {"DECAY", "LO DAMP", "HI DAMP", "WIDTH"},    /* REVERB */
+    {"", "", "", ""},                            /* NONE (bypass) */
 };
 static const char *const DIST_CRUSH_LABELS[4] = {"RATE", "LEVEL", "BITS", "TONE"};
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
@@ -1051,13 +1062,13 @@ static uint8_t fx_step_algo(uint8_t cur, int32_t e, uint8_t other_algo)
 {
     int32_t dir = e > 0 ? 1 : -1;
     int32_t steps = e > 0 ? e : -e;
-    int32_t v = (int32_t)cur;
+    int32_t pos = fx_order_pos(cur);
     while (steps-- > 0) {
-        v = (v + dir + N_FX) % N_FX;
-        if (v == FX_CLOUDY_SPECTRAL && other_algo == FX_CLOUDY_SPECTRAL)
-            v = (v + dir + N_FX) % N_FX;
+        pos = (pos + dir + N_FX) % N_FX;
+        if (FX_ORDER[pos] == FX_CLOUDY_SPECTRAL && other_algo == FX_CLOUDY_SPECTRAL)
+            pos = (pos + dir + N_FX) % N_FX;
     }
-    return (uint8_t)v;
+    return FX_ORDER[pos];
 }
 
 /* PRESET picks FX family (skipping Cloudy Spectral if the other slot holds it); SELECT = MIX; ALGORITHM cycles
@@ -1084,6 +1095,7 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
         touch_list(slot ? "FX2 ALGORITHM" : "FX1 ALGORITHM", slot ? LIST_FX2 : LIST_FX);
         return 1;
     }
+    if (*algo == FX_NONE) return 0;
     if (k == EN_SELECT) {
         *mix = step01(*mix, e, 0.02f);
         touch_param("MIX");
@@ -1877,11 +1889,12 @@ static void draw_hot_list(void)
         uint8_t other = slot ? patch.fx_algo : patch.fx2_algo;
         int32_t i;
         for (i = 0; i < N_FX; i++) {
+            uint8_t id = FX_ORDER[i];
             int32_t ry = 36 + i * LIST_ROW_H;
-            int on = (i == (int32_t)cur);
-            int locked = (i == FX_CLOUDY_SPECTRAL && other == FX_CLOUDY_SPECTRAL);
+            int on = (id == cur);
+            int locked = (id == FX_CLOUDY_SPECTRAL && other == FX_CLOUDY_SPECTRAL);
             if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
-            cv_text(12, ry + 2, &FONT_S, FX_NAMES[i], on ? C_BLACK : (locked ? C_DIM : CR_YELLOW_DIM));
+            cv_text(12, ry + 2, &FONT_S, FX_NAMES[id], on ? C_BLACK : (locked ? C_DIM : CR_YELLOW_DIM));
             if (locked) {
                 const char *tag = slot ? "FX1" : "FX2";
                 cv_text(228 - text_w(&FONT_XS, tag), ry + 4, &FONT_XS, tag, C_DIM);
@@ -4376,6 +4389,16 @@ static void draw_fx_screen(int slot)
     int32_t i;
 
     title(FX_NAMES[algo]);
+    if (algo == FX_NONE) {
+        const char *bp = "BYPASS";
+        int32_t cy = (CONTENT_Y0 + CONTENT_Y1) / 2;
+        int32_t tw = text_w(&FONT_S, bp);
+        cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
+        cv_line(24, cy, 114 - tw / 2, cy, C_LINE);
+        cv_line(126 + tw / 2, cy, 216, cy, C_LINE);
+        cv_text(120 - tw / 2, cy - 8, &FONT_S, bp, C_DIM);
+        return;
+    }
     select_pct("MIX", fx_slot_mix(slot));
     if (algo == FX_DISTORT) {
         uint8_t dt = dist < N_DIST ? dist : DIST_SCURVE;
@@ -4738,8 +4761,9 @@ void app_frame(void)
         int v_live = voice_any_active(voices);
         int fx1_live = fx_slot_audio_active(0) || v_live;
         int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
-        int fx_anim = screen == SCR_FX && fx1_live;
-        int home_anim = screen == SCR_HOME && fx2_live && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f);
+        int fx_anim = screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live;
+        int home_anim = screen == SCR_HOME && patch.fx2_algo != FX_NONE && fx2_live
+                     && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f);
         int arp_anim = 0, lfo_anim = 0, seq_anim = 0, glo_anim = 0;
         int event_anim = 0;
 
@@ -4814,8 +4838,9 @@ void app_frame(void)
         int fx1_live = fx_slot_audio_active(0) || v_live;
         int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
         uint8_t live = (screen == SCR_EDIT && (v_live || edit_spec_active))
-                    || (screen == SCR_FX && fx1_live)
-                    || (screen == SCR_HOME && fx2_live && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f));
+                    || (screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live)
+                    || (screen == SCR_HOME && patch.fx2_algo != FX_NONE && fx2_live
+                        && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f));
         if (live_was_active && !live) ui_redraw = 1;
         live_was_active = live;
     }

@@ -488,6 +488,13 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
     float dd = (n && sd >= 0) ? (dr1 - dr0) / (float)n : 0.0f;
     uint32_t i;
 
+    if (fx_algo == FX_NONE) {
+        s->last_algo = FX_NONE;
+        s->env_in = 0.0f;
+        s->env_wet = 0.0f;
+        return;
+    }
+
     fx_slot_ensure_mode(s, fx_algo, base_k[0], tempo_bpm);
 
     if (fx_algo == FX_REVERB) {
