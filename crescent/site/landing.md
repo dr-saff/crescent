@@ -1,11 +1,13 @@
 # Crescent
 
-Crescent is an OP-1-style modal polyphonic synthesizer firmware for the M-VAVE FM-1, by **Dr. Saff**. It packs 25
-oscillator engines (24 Plaity engines from Mutable Instruments Plaits and a flash multi-sampler), a
-6-mode self-oscillating filter with pre+post analogue overdrive, continuous-shape ADSR with portamento, 6-shape LFO,
-generative arpeggiators (Arp, Turing, Raintree, Marbly, Drone), a 16-step polyphonic sequencer, dual series stereo FX
-slots on the second core (`FX` + `HOME` — Distort, Cloudy Granular, Cloudy Stretch, Cloudy Looping Delay, Cloudy
-Spectral, Beady, Ping Pong, Cloudy Reverb, and None bypass), and 44.1 kHz stereo USB audio recording.
+Crescent is an OP-1-style modal polyphonic synthesizer firmware for the M-VAVE FM-1, by **Dr. Saff**. It packs 26
+oscillator engines (24 Plaity engines from Mutable Instruments Plaits, Mutable Instruments Rings, and a flash
+multi-sampler), a 6-mode self-oscillating filter with pre+post analogue overdrive, bipolar envelope modulation, and
+negative Comb/Notch resonance, continuous-shape ADSR with portamento, 6-shape LFO, generative arpeggiators (Arp,
+64-step Turing, Raintree, 64-step Marbly, 64-step Drone), a 64-step polyphonic sequencer, dual series stereo FX slots
+on the second core (`FX` + `HOME` — Distort, Cloudy Granular, Cloudy Stretch, Cloudy Looping Delay, Cloudy Spectral,
+Beady, Ping Pong, Gritty Tape Delay, Cloudy Reverb, Ring Mod, Rings, and None bypass), and 44.1 kHz stereo USB audio
+recording.
 
 ![Crescent Home screen on the FM-1](manual/img/screen.png "Crescent on the FM-1's screen")
 
@@ -13,6 +15,7 @@ This is version {{VERSION}}. You install it at your own risk, and the installer 
 
 - [Try it in the browser](emu/). Play Crescent right here, with sound — runs the exact same code as the FM-1.
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
+- [Sample Bank Manager](sampler/). Build, tune, loop, audition, and export custom `.CRSB` multi-sample banks (268 KiB) right in your browser.
 - The [Manual](manual/) covers every screen, encoder role, the `OCT-` + `OCT+` Freeze combo, and rescue mode.
 - [Download {{PKG}}](firmware/{{PKG}}) to flash from the command line: `python3 tools/fm1_install.py {{PKG}}`.
 - The [Source](https://github.com/Dr-Saff/crescent) is MPL-2.0. Built on
