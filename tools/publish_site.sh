@@ -15,11 +15,18 @@ NAME="$(sed -n 's/^name *= *"\([^"]*\)".*/\1/p' "$APP/fm1.toml" | tr 'A-Z' 'a-z'
 if [ -n "${3:-}" ]; then
     PKG="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
     [ -f "$PKG" ] || { echo "publish_site.sh: no package $3"; exit 1; }
+elif [ "$V" = "unstable" ]; then
+    "$PY" "$HERE/tools/build.py" "$APP"
+    PKG="$APP/build/$NAME.fwsc"
 else
     "$PY" "$HERE/tools/build.py" "$APP" --release "$V"
     PKG="$APP/build/$NAME-$V.fwsc"
 fi
-"$PY" "$HERE/tools/build.py" "$APP" --web --release "$V"
+if [ "$V" = "unstable" ]; then
+    "$PY" "$HERE/tools/build.py" "$APP" --web
+else
+    "$PY" "$HERE/tools/build.py" "$APP" --web --release "$V"
+fi
 REMOTE="$(git -C "$APP" remote get-url origin)"
 PREV_TMP="$(mktemp -d)"
 trap 'rm -rf "$PREV_TMP"' EXIT

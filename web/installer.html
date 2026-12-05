@@ -374,7 +374,7 @@ function fmtVerHash(r) {
 function renderVerUi() {
   if (!activeRel) return;
   $("vernum").textContent = fmtVerHash(activeRel);
-  $("verbadge").textContent = activeRel.latest ? t("verlatest") : t("verolder");
+  $("verbadge").textContent = activeRel.unstable ? "" : (activeRel.latest ? t("verlatest") : t("verolder"));
   const pick = $("verpick");
   for (let i = 0; i < pick.options.length && i < releases.length; i++) {
     const r = releases[i];

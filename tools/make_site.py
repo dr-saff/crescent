@@ -122,6 +122,10 @@ def page(md, dst, conf, home):
     subprocess.run(args + (["--home"] if home else []), check=True, capture_output=True)
 
 
+NUM_VER_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
+UNSTABLE_VER = "latest (unstable)"
+
+
 def ver_sort_key(v):
     nums = [int(x) for x in re.findall(r"\d+", v)]
     return (nums, v)
@@ -134,22 +138,34 @@ def main(app, pkg, version, out, prev_dir=None):
     file_name = conf["name"].lower()
     raw = pkg.read_bytes()
     product = product_of(raw)
-    id_re = re.compile(re.escape(conf.get("id_prefix", "FM-1_0")) + r"\d{6}")
-    if not id_re.fullmatch(product):
-        raise SystemExit(f"{pkg}: identity {product!r}: make a release build (tools/build.py {app} --release X.Y)")
+    is_unstable = version == "unstable"
+    id_prefix = conf.get("id_prefix", "FM-1_0")
+    id_re = re.compile(re.escape(id_prefix) + r"\d{6}")
+    dev_id_re = re.compile(re.escape(id_prefix) + r"(?:00|\d{6})")
+    if is_unstable:
+        if not dev_id_re.fullmatch(product):
+            raise SystemExit(f"{pkg}: identity {product!r}: expected {id_prefix}00 or release identity")
+    else:
+        if not id_re.fullmatch(product):
+            raise SystemExit(f"{pkg}: identity {product!r}: make a release build (tools/build.py {app} --release X.Y)")
     if b"FELUCCA-LOADER-1" not in raw:
         raise SystemExit(f"{pkg}: no update loader in it")
     emu = app / "build" / "emu"
     if not (emu / "app.wasm").exists():
         raise SystemExit(f"no {emu}/app.wasm: run tools/build.py {app} --web (needs Emscripten)")
-    name = f"{file_name}-{re.sub(r'[^A-Za-z0-9.-]', '-', version)}.fwsc"
+    unstable_name = f"{file_name}-latest-unstable.fwsc"
+    name = unstable_name if is_unstable else f"{file_name}-{re.sub(r'[^A-Za-z0-9.-]', '-', version)}.fwsc"
     if out.exists():
         shutil.rmtree(out)
     for d in ("install", "firmware"):
         (out / d).mkdir(parents=True)
     shutil.copy(pkg, out / "firmware" / name)
+    if not is_unstable:
+        # Keep the permanent 'latest (unstable)' slot updated to the newest build as well (never persisted as a version).
+        shutil.copy(pkg, out / "firmware" / unstable_name)
     # the resource region beside the package (tools/build.py: fm1.toml resources), checked as the FM-1 checks it
     res_src, res_name = pkg.with_name(pkg.stem + "-res.bin"), Path(name).stem + "-res.bin"
+    unstable_res_name = Path(unstable_name).stem + "-res.bin"
     if res_src.exists():
         from fm1_resources import ResError, payload_of
         try:
@@ -157,13 +173,24 @@ def main(app, pkg, version, out, prev_dir=None):
         except ResError as e:
             raise SystemExit(f"{res_src}: {e}")
         shutil.copy(res_src, out / "firmware" / res_name)
-    # Carry forward previously published releases (from gh-pages firmware/) so the installer can revert to them.
+        if not is_unstable:
+            shutil.copy(res_src, out / "firmware" / unstable_res_name)
     # Prefer FM1B_BUILD (written beside .fwsc by tools/build.py as .build) so the installer matches GLO -> PERF BUILD.
     build_file = pkg.with_suffix(".build")
     pkg_hash = build_file.read_text(encoding="utf-8").strip().upper() if build_file.exists() \
         else hashlib.sha256(raw).hexdigest()[:8].upper()
-    releases = [{"version": version, "hash": pkg_hash, "product": product, "pkg": "../firmware/" + name,
-                 "res": "../firmware/" + res_name if res_src.exists() else None, "latest": True}]
+    unstable_entry = {
+        "version": UNSTABLE_VER, "hash": pkg_hash, "product": product,
+        "pkg": "../firmware/" + unstable_name,
+        "res": ("../firmware/" + unstable_res_name) if res_src.exists() else None,
+        "latest": False, "unstable": True,
+    }
+    # Carry forward ONLY numbered releases (X.Y or X.Y.Z) from gh-pages firmware/ so the dropdown never accumulates
+    # replaced unstable or release-candidate builds.
+    numbered = []
+    if not is_unstable:
+        numbered.append({"version": version, "hash": pkg_hash, "product": product, "pkg": "../firmware/" + name,
+                         "res": "../firmware/" + res_name if res_src.exists() else None, "latest": True})
     if prev_dir:
         pdir = Path(prev_dir)
         prev_hashes = {}
@@ -179,7 +206,10 @@ def main(app, pkg, version, out, prev_dir=None):
             prefix = file_name + "-"
             prev_items = []
             for f in sorted(pdir.glob(f"{prefix}*.fwsc")):
-                if f.name == name:
+                if f.name in (name, unstable_name):
+                    continue
+                pver = f.stem[len(prefix):]
+                if not NUM_VER_RE.fullmatch(pver):
                     continue
                 praw = f.read_bytes()
                 if b"FELUCCA-LOADER-1" not in praw:
@@ -187,7 +217,6 @@ def main(app, pkg, version, out, prev_dir=None):
                 pprod = product_of(praw)
                 if not id_re.fullmatch(pprod):
                     continue
-                pver = f.stem[len(prefix):]
                 phash = prev_hashes.get(pver) or hashlib.sha256(praw).hexdigest()[:8].upper()
                 shutil.copy(f, out / "firmware" / f.name)
                 pres = f.with_name(f.stem + "-res.bin")
@@ -198,7 +227,14 @@ def main(app, pkg, version, out, prev_dir=None):
                 prev_items.append({"version": pver, "hash": phash, "product": pprod, "pkg": "../firmware/" + f.name,
                                    "res": pres_url, "latest": False})
             prev_items.sort(key=lambda r: ver_sort_key(r["version"]), reverse=True)
-            releases.extend(prev_items)
+            numbered.extend(prev_items)
+    if numbered:
+        for i, r in enumerate(numbered):
+            r["latest"] = (i == 0)
+        releases = [numbered[0], unstable_entry] + numbered[1:]
+    else:
+        releases = [unstable_entry]
+    primary = releases[0]
     (out / "firmware" / "releases.json").write_text(json.dumps(releases, indent=2) + "\n", encoding="utf-8")
     # m-bootloader (MIT), which the installer offers to install after the firmware, with its licence
     boot = SRC / "web" / "m-bootloader" / f"fm1-uboot-{MBOOT_VERSION}.fwsc"
@@ -211,10 +247,9 @@ def main(app, pkg, version, out, prev_dir=None):
     html = (SRC / "web" / "installer.html").read_text(encoding="utf-8")
     lib = "\n".join(strip_module((SRC / "web" / f).read_text(encoding="utf-8"))
                     for f in ("fm1ports.js", "fm1pkg.js", "fm1ota.js"))
-    meta = json.dumps({"version": version, "hash": pkg_hash, "product": product, "pkg": "../firmware/" + name,
-                       "backup": bool(conf.get("backup")),
-                       "res": "../firmware/" + res_name if res_src.exists() else None,
-                       "releases": releases,
+    meta = json.dumps({"version": primary["version"], "hash": primary["hash"], "product": primary["product"],
+                       "pkg": primary["pkg"], "backup": bool(conf.get("backup")),
+                       "res": primary["res"], "releases": releases,
                        "boot": {"pkg": "../firmware/" + boot_name, "version": MBOOT_VERSION,
                                 "sha256": hashlib.sha256(boot.read_bytes()).hexdigest()}})
     for mark in ("/*LIB*/", "/*META*/"):
@@ -236,8 +271,10 @@ def main(app, pkg, version, out, prev_dir=None):
     landing = app / "site" / "landing.md"
     if not landing.exists():
         raise SystemExit(f"no {landing}: the site's front page")
+    landing_ver = numbered[0]["version"] if numbered else UNSTABLE_VER
+    landing_pkg = Path(numbered[0]["pkg"]).name if numbered else unstable_name
     filled = out / "_landing.md"                    # the version and the package's file name, known only now
-    filled.write_text(landing.read_text(encoding="utf-8").replace("{{VERSION}}", version).replace("{{PKG}}", name),
+    filled.write_text(landing.read_text(encoding="utf-8").replace("{{VERSION}}", landing_ver).replace("{{PKG}}", landing_pkg),
                       encoding="utf-8")
     page(filled, out / "index.html", conf, True)
     filled.unlink()
