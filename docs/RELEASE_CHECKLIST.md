@@ -56,4 +56,5 @@ and listing it on FM-1 firmware hubs.
 - [ ] **RemoteFM1 (`.rfm1`) iOS build** — test and attach `tools/build.py crescent --rfm1` packages for RemoteFM1 iOS.
 - [ ] **Hosted Web Sample Bank Manager** — publish `web/sampler/` on `gh-pages` so users can build and upload custom CRSB sample banks directly from the browser.
 - [ ] **Multi-slot preset bank** — flash storage for saving, naming, and recalling multiple user patches.
+- [ ] **`v1.0` launch & showcase video** — scripted musical performances from curated presets rendered frame-locked via `crescent_host` (audio + pixel-sharp 240×240 screen visualizations) and composited with titles/callouts (`Pillow` + `ffmpeg`).
 - [ ] **Live `STEP` sequencer editing while running** — edit cursor steps while transport plays alongside `REC` live recording.
