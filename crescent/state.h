@@ -89,6 +89,7 @@ typedef struct {
     float vel;                 /* 0..1: scales the voice's output (TURING's ACCENT, RAINTREE's branch thickness) */
     float accent;              /* 0..1: TURING's accent on this note: opens the filter and drives it (voice.c) */
     float kt_mul, kt_amt;      /* cached keytrack (2^(kt*(note-60)/12) - 1) so fm_exp2f skips unchanged notes */
+    float pitch_cur, pitch_target; /* portamento glide state in fractional MIDI semitones (-1 = unset) */
     int8_t kt_note;
     uint8_t filter_div;        /* per-voice render counters/flags so voice_render_range() is 100% Core-2 reentrant */
     uint8_t osc_was_mod;
@@ -323,9 +324,13 @@ typedef struct {
     uint8_t fx2_dist_type;            /* DIST_* (when fx2_algo == FX_DISTORT) */
     int8_t fx2_pitch;                 /* -24..+24 st (when fx2_algo is Cloudy/Beady) */
     uint8_t fx2_freeze;               /* 0/1 (OCT- + OCT+ freeze on HOME) */
+    /* added 2026-12-05: ENV ALGORITHM (KA) portamento / glide amount (0 = OFF .. 1 = ~1.5 s).
+     * Patches saved before (PATCH_SIZE_V4 bytes) load with portamento = 0.0f. */
+    float portamento;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V3 ((__builtin_offsetof(patch_t, rev_width) + sizeof(float) + 3u) & ~3u)
+#define PATCH_SIZE_V4 ((__builtin_offsetof(patch_t, fx2_freeze) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

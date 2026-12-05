@@ -85,3 +85,36 @@ key 4 up
 key 7 up
 key 11 up
 wait 100
+
+# ENV ALGORITHM (KA) Portamento: default OFF (0%), dial up to 80%, confirm smooth MONO glide between keys 0 and 12.
+tap GLO
+turn SELECT 1
+wait 30
+expect voice_mode 1
+tap ENV
+expect portamento_pct 0
+turn K3 50
+turn ALGO 40
+wait 30
+expect portamento_pct 80
+shot env_porta.png
+# First note lands straight on key 0 (MIDI 53 = 5300 cents)
+key 0 down
+wait 60
+expect voice0_pitch_cent 5300
+# Second note (key 12 = MIDI 65 = 6500 cents) glides smoothly upward (strictly between 5300 and 6500 mid-glide)
+key 12 down
+wait 120
+expect voice0_pitch_cent >5350
+expect voice0_pitch_cent <6450
+# After settling (~1.5 s) it reaches 6500 cents
+wait 1500
+expect voice0_pitch_cent >6450
+key 12 up
+key 0 up
+wait 50
+# Turning ALGO back down disables portamento (0%)
+turn ALGO -40
+wait 30
+expect portamento_pct 0
+

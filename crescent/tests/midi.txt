@@ -70,12 +70,13 @@ expect filter_env_amt_pct 100
 expect filter_keytrack_pct 25
 expect filter_type 1
 
-# 5. Envelope CCs: 73 (0x49) Atk, 75 (0x4B) Dcy, 70 (0x46) Sus, 72 (0x48) Rel, 80 (0x50) Shape
+# 5. Envelope CCs: 73 (0x49) Atk, 75 (0x4B) Dcy, 70 (0x46) Sus, 72 (0x48) Rel, 80 (0x50) Shape, 5 (0x05) Portamento
 midi B0 49 00
 midi B0 4B 7F
 midi B0 46 40
 midi B0 48 40
 midi B0 50 7F
+midi B0 05 40
 wait 10
 expect env_a_ms 1
 expect env_d_ms 4000
@@ -83,6 +84,10 @@ expect env_s_pct 50
 expect env_r_ms >50
 expect env_r_ms <80
 expect env_shape_pct 100
+expect portamento_pct 50
+midi B0 05 00
+wait 10
+expect portamento_pct 0
 
 # 6. LFO CCs: 1 Depth, 81 (0x51) Shape, 82 (0x52) Dest, 83 (0x53) Rate/Div, 84 (0x54) K2, 85 (0x55) K3, 86 (0x56) Cursor
 midi B0 01 40

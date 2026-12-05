@@ -81,6 +81,7 @@ static void patch_defaults(patch_t *p)
     lfo_steps_defaults(p);
     reverb_defaults(p);
     fx2_defaults(p);
+    p->portamento = 0.0f;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -249,13 +250,14 @@ static void settings_load(void)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     int n = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V3 &&
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 &&
          n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
     else {
         if (n == (int)PATCH_SIZE_V1) lfo_steps_defaults(&patch); /* saved before STEPS LFO */
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2) reverb_defaults(&patch); /* saved before HOME reverb */
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3) fx2_defaults(&patch); /* saved before dual FX */
+        if (n != (int)sizeof patch) patch.portamento = 0.0f; /* saved before ENV KA portamento */
     }
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     if (patch.lfo_st_length < 1 || patch.lfo_st_length > LFO_STEPS_MAX) patch.lfo_st_length = 8;
@@ -280,6 +282,7 @@ static void settings_load(void)
         patch.rev_lo_damp = fm_clampf(patch.rev_lo_damp, 0.0f, 1.0f);
         patch.rev_hi_damp = fm_clampf(patch.rev_hi_damp, 0.0f, 1.0f);
         patch.rev_width = fm_clampf(patch.rev_width, 0.0f, 1.0f);
+        patch.portamento = fm_clampf(patch.portamento, 0.0f, 1.0f);
     }
     patch.fx_freeze = 0; /* never boot frozen onto an empty audio buffer */
     patch.fx2_freeze = 0;
@@ -291,6 +294,7 @@ static void settings_load(void)
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
     voice_apply_env_shape(voices, &patch);
+    voice_apply_portamento(&patch);
 }
 
 /* ----------------------------------------------------------------- helpers --- */
@@ -483,8 +487,9 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     float v01 = (float)val * (1.0f / 127.0f);
     int handled = 1;
     switch (cc) {
-    /* LFO Depth (standard Mod Wheel) */
+    /* LFO Depth (standard Mod Wheel) & Portamento Time (standard CC 5) */
     case 1: patch.lfo_depth = v01; break;
+    case 5: patch.portamento = v01; voice_apply_portamento(&patch); break;
     /* Oscillator (SEL) */
     case 20: midi_pending_osc = (int8_t)clampi((int32_t)val, 0, N_OSC - 1); break;
     case 21: patch.osc_k[0] = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
@@ -941,6 +946,12 @@ static int input_env(uint32_t k, int32_t e)
         patch.env_shape = step01(patch.env_shape, e, 0.02f);
         touch_param("SHAPE");
         voice_apply_env_shape(voices, &patch);
+        return 1;
+    }
+    if (k == EN_ALGO && e) {
+        patch.portamento = step01(patch.portamento, e, 0.02f);
+        voice_apply_portamento(&patch);
+        touch_param("PORTAMENTO");
         return 1;
     }
     if (k == EN_K1) { patch.env_a = fm_clampf(patch.env_a + (float)e * 0.01f, 0.001f, 4.0f); touch_param("ATTACK"); changed = 1; }
@@ -2832,12 +2843,26 @@ static void env_shape_text(float shape01, char *out)
     else { itoa_dec((int32_t)(shape01 * 100.0f + 0.5f), out); str_append(out, "%"); }
 }
 
+static void fmt_time(char *t, float sec);
+
 static void draw_env_screen(void)
 {
-    char t[8];
+    char t[16];
     title(0);
     env_shape_text(patch.env_shape, t);
     select_knob("SHAPE", patch.env_shape, t);
+    if (patch.portamento <= 0.001f) {
+        str_set(t, "OFF");
+    } else {
+        fmt_time(t, voice_porta_time_s(patch.portamento));
+        if (!(msg_until && plat_ms() < msg_until)) {
+            char hdr[20];
+            str_set(hdr, "PORTA ");
+            str_append(hdr, t);
+            cv_text(232 - text_w(&FONT_XS, hdr), 6, &FONT_XS, hdr, CR_WHITE);
+        }
+    }
+    algo_knob("PORTA", patch.portamento, t);
     draw_env_shape();
     knob_num(0, "ATK", patch.env_a / 4.0f, 0, 4000, "ms");
     if (lfo_mods(LFODEST_ENV_ATK)) mod_dot(0, patch.env_a / 4.0f + mod_now(LFODEST_ENV_ATK) * 0.5f);
@@ -4761,6 +4786,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "env_s_pct")) *got = (int)(patch.env_s * 100.0f + 0.5f);
     else if (!strcmp(what, "env_r_ms")) *got = (int)(patch.env_r * 1000.0f + 0.5f);
     else if (!strcmp(what, "env_shape_pct")) *got = (int)(patch.env_shape * 100.0f + 0.5f);
+    else if (!strcmp(what, "portamento_pct")) *got = (int)(patch.portamento * 100.0f + 0.5f);
+    else if (!strcmp(what, "voice0_pitch_cent")) *got = (int)(voices[0].pitch_cur * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_depth_pct")) *got = (int)(patch.lfo_depth * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_rate_chz")) *got = (int)(patch.lfo_rate_hz * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_div")) *got = patch.lfo_div;

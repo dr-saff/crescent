@@ -14,10 +14,26 @@ int voice_max_poly(int osc_algo)
     return POLY;
 }
 
+static float porta_amt = 0.0f;
+static float last_played_note = -1.0f;
+
+float voice_porta_time_s(float p01)
+{
+    if (p01 <= 0.001f) return 0.0f;
+    return 0.005f * fm_exp2f(fm_clampf(p01, 0.0f, 1.0f) * 8.23f); /* ~5 ms .. ~1.50 s */
+}
+
+void voice_apply_portamento(const patch_t *p)
+{
+    porta_amt = fm_clampf(p->portamento, 0.0f, 1.0f);
+}
+
 void voice_init_all(voice_t v[POLY])
 {
     int i;
     cur_poly_cap = POLY;
+    porta_amt = 0.0f;
+    last_played_note = -1.0f;
     for (i = 0; i < POLY; i++) {
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
@@ -26,6 +42,8 @@ void voice_init_all(voice_t v[POLY])
         v[i].accent = 0.0f;
         v[i].kt_mul = 0.0f;
         v[i].kt_amt = 0.0f;
+        v[i].pitch_cur = -1.0f;
+        v[i].pitch_target = -1.0f;
         v[i].kt_note = 60;
         v[i].filter_div = 0;
         v[i].osc_was_mod = 0;
@@ -152,26 +170,35 @@ static void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int 
     static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-7.0f, 7.0f, 0.0f}, {-11.0f, 0.0f, 11.0f}};
     static const float GAIN[3] = {1.0f, 0.71f, 0.58f};
     int n = mono_voices(), j;
+    int glide = (porta_amt > 0.001f && last_played_note >= 0.0f);
     for (j = 0; j < n; j++) {
         voice_t *vv = &v[j];
-        float note_f = (float)note + (cents + DETUNE[n - 1][j]) * 0.01f;
+        float det = DETUNE[n - 1][j] * 0.01f;
+        float note_f = (float)note + cents * 0.01f + det;
         if (vv->note == VOICE_CLAIMED) continue;
         vv->note = note;
         vv->vel = fm_clampf(vel, 0.0f, 1.0f) * GAIN[n - 1];
         vv->accent = next_accent;
-        voice_freq(vv, note_f, 44100.0f);
+        vv->pitch_target = note_f;
+        if (!glide)
+            vv->pitch_cur = note_f;
+        else if (vv->pitch_cur < 0.0f)
+            vv->pitch_cur = last_played_note + det;
         if (retrigger || !vv->gate_on) {
             vv->gate_on = 1;
             vv->age = now_ms;
             vv->filter_div = 0;
-            plaits_voice_note_on(vv->plaits_storage.bytes, note_f);
-            osc_sampler_note_on(&vv->sampler, note_f, 44100.0f);
+            voice_freq(vv, vv->pitch_cur, 44100.0f);
+            plaits_voice_note_on(vv->plaits_storage.bytes, vv->pitch_cur);
+            osc_sampler_note_on(&vv->sampler, vv->pitch_cur, 44100.0f);
             envelope_adsr_gate_on(&vv->env);
-        } else {
+        } else if (!glide) {
+            voice_freq(vv, note_f, 44100.0f);
             plaits_voice_set_note(vv->plaits_storage.bytes, note_f);
         }
     }
     if (retrigger) voice_attacks++;
+    last_played_note = (float)note + cents * 0.01f;
     mono_cur = note;
     mono_vel = vel;
 }
@@ -197,6 +224,7 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     int i, free_i = -1, oldest_i = 0, lim = cur_poly_cap <= POLY ? (int)cur_poly_cap : POLY;
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
+    int was_active;
     if (vmode != VMODE_POLY) {
         mono_stack_push(note);
         mono_play(v, note, cents, velocity01, 1, now_ms);
@@ -209,16 +237,24 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
         if (v[i].age < oldest_age) { oldest_age = v[i].age; oldest_i = i; }
     }
     i = free_i >= 0 ? free_i : oldest_i;
+    was_active = (v[i].note != NOTE_NONE && v[i].pitch_cur >= 0.0f);
     v[i].note = note;
     v[i].gate_on = 1;
     v[i].age = now_ms;
     v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
     v[i].accent = next_accent;
     v[i].filter_div = 0;
+    v[i].pitch_target = note_f;
+    if (porta_amt > 0.001f && last_played_note >= 0.0f) {
+        if (!was_active) v[i].pitch_cur = last_played_note;
+    } else {
+        v[i].pitch_cur = note_f;
+    }
+    last_played_note = note_f;
     voice_attacks++;
-    voice_freq(&v[i], note_f, 44100.0f);
-    plaits_voice_note_on(v[i].plaits_storage.bytes, note_f);
-    osc_sampler_note_on(&v[i].sampler, note_f, 44100.0f);
+    voice_freq(&v[i], v[i].pitch_cur, 44100.0f);
+    plaits_voice_note_on(v[i].plaits_storage.bytes, v[i].pitch_cur);
+    osc_sampler_note_on(&v[i].sampler, v[i].pitch_cur, 44100.0f);
     envelope_adsr_gate_on(&v[i].env);
     return i;
 }
@@ -258,8 +294,13 @@ int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01)
             v[i].note = to;
             v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
             v[i].accent = next_accent;
-            voice_freq(&v[i], (float)to, 44100.0f);
-            plaits_voice_set_note(v[i].plaits_storage.bytes, (float)to);
+            v[i].pitch_target = (float)to;
+            if (porta_amt <= 0.001f) {
+                v[i].pitch_cur = (float)to;
+                voice_freq(&v[i], (float)to, 44100.0f);
+                plaits_voice_set_note(v[i].plaits_storage.bytes, (float)to);
+            }
+            last_played_note = (float)to;
             return 1;
         }
     return 0;
@@ -270,9 +311,12 @@ void voice_all_off(voice_t v[POLY])
     int i;
     mono_n = 0;
     mono_cur = NOTE_NONE;
+    last_played_note = -1.0f;
     for (i = 0; i < POLY; i++) {
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
+        v[i].pitch_cur = -1.0f;
+        v[i].pitch_target = -1.0f;
         v[i].sampler.active = 0;
         plaits_voice_note_off(v[i].plaits_storage.bytes);
         filter_multi_reset(&v[i].filter);
@@ -337,11 +381,17 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     float base_drive = p->filter_drive;
     float base_kt = p->filter_keytrack;
     float base_env_amt = p->filter_env_amt;
+    float porta_alpha = 1.0f;
     uint8_t ftype = p->filter_type;
     int algo = p->osc_algo;
     uint32_t s;
 
     if (n == 0u) return;
+    if (p->portamento > 0.001f) {
+        float tau = voice_porta_time_s(p->portamento) * 0.35f;
+        float dt = 8.0f / (sample_rate > 1.0f ? sample_rate : 44100.0f);
+        porta_alpha = fm_clampf(dt / (tau + dt), 0.0001f, 1.0f);
+    }
     if (v0 < 0) v0 = 0;
     if (v1 > POLY) v1 = POLY;
 
@@ -402,6 +452,18 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
 
             do_filter = (vv->filter_div == 0u);
             if (++vv->filter_div >= 8u) vv->filter_div = 0u;
+
+            if (do_filter && vv->pitch_cur != vv->pitch_target) {
+                float diff = vv->pitch_target - vv->pitch_cur;
+                if (porta_alpha >= 0.999f || fm_fabsf(diff) < 0.002f)
+                    vv->pitch_cur = vv->pitch_target;
+                else
+                    vv->pitch_cur += diff * porta_alpha;
+                if (plaits)
+                    plaits_voice_set_note(vv->plaits_storage.bytes, vv->pitch_cur);
+                else if (algo == OSC_SAMPLER)
+                    osc_sampler_set_pitch(&vv->sampler, vv->pitch_cur, sample_rate);
+            }
 
             if (do_filter && env_mod) {
                 if (!env_ready) {

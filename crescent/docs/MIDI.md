@@ -55,6 +55,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **70** | Sustain (`K3`) | `0–127` → `0–100%` |
 | **72** | Release (`K4`) | `0–127` → **log** `1 ms – 4.0 s` |
 | **80** | Curve Shape (`SELECT`) | `0–127` → Exp (`0`) ↔ Linear (`64`) ↔ Log (`127`) |
+| **5** | Portamento Time (`ALGORITHM` / `KA`) | `0` OFF, `1–127` → **exp** `~5 ms – 1.5 s` glide |
 
 ### LFO (`LFO`)
 

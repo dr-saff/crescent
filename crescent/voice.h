@@ -25,6 +25,8 @@ void voice_set_algo(voice_t v[POLY], int algo);
 void voice_apply_osc_k(voice_t v[POLY], const patch_t *p);
 void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate);
 void voice_apply_env_shape(voice_t v[POLY], const patch_t *p);
+void voice_apply_portamento(const patch_t *p);
+float voice_porta_time_s(float p01);
 void voice_set_filter_type(voice_t v[POLY], uint8_t type);
 void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank);
 
