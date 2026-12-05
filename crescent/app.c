@@ -363,8 +363,11 @@ typedef struct {
     /* DRONE's (added after the first saves: a save without them loads, DRONE at its defaults) */
     uint8_t dr_div, dr_length, dr_dest, pad3;
     float dr_dejavu, dr_depth;
+    /* 64-step Turing full shift register (added for v0.9+: older saves load low 16 bits from tm_reg) */
+    uint64_t tm_reg64;
 } arp_saved_t;
 #define ARP_SAVED_V1 ((int)__builtin_offsetof(arp_saved_t, dr_div)) /* a save from before DRONE */
+#define ARP_SAVED_V2 ((int)__builtin_offsetof(arp_saved_t, tm_reg64)) /* a save from before 64-step TURING */
 
 static void arp_pack(arp_saved_t *s)
 {
@@ -373,7 +376,9 @@ static void arp_pack(arp_saved_t *s)
     s->magic = ARP_SAVED_MAGIC;
     s->mode = arp.mode; s->direction = arp.direction; s->subdiv = arp.subdiv; s->octaves = arp.octaves;
     s->hold = arp.hold; s->gate_len = arp.gate_len;
-    s->tm_length = arp.tm_length; s->tm_range = arp.tm_range; s->tm_reg = arp.tm.shift_register;
+    s->tm_length = arp.tm_length; s->tm_range = arp.tm_range;
+    s->tm_reg = (uint16_t)(arp.tm.shift_register & 0xFFFFu);
+    s->tm_reg64 = arp.tm.shift_register;
     s->tm_accent = arp.tm_accent; s->tm_legato = arp.tm_legato; s->tm_prob = arp.tm.probability;
     s->mb_length = arp.mb.length; s->mb_gates = arp.mb.gates; s->mb_deja_vu = arp.mb.deja_vu;
     s->mb_spread = arp.mb.spread; s->mb_bias = arp.mb.bias;
@@ -385,9 +390,9 @@ static void arp_pack(arp_saved_t *s)
 
 static void arp_apply_loaded(const arp_saved_t *s, int got)
 {
-    if ((got != (int)sizeof *s && got != ARP_SAVED_V1) || s->magic != ARP_SAVED_MAGIC) return; /* none: the
+    if ((got != (int)sizeof *s && got != ARP_SAVED_V2 && got != ARP_SAVED_V1) || s->magic != ARP_SAVED_MAGIC) return; /* none: the
         defaults arp_init set */
-    if (got == (int)sizeof *s) {
+    if (got == (int)sizeof *s || got == ARP_SAVED_V2) {
         arp.dr_div = (uint8_t)(s->dr_div < N_LFODIV ? s->dr_div : LFODIV_1BAR);
         arp.dr_length = (uint8_t)clampi(s->dr_length, 1, MARBLES_MAX_LEN);
         arp.dr_dest = (uint8_t)(s->dr_dest < N_LFODEST ? s->dr_dest : LFODEST_CUTOFF);
@@ -398,10 +403,10 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
     arp.subdiv = (uint8_t)(s->subdiv < N_ARPSUBDIV ? s->subdiv : 2);
     arp.octaves = (uint8_t)clampi(s->octaves, 1, 4);
     arp.gate_len = fm_clampf(s->gate_len, 0.0f, 1.0f);
-    arp.tm_length = (uint8_t)clampi(s->tm_length, 1, 16);
+    arp.tm_length = (uint8_t)clampi(s->tm_length, 1, TM_MAX_LEN);
     tm_set_length(&arp.tm, arp.tm_length);
     arp.tm_range = (uint8_t)clampi(s->tm_range, 1, 4);
-    arp.tm.shift_register = s->tm_reg;
+    arp.tm.shift_register = (got == (int)sizeof *s) ? s->tm_reg64 : (uint64_t)s->tm_reg;
     arp.tm_accent = fm_clampf(s->tm_accent, 0.0f, 1.0f);
     arp.tm_legato = fm_clampf(s->tm_legato, 0.0f, 1.0f);
     tm_set_probability(&arp.tm, fm_clampf(s->tm_prob, 0.0f, 1.0f));
@@ -837,7 +842,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX] = (int8_t)clampi(((int32_t)val - 64) * 100 / 63, -100, 100);
         break;
     case 85:
-        if (patch.lfo_shape == LFO_TURING) patch.lfo_tm_length = (uint8_t)clampi((int32_t)val, 1, 16);
+        if (patch.lfo_shape == LFO_TURING) patch.lfo_tm_length = (uint8_t)clampi((int32_t)val, 1, TM_MAX_LEN);
         else if (patch.lfo_shape == LFO_MARBLES) patch.lfo_mb_length = (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN);
         else if (patch.lfo_shape == LFO_STEPS) {
             patch.lfo_st_length = (uint8_t)clampi((int32_t)val, 1, LFO_STEPS_MAX);
@@ -924,7 +929,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 107:
         if (arp.mode == ARP_ARPEGGIATE) arp_hold_set(&arp, (uint8_t)(val >= 64u));
         else if (arp.mode == ARP_TURING) {
-            arp.tm_length = (uint8_t)clampi((int32_t)val, 1, 16);
+            arp.tm_length = (uint8_t)clampi((int32_t)val, 1, TM_MAX_LEN);
             tm_set_length(&arp.tm, arp.tm_length);
         } else if (arp.mode == ARP_RAINTREE) {
             midi_pending_rt_topo = (int8_t)clampi((int32_t)val, 0, N_RT_TOPOLOGY - 1);
@@ -1088,6 +1093,47 @@ static int input_seq(uint32_t k, int32_t e)
     return 0;
 }
 
+/* Non-linear symmetric PROB taper for TURING (ARP & LFO): fine sub-1% resolution near 0% (LOCK) and 100% (x2 LOCK)
+ * for slowly evolving 16..64-step melodies, while keeping the full 50-click sweep from LOCK to x2 LOCK and storing
+ * exact linear probability (0..1) in patch/arp state for full save & MIDI compatibility. */
+static const float TM_PROB_STEPS[] = {
+    0.000f, 0.001f, 0.002f, 0.003f, 0.005f, 0.007f, 0.010f, 0.015f,
+    0.020f, 0.030f, 0.040f, 0.050f, 0.060f, 0.080f, 0.100f, 0.120f,
+    0.150f, 0.180f, 0.200f, 0.240f, 0.280f, 0.320f, 0.360f, 0.400f,
+    0.450f, 0.500f, 0.550f, 0.600f, 0.640f, 0.680f, 0.720f, 0.760f,
+    0.800f, 0.820f, 0.850f, 0.880f, 0.900f, 0.920f, 0.940f, 0.950f,
+    0.960f, 0.970f, 0.980f, 0.985f, 0.990f, 0.993f, 0.995f, 0.997f,
+    0.998f, 0.999f, 1.000f
+};
+#define TM_PROB_N ((int)(sizeof TM_PROB_STEPS / sizeof TM_PROB_STEPS[0]))
+
+static float step_tm_prob(float cur, int32_t e)
+{
+    int i, best = 0;
+    float best_d = 2.0f;
+    for (i = 0; i < TM_PROB_N; i++) {
+        float d = fm_fabsf(cur - TM_PROB_STEPS[i]);
+        if (d < best_d) { best_d = d; best = i; }
+    }
+    best = (int)clampi(best + e, 0, TM_PROB_N - 1);
+    return TM_PROB_STEPS[best];
+}
+
+static float tm_prob_to_knob01(float p)
+{
+    int i;
+    if (p <= 0.0f) return 0.0f;
+    if (p >= 1.0f) return 1.0f;
+    for (i = 0; i < TM_PROB_N - 1; i++) {
+        if (p <= TM_PROB_STEPS[i + 1]) {
+            float span = TM_PROB_STEPS[i + 1] - TM_PROB_STEPS[i];
+            float frac = span > 1e-6f ? (p - TM_PROB_STEPS[i]) / span : 0.0f;
+            return ((float)i + frac) / (float)(TM_PROB_N - 1);
+        }
+    }
+    return 1.0f;
+}
+
 /* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLY/DRONE; SELECT is consistently LENGTH on
  * TURING/MARBLY/DRONE (matching SEQ STEP), HOLD on ARPEGGIATE, and TREE topology on RAINTREE. */
 static int input_arp(uint32_t k, int32_t e)
@@ -1109,7 +1155,7 @@ static int input_arp(uint32_t k, int32_t e)
             touch_param("ARP HOLD");
         } else if (arp.mode == ARP_TURING) {
             uint32_t f = plat_lock();
-            arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, 16);
+            arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, TM_MAX_LEN);
             tm_set_length(&arp.tm, arp.tm_length);
             plat_unlock(f);
             touch_param("LENGTH");
@@ -1137,7 +1183,7 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K3) { arp.gate_len = step01(arp.gate_len, e, 0.02f); touch_param("GATE LENGTH"); }
         else if (k == EN_K4 && e) { arp.direction = (uint8_t)step_enum(arp.direction, e, N_ARPDIR); touch_param("ARP DIRECTION"); }
     } else if (arp.mode == ARP_TURING) { /* SELECT LENGTH, K1 PROB, K2 ACCENT, K3 LEGATO, K4 RANGE */
-        if (k == EN_K1) { tm_set_probability(&arp.tm, step01(arp.tm.probability, e, 0.02f)); touch_param("PROBABILITY"); }
+        if (k == EN_K1) { tm_set_probability(&arp.tm, step_tm_prob(arp.tm.probability, e)); touch_param("PROBABILITY"); }
         else if (k == EN_K2) { arp.tm_accent = step01(arp.tm_accent, e, 0.02f); touch_param("ACCENT"); }
         else if (k == EN_K3) { arp.tm_legato = step01(arp.tm_legato, e, 0.02f); touch_param("LEGATO"); }
         else if (k == EN_K4) { arp.tm_range = (uint8_t)clampi(arp.tm_range + e, 1, 4); touch_param("RANGE"); }
@@ -1350,8 +1396,8 @@ static int input_lfo(uint32_t k, int32_t e)
     /* the stepped ones alike (and as DRONE): K1 RATE, K2 the randomness (or STEPS' value), K3 LENGTH, K4 DEPTH */
     if (sh == LFO_TURING) { /* DEPTH is the module's SCALE */
         if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
-        if (k == EN_K2) { patch.lfo_tm_prob = step01(patch.lfo_tm_prob, e, 0.02f); touch_param("PROBABILITY"); return 1; }
-        if (k == EN_K3) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, 16); touch_param("LENGTH"); return 1; }
+        if (k == EN_K2) { patch.lfo_tm_prob = step_tm_prob(patch.lfo_tm_prob, e); touch_param("PROBABILITY"); return 1; }
+        if (k == EN_K3) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, TM_MAX_LEN); touch_param("LENGTH"); return 1; }
         return 0;
     }
     if (sh == LFO_STEPS) { /* a step sequence of levels: ALGORITHM picks the step, K2 sets its level */
@@ -1758,13 +1804,16 @@ static float lfo_asr_period(void) { return patch.lfo_asr_attack + patch.lfo_asr_
 
 /* TURING's register rotated left by k within its L bits, as a level 0..1: its value k steps from now, while the
  * loop holds (what the drawing shows in each cell). */
-static float lfo_tm_level(uint16_t reg, uint8_t L, uint8_t k)
+static float lfo_tm_level(uint64_t reg, uint8_t L, uint8_t k)
 {
-    uint16_t mask = (uint16_t)((1u << L) - 1u);
+    uint64_t mask = tm__mask(L);
+    uint8_t bits = L < 16 ? L : 16;
+    uint32_t dmask = (1u << bits) - 1u;
+    if (L < 1) L = 1;
     reg &= mask;
     k = (uint8_t)(k % L);
-    if (k) reg = (uint16_t)(((reg << k) | (reg >> (L - k))) & mask);
-    return (float)reg / (float)mask;
+    if (k) reg = ((reg << k) | (reg >> (L - k))) & mask;
+    return (float)(uint32_t)(reg & (uint64_t)dmask) / (float)dmask;
 }
 
 /* One step of TURING or MARBLES: a new target level, -1..1 before depth. */
@@ -2216,6 +2265,29 @@ static void knob_bipolar_pct(int32_t col, const char *label, float value_m11)
     knob_bipolar_pct_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value_m11);
 }
 
+static void knob_tm_prob(int32_t col, float p)
+{
+    if (p <= 0.0f) { knob(col, "PROB", 0.0f, "LOCK"); return; }
+    if (p >= 1.0f) { knob(col, "PROB", 1.0f, "x2 LOCK"); return; }
+    {
+        char t[10], frac[4];
+        int32_t tenths = (int32_t)(p * 1000.0f + 0.5f);
+        if (tenths < 1) tenths = 1;
+        if (tenths > 999) tenths = 999;
+        if (tenths < 100 || (tenths > 980 && (tenths % 10) != 0)) {
+            itoa_dec(tenths / 10, t);
+            str_append(t, ".");
+            itoa_dec(tenths % 10, frac);
+            str_append(t, frac);
+            str_append(t, "%");
+        } else {
+            itoa_dec((tenths + 5) / 10, t);
+            str_append(t, "%");
+        }
+        knob(col, "PROB", tm_prob_to_knob01(p), t);
+    }
+}
+
 static void knob_num_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, float lo, float hi,
                          const char *unit)
 {
@@ -2523,26 +2595,38 @@ static void draw_raintree(void)
  * cell, a 0 an outline; cells past LENGTH are left out. Redrawn continuously while showing (app_frame). */
 static void draw_turing_grid(void)
 {
-    const int32_t gap = 6, cols = 4, cell = (CONTENT_Y1 - CONTENT_Y0 - 3 * gap) / 4; /* 4 rows fill the height */
-    const int32_t gw = cols * cell + (cols - 1) * gap;
     uint32_t f = plat_lock();
     uint8_t pos = arp.tm_pos;
-    uint16_t reg = arp.tm.shift_register;
+    uint64_t reg = arp.tm.shift_register;
     int L = arp.tm.length ? arp.tm.length : 1;
     plat_unlock(f);
-    int j;
-    int32_t rows = (L + cols - 1) / cols, gh = rows * cell + (rows - 1) * gap;
-    const int32_t x0 = 120 - gw / 2, y0 = (CONTENT_Y0 + CONTENT_Y1) / 2 - gh / 2; /* centred both ways */
-    int running = arp.held_n > 0;
-    int head = pos % L;
-    for (j = 0; j < L; j++) {
-        int32_t x = x0 + (j % cols) * (cell + gap), y = y0 + (j / cols) * (cell + gap);
-        int k = (((int)pos - j) % L + L) % L;
-        int bit = (reg >> k) & 1;
-        int active = running && j == head;
-        if (bit) cv_rect(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW);
-        else outline(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW_DIM);
-        if (active && !bit) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
+    int32_t cols, gap, cell;
+    if (L <= 16) {
+        cols = 4; gap = 5; cell = 24;
+    } else if (L <= 32) {
+        cols = 8; gap = 4; cell = 20;
+    } else {
+        cols = 8; gap = 3; cell = 12;
+    }
+    {
+        int j;
+        int32_t rows = (L + cols - 1) / cols;
+        int32_t gw = cols * cell + (cols - 1) * gap;
+        int32_t gh = rows * cell + (rows - 1) * gap;
+        const int32_t gy0 = 32, gy1 = 156; /* clears top-right TURING title and bottom K1-K4 dials */
+        const int32_t x0 = 120 - gw / 2;
+        const int32_t y0 = (gy0 + gy1) / 2 - gh / 2;
+        int running = arp.held_n > 0;
+        int head = pos % L;
+        for (j = 0; j < L; j++) {
+            int32_t x = x0 + (j % cols) * (cell + gap), y = y0 + (j / cols) * (cell + gap);
+            int k = (((int)pos - j) % L + L) % L;
+            int bit = (int)((reg >> k) & 1ULL);
+            int active = running && j == head;
+            if (bit) cv_rect(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW);
+            else outline(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW_DIM);
+            if (active && !bit && cell >= 6) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
+        }
     }
 }
 
@@ -3062,14 +3146,12 @@ static void draw_arp_screen(void)
         knob(3, "DIR", (float)arp.direction / (float)(N_ARPDIR - 1), ARPDIR_NAMES[arp.direction]);
         if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, (float)arp.direction / (float)(N_ARPDIR - 1) + mod_now(LFODEST_ARPK4) * (2.0f / (float)(N_ARPDIR - 1)));
     } else if (arp.mode == ARP_TURING) {
-        select_num("LENGTH", (float)(arp.tm_length - 1) / 15.0f, 1, 16, "");
+        select_num("LENGTH", (float)(arp.tm_length - 1) / (float)(TM_MAX_LEN - 1), 1, TM_MAX_LEN, "");
         draw_turing_grid();
         {
             static const char *const RANGE_TXT[4] = {"1 OCT", "2 OCT", "3 OCT", "4 OCT"};
-            if (arp.tm.probability <= 0.0f) knob(0, "PROB", 0.0f, "LOCK");
-            else if (arp.tm.probability >= 1.0f) knob(0, "PROB", 1.0f, "x2 LOCK"); /* every bit flips: 2x length */
-            else knob_pct(0, "PROB", arp.tm.probability);
-            if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.tm.probability + mod_now(LFODEST_ARPK1));
+            knob_tm_prob(0, arp.tm.probability);
+            if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, tm_prob_to_knob01(fm_clampf(arp.tm.probability + mod_now(LFODEST_ARPK1), 0.0f, 1.0f)));
             knob_pct(1, "ACCENT", arp.tm_accent);
             if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.tm_accent + mod_now(LFODEST_ARPK2));
             knob_pct(2, "LEGATO", arp.tm_legato);
@@ -3853,18 +3935,19 @@ static void draw_lfo_steps(void)
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
     int turing = patch.lfo_shape == LFO_TURING, steps = patch.lfo_shape == LFO_STEPS;
     /* MARBLES past LOCK (DEJA VU shuffles): the loop's values stay in their order, the read head jumps among them */
-    uint8_t L = turing ? lfo_tm.length : (steps ? patch.lfo_st_length : lfo_mb_seq.length), j;
-    uint8_t head = turing ? (uint8_t)(lfo_tm_pos % L) : (steps ? (uint8_t)(lfo_st_pos % L) : marbles_rseq_cell(&lfo_mb_seq, lfo_mb_seq.step));
+    uint8_t L = turing ? patch.lfo_tm_length : (steps ? patch.lfo_st_length : patch.lfo_mb_length), j;
+    uint8_t head;
     int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0;
     float amp = (float)(y1 - y0) / 2.0f;
-    if (turing && L != patch.lfo_tm_length) L = patch.lfo_tm_length; /* the next step applies it: show it now */
-    cw = (x1 - x0) / (L ? L : 1); if (cw > 28) cw = 28; /* across the width, centred */
+    if (L < 1) L = 1;
+    head = turing ? (uint8_t)(lfo_tm_pos % L) : (steps ? (uint8_t)(lfo_st_pos % L) : (uint8_t)(marbles_rseq_cell(&lfo_mb_seq, lfo_mb_seq.step) % L));
+    cw = (x1 - x0) / L; if (cw > 28) cw = 28; if (cw < 2) cw = 2; /* across the width, centred */
     xs = 120 - (cw * L) / 2;
     cv_line(x0, cy, x1, cy, C_LINE);
     for (j = 0; j < L; j++) {
         float lv;
         int32_t x = xs + j * cw, y;
-        if (turing) lv = (lfo_tm_level(lfo_tm.shift_register, lfo_tm.length, (uint8_t)((j + L - head) % L)) * 2.0f - 1.0f) * patch.lfo_depth;
+        if (turing) lv = (lfo_tm_level(lfo_tm.shift_register, L, (uint8_t)((j + L - head) % L)) * 2.0f - 1.0f) * patch.lfo_depth;
         else if (steps) lv = (float)patch.lfo_st_val[j] * 0.01f; /* the values as set: DEPTH scales them after */
         else { /* MARBLES: every value in its own cell, whatever DEJA VU does (marbles_rseq_cell) */
             uint8_t sl = 0, q;
@@ -3914,10 +3997,8 @@ static void draw_lfo_screen(void)
     if (sh == LFO_TURING) {
         draw_lfo_steps();
         knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
-        if (patch.lfo_tm_prob <= 0.0f) knob(1, "PROB", 0.0f, "LOCK");
-        else if (patch.lfo_tm_prob >= 1.0f) knob(1, "PROB", 1.0f, "x2 LOCK");
-        else knob_pct(1, "PROB", patch.lfo_tm_prob);
-        knob_num(2, "LENGTH", (float)(patch.lfo_tm_length - 1) / 15.0f, 1, 16, "");
+        knob_tm_prob(1, patch.lfo_tm_prob);
+        knob_num(2, "LENGTH", (float)(patch.lfo_tm_length - 1) / (float)(TM_MAX_LEN - 1), 1, TM_MAX_LEN, "");
     } else if (sh == LFO_STEPS) {
         int8_t v = patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX];
         draw_lfo_steps();
@@ -5306,7 +5387,7 @@ void app_frame(void)
     {
         static uint8_t last_tm_pos = 0xFFu, last_seq_head = 0xFFu, last_dr_beat = 0xFFu;
         static uint8_t last_lfo_step = 0xFFu;
-        static uint16_t last_tm_reg = 0xFFFFu, last_lfo_reg = 0xFFFFu;
+        static uint64_t last_tm_reg = ~0ULL, last_lfo_reg = ~0ULL;
         static int8_t last_arp_note = -2, last_dr_notes[POLY] = {-2, -2, -2, -2};
         static uint8_t last_arp_held_nz = 2u;
         static uint32_t last_glo_ms;
@@ -5324,7 +5405,7 @@ void app_frame(void)
             if (held_nz != last_arp_held_nz) { last_arp_held_nz = held_nz; event_anim = 1; }
             if (arp.mode == ARP_TURING) {
                 uint8_t pos = arp.tm_pos;
-                uint16_t reg = arp.tm.shift_register;
+                uint64_t reg = arp.tm.shift_register;
                 if (pos != last_tm_pos || reg != last_tm_reg) {
                     last_tm_pos = pos; last_tm_reg = reg; event_anim = 1;
                 }
@@ -5489,6 +5570,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "lfo_rate_chz")) *got = (int)(patch.lfo_rate_hz * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_div")) *got = patch.lfo_div;
     else if (!strcmp(what, "lfo_tm_prob_pct")) *got = (int)(patch.lfo_tm_prob * 100.0f + 0.5f);
+    else if (!strcmp(what, "lfo_tm_prob_pmil")) *got = (int)(patch.lfo_tm_prob * 1000.0f + 0.5f);
     else if (!strcmp(what, "lfo_tm_length")) *got = patch.lfo_tm_length;
     else if (!strcmp(what, "lfo_mb_dejavu_pct")) *got = (int)(patch.lfo_mb_dejavu * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_mb_length")) *got = patch.lfo_mb_length;
@@ -5511,6 +5593,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
     else if (!strcmp(what, "tm_length")) *got = arp.tm.length;
+    else if (!strcmp(what, "tm_prob_pmil")) *got = (int)(arp.tm.probability * 1000.0f + 0.5f);
+    else if (!strcmp(what, "tm_reg_hi_nz")) *got = ((arp.tm.shift_register >> 32) != 0ULL) ? 1 : 0;
     else if (!strcmp(what, "tm_pos_mark")) { lfo_mark = (float)arp.tm_pos; *got = 0; }
     else if (!strcmp(what, "tm_pos_moved")) *got = (arp.tm_pos != (uint8_t)lfo_mark) ? 1 : 0;
     else if (!strcmp(what, "tm_accent_pct")) *got = (int)(arp.tm_accent * 100.0f + 0.5f);

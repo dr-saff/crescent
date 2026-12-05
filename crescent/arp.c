@@ -839,12 +839,12 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
 /* --------------------------------------------------------------- turing --- */
 /* The register rotated right by `by` within its `len` bits: another read of the same loop, as the module's
  * expanders take theirs (Volts weights bits into a second CV; Pulses gates from single bits). */
-static uint16_t tm_rot(uint16_t reg, uint8_t len, uint8_t by)
+static uint64_t tm_rot(uint64_t reg, uint8_t len, uint8_t by)
 {
-    uint16_t mask = (uint16_t)((1u << len) - 1u);
+    uint64_t mask = tm__mask(len);
     by = (uint8_t)(by % len);
     reg &= mask;
-    return by ? (uint16_t)(((reg >> by) | (reg << (len - by))) & mask) : reg;
+    return by ? (((reg >> by) | (reg << (len - by))) & mask) : reg;
 }
 
 /* One clock of the TURING arp. Bit 0 gates (the module's pulse output); the whole register picks the pitch over
@@ -856,7 +856,7 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
     int8_t sorted[ARP_MAX_HELD];
     int n = held_sorted(a, sorted);
     uint8_t L, oct, octs, eff_len;
-    uint16_t reg;
+    uint64_t reg;
     int pool, deg;
     int8_t note;
     float vel, tie_v, saved_prob, eff_accent, eff_legato;
@@ -872,7 +872,7 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
         return;
     }
 
-    eff_len = (uint8_t)arp_mod_step((int)a->tm_length, mod ? mod_at(mod, LFODEST_ARPKS) : 0.0f, 8.0f, 1, 16);
+    eff_len = (uint8_t)arp_mod_step((int)a->tm_length, mod ? mod_at(mod, LFODEST_ARPKS) : 0.0f, 8.0f, 1, TM_MAX_LEN);
     tm_set_length(&a->tm, eff_len);
     saved_prob = a->tm.probability;
     if (mod) a->tm.probability = fm_clampf(saved_prob + mod_at(mod, LFODEST_ARPK1), 0.0f, 1.0f);
@@ -881,7 +881,7 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
     L = a->tm.length;
     a->tm_pos = (uint8_t)((a->tm_pos + 1) % L); /* for the drawing only (app.c) */
 
-    if (!(reg & 1u)) {                      /* a rest: an untied note ends here, a tied one holds through it */
+    if (!(reg & 1ULL)) {                    /* a rest: an untied note ends here, a tied one holds through it */
         if (!a->tm_tie && a->sounding_note != NOTE_NONE) {
             voice_note_off(v, a->sounding_note);
             a->sounding_note = NOTE_NONE;
@@ -898,11 +898,11 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
     oct = (uint8_t)(deg / n);
     note = (int8_t)fm_clampf((float)(sorted[deg % n] + 12 * ((int)oct - (int)(octs - 1) / 2)), 0.0f, 127.0f);
 
-    accent = (int)(tm_rot(reg, L, (uint8_t)(L / 2)) & 1u);
+    accent = (int)(tm_rot(reg, L, (uint8_t)(L / 2)) & 1ULL);
     vel = accent ? 1.0f : 1.0f - 0.75f * eff_accent;
     {
         uint8_t bits = L < 3 ? L : 3;
-        uint16_t t = tm_rot(reg, L, (uint8_t)((3u * L) / 4u)) & (uint16_t)((1u << bits) - 1u);
+        uint32_t t = (uint32_t)(tm_rot(reg, L, (uint8_t)((3u * L) / 4u)) & ((1ULL << bits) - 1ULL));
         tie_v = ((float)t + 0.5f) / (float)(1u << bits);
     }
 

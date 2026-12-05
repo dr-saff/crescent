@@ -205,3 +205,52 @@ wait 50
 expect latched_keys 0
 expect active_gate_voices 0
 
+# 64-step TURING, scaled-down grid (L=16 & L=64), sub-1% PROB taper, and 64-bit register SAVE+reboot
+tap ARP
+turn PRESET 3
+wait 30
+expect arp_mode 2
+# L=16 screenshot (4x4 padded grid)
+turn SELECT 8
+wait 1550
+expect tm_length 16
+shot turing_16.png
+# L=64 (8x8 grid) + fine sub-1% PROB from LOCK (0%) -> 0.1% -> 0.5% -> 1.0%
+turn SELECT 48
+wait 30
+expect tm_length 64
+turn K1 -60
+wait 30
+expect tm_prob_pmil 0
+turn K1 1
+wait 30
+expect tm_prob_pmil 1
+turn K1 3
+wait 30
+expect tm_prob_pmil 5
+turn K1 2
+wait 30
+expect tm_prob_pmil 10
+# Latch a chord so 64-step Turing clocks through upper bits, capture L=64 screenshot
+key 0 down
+key 7 down
+wait 100
+key 0 up
+key 7 up
+wait 1550
+shot turing_64.png
+expect tm_reg_hi_nz 1
+# SAVE + reboot preserves 64-step length, sub-1% PROB (set to 0.5%), and upper 32 bits of shift register
+turn K1 -2
+wait 30
+expect tm_prob_pmil 5
+tap SAVE
+wait 100
+expect dirty 0
+reboot
+wait 2200
+expect arp_mode 2
+expect tm_length 64
+expect tm_prob_pmil 5
+expect tm_reg_hi_nz 1
+
