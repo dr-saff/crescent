@@ -789,11 +789,29 @@ static int input_seq(uint32_t k, int32_t e)
     if (!e) return 0;
     if (k == EN_PRESET) {
         int32_t d = list_step_delta("SEQUENCER", LIST_SEQMODE, e);
-        if (d) seq_set_mode(&seq, (uint8_t)step_enum(seq.mode, d, N_SEQMODE));
+        if (d) {
+            uint8_t next = (uint8_t)step_enum(seq.mode, d, N_SEQMODE);
+            uint32_t f = plat_lock();
+            if (seq.mode == SEQ_STEP && next != SEQ_STEP && seq.running)
+                seq_play(&seq, &arp, voices, 0);
+            seq_set_mode(&seq, next);
+            plat_unlock(f);
+        }
     } else if (seq.mode == SEQ_STEP) {
-        if (k == EN_SELECT) { seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS)); touch_param("LENGTH"); }
-        else if (k == EN_K1) { seq_set_edit_step(&seq, (int)e); touch_param("STEP"); }
-        else if (k == EN_K2) { seq.rate = (uint8_t)clampi(seq.rate + e, 0, N_SEQRATE - 1); touch_param("RATE"); }
+        if (k == EN_SELECT) {
+            uint32_t f = plat_lock();
+            seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS));
+            plat_unlock(f);
+            touch_param("LENGTH");
+        } else if (k == EN_K1) {
+            uint32_t f = plat_lock();
+            seq_set_edit_step(&seq, (int)e);
+            plat_unlock(f);
+            touch_param("STEP");
+        } else if (k == EN_K2) {
+            seq.rate = (uint8_t)clampi(seq.rate + e, 0, N_SEQRATE - 1);
+            touch_param("RATE");
+        }
     } else if (k == EN_K4) {
         uint32_t f = plat_lock();
         seq.chord_hold = (uint8_t)!seq.chord_hold;
@@ -1199,12 +1217,47 @@ static int input_glo(uint32_t k, int32_t e)
 
 static uint32_t static_attacks_mark; /* test hook: app_expect's attacks_mark / attacks_since */
 
-/* The keys whose notes are latched, so they stay lit after release: the arp's pitch pool (ARP, TURING,
- * MARBLY, RAINTREE) or, with the arp off, KEYS' chord hold. Notes off the panel at the current octave stay dark. */
+#ifdef PLAT_HOST
+static uint32_t dbg_lit_btn, dbg_dim_btn, dbg_lit_keys;
+#endif
+
+/* Map a step sequencer step's notes to key bits at the current keyboard octave (notes off the panel stay dark). */
+static uint32_t step_keys_mask(const step_t *st)
+{
+    uint32_t bits = 0u;
+    int i;
+    for (i = 0; i < STEP_NOTES; i++) {
+        int8_t n = st->notes[i];
+        int32_t k = (int32_t)n - 53 - 12 * octave; /* key 0 = F3, as handle_key */
+        if (n != NOTE_NONE && k >= 0 && k < NKEYS) bits |= 1u << k;
+    }
+    return bits;
+}
+
+/* The keys whose notes are latched, so they stay lit after release: in STEP mode the current/edited step's
+ * notes (plus live-added arp input when playing with REC off); otherwise the arp's pitch pool (ARP, TURING,
+ * MARBLY, RAINTREE, DRONE) or, with the arp off, KEYS' chord hold. Notes off the panel at the current octave
+ * stay dark. */
 static uint32_t latched_keys(void)
 {
     uint32_t bits = 0;
     int i;
+    if (seq.mode == SEQ_STEP) {
+        if (seq.recording)
+            return step_keys_mask(&seq.steps[seq_target_step(&seq)]);
+        if (seq.running) {
+            if (arp.mode == ARP_DISABLED)
+                return step_keys_mask(&seq.steps[seq.playhead]);
+            for (i = 0; i < ARP_MAX_HELD; i++) {
+                int8_t n = arp.held[i];
+                int32_t k = (int32_t)n - 53 - 12 * octave;
+                if (n != NOTE_NONE && k >= 0 && k < NKEYS) bits |= 1u << k;
+            }
+            return bits;
+        }
+        if (screen == SCR_SEQ && arp.held_n == 0)
+            return step_keys_mask(&seq.steps[seq.edit_step]);
+    }
     for (i = 0; i < ARP_MAX_HELD; i++) {
         int8_t n = arp.mode != ARP_DISABLED ? arp.held[i] : (seq.chord_hold ? seq.chord_notes[i] : NOTE_NONE);
         int32_t k = (int32_t)n - 53 - 12 * octave; /* key 0 = F3, as handle_key */
@@ -1302,7 +1355,16 @@ static void input(void)
             plat_unlock(f);
             app_say(seq.running ? "PLAY" : "STOP", "");
         }
-        else if (k == B_REC) { seq_toggle_rec(&seq); app_say("REC", seq.recording ? "ON" : "OFF"); }
+        else if (k == B_REC) {
+            if (seq.mode == SEQ_STEP) {
+                uint32_t f = plat_lock();
+                seq_toggle_rec(&seq);
+                if (seq.recording && !seq.running && arp.mode != ARP_DISABLED)
+                    arp_held_set(&arp, voices, 0, 0);
+                plat_unlock(f);
+                app_say("REC", seq.recording ? "ON" : "OFF");
+            }
+        }
         else if (k == B_SAVE) {
             if (plat_store_save(OBJ_PATCH, &patch, sizeof patch) == 0 && arp_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
             else app_say("SAVE", "FAILED");
@@ -1358,14 +1420,25 @@ static void input(void)
         uint32_t freeze_leds = ((screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) ? fx2_frz : (fx1_frz || fx2_frz))
                              ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
         uint32_t save_mid = (patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
-        int hold_leds = arp_is_holding(&arp) || (arp.mode == ARP_DISABLED && seq.mode == SEQ_KEYS && seq.chord_hold);
+        int rec_active = (seq.mode == SEQ_STEP && seq.recording);
+        int editing_other_step = rec_active && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
+        int hold_leds = rec_active || arp_is_holding(&arp)
+                     || (arp.mode == ARP_DISABLED && seq.mode == SEQ_KEYS && seq.chord_hold);
         uint32_t base_keys = hold_leds ? latched_keys() : (keys | latched_keys());
-        uint32_t arp_keys = arp_playing_keys();
+        uint32_t arp_keys = (editing_other_step || (rec_active && !seq.running)) ? 0u : arp_playing_keys();
         uint32_t arp_mid = 0u, arp_lit = 0u;
+        uint32_t rec_bit = 1u << B_REC;
+        uint32_t play_bit = 1u << B_PLAY;
+        uint32_t rec_led = rec_active ? rec_bit : 0u;
+        uint32_t play_on = ((btn & play_bit) || seq.running) ? LED_PLAY_GREEN : 0u;
+        uint32_t lit_btn = (btn & ~(rec_bit | play_bit)) | page_led | freeze_leds | rec_led | play_on;
+        uint32_t dim_btn = (((1u << NB) - 1u) & ~(lit_btn | rec_bit | play_bit))
+                         | (play_on ? 0u : LED_PLAY_GREEN);
+        uint32_t key_leds;
         /* FM-1 keyboard LEDs are single-colour white with two bright states (mid via plat_lights_mid and full).
          * Held/latched notes stay steady bright white; notes actively played by the arp subtly flicker mid <->
          * bright (~10 Hz, starting on mid at note-on so even short 1/16th hits show a clean pulse without ever
-         * going dark on a held key). */
+         * going dark on a held key). REC is completely off unless recording in STEP mode (then fully lit red). */
         for (k = 0; k < NKEYS; k++) {
             uint32_t bit = 1u << k;
             if (arp_keys & bit) {
@@ -1375,9 +1448,14 @@ static void input(void)
             }
         }
         arp_led_prev = arp_keys;
-        plat_leds(btn | page_led | freeze_leds | (seq.running ? LED_PLAY_GREEN : 0u),
-                  (base_keys & ~arp_mid) | arp_lit);
+        key_leds = (base_keys & ~arp_mid) | arp_lit;
+        plat_lights(lit_btn, key_leds, dim_btn, 0u, 2);
         plat_lights_mid(save_mid, arp_mid);
+#ifdef PLAT_HOST
+        dbg_lit_btn = lit_btn;
+        dbg_dim_btn = dim_btn;
+        dbg_lit_keys = key_leds | arp_mid;
+#endif
     }
 }
 
@@ -1971,9 +2049,10 @@ static void draw_seq_screen(void)
     }
     select_num("LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     {
+        uint8_t cur = seq_target_step(&seq);
         char t[4];
-        itoa_dec(seq.edit_step + 1, t);
-        knob(0, "STEP", (float)seq.edit_step / (float)(seq.length > 1 ? seq.length - 1 : 1), t);
+        itoa_dec(cur + 1, t);
+        knob(0, "STEP", (float)cur / (float)(seq.length > 1 ? seq.length - 1 : 1), t);
     }
     knob(1, "RATE", (float)seq.rate / (float)(N_SEQRATE - 1), SEQ_RATE_NAMES[seq.rate % N_SEQRATE]);
     if (lfo_mods(LFODEST_SEQ_RATE))
@@ -2000,7 +2079,8 @@ static void draw_seq_screen(void)
         } else {
             outline(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW_DIM);
         }
-        if ((uint8_t)i == seq.edit_step && !seq.running) outline(bx - 1, by - 1, bw + 2, bh + 2, CR_WHITE);
+        if ((uint8_t)i == seq_target_step(&seq) && (!seq.running || seq.edit_pinned || seq.recording))
+            outline(bx - 1, by - 1, bw + 2, bh + 2, CR_WHITE);
         if ((i & 3) == 0) cv_rect(bx, by + bh + 3, 2, 2, CR_YELLOW_DIM); /* beat marks */
     }
     }
@@ -5107,6 +5187,7 @@ int app_expect(const char *what, int *got)
     }
     else if (!strcmp(what, "seq_length")) *got = seq.length;
     else if (!strcmp(what, "seq_edit_step")) *got = seq.edit_step;
+    else if (!strcmp(what, "seq_edit_pinned")) *got = seq.edit_pinned;
     else if (!strcmp(what, "seq_cursor_note")) *got = step_first(&seq.steps[seq.edit_step]);
     else if (!strcmp(what, "seq_cursor_notes")) { int j; *got = 0; for (j = 0; j < STEP_NOTES; j++) *got += seq.steps[seq.edit_step].notes[j] != NOTE_NONE; }
     else if (!strcmp(what, "seq_playhead")) *got = seq.playhead;
@@ -5114,6 +5195,9 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;
     else if (!strcmp(what, "seq_running")) *got = seq.running;
     else if (!strcmp(what, "seq_recording")) *got = seq.recording;
+    else if (!strcmp(what, "rec_led_lit")) *got = (dbg_lit_btn & (1u << B_REC)) ? 1 : 0;
+    else if (!strcmp(what, "rec_led_dim")) *got = (dbg_dim_btn & (1u << B_REC)) ? 1 : 0;
+    else if (!strcmp(what, "key_leds")) *got = (int)dbg_lit_keys;
     else if (!strcmp(what, "any_voice_active")) *got = voice_any_active(voices);
     else if (!strcmp(what, "rt_excited")) {
         int i; *got = 0;

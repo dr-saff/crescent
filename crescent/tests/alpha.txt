@@ -931,6 +931,8 @@ turn SELECT 2
 wait 60
 expect seq_length 10
 shot seq_length_change.png
+tap REC
+wait 30
 key 0 down
 wait 30
 key 0 up
@@ -941,6 +943,8 @@ expect seq_edit_step 1
 key 11 down
 wait 30
 key 11 up
+wait 30
+tap REC
 wait 30
 
 # SEQ's pitch marks (Batch 2): each programmed step shows a dark notch inside its box, positioned by pitch

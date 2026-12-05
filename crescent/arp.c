@@ -119,6 +119,13 @@ static void held_remove(arp_t *a, int8_t note)
         if (a->held[i] == note) { a->held[i] = NOTE_NONE; if (a->held_n) a->held_n--; return; }
 }
 
+void arp_held_add(arp_t *a, int8_t note)
+{
+    if (note == NOTE_NONE) return;
+    a->hold_release_note = NOTE_NONE;
+    held_add(a, note);
+}
+
 void arp_held_remove(arp_t *a, int8_t note) { held_remove(a, note); }
 
 static void held_clear(arp_t *a)
@@ -126,6 +133,62 @@ static void held_clear(arp_t *a)
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++) a->held[i] = NOTE_NONE;
     a->held_n = 0;
+}
+
+void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note)
+{
+    int i;
+    held_remove(a, note);
+    if (a->hold_release_note == note) a->hold_release_note = NOTE_NONE;
+    if (a->sounding_note == note) {
+        voice_note_off(v, note);
+        a->sounding_note = NOTE_NONE;
+        a->gate_open = 0;
+    }
+    for (i = 0; i < RT_MAX_ACTIVE; i++) {
+        if (a->rt_active[i].note == note) {
+            voice_note_off(v, note);
+            a->rt_active[i].note = NOTE_NONE;
+        }
+    }
+    if (a->mode == ARP_DRONE) {
+        for (i = 0; i < POLY; i++) {
+            if (a->dr_notes[i] == note) {
+                voice_note_off(v, note);
+                a->dr_notes[i] = NOTE_NONE;
+            }
+        }
+        if (a->held_n == 0)
+            drone_release(a, v);
+    }
+}
+
+/* Atomically replace the arp's held pool with a sequencer step's notes (empty step clears & silences cleanly
+ * without resetting the arp's step clock/register groove across non-empty steps). */
+void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, int count)
+{
+    int i;
+    held_clear(a);
+    for (i = 0; i < ARP_MAX_HELD; i++) a->phys[i] = NOTE_NONE;
+    a->phys_n = 0;
+    a->hold_release_note = NOTE_NONE;
+    for (i = 0; i < count; i++)
+        if (notes[i] != NOTE_NONE) held_add(a, notes[i]);
+    if (a->held_n == 0) {
+        if (a->sounding_note != NOTE_NONE) {
+            voice_note_off(v, a->sounding_note);
+            a->sounding_note = NOTE_NONE;
+        }
+        for (i = 0; i < RT_MAX_ACTIVE; i++) {
+            if (a->rt_active[i].note != NOTE_NONE) {
+                voice_note_off(v, a->rt_active[i].note);
+                a->rt_active[i].note = NOTE_NONE;
+            }
+        }
+        if (a->mode == ARP_DRONE) drone_release(a, v);
+        a->gate_open = 0;
+        a->tm_tie = 0;
+    }
 }
 
 static void phys_add(arp_t *a, int8_t note)

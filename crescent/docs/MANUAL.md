@@ -17,7 +17,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 | **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release; visual feedback on the keys) |
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** on the active FX slot (`FX` or `HOME`) without changing octave (lights both OCT LEDs while frozen) |
 | **`PLAY`** | Stops the arpeggiator and releases all held/latched notes & voices (toggles transport in `STEP` mode) |
-| **`REC`** | Toggle live step recording (in `STEP` mode) |
+| **`REC`** | Toggle step recording in `STEP` mode (LED off when off, full red when recording) |
 | **`SAVE`** | Save patch + ARP settings to flash (pulses slowly whenever the patch has unsaved edits) |
 
 ---
@@ -65,7 +65,7 @@ Switching between active Arp modes preserves your currently held/latched notes; 
 - **`DRONE`:** Latches the latest held note/chord (up to 4 notes in Poly, 3 on capped engines) and runs a second Marbly modulator (`SELECT` Length, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth).
 
 ### SEQ — Step Sequencer & Keys
-Defaults to **`STEP`** (16-step polyphonic chord sequencer: `SELECT` Length, `K1` Step cursor, `K2` Rate, `REC` live record, `PLAY` transport; tap keys while stopped on `SEQ` to edit steps). `PRESET` switches between `STEP` and `KEYS` (`K4` Chord Hold with single-key tap-to-release).
+Defaults to **`STEP`** (16-step polyphonic chord sequencer: `SELECT` Length, `K1` Step cursor, `K2` Rate, `REC` step record, `PLAY` transport). The keyboard LEDs display the held notes of the current step. With **`REC` off** (`REC` LED off), playing keys adds them temporarily to the active arpeggiator input without modifying any step. With **`REC` on** (`REC` LED full red), pressing unlit keys adds notes to the target step and pressing lit keys removes them from both the step and the active arpeggiator input; turn `K1` to edit a different step independently even while `PLAY` is running. `PRESET` switches between `STEP` and `KEYS` (`K4` Chord Hold with single-key tap-to-release).
 
 ### FX — FX1 (Dual-Core Stereo Master Effects)
 ![Cloudy Granular FX](img/cloudy_granular.png)

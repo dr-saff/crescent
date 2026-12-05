@@ -10,14 +10,18 @@
 void seq_init(seq_t *s);
 
 /* A physical or MIDI key edge, press and release. KEYS mode: played live (through a, straight through or
- * chord-held per s->chord_hold). STEP mode: always sounds while held; stopped + can_edit_step (i.e. on SCR_SEQ),
- * a press writes the note at s->edit_step (or clears it, pressing the note it already has); running + REC, a
- * press writes the nearest step (quantized -- no micro-timing). phys_keys: plat_keys() right now. */
+ * chord-held per s->chord_hold). STEP mode:
+ *   - REC OFF: never alters steps. While running, playing keys adds them to the arp input for the current
+ *     step only (returning to the step later plays only its stored notes); while stopped, plays live.
+ *   - REC ON:  edits seq_target_step(s) (the currently playing step, or K1's pinned edit_step even while
+ *     PLAY is running) -- unlit notes are added to the step (and arp input if active), lit notes are removed
+ *     from the step (and from the arp input). */
 void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, int can_edit_step, uint32_t now_ms);
 
 void seq_set_mode(seq_t *s, uint8_t mode);
 void seq_set_length(seq_t *s, uint8_t length);     /* STEP: 2..16 */
-void seq_set_edit_step(seq_t *s, int delta);       /* STEP: SELECT turned */
+void seq_set_edit_step(seq_t *s, int delta);       /* STEP: K1 turned (pins edit_step if running) */
+uint8_t seq_target_step(const seq_t *s);           /* STEP: active edit target (playhead unless stopped or K1-pinned) */
 void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on);
 void seq_toggle_rec(seq_t *s);
 void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms);

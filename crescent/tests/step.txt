@@ -1,5 +1,6 @@
-# The STEP sequencer as played: keys sound while entering steps, the same note again clears its step, PLAY starts
-# on step 1 at once, REC writes the nearest step:  crescent/build/host/crescent_host crescent/tests/step.txt OUTDIR
+# STEP sequencer: keyboard displays current/edited step notes, REC LED off/full-red, REC OFF adds live
+# notes to arp without altering steps, REC ON adds/removes step+arp notes, and K1 edits a different step
+# even while PLAY is running:  crescent/build/host/crescent_host crescent/tests/step.txt OUTDIR
 wait 2200
 tap ARP
 turn PRESET -3
@@ -7,40 +8,42 @@ wait 30
 tap SEQ
 wait 1600
 expect seq_mode 1
+expect seq_recording 0
+expect rec_led_lit 0
+expect rec_led_dim 0
+
+# REC OFF + stopped: keys sound live without altering step 0
 key 0 down
 wait 50
 expect any_voice_active 1
 key 0 up
 wait 30
-expect seq_cursor_note 53
-tapkey 0
-wait 30
-expect seq_cursor_note -1
-tapkey 0
-wait 30
-expect seq_cursor_note 53
-tap PLAY
-wait 20
-expect seq_running 1
-expect seq_playhead 0
-expect any_voice_active 1
-tap REC
-expect seq_recording 1
-wait 640
-expect seq_playhead 6
-tapkey 9
-wait 30
-tap PLAY
-tap REC
-# pressed in step 7's (index 6) second half: quantized forward to index 7; K1 moves STEP cursor, SELECT is LENGTH
-turn K1 7
-wait 30
-expect seq_cursor_note 62
-turn K1 -1
-wait 30
 expect seq_cursor_note -1
 
-# A step holds a chord (the arp's input): keys toggle their notes into the cursor's step; RATE sets each step's length
+# REC ON + stopped: REC LED fully lit red; keys audition while held and toggle step notes + keyboard LEDs
+tap REC
+wait 30
+expect seq_recording 1
+expect rec_led_lit 1
+expect rec_led_dim 0
+key 0 down
+wait 50
+expect any_voice_active 1
+expect key_leds 1
+key 0 up
+wait 30
+expect seq_cursor_note 53
+expect key_leds 1
+tapkey 0
+wait 30
+expect seq_cursor_note -1
+expect key_leds 0
+tapkey 0
+wait 30
+expect seq_cursor_note 53
+expect key_leds 1
+
+# Chord entry & removal + 12-note cap (13th evicts oldest)
 turn K1 3
 wait 30
 tapkey 0
@@ -48,19 +51,13 @@ tapkey 4
 tapkey 7
 wait 30
 expect seq_cursor_notes 3
+expect key_leds 145
 tapkey 4
 wait 30
 expect seq_cursor_notes 2
-turn K2 2
-wait 30
+expect key_leds 129
 shot step_chord.png
-tap PLAY
-wait 2000
-expect seq_running 1
-shot step_playing.png
-tap PLAY
 
-# Up to 12 notes per step (13th drops the oldest, staying at 12)
 turn K1 1
 wait 30
 tapkey 0
@@ -81,3 +78,134 @@ tapkey 12
 wait 30
 expect seq_cursor_notes 12
 
+# Clean 4-step pattern feeding classic ARP (hold ON): step 0 = key 0, step 1 = key 7, step 2 = key 12, step 3 = empty
+# Clear step 3 (keys 0, 7) and set length = 4, rate = 1/2 (1000 ms/step at 120 BPM)
+turn K1 -1
+wait 30
+tapkey 0
+tapkey 7
+wait 30
+expect seq_cursor_notes 0
+turn K1 -2
+wait 30
+expect seq_edit_step 1
+tapkey 7
+wait 30
+expect seq_cursor_notes 1
+turn K1 1
+wait 30
+expect seq_edit_step 2
+tapkey 12
+wait 30
+expect seq_cursor_notes 1
+turn SELECT -4
+wait 30
+expect seq_length 4
+turn K2 3
+wait 30
+tap REC
+wait 30
+expect seq_recording 0
+expect rec_led_lit 0
+expect rec_led_dim 0
+
+# Enable classic ARP (mode 1, hold ON by default) and return to SEQ
+tap ARP
+wait 30
+turn PRESET 2
+wait 1600
+expect arp_mode 1
+tap SEQ
+wait 30
+
+# PLAY ON + REC OFF: keyboard displays current step's notes; live key adds to arp without altering step;
+# coming back to step 0 on the next loop plays ONLY step 0's original note.
+tap PLAY
+wait 50
+expect seq_running 1
+expect seq_playhead 0
+expect arp_held_n 1
+expect latched_keys 1
+expect rec_led_lit 0
+expect rec_led_dim 0
+shot step_playing.png
+
+tapkey 4
+wait 30
+expect arp_held_n 2
+expect latched_keys 17
+expect seq_cursor_notes 1
+
+# Step 1 (1000 ms/step): temporary key 4 cleared, only step 1's key 7 (1<<7 = 128) is active
+wait 1000
+expect seq_playhead 1
+expect arp_held_n 1
+expect latched_keys 128
+
+# Loop back to step 0 (step 2 -> step 3 -> step 0 = +3000 ms): only original key 0 (1<<0 = 1) plays
+wait 3000
+expect seq_playhead 0
+expect arp_held_n 1
+expect latched_keys 1
+
+# PLAY ON + REC ON (following playhead): adding edits step+arp; pressing lit key removes from step+arp
+tap REC
+wait 30
+expect seq_recording 1
+expect rec_led_lit 1
+expect rec_led_dim 0
+expect latched_keys 1
+
+tapkey 4
+wait 30
+expect seq_cursor_notes 2
+expect arp_held_n 2
+expect latched_keys 17
+
+tapkey 0
+wait 30
+expect seq_cursor_notes 1
+expect arp_held_n 1
+expect latched_keys 16
+
+# PLAY ON + REC ON + K1 pinned to a DIFFERENT step (step 2 while step 0 is still playing!):
+# keyboard switches to step 2's notes (key 12 = 4096); editing step 2 does not disturb step 0's arp input
+turn K1 2
+wait 30
+expect seq_playhead 0
+expect seq_edit_step 2
+expect seq_edit_pinned 1
+expect latched_keys 4096
+expect key_leds 4096
+expect arp_held_n 1
+
+tapkey 9
+wait 30
+expect seq_cursor_notes 2
+expect key_leds 4608
+expect arp_held_n 1
+
+tapkey 12
+wait 30
+expect seq_cursor_notes 1
+expect key_leds 512
+expect arp_held_n 1
+
+# When playhead reaches step 2, it plays the newly edited note (key 9 = 512) while edit stays pinned
+wait 1500
+expect seq_playhead 2
+expect seq_edit_step 2
+expect seq_edit_pinned 1
+expect arp_held_n 1
+expect latched_keys 512
+
+# Turning REC off unpins edit_step and turns REC LED completely off
+tap REC
+wait 30
+expect seq_recording 0
+expect seq_edit_pinned 0
+expect rec_led_lit 0
+expect rec_led_dim 0
+tap PLAY
+wait 30
+expect seq_running 0

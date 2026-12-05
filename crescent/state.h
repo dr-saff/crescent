@@ -133,10 +133,11 @@ typedef struct {
     int8_t chord_release_note;         /* KEYS + chord_hold: lone tap on the single held note releases it on key-up */
 
     uint8_t length;            /* STEP: 2..16 */
-    uint8_t edit_step;         /* STEP: SELECT's current step, 0..length-1 */
+    uint8_t edit_step;         /* STEP: K1's selected step for editing, 0..length-1 */
+    uint8_t edit_pinned;       /* STEP: 1 when K1 pinned edit_step independently of playhead while running */
     uint8_t playhead;          /* STEP: which step is current while playing */
     uint8_t running;           /* STEP: PLAY/STOP */
-    uint8_t recording;         /* STEP: REC toggled on */
+    uint8_t recording;         /* STEP: REC toggled on (REC LED bright red; keys edit target step) */
     int8_t playing[STEP_NOTES]; /* STEP: the notes sounding from the playhead's step (NOTE_NONE: none) */
     uint8_t rate;              /* STEP: SEQRATE_*, each step's length */
     float clock_phase;         /* 0..1 of one step, sample-accurate (seq.c) */

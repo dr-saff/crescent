@@ -23,7 +23,10 @@ int arp_is_holding(const arp_t *a);
  * note while holding another note deselects it); arp_note_in is for programmatic step playback (always replaces). */
 void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms);
 void arp_note_key(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms);
+void arp_held_add(arp_t *a, int8_t note);
 void arp_held_remove(arp_t *a, int8_t note);
+void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note);
+void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, int count);
 
 /* Advances the arp/Turing/Marbles/Raintree clock by one sample; plays or releases notes on v as needed.
  * Call once per sample, every sample, regardless of mode (a no-op in DISABLED). */

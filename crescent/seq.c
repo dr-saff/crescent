@@ -13,27 +13,64 @@ int step_first(const step_t *st)       /* the step's first note, or NOTE_NONE (t
     return NOTE_NONE;
 }
 
-/* a note into the step, or out of it if there: a chord is entered a key at a time; full, the oldest goes */
-static void step_toggle(step_t *st, int8_t note)
+static int step_has(const step_t *st, int8_t note)
 {
     int i;
-    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == note) { st->notes[i] = NOTE_NONE; return; }
+    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == note) return 1;
+    return 0;
+}
+
+static int step_remove(step_t *st, int8_t note)
+{
+    int i;
+    for (i = 0; i < STEP_NOTES; i++)
+        if (st->notes[i] == note) { st->notes[i] = NOTE_NONE; return 1; }
+    return 0;
+}
+
+/* Add a note to a step (no-op if already present). If full (12 notes), evicts the oldest note into *evicted. */
+static void step_add_evict(step_t *st, int8_t note, int8_t *evicted)
+{
+    int i;
+    if (evicted) *evicted = NOTE_NONE;
+    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == note) return;
     for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == NOTE_NONE) { st->notes[i] = note; return; }
+    if (evicted) *evicted = st->notes[0];
     for (i = 1; i < STEP_NOTES; i++) st->notes[i - 1] = st->notes[i];
     st->notes[STEP_NOTES - 1] = note;
 }
-static void step_add(step_t *st, int8_t note)  /* REC: in, never out */
+
+static int playing_has(const seq_t *s, int8_t note)
 {
     int i;
-    for (i = 0; i < STEP_NOTES; i++) if (st->notes[i] == note) return;
-    step_toggle(st, note);
+    for (i = 0; i < STEP_NOTES; i++) if (s->playing[i] == note) return 1;
+    return 0;
+}
+
+static void playing_add(seq_t *s, int8_t note)
+{
+    int i;
+    for (i = 0; i < STEP_NOTES; i++) if (s->playing[i] == note) return;
+    for (i = 0; i < STEP_NOTES; i++) if (s->playing[i] == NOTE_NONE) { s->playing[i] = note; return; }
+}
+
+static void playing_remove(seq_t *s, int8_t note)
+{
+    int i;
+    for (i = 0; i < STEP_NOTES; i++) if (s->playing[i] == note) { s->playing[i] = NOTE_NONE; return; }
 }
 
 static void playing_off(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     int i;
+    (void)now_ms;
+    if (a->mode != ARP_DISABLED) {
+        arp_held_set(a, v, 0, 0);
+        for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
+        return;
+    }
     for (i = 0; i < STEP_NOTES; i++)
-        if (s->playing[i] != NOTE_NONE) { arp_note_in(a, v, s->playing[i], 0, now_ms); s->playing[i] = NOTE_NONE; }
+        if (s->playing[i] != NOTE_NONE) { voice_note_off(v, s->playing[i]); s->playing[i] = NOTE_NONE; }
 }
 
 void seq_init(seq_t *s)
@@ -46,6 +83,7 @@ void seq_init(seq_t *s)
     for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
     s->length = 8;
     s->edit_step = 0;
+    s->edit_pinned = 0;
     s->playhead = 0;
     s->running = 0;
     s->recording = 0;
@@ -64,7 +102,21 @@ int seq_has_notes(const seq_t *s)
     return 0;
 }
 
-void seq_set_mode(seq_t *s, uint8_t mode) { s->mode = mode % N_SEQMODE; }
+uint8_t seq_target_step(const seq_t *s)
+{
+    if (s->running && !s->edit_pinned) return s->playhead;
+    return s->edit_step;
+}
+
+void seq_set_mode(seq_t *s, uint8_t mode)
+{
+    s->mode = mode % N_SEQMODE;
+    if (s->mode != SEQ_STEP) {
+        s->recording = 0;
+        s->edit_pinned = 0;
+    }
+}
+
 void seq_set_length(seq_t *s, uint8_t length)
 {
     if (length < 2) length = 2;
@@ -72,11 +124,14 @@ void seq_set_length(seq_t *s, uint8_t length)
     s->length = length;
     if (s->edit_step >= length) s->edit_step = length - 1;
 }
+
 void seq_set_edit_step(seq_t *s, int delta)
 {
-    int v = (int)s->edit_step + delta;
+    int base = (s->running && !s->edit_pinned) ? (int)s->playhead : (int)s->edit_step;
+    int v = base + delta;
     while (v < 0) v += s->length;
     s->edit_step = (uint8_t)(v % s->length);
+    if (s->running) s->edit_pinned = 1;
 }
 
 static int chord_has(const seq_t *s, int8_t note)
@@ -123,6 +178,7 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
 {
     uint32_t prev_phys = s->held_keys_phys;
     s->held_keys_phys = phys_keys;
+    (void)can_edit_step;
 
     if (s->mode == SEQ_KEYS) {
         if (!s->chord_hold) {
@@ -164,30 +220,80 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
         return;
     }
 
-    /* STEP mode. Every key sounds while held (through the arp, as KEYS mode would), so entering and recording
-     * steps is heard, and playing along over a running pattern works. Then, on the press:
-     *   stopped + SEQ screen: the note goes into the step under the cursor (K1), or out of it if it was there
-     *   running + REC:        the note joins the nearest step: this one in its first half, the next one in its
-     *                         second half (quantized, no micro-timing)
-     *   other screens / play: just played live, nothing written into the step sequence */
-    arp_note_key(a, v, note, on, now_ms);
-    if (!on)
+    /* STEP mode:
+     * - REC ON:  edits target = seq_target_step(s) (currently playing step, or K1's pinned edit_step even while
+     *            PLAY is running). Pressing an unlit note adds it to the step (and live arp input if active);
+     *            pressing a lit note removes it from the step (and from the live arp input).
+     * - REC OFF: never alters any sequencer step. While PLAY is running, playing keys adds them to the arp
+     *            input for the remainder of the current step only; returning to the step later plays only its
+     *            stored notes. While stopped, plays live through the arp normally. */
+    if (s->recording) {
+        uint8_t tgt = seq_target_step(s);
+        step_t *st = &s->steps[tgt];
+        int live_step = s->running && (tgt == s->playhead);
+        if (on) {
+            if (step_has(st, note)) {
+                step_remove(st, note);
+                if (live_step) {
+                    playing_remove(s, note);
+                    if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
+                    else voice_note_off(v, note);
+                } else if (!s->running) {
+                    if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
+                    else voice_note_off(v, note);
+                }
+            } else {
+                int8_t evicted = NOTE_NONE;
+                step_add_evict(st, note, &evicted);
+                if (live_step) {
+                    if (evicted != NOTE_NONE) {
+                        playing_remove(s, evicted);
+                        if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, evicted);
+                        else voice_note_off(v, evicted);
+                    }
+                    playing_add(s, note);
+                    if (a->mode != ARP_DISABLED) arp_held_add(a, note);
+                    else voice_note_on(v, note, 1.0f, now_ms);
+                } else if (!s->running) {
+                    /* Stopped + REC ON: audition the newly added note while held without starting a continuous
+                     * latched arp while the transport is stopped. */
+                    voice_note_on(v, note, 1.0f, now_ms);
+                }
+            }
+        } else {
+            if (!s->running)
+                voice_note_off(v, note);
+        }
         return;
-    if (!s->running) {
-        if (can_edit_step)
-            step_toggle(&s->steps[s->edit_step], note);
-    } else if (s->recording) {
-        uint8_t q = s->clock_phase < 0.5f ? s->playhead : (uint8_t)((s->playhead + 1) % s->length);
-        int i;
-        step_add(&s->steps[q], note);
-        if (q == s->playhead) /* the held key is this note's sound now: the step's own note-off must not cut it */
-            for (i = 0; i < STEP_NOTES; i++) if (s->playing[i] == note) s->playing[i] = NOTE_NONE;
     }
+
+    /* REC OFF */
+    if (s->running) {
+        if (on) {
+            if (a->mode != ARP_DISABLED) {
+                arp_held_add(a, note);
+            } else if (!playing_has(s, note)) {
+                voice_note_on(v, note, 1.0f, now_ms);
+            }
+        } else {
+            if (a->mode == ARP_DISABLED) {
+                if (!playing_has(s, note)) voice_note_off(v, note);
+            } else if (!arp_is_holding(a)) {
+                if (!step_has(&s->steps[s->playhead], note))
+                    arp_held_remove_note(a, v, note);
+            }
+        }
+        return;
+    }
+
+    /* Stopped + REC OFF: normal live keyboard playing into the arp, never touching sequencer steps. */
+    arp_note_key(a, v, note, on, now_ms);
 }
 
 void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 {
     s->running = on ? 1 : 0;
+    s->edit_pinned = 0;
     if (on) {
         /* the first sample's tick lands on step 1 at once (it used to wait a whole step, then start on step 2) */
         s->playhead = (uint8_t)(s->length - 1);
@@ -199,7 +305,11 @@ void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
     }
 }
 
-void seq_toggle_rec(seq_t *s) { s->recording = (uint8_t)!s->recording; }
+void seq_toggle_rec(seq_t *s)
+{
+    s->recording = (uint8_t)!s->recording;
+    if (!s->recording) s->edit_pinned = 0;
+}
 
 /* Precomputed 1 / (SEQ_RATE_QN[i] * 60 * 44100): turns two per-sample float divides into one multiply */
 static const float SEQ_RATE_INV_S[N_SEQRATE] = {
@@ -233,6 +343,7 @@ void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint
     if (s->clock_phase >= 1.0f) {
         int eff_len = (int)s->length;
         int i;
+        const step_t *st;
         s->clock_phase -= 1.0f;
         if (m) {
             float ml = mod_at(m, LFODEST_SEQ_LEN);
@@ -242,13 +353,22 @@ void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint
                 if (eff_len > NSTEPS) eff_len = NSTEPS;
             }
         }
-        playing_off(s, a, v, now_ms);
         s->playhead = (uint8_t)((s->playhead + 1) % eff_len);
-        for (i = 0; i < STEP_NOTES; i++) { /* the step's chord, held through the step: the arp's input */
-            int8_t n = s->steps[s->playhead].notes[i];
-            if (n == NOTE_NONE) continue;
-            arp_note_in(a, v, n, 1, now_ms);
-            s->playing[i] = n;
+        if (!s->edit_pinned) s->edit_step = s->playhead;
+        st = &s->steps[s->playhead];
+        if (a->mode != ARP_DISABLED) {
+            /* Replace arp's held input cleanly with ONLY this step's notes (clearing any temporary live notes
+             * from the previous step, and silencing cleanly on an empty step). */
+            for (i = 0; i < STEP_NOTES; i++) s->playing[i] = st->notes[i];
+            arp_held_set(a, v, st->notes, STEP_NOTES);
+        } else {
+            playing_off(s, a, v, now_ms);
+            for (i = 0; i < STEP_NOTES; i++) {
+                int8_t n = st->notes[i];
+                if (n == NOTE_NONE) continue;
+                voice_note_on(v, n, 1.0f, now_ms);
+                s->playing[i] = n;
+            }
         }
     }
 }
