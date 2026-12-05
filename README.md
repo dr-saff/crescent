@@ -25,29 +25,31 @@
 
 - **25 Oscillator Engines (`SEL`):**
   - All 24 **Plaity** engines (homage to **Mutable Instruments Plaits**, running vendored Plaits v1.2 DSP — including the orange-bank DX7 6-op FM, Chiptune, Wave Terrain, String Machine, Phase Distortion, and VA VCF engines, with `K4 = AUX` mix)
-  - Flash-backed polyphonic **Sampler** (factory bank built in; upload custom multi-sample banks via `web/sampler/`)
-- **6-Mode Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with pre-filter overdrive (`DRIVE`), envelope amount (`SELECT`), and key tracking.
-- **Continuous-Shape ADSR (`ENV`):** Smooth exponential → linear → logarithmic envelope shaping (`SELECT`).
-- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing** (homage to **Music Thing Modular Turing Machine**), **Marbly** (homage to **Mutable Instruments Marbles**), looping **ASR**, and 16-step **Steps**, modulating controls across Oscillator, Filter, Envelope, Master FX, Global Reverb, Arp/Drone, and Step Sequencer.
+  - Flash-backed polyphonic **Sampler** (factory bank built in; `SELECT` picks instrument from a fullscreen list; `K1`–`K4` set Start, Loop Start, Loop End, Crossfade)
+- **6-Mode Resonant Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with **self-oscillating resonance** (electric curve glow at high `RES`), **split pre+post analogue overdrive** (`DRIVE` — warm pre-filter harmonics plus heavy post-filter asymmetric overdrive that screaming resonance feeds straight into), envelope amount (`SELECT`), and key tracking.
+- **Continuous-Shape ADSR + Portamento (`ENV`):** Smooth exponential → linear → logarithmic envelope shaping (`SELECT`) and poly/mono/unison **Portamento / Glide** (`ALGORITHM`, `5 ms – 1.5 s`).
+- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing** (homage to **Music Thing Modular Turing Machine**), **Marbly** (homage to **Mutable Instruments Marbles**), looping **ASR**, and 16-step **Steps**, modulating 35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer.
 - **Generative Sequencers & Arpeggiators (`SEQ` / `ARP`):**
-  - `SEQ`: Live **Keys** (with chord hold) and 16-step polyphonic **Step** sequencer (`SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`, up to 12 notes per step).
-  - `ARP`: **Arp**, **Turing** (homage to **Music Thing Modular Turing Machine** — mutating shift-register sequencer), **Raintree** (inspired by the **Runions et al. 2007** space-colonization tree-growth algorithm), **Marbly** (homage to **Mutable Instruments Marbles** — Deja Vu clusters + Beta pitch shaper), and **Drone** (latched chord + dedicated Marbly modulator). Switching Arp modes keeps your held notes; `PLAY/STOP` stops the arp and releases all notes.
-- **Dual-Core Stereo Master FX (`FX`) + Full Global Cloudy Reverb (`HOME`):**
-  - **`HOME` — Global Cloudy Reverb** (homage to **Mutable Instruments Clouds**): Runs after every master FX with full controls (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width) and live acoustic-ring visualization.
-  - **Distort** (homage to **Dreadbox Typhon / Sinevibes** — 6 modes on `ALGORITHM`: S-Curve, Hard Clip, Foldback, Tri Clip, Shred, Bitcrush)
-  - **Cloudy** modes (homage to **Mutable Instruments Clouds**, with vendored Clouds DSP powering Stretch, Looping Delay, and Spectral):
-    - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
-    - **Cloudy Stretch** — WSOLA pitch-shifter / time-stretcher with cross-correlation splice alignment
-    - **Cloudy Looping Delay** — tape/pitch-shifted delay that freezes into a crossfaded micro-looper
-    - **Cloudy Spectral** — 22.05 kHz 1024-pt pipelined STFT spectral freeze, frequency warp, and quantization
-  - **Beady** (homage to **Mutable Instruments Beads**) — pitched granular delay & tape delay mode
-  - **Ping Pong** — tempo-synced stereo ping-pong delay
+  - `SEQ`: Defaults to 16-step polyphonic **Step** sequencer (`SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`, up to 12 notes per step) plus live **Keys** (with chord hold).
+  - `ARP`: **Arp** (auto-scaled pitch display), **Turing** (homage to **Music Thing Modular Turing Machine** — mutating shift-register sequencer), **Raintree** (inspired by the **Runions et al. 2007** space-colonization tree-growth algorithm), **Marbly** (homage to **Mutable Instruments Marbles** — spinning Deja Vu wheel with marble reload drops & chromatic intake column), and **Drone** (latched chord + dedicated Marbly modulator). All clocks and visuals freeze cleanly when idle; tapping a lone held key releases it; `PLAY/STOP` stops the arp and releases all notes.
+- **Dual-Core Series Stereo FX (`FX` = FX1 → `HOME` = FX2):**
+  - Both **`FX`** and **`HOME`** host the full stereo FX suite (with **`HOME`** defaulting to **Cloudy Reverb**):
+    - **None** — zero-CPU clean bypass
+    - **Distort** (homage to **Dreadbox Typhon / Sinevibes** — 6 high-drive modes on `ALGORITHM`: S-Curve, Hard Clip, multi-fold Foldback, Tri Clip, Shred, Bitcrush)
+    - **Cloudy** modes (homage to **Mutable Instruments Clouds**, with vendored Clouds DSP powering Reverb, Stretch, Looping Delay, and Spectral):
+      - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
+      - **Cloudy Stretch** — WSOLA pitch-shifter / time-stretcher with cross-correlation splice alignment
+      - **Cloudy Looping Delay** — tape/pitch-shifted delay that freezes into a crossfaded micro-looper
+      - **Cloudy Spectral** — 22.05 kHz 1024-pt pipelined STFT spectral freeze, frequency warp, and quantization *(exclusive to one slot at a time)*
+      - **Cloudy Reverb** — lush stereo hall/plate reverb (`DECAY`, `LO DAMP`, `HI DAMP`, `WIDTH`)
+    - **Beady** (homage to **Mutable Instruments Beads**) — pitched granular delay & tape delay mode
+    - **Ping Pong** — tempo-synced stereo ping-pong delay
 - **Controls without shift layers:**
-  - `PRESET` picks each screen's mode/engine from a full-height list; the active page button stays lit and `SAVE` pulses slowly whenever the patch has unsaved edits.
+  - `PRESET` (and list-backed `SELECT` menus) open a full-height list on the **first click without changing the current selection**, then step on subsequent clicks; the active page button stays lit and `SAVE` pulses slowly whenever the patch has unsaved edits.
   - `K1`–`K4` are always-visible performance dials.
-  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (Distort curve, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
-  - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** without shifting octave.
-- **USB MIDI**, 4-voice Poly (3-voice cap on heaviest engines) / Mono / Unison x2 / Unison x3, live performance monitor (`GLO → PERF`), and dual-core audio rendering (voices on Core 1, master FX + global Reverb on Core 2).
+  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (ENV Portamento, Distort curve, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
+  - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** (on the active FX slot when on `FX` or `HOME`) without shifting octave.
+- **USB MIDI & 44.1 kHz Stereo USB Audio Recording (`CRESCENT FM-1`):** Full MIDI CC/PC/Transport control, automatic speaker mute while recording over USB (headphones unaffected), 4-voice Poly (3-voice cap on heaviest engines) / Mono / Unison x2 / Unison x3, live performance monitor (`GLO → PERF`), and dual-core audio rendering (Voices 0–2 on Core 1; FX1 + FX2 + offloaded Voice 3 + 10 Hz DC blocker on Core 2).
 
 ---
 

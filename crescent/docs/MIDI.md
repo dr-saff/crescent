@@ -75,7 +75,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb *(clears Freeze; `4` rejected if FX2 already holds Spectral)* |
+| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb, `8` None *(zero-CPU bypass; clears Freeze; `4` rejected if FX2 already holds Spectral)* |
 | **88** | FX1 Mix (`SELECT`) | `0–127` → `0–100%` |
 | **89** | FX1 `K1` | `0–127` → `0–100%` |
 | **90** | FX1 `K2` | `0–127` → `0–100%` |
@@ -88,7 +88,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **100** | FX2 Algorithm (`PRESET`) | `0–7` (same table as **CC 87**; default `7` = Reverb; clears Freeze; `4` rejected if FX1 already holds Spectral) |
+| **100** | FX2 Algorithm (`PRESET`) | `0–8` (same table as **CC 87**, including `8` None; default `7` = Reverb; clears Freeze; `4` rejected if FX1 already holds Spectral) |
 | **91** | FX2 Mix (`SELECT`) | `0–127` → `0–100%` (standard Reverb Send CC; `0` bypasses Reverb/Distort) |
 | **96** | FX2 `K1` (Reverb Decay) | `0–127` → `0–100%` |
 | **97** | FX2 `K2` (Reverb Lo Damp) | `0–127` → `0–100%` |
