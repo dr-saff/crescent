@@ -69,21 +69,6 @@ python3 tools/fm1_install.py crescent/build/crescent.fwsc --yes
 
 ---
 
-## Future Work
-
-- **USB Audio (in/out):** Currently disabled in `crescent/fm1.toml` because USB isochronous audio overhead caused audio glitching under synth + dual-core FX load. Re-enabling it cleanly requires further CPU/interrupt-budget optimization.
-- **More Oxi One–inspired sequencers:** Especially its Turing-like / Stochastic / Matriceal generative sequencer modes.
-- **Beady alternative modes:** Explore Mutable Instruments Beads' additional character/quality modes (e.g. Warm/Scorched cassette tape saturation, 12-bit sunny digital delay) and any alternate granular/delay behaviors.
-- **More oscillator engines:** Deep-dive DSP recreations inspired by Noise Engineering's **SawX** (supersaw / phase-modulated saw swarm), **Harm** (additive harmonic / spectral folding), and **Bass** (sub-oscillator / folded bass) voices.
-- **Alternative UI display modes:**
-  - **Minimal / hidden-dials mode:** Hide the bottom `K1–K4` dials so visualizations take over the full screen (showing dials transiently only while turned).
-  - **Animated parameter glyphs (Elektron Syntakt–style and beyond):** Replace standard rotary dials with expressive, bespoke per-parameter animations.
-- **Presets (save & recall):** Multi-slot patch storage in flash for saving, naming, and recalling user patches directly on the FM-1.
-- **User presets & custom samples (preserved across firmware updates):** Let players import/export their own presets and custom sample banks (e.g., via Web MIDI / companion uploader or SD/USB storage) and keep them intact across firmware updates.
-- **Crescent vs. Full Moon mode:** Curated **Crescent** mode (focused, streamlined set of the best engines/options) alongside an optional **Full Moon** mode unlocking every engine, mode, and advanced option.
-
----
-
 ## Open-Source Credits & Licenses
 
 Crescent's app code is licensed under **MPL-2.0** ([LICENSE](LICENSE)). It stands on the shoulders of these open-source projects (full details in [CREDITS.md](CREDITS.md) and [LICENSING.md](LICENSING.md)):
