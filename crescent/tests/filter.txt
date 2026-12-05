@@ -92,7 +92,7 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# NOTCH (4)
+# NOTCH (4) + negative resonance (inverted resonant peak at -100%)
 turn PRESET 2
 wait 1050
 expect filter_type 4
@@ -108,12 +108,27 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# COMB (5) -- tune cutoff down into audible comb range (~300 Hz) with resonant feedback
+turn K2 -80
+wait 1050
+expect filter_reso_pct -100
+shot filter_notch_neg.png
+peakreset
+key 7 down
+wait 200
+wav filter_notch_neg.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# COMB (5) -- tune cutoff down into audible comb range (~300 Hz), test positive AND negative (-100%) feedback
 turn PRESET 2
 wait 1050
 expect filter_type 5
 turn K1 -45
-turn K2 15
+turn K2 95
 wait 1050
 shot filter_comb.png
 peakreset
@@ -127,7 +142,54 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Verify SAVE + reboot persists filter_type (COMB = 5)
+turn K2 -100
+wait 1050
+expect filter_reso_pct -100
+shot filter_comb_neg.png
+peakreset
+key 7 down
+wait 200
+wav filter_comb_neg.wav
+wait 200
+wavstop
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Switching away from COMB to LP 12 converts negative reso to positive magnitude; back to COMB
+turn PRESET 2
+wait 1050
+expect filter_type 0
+expect filter_reso_pct 100
+turn K2 -30
+wait 30
+# Bipolar ENV AMOUNT (-100%): cutoff ducks smoothly downward while envelope is active
+turn K1 80
+turn SELECT -50
+wait 30
+expect filter_env_amt_pct -100
+shot filter_env_neg.png
+peakreset
+key 7 down
+wait 150
+expect edit_live_cutoff_hz <500
+wait 150
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -50
+
+# Return to COMB with -80% reso and -60% env amount and verify SAVE + reboot persists both negative values
+turn PRESET -2
+wait 1050
+expect filter_type 5
+turn K2 -60
+turn SELECT 20
+wait 30
+expect filter_reso_pct -80
+expect filter_env_amt_pct -60
+
 press SAVE
 wait 30
 release SAVE
@@ -136,3 +198,5 @@ expect dirty 0
 reboot
 wait 2200
 expect filter_type 5
+expect filter_reso_pct -80
+expect filter_env_amt_pct -60

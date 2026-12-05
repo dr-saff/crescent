@@ -319,6 +319,10 @@ static void patch_apply_loaded(int n)
         patch.rev_hi_damp = fm_clampf(patch.rev_hi_damp, 0.0f, 1.0f);
         patch.rev_width = fm_clampf(patch.rev_width, 0.0f, 1.0f);
         patch.portamento = fm_clampf(patch.portamento, 0.0f, 1.0f);
+        patch.filter_env_amt = fm_clampf(patch.filter_env_amt, -1.0f, 1.0f);
+        patch.filter_reso = (patch.filter_type == FILTER_COMB || patch.filter_type == FILTER_NOTCH)
+            ? fm_clampf(patch.filter_reso, -1.0f, 1.0f)
+            : fm_clampf(patch.filter_reso, 0.0f, 1.0f);
     }
     patch.fx_freeze = 0; /* never boot frozen onto an empty audio buffer */
     patch.fx2_freeze = 0;
@@ -791,16 +795,23 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         break;
     /* Envelope (ENV) + Filter (EDIT) — aligned with GM Sound Controllers CC 70..75 */
     case 70: patch.env_s = v01; voice_apply_env_times(voices, &patch, 44100.0f); break;
-    case 71: patch.filter_reso = v01; break;
+    case 71:
+        if (patch.filter_type == FILTER_COMB || patch.filter_type == FILTER_NOTCH)
+            patch.filter_reso = val == 0 ? -1.0f : fm_clampf((float)((int32_t)val - 64) * (1.0f / 63.0f), -1.0f, 1.0f);
+        else
+            patch.filter_reso = v01;
+        break;
     case 72: patch.env_r = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
     case 73: patch.env_a = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
     case 74: patch.filter_cutoff_hz = fm_clampf(20.0f * fm_exp2f(v01 * 9.8137812f), 20.0f, 18000.0f); break;
     case 75: patch.env_d = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
     case 76: patch.filter_drive = v01; break;
-    case 77: patch.filter_env_amt = v01; break;
+    case 77: patch.filter_env_amt = val == 0 ? -1.0f : fm_clampf((float)((int32_t)val - 64) * (1.0f / 63.0f), -1.0f, 1.0f); break;
     case 78: patch.filter_keytrack = v01; break;
     case 79:
         patch.filter_type = (uint8_t)clampi((int32_t)val, 0, N_FILTER - 1);
+        if (patch.filter_type != FILTER_COMB && patch.filter_type != FILTER_NOTCH && patch.filter_reso < 0.0f)
+            patch.filter_reso = fm_fabsf(patch.filter_reso);
         voice_set_filter_type(voices, patch.filter_type);
         break;
     case 80: patch.env_shape = v01; voice_apply_env_shape(voices, &patch); break;
@@ -1265,6 +1276,17 @@ static int input_env(uint32_t k, int32_t e)
 
 /* SELECT = Env Amount (was K3); K3 is freed for a new, real pre-filter overdrive control (voice.c), not just
  * cosmetic (docs/ALPHA.md). */
+static float step_bipolar(float cur, int32_t e, float step)
+{
+    float v = fm_clampf(cur + (float)e * step, -1.0f, 1.0f);
+    return fm_fabsf(v) < 0.005f ? 0.0f : v;
+}
+
+static int filter_has_bipolar_reso(uint8_t ft)
+{
+    return ft == FILTER_COMB || ft == FILTER_NOTCH;
+}
+
 static int input_edit(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
@@ -1273,14 +1295,22 @@ static int input_edit(uint32_t k, int32_t e)
         {
             uint32_t f = plat_lock();
             patch.filter_type = (uint8_t)step_enum(patch.filter_type, d, N_FILTER);
+            if (!filter_has_bipolar_reso(patch.filter_type) && patch.filter_reso < 0.0f)
+                patch.filter_reso = fm_fabsf(patch.filter_reso);
             voice_set_filter_type(voices, patch.filter_type);
             plat_unlock(f);
             return 1;
         }
     }
-    if (k == EN_SELECT && e) { patch.filter_env_amt = step01(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
+    if (k == EN_SELECT && e) { patch.filter_env_amt = step_bipolar(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
     if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 20.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
-    if (k == EN_K2) { patch.filter_reso = step01(patch.filter_reso, e, 0.02f); touch_param("RESONANCE"); return 1; }
+    if (k == EN_K2) {
+        patch.filter_reso = filter_has_bipolar_reso(patch.filter_type)
+            ? step_bipolar(patch.filter_reso, e, 0.02f)
+            : step01(patch.filter_reso, e, 0.02f);
+        touch_param("RESONANCE");
+        return 1;
+    }
     if (k == EN_K3) { patch.filter_drive = step01(patch.filter_drive, e, 0.02f); touch_param("DRIVE"); return 1; }
     if (k == EN_K4) { patch.filter_keytrack = step01(patch.filter_keytrack, e, 0.02f); touch_param("KEY TRACK"); return 1; }
     return 0;
@@ -2043,6 +2073,35 @@ static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
     }
 }
 
+static void dial_bipolar(int32_t cx, int32_t cy, int32_t r, float value_m11)
+{
+    int32_t i, steps = 40;
+    float v = fm_clampf(value_m11, -1.0f, 1.0f);
+    float center_deg = DIAL_START_DEG + DIAL_SWEEP_DEG * 0.5f;
+    float cur_deg = center_deg + (DIAL_SWEEP_DEG * 0.5f) * v;
+    for (i = 0; i <= steps; i++) {
+        int32_t x, y;
+        dial_point(cx, cy, r, DIAL_START_DEG + DIAL_SWEEP_DEG * (float)i / (float)steps, &x, &y);
+        cv_pset(x, y, C_LINE);
+    }
+    /* subtle 12-o'clock zero tick */
+    cv_line(cx, cy - r - 1, cx, cy - r + 2, C_GRAY);
+    if (fm_fabsf(v) > 0.005f) {
+        steps = 1 + (int32_t)(DIAL_SWEEP_DEG * 0.5f * fm_fabsf(v) / 6.0f);
+        for (i = 0; i <= steps; i++) {
+            int32_t x, y;
+            dial_point(cx, cy, r, center_deg + (cur_deg - center_deg) * (float)i / (float)steps, &x, &y);
+            cv_pset(x, y, CR_YELLOW);
+            cv_pset(x, y - 1, CR_YELLOW);
+        }
+    }
+    {
+        int32_t x, y;
+        dial_point(cx, cy, r, cur_deg, &x, &y);
+        cv_line(cx, cy, x, y, CR_WHITE);
+    }
+}
+
 /* Universal layout (docs/ALPHA.md): the screen title lives top-right; SELECT gets the same knob-style
  * representation as K1-4 (dial + short name + current value), top-left, on every screen -- including ones
  * where SELECT's role doesn't change (GLO) and HOME, which has no SELECT role and draws no dial at all.
@@ -2064,28 +2123,34 @@ static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
 #define CTL_SHOW_MS 1500u   /* how long SELECT's / ALGORITHM's dial stays after a turn */
 
 /* what a screen's select_knob/_pct/_num or algo_knob asked for, drawn at the end of draw() while turned */
-static struct { uint8_t set; char label[16], val[20]; float v; } sel_pending, alg_pending;
+static struct { uint8_t set, bipolar; char label[16], val[20]; float v; } sel_pending, alg_pending;
 static uint8_t sel_capture;
 static void str_copy(char *d, const char *s, int n) { int i = 0; if (s) for (; s[i] && i < n - 1; i++) d[i] = s[i]; d[i] = 0; }
 
-static void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, const char *valtext)
+static void knob_at_ex(int32_t cx, int32_t cy, int32_t r, const char *label, float value, const char *valtext, int bipolar)
 {
     int32_t lx = cx - text_w(&FONT_XS, label) / 2, vx = valtext ? cx - text_w(&FONT_XS, valtext) / 2 : 0;
     if (sel_capture) { /* SELECT's or ALGORITHM's: kept for the end of draw() */
         if (sel_capture == 2) {
-            alg_pending.set = 1; alg_pending.v = value01;
+            alg_pending.set = 1; alg_pending.bipolar = (uint8_t)bipolar; alg_pending.v = value;
             str_copy(alg_pending.label, label, (int)sizeof alg_pending.label);
             str_copy(alg_pending.val, valtext, (int)sizeof alg_pending.val);
         } else {
-            sel_pending.set = 1; sel_pending.v = value01;
+            sel_pending.set = 1; sel_pending.bipolar = (uint8_t)bipolar; sel_pending.v = value;
             str_copy(sel_pending.label, label, (int)sizeof sel_pending.label);
             str_copy(sel_pending.val, valtext, (int)sizeof sel_pending.val);
         }
         return;
     }
-    dial(cx, cy, r, value01);
+    if (bipolar) dial_bipolar(cx, cy, r, value);
+    else dial(cx, cy, r, value);
     cv_text(lx < 2 ? 2 : lx, cy + r + 6, &FONT_XS, label, C_GRAY); /* a long name next to the edge: kept on screen */
     if (valtext) cv_text(vx < 2 ? 2 : vx, cy + r + 18, &FONT_XS, valtext, CR_WHITE);
+}
+
+static void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, const char *valtext)
+{
+    knob_at_ex(cx, cy, r, label, value01, valtext, 0);
 }
 
 static int32_t knob_col_cx(int32_t col) { return 30 + col * 58; }
@@ -2128,6 +2193,29 @@ static void knob_pct(int32_t col, const char *label, float value01)
     knob_pct_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value01);
 }
 
+static void knob_bipolar_pct_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value_m11)
+{
+    char t[8], num[6];
+    int32_t pct = (int32_t)(value_m11 * 100.0f + (value_m11 < 0.0f ? -0.5f : 0.5f));
+    if (pct > 0) {
+        t[0] = '+'; t[1] = 0;
+        itoa_dec(pct, num);
+        str_append(t, num);
+    } else if (pct < 0) {
+        t[0] = '-'; t[1] = 0;
+        itoa_dec(-pct, num);
+        str_append(t, num);
+    } else {
+        str_set(t, "0");
+    }
+    str_append(t, "%");
+    knob_at_ex(cx, cy, r, label, value_m11, t, 1);
+}
+static void knob_bipolar_pct(int32_t col, const char *label, float value_m11)
+{
+    knob_bipolar_pct_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value_m11);
+}
+
 static void knob_num_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, float lo, float hi,
                          const char *unit)
 {
@@ -2154,6 +2242,10 @@ static void select_pct(const char *label, float value01)
 {
     sel_capture = 1; knob_pct_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01); sel_capture = 0;
 }
+static void select_bipolar_pct(const char *label, float value_m11)
+{
+    sel_capture = 1; knob_bipolar_pct_at(SELECT_CX, SELECT_CY, SELECT_R, label, value_m11); sel_capture = 0;
+}
 static void select_num(const char *label, float value01, float lo, float hi, const char *unit)
 {
     sel_capture = 1; knob_num_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, lo, hi, unit); sel_capture = 0;
@@ -2170,11 +2262,11 @@ static void draw_ctl_popup(uint32_t now)
     int alg = ctl_shown(EN_ALGO, now) && alg_pending.set;
     if (sel && alg) { if (ui_turned_at[EN_ALGO] > ui_turned_at[EN_SELECT]) sel = 0; else alg = 0; }
     if (sel) {
-        knob_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val);
+        knob_at_ex(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val, sel_pending.bipolar);
         if (screen == SCR_FX && lfo_mods(LFODEST_FXKS))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FXKS));
         else if (screen == SCR_EDIT && lfo_mods(LFODEST_FLT_ENV))
-            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FLT_ENV));
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, 0.5f + 0.5f * fm_clampf(sel_pending.v + mod_now(LFODEST_FLT_ENV), -1.0f, 1.0f));
         else if (screen == SCR_ENV && lfo_mods(LFODEST_ENV_SHP))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ENV_SHP));
         else if (screen == SCR_HOME && lfo_mods(LFODEST_REV_MIX))
@@ -3418,12 +3510,13 @@ static float edit_resp_freq[EDIT_RESP_N];
 static float edit_resp_gf[EDIT_RESP_N];
 static uint8_t edit_resp_init;
 static uint8_t edit_resp_type = 0xFFu;
-static float edit_resp_cutoff = -1.0f, edit_resp_reso = -1.0f;
+static float edit_resp_cutoff = -1.0f, edit_resp_reso = -2.0f;
 
 static void edit_render_response(float cutoff_hz, float reso)
 {
     int i;
-    reso = fm_clampf(reso, 0.0f, 1.0f);
+    float reso_lo = filter_has_bipolar_reso(patch.filter_type) ? -1.0f : 0.0f;
+    reso = fm_clampf(reso, reso_lo, 1.0f);
     if (!edit_resp_init) {
         float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
         for (i = 0; i < EDIT_RESP_N; i++) {
@@ -3453,20 +3546,33 @@ static void edit_render_response(float cutoff_hz, float reso)
         }
     } else {
         /* Cytomic TPT SVF (LP12, BP12, HP12, NOTCH): exact bilinear-warped magnitude */
-        float u = 1.0f - reso;
-        float r2s = reso * reso;
+        float abs_r = fm_fabsf(reso);
+        float u = 1.0f - abs_r;
+        float r2s = abs_r * abs_r;
         float k_raw = 2.0f * u * u - 0.24f * (r2s * r2s);
         float k = k_raw > 0.025f ? k_raw : 0.025f; /* clamp linear plot cleanly at self-oscillation */
-        float in_g = reso > 0.60f ? (1.0f - 0.35f * (reso - 0.60f) * (1.0f / 0.40f)) : 1.0f;
+        float in_g = abs_r > 0.60f ? (1.0f - 0.35f * (abs_r - 0.60f) * (1.0f / 0.40f)) : 1.0f;
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
         uint8_t ft = patch.filter_type;
+        float notch_c = -1.0f;
+        if (ft == FILTER_NOTCH && reso < 0.0f) {
+            float ramp = abs_r < 0.15f ? (abs_r * (1.0f / 0.15f)) : 1.0f;
+            float pk = k_raw > 0.36f ? k_raw : 0.36f;
+            notch_c = ramp * pk;
+        }
         for (i = 0; i < EDIT_RESP_N; i++) {
             float r = edit_resp_gf[i] * inv_gc;
             float r2 = r * r;
             float a = 1.0f - r2;
             float kr = k * r;
             float den = fm_sqrtf(a * a + kr * kr);
-            float num = (ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? (k_raw > 0.36f ? k_raw : 0.36f) * r : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f) * in_g;
+            float num;
+            if (ft == FILTER_NOTCH && notch_c >= 0.0f) {
+                float nim = (k + notch_c) * r;
+                num = fm_sqrtf(a * a + nim * nim) * in_g;
+            } else {
+                num = (ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? (k_raw > 0.36f ? k_raw : 0.36f) * r : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f) * in_g;
+            }
             edit_resp[i] = den > 1e-4f ? (num / den) : 10.0f;
         }
     }
@@ -3490,8 +3596,10 @@ static void draw_edit_response(float cutoff_hz)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
-    float reso = fm_clampf(patch.filter_reso + mod_now(LFODEST_FLT_RESO), 0.0f, 1.0f);
-    float hot = fm_clampf((reso - 0.62f) / 0.34f, 0.0f, 1.0f); /* electric hue ramps in above ~62% RES */
+    float reso_lo = filter_has_bipolar_reso(patch.filter_type) ? -1.0f : 0.0f;
+    float reso = fm_clampf(patch.filter_reso + mod_now(LFODEST_FLT_RESO), reso_lo, 1.0f);
+    float abs_reso = fm_fabsf(reso);
+    float hot = fm_clampf((abs_reso - 0.62f) / 0.34f, 0.0f, 1.0f); /* electric hue ramps in above ~62% |RES| */
     float prev_mag = 0.0f;
     int32_t i, px = x0, py = y1;
     if (edit_resp_type != patch.filter_type || fm_fabsf(edit_resp_cutoff - cutoff_hz) > 0.5f ||
@@ -3506,7 +3614,7 @@ static void draw_edit_response(float cutoff_hz)
             if (hot > 0.0f) {
                 float smag = 0.5f * (prev_mag + raw_mag);
                 float t = hot * 0.45f + hot * fm_clampf((smag - 0.85f) / 0.55f, 0.0f, 1.0f);
-                col = (reso >= 0.88f && smag >= 1.45f) ? CR_WHITE : edit_reso_color(t);
+                col = (abs_reso >= 0.88f && smag >= 1.45f) ? CR_WHITE : edit_reso_color(t);
             }
             cv_line(px, py, x, y, col);
             if (py + 1 <= y1 && y + 1 <= y1) cv_line(px, py + 1, x, y + 1, col);
@@ -3532,8 +3640,11 @@ static float edit_env_now(int *live)
 static float edit_cutoff_at(float env01)
 {
     float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
-    float env_amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV), 0.0f, 1.0f);
-    return fm_clampf(patch.filter_cutoff_hz + env_amt * env01 * 8000.0f + lfo_hz, 20.0f, 18000.0f);
+    float env_amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV), -1.0f, 1.0f);
+    float cut = env_amt < 0.0f
+        ? (patch.filter_cutoff_hz * fm_exp2f(env_amt * env01 * 6.0f) + lfo_hz)
+        : (patch.filter_cutoff_hz + env_amt * env01 * 8000.0f + lfo_hz);
+    return fm_clampf(cut, 20.0f, 18000.0f);
 }
 
 /* Live 512-pt real FFT (via half-size 256-pt complex FFT, UI thread only) of post-filter voice output,
@@ -3692,7 +3803,7 @@ static void draw_edit_screen(void)
     char t[16];
     float cutoff01 = (fm_log2f(patch.filter_cutoff_hz) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f));
     title(FILTER_NAMES[patch.filter_type]);
-    select_pct("AMT", patch.filter_env_amt);
+    select_bipolar_pct("AMT", patch.filter_env_amt);
     {
         int live;
         float cut = edit_cutoff_at(edit_env_now(&live));
@@ -3706,8 +3817,14 @@ static void draw_edit_screen(void)
         float c = fm_clampf(patch.filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 20.0f, 18000.0f);
         mod_dot(0, (fm_log2f(c) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f)));
     }
-    knob_pct(1, "RES", patch.filter_reso);
-    if (lfo_mods(LFODEST_FLT_RESO)) mod_dot(1, patch.filter_reso + mod_now(LFODEST_FLT_RESO));
+    if (filter_has_bipolar_reso(patch.filter_type)) {
+        knob_bipolar_pct(1, "RES", patch.filter_reso);
+        if (lfo_mods(LFODEST_FLT_RESO))
+            mod_dot(1, 0.5f + 0.5f * fm_clampf(patch.filter_reso + mod_now(LFODEST_FLT_RESO), -1.0f, 1.0f));
+    } else {
+        knob_pct(1, "RES", patch.filter_reso);
+        if (lfo_mods(LFODEST_FLT_RESO)) mod_dot(1, patch.filter_reso + mod_now(LFODEST_FLT_RESO));
+    }
     knob_pct(2, "DRIVE", patch.filter_drive);
     if (lfo_mods(LFODEST_FLT_DRIVE)) mod_dot(2, patch.filter_drive + mod_now(LFODEST_FLT_DRIVE));
     knob_pct(3, "KEY", patch.filter_keytrack);
@@ -5356,10 +5473,11 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "osc_aux_mix_pct")) *got = (int)(patch.osc_aux_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_type")) *got = patch.filter_type;
     else if (!strcmp(what, "filter_cutoff_hz")) *got = (int)(patch.filter_cutoff_hz + 0.5f);
-    else if (!strcmp(what, "filter_reso_pct")) *got = (int)(patch.filter_reso * 100.0f + 0.5f);
+    else if (!strcmp(what, "filter_reso_pct")) *got = (int)(patch.filter_reso * 100.0f + (patch.filter_reso < 0.0f ? -0.5f : 0.5f));
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_keytrack_pct")) *got = (int)(patch.filter_keytrack * 100.0f + 0.5f);
-    else if (!strcmp(what, "filter_env_amt_pct")) *got = (int)(patch.filter_env_amt * 100.0f + 0.5f);
+    else if (!strcmp(what, "filter_env_amt_pct")) *got = (int)(patch.filter_env_amt * 100.0f + (patch.filter_env_amt < 0.0f ? -0.5f : 0.5f));
+    else if (!strcmp(what, "edit_live_cutoff_hz")) { int live = 0; *got = (int)(edit_cutoff_at(edit_env_now(&live)) + 0.5f); }
     else if (!strcmp(what, "env_a_ms")) *got = (int)(patch.env_a * 1000.0f + 0.5f);
     else if (!strcmp(what, "env_d_ms")) *got = (int)(patch.env_d * 1000.0f + 0.5f);
     else if (!strcmp(what, "env_s_pct")) *got = (int)(patch.env_s * 100.0f + 0.5f);

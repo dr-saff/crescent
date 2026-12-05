@@ -69,6 +69,22 @@ expect filter_drive_pct 76
 expect filter_env_amt_pct 100
 expect filter_keytrack_pct 25
 expect filter_type 1
+# Bipolar CC 77 (0 -> -100%, 64 -> 0%) and bipolar CC 71 on COMB (type 5, 0 -> -100%, 64 -> 0%)
+midi B0 4D 40
+wait 10
+expect filter_env_amt_pct 0
+midi B0 4D 00
+wait 10
+expect filter_env_amt_pct -100
+midi B0 4F 05
+midi B0 47 00
+wait 10
+expect filter_type 5
+expect filter_reso_pct -100
+midi B0 4F 01
+wait 10
+expect filter_type 1
+expect filter_reso_pct 100
 
 # 5. Envelope CCs: 73 (0x49) Atk, 75 (0x4B) Dcy, 70 (0x46) Sus, 72 (0x48) Rel, 80 (0x50) Shape, 5 (0x05) Portamento
 midi B0 49 00

@@ -436,12 +436,13 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
 
         if (any_vmod) {
             float md;
+            float reso_lo = (ftype == FILTER_COMB || ftype == FILTER_NOTCH) ? -1.0f : 0.0f;
             m.dest[0] = lfo_dest;
             m.v[0] = lfo_buf ? lfo_buf[s] : 0.0f;
             m.dest[1] = dr_dest;
             m.v[1] = dr0 + dd * (float)s;
             lfo_cutoff_hz = mod_at(&m, LFODEST_CUTOFF) * 6000.0f;
-            eff_reso = fm_clampf(base_reso + mod_at(&m, LFODEST_FLT_RESO), 0.0f, 1.0f);
+            eff_reso = fm_clampf(base_reso + mod_at(&m, LFODEST_FLT_RESO), reso_lo, 1.0f);
             md = mod_at(&m, LFODEST_FLT_DRIVE);
             if (md != 0.0f) {
                 eff_drive = fm_clampf(base_drive + md, 0.0f, 1.0f);
@@ -454,7 +455,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 s_post_norm = (1.0f + 0.35f * eff_drive) / (1.0f + s_post_dc);
             }
             eff_keytrack = fm_clampf(base_kt + mod_at(&m, LFODEST_FLT_KEY), 0.0f, 1.0f);
-            eff_env_amt = fm_clampf(base_env_amt + mod_at(&m, LFODEST_FLT_ENV), 0.0f, 1.0f);
+            eff_env_amt = fm_clampf(base_env_amt + mod_at(&m, LFODEST_FLT_ENV), -1.0f, 1.0f);
             if (osc_mod) {
                 mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2];
                 mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
@@ -523,11 +524,14 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
             }
 
             if (do_filter) {
-                float cutoff = base_cutoff + eff_env_amt * env_val * 8000.0f + lfo_cutoff_hz;
+                float cutoff = eff_env_amt < 0.0f
+                    ? (base_cutoff * fm_exp2f(eff_env_amt * env_val * 6.0f) + lfo_cutoff_hz)
+                    : (base_cutoff + eff_env_amt * env_val * 8000.0f + lfo_cutoff_hz);
                 if (eff_keytrack > 0.001f || eff_keytrack < -0.001f)
                     cutoff += base_cutoff * voice_kt_mul(vv, eff_keytrack);
                 if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
                     cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
+                cutoff = fm_clampf(cutoff, 20.0f, 18000.0f);
                 filter_multi_set(&vv->filter, ftype, cutoff, eff_reso, sample_rate);
             }
             filtered = filter_multi_process(&vv->filter, raw);
@@ -540,7 +544,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 float post_dc = vv->accent > 0.0f ? filter_fast_tanh(post_a) : s_post_dc;
                 float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : s_post_norm;
                 filtered = (filter_fast_tanh(filtered * post_g + post_a) - post_dc) * post_norm;
-            } else if (eff_reso > 0.70f) {
+            } else if (fm_fabsf(eff_reso) > 0.70f) {
                 filtered = 1.25f * filter_fast_tanh(filtered * 0.8f); /* clean VCA soft-limiter for 0%-drive self-osc */
             }
             sum += filtered * env_val * vv->vel;

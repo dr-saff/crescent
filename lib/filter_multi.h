@@ -31,7 +31,7 @@ enum {
 typedef struct {
     uint8_t type;
     /* Cytomic TPT SVF state (LP12, BP12, HP12, NOTCH) */
-    float g, k, a1, a2, a3, svf_in_gain;
+    float g, k, a1, a2, a3, svf_in_gain, notch_c;
     float ic1eq, ic2eq;
     /* ZDF 4-pole ladder state (LP24) */
     float lad_G, lad_h, lad_G2, lad_G3, lad_k, lad_comp, lad_inv_den;
@@ -73,6 +73,7 @@ static inline void filter_multi_init(filter_multi_t *f, int16_t *comb_buf)
     f->type = FILTER_LP12;
     f->g = f->k = f->a1 = f->a2 = f->a3 = 0.0f;
     f->svf_in_gain = 1.0f;
+    f->notch_c = -1.0f;
     f->lad_G = f->lad_G2 = f->lad_G3 = f->lad_k = 0.0f;
     f->lad_h = 1.0f;
     f->lad_comp = 1.0f;
@@ -94,7 +95,7 @@ static inline void filter_multi_set_type(filter_multi_t *f, uint8_t type)
 }
 
 /* Recomputes coefficients for the active filter type only (cheap per-sample under cutoff/env/LFO modulation). */
-static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutoff_hz, float resonance01, float sample_rate)
+static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutoff_hz, float resonance, float sample_rate)
 {
     float nyquist_guard = sample_rate * 0.49f;
     if (type >= N_FILTER) type = FILTER_LP12;
@@ -104,20 +105,23 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
     }
     if (cutoff_hz < 20.0f) cutoff_hz = 20.0f;
     if (cutoff_hz > nyquist_guard) cutoff_hz = nyquist_guard;
-    resonance01 = fm_clampf(resonance01, 0.0f, 1.0f);
 
     if (type == FILTER_COMB) {
-        float inv = 1.0f - resonance01;
+        float r = fm_clampf(resonance, -1.0f, 1.0f);
+        float abs_r = fm_fabsf(r);
+        float inv = 1.0f - abs_r;
+        float fb_mag = (1.0f - inv * inv) * 0.995f;    /* 0 .. 0.995: self-sustaining screaming comb at +/-100% */
         float d = sample_rate / cutoff_hz;
         if (d < 2.0f) d = 2.0f;
         if (d > (float)(FILTER_COMB_LEN - 2u)) d = (float)(FILTER_COMB_LEN - 2u);
         f->comb_delay = d;
-        f->comb_fb = (1.0f - inv * inv) * 0.995f;      /* 0 .. 0.995: self-sustaining screaming comb at 100% */
-        f->comb_out_gain = 1.0f - 0.55f * f->comb_fb;  /* keeps resonant peaks in a musical loudness range */
+        f->comb_fb = r < 0.0f ? -fb_mag : fb_mag;       /* negative feedback = hollow odd-harmonic comb */
+        f->comb_out_gain = 1.0f - 0.55f * fb_mag;       /* keeps resonant peaks in a musical loudness range */
         return;
     }
 
     if (type == FILTER_LP24) {
+        float resonance01 = fm_clampf(resonance, 0.0f, 1.0f);
         float g = fm_tanf(FM_PI * cutoff_hz / sample_rate);
         float G = g / (1.0f + g);
         float G2 = G * G;
@@ -138,13 +142,23 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
 
     /* Analogue nonlinear TPT Cytomic SVF (LP12, BP12, HP12, NOTCH):
      * damping k = 2*(1-r)^2 - 0.24*r^4 crosses zero around 79% RES into fierce MS-20/OTA self-oscillation.
-     * Above 60% RES, gentle input compression keeps screaming resonance dominant into post-filter overdrive. */
+     * For FILTER_NOTCH, negative resonance (-1..0) inverts the notch into a resonant formant peak with the
+     * same bounded pole trajectory and OTA soft saturation. */
     {
-        float u = 1.0f - resonance01;
-        float r2 = resonance01 * resonance01;
+        float r_signed = (type == FILTER_NOTCH) ? fm_clampf(resonance, -1.0f, 1.0f) : fm_clampf(resonance, 0.0f, 1.0f);
+        float r = fm_fabsf(r_signed);
+        float u = 1.0f - r;
+        float r2 = r * r;
         f->g = fm_tanf(FM_PI * cutoff_hz / sample_rate);
         f->k = 2.0f * u * u - 0.24f * (r2 * r2);
-        f->svf_in_gain = resonance01 > 0.60f ? (1.0f - 0.35f * (resonance01 - 0.60f) * (1.0f / 0.40f)) : 1.0f;
+        f->svf_in_gain = r > 0.60f ? (1.0f - 0.35f * (r - 0.60f) * (1.0f / 0.40f)) : 1.0f;
+        if (type == FILTER_NOTCH && r_signed < 0.0f) {
+            float ramp = r < 0.15f ? (r * (1.0f / 0.15f)) : 1.0f;
+            float pk = f->k > 0.36f ? f->k : 0.36f;
+            f->notch_c = ramp * pk;                    /* positive BP addition -> inverted resonant peak */
+        } else {
+            f->notch_c = -1.0f;                        /* sentinel: standard notch (in - nk * v1) */
+        }
         f->a1 = 1.0f / (1.0f + f->g * (f->g + f->k));
         f->a2 = f->g * f->a1;
         f->a3 = f->g * f->a2;
@@ -229,27 +243,33 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
             return fm_flush(in - hk * v1 - v2);
         }
         if (f->type == FILTER_NOTCH) {
-            float nk = k_nl > 0.0f ? k_nl : 0.0f;
-            return fm_flush(in - nk * v1);
+            if (f->notch_c >= 0.0f)
+                return fm_flush(in + f->notch_c * v1); /* negative RES: inverted resonant peak */
+            {
+                float nk = k_nl > 0.0f ? k_nl : 0.0f;
+                return fm_flush(in - nk * v1);
+            }
         }
         return fm_flush(v2);                         /* FILTER_LP12 */
     }
 }
 
-/* Exact steady-state linear magnitude |H(freq_hz)| for FILTER_COMB, used by the EDIT frequency-response
- * visualization so comb teeth render cleanly and instantaneously without settling a delay line per frequency. */
-static inline float filter_multi_comb_mag(float cutoff_hz, float resonance01, float freq_hz, float sample_rate)
+/* Exact steady-state linear magnitude |H(freq_hz)| for FILTER_COMB (signed resonance -1..+1), used by the EDIT
+ * frequency-response visualization so both positive (even+odd) and negative (odd-harmonic) comb teeth render cleanly. */
+static inline float filter_multi_comb_mag(float cutoff_hz, float resonance, float freq_hz, float sample_rate)
 {
-    float inv, d, fb, out_gain, w, cw, sw, a, lp_den, lp_re, lp_im, wd, cd, sd, re, im, den;
+    float abs_r, inv, d, fb_mag, fb, out_gain, w, cw, sw, a, lp_den, lp_re, lp_im, wd, cd, sd, re, im, den;
     if (cutoff_hz < 20.0f) cutoff_hz = 20.0f;
     if (cutoff_hz > sample_rate * 0.49f) cutoff_hz = sample_rate * 0.49f;
-    resonance01 = fm_clampf(resonance01, 0.0f, 1.0f);
-    inv = 1.0f - resonance01;
+    resonance = fm_clampf(resonance, -1.0f, 1.0f);
+    abs_r = fm_fabsf(resonance);
+    inv = 1.0f - abs_r;
     d = sample_rate / cutoff_hz;
     if (d < 2.0f) d = 2.0f;
     if (d > (float)(FILTER_COMB_LEN - 2u)) d = (float)(FILTER_COMB_LEN - 2u);
-    fb = (1.0f - inv * inv) * 0.995f;
-    out_gain = 1.0f - 0.55f * fb;
+    fb_mag = (1.0f - inv * inv) * 0.995f;
+    fb = resonance < 0.0f ? -fb_mag : fb_mag;
+    out_gain = 1.0f - 0.55f * fb_mag;
 
     /* 1-pole damping LP: H_lp(e^jw) = a / (1 - (1 - a) * e^-jw) */
     w = FM_TWO_PI * freq_hz / sample_rate;
