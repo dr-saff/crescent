@@ -3032,19 +3032,24 @@ static void edit_render_response(float cutoff_hz, float reso)
             edit_resp[i] = filter_multi_comb_mag(cutoff_hz, reso, edit_resp_freq[i], 44100.0f);
     } else if (patch.filter_type == FILTER_LP24) {
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
-        float lad_k = reso * 3.75f;
-        float lad_comp = 1.0f + lad_k * 0.75f;
+        float lad_k = reso * 4.65f;
+        float lad_k_plot = lad_k < 3.94f ? lad_k : 3.94f; /* cap linear plot just under self-osc pole */
+        float kc = lad_k < 3.2f ? lad_k : 3.2f;
+        float lad_comp = 1.0f + kc * 0.55f;
         for (i = 0; i < EDIT_RESP_N; i++) {
             float r = edit_resp_gf[i] * inv_gc;
             float r2 = r * r;
-            float re = 1.0f + lad_k - 6.0f * r2 + r2 * r2;
+            float re = 1.0f + lad_k_plot - 6.0f * r2 + r2 * r2;
             float im = 4.0f * r * (1.0f - r2);
             float den = fm_sqrtf(re * re + im * im);
             edit_resp[i] = den > 1e-4f ? (lad_comp / den) : 10.0f;
         }
     } else {
         /* Cytomic TPT SVF (LP12, BP12, HP12, NOTCH): exact bilinear-warped magnitude */
-        float k = 1.0f / (0.5f + reso * reso * 19.5f);
+        float u = 1.0f - reso;
+        float r2s = reso * reso;
+        float k_raw = 2.0f * u * u - 0.08f * (r2s * r2s);
+        float k = k_raw > 0.025f ? k_raw : 0.025f; /* clamp linear plot cleanly at self-oscillation */
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
         uint8_t ft = patch.filter_type;
         for (i = 0; i < EDIT_RESP_N; i++) {
@@ -3053,7 +3058,7 @@ static void edit_render_response(float cutoff_hz, float reso)
             float a = 1.0f - r2;
             float kr = k * r;
             float den = fm_sqrtf(a * a + kr * kr);
-            float num = ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? kr : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f;
+            float num = ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? (k_raw > 0.14f ? k_raw : 0.14f) * r : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f;
             edit_resp[i] = den > 1e-4f ? (num / den) : 10.0f;
         }
     }
@@ -3062,22 +3067,43 @@ static void edit_render_response(float cutoff_hz, float reso)
     edit_resp_reso = reso;
 }
 
+static uint16_t edit_reso_color(float t)
+{
+    int r, g, b;
+    if (t <= 0.0f) return CR_YELLOW;
+    if (t >= 1.0f) return CR_GREEN;
+    r = 255 + (int)((150.0f - 255.0f) * t);
+    g = 184 + (int)((225.0f - 184.0f) * t);
+    b = (int)(170.0f * t);
+    return RGB(r, g, b);
+}
+
 static void draw_edit_response(float cutoff_hz)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
     float reso = fm_clampf(patch.filter_reso + mod_now(LFODEST_FLT_RESO), 0.0f, 1.0f);
+    float hot = fm_clampf((reso - 0.62f) / 0.34f, 0.0f, 1.0f); /* electric hue ramps in above ~62% RES */
+    float prev_mag = 0.0f;
     int32_t i, px = x0, py = y1;
     if (edit_resp_type != patch.filter_type || fm_fabsf(edit_resp_cutoff - cutoff_hz) > 0.5f ||
         fm_fabsf(edit_resp_reso - reso) > 0.002f) edit_render_response(cutoff_hz, reso);
     for (i = 0; i < EDIT_RESP_N; i++) {
         int32_t x = x0 + (i * (x1 - x0)) / (EDIT_RESP_N - 1);
-        float mag = edit_resp[i] > mag_ceiling ? mag_ceiling : edit_resp[i];
+        float raw_mag = edit_resp[i];
+        float mag = raw_mag > mag_ceiling ? mag_ceiling : raw_mag;
         int32_t y = y1 - (int32_t)(mag / mag_ceiling * (float)(y1 - y0));
         if (i > 0) {
-            cv_line(px, py, x, y, CR_YELLOW);
-            if (py + 1 <= y1 && y + 1 <= y1) cv_line(px, py + 1, x, y + 1, CR_YELLOW);
+            uint16_t col = CR_YELLOW;
+            if (hot > 0.0f) {
+                float smag = 0.5f * (prev_mag + raw_mag);
+                float t = hot * 0.45f + hot * fm_clampf((smag - 0.85f) / 0.55f, 0.0f, 1.0f);
+                col = (reso >= 0.88f && smag >= 1.45f) ? CR_WHITE : edit_reso_color(t);
+            }
+            cv_line(px, py, x, y, col);
+            if (py + 1 <= y1 && y + 1 <= y1) cv_line(px, py + 1, x, y + 1, col);
         }
+        prev_mag = raw_mag;
         px = x; py = y;
     }
 }
@@ -3706,9 +3732,9 @@ static void draw_fx_distort(int slot)
     for (i = -bhalf; i <= bhalf; i += 2)
         fx_pset(bcx + i, bcy - i, C_DIM);
 
-    /* Transfer curve y = mix * shape(x) * level + (1 - mix) * x (96 steps so fold/shred/staircase stay crisp) */
-    for (i = 0; i <= 96; i++) {
-        float x = -1.0f + 2.0f * (float)i / 96.0f;
+    /* Transfer curve y = mix * shape(x) * level + (1 - mix) * x (192 steps so multi-fold/shred stay crisp) */
+    for (i = 0; i <= 192; i++) {
+        float x = -1.0f + 2.0f * (float)i / 192.0f;
         float y = x * (1.0f - mix) + fx_dist_shape(dt, x, k0, k2) * level * mix;
         int32_t sx = bcx + (int32_t)fm_floorf(x * (float)bhalf + 0.5f);
         int32_t sy = bcy - (int32_t)fm_floorf(fm_clampf(y, -1.0f, 1.0f) * (float)bhalf + 0.5f);
