@@ -368,14 +368,17 @@ $("bakok").addEventListener("change", () => { $("confirmgo").disabled = !$("bako
 let writing = false;
 window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault(); e.returnValue = t("leave"); } });
 
+function fmtVerHash(r) {
+  return fmtVer(r.version) + (r.hash ? ` [${r.hash}]` : "");
+}
 function renderVerUi() {
   if (!activeRel) return;
-  $("vernum").textContent = fmtVer(activeRel.version);
+  $("vernum").textContent = fmtVerHash(activeRel);
   $("verbadge").textContent = activeRel.latest ? t("verlatest") : t("verolder");
   const pick = $("verpick");
   for (let i = 0; i < pick.options.length && i < releases.length; i++) {
     const r = releases[i];
-    pick.options[i].textContent = fmtVer(r.version) + (r.latest ? " " + t("verlatest") : "");
+    pick.options[i].textContent = fmtVerHash(r) + (r.latest ? " " + t("verlatest") : "");
   }
 }
 if (releases.length > 1) {
@@ -401,7 +404,7 @@ async function loadRelease(rel) {
   $("go").disabled = true;
   renderVerUi();
   if (!navigator.requestMIDIAccess) { sayK("nomidi"); return; }
-  sayK("verloading", ` ${fmtVer(rel.version)}`);
+  sayK("verloading", ` ${fmtVerHash(rel)}`);
   try {
     const r = await fetch(rel.pkg);
     if (seq !== loadSeq) return;
@@ -412,7 +415,7 @@ async function loadRelease(rel) {
     const img = logicalImage(pkg);
     try { checkUfw(img); } catch (_) { sayK("badpkg"); return; }
     image = img;
-    say(`{{NAME}} ${fmtVer(rel.version)}`);
+    say(`{{NAME}} ${fmtVerHash(rel)}`);
     $("go").disabled = writing;
   } catch (e) { if (seq === loadSeq) sayK("loadfail", e.message); return; }
   /* the firmware's resource region (make_site: NAME-VERSION-res.bin beside the package), written after the install */
@@ -527,7 +530,7 @@ function confirmed(withBoot, verLabel) {
 
 async function run(img, product, isStock, sha256, rel) {
   const withBoot = !isStock && !!boot && $("mboot").checked;
-  const verLabel = isStock ? product : `{{NAME}} ${fmtVer(rel.version)}`;
+  const verLabel = isStock ? product : `{{NAME}} ${fmtVerHash(rel)}`;
   if (!(await confirmed(withBoot, verLabel))) return;
   let midi;
   try { midi = await navigator.requestMIDIAccess({ sysex: true }); }

@@ -158,7 +158,8 @@ def main(app, pkg, version, out, prev_dir=None):
             raise SystemExit(f"{res_src}: {e}")
         shutil.copy(res_src, out / "firmware" / res_name)
     # Carry forward previously published releases (from gh-pages firmware/) so the installer can revert to them
-    releases = [{"version": version, "product": product, "pkg": "../firmware/" + name,
+    pkg_hash = hashlib.sha256(raw).hexdigest()[:8].upper()
+    releases = [{"version": version, "hash": pkg_hash, "product": product, "pkg": "../firmware/" + name,
                  "res": "../firmware/" + res_name if res_src.exists() else None, "latest": True}]
     if prev_dir:
         pdir = Path(prev_dir)
@@ -175,13 +176,14 @@ def main(app, pkg, version, out, prev_dir=None):
                 if not id_re.fullmatch(pprod):
                     continue
                 pver = f.stem[len(prefix):]
+                phash = hashlib.sha256(praw).hexdigest()[:8].upper()
                 shutil.copy(f, out / "firmware" / f.name)
                 pres = f.with_name(f.stem + "-res.bin")
                 pres_url = None
                 if pres.exists():
                     shutil.copy(pres, out / "firmware" / pres.name)
                     pres_url = "../firmware/" + pres.name
-                prev_items.append({"version": pver, "product": pprod, "pkg": "../firmware/" + f.name,
+                prev_items.append({"version": pver, "hash": phash, "product": pprod, "pkg": "../firmware/" + f.name,
                                    "res": pres_url, "latest": False})
             prev_items.sort(key=lambda r: ver_sort_key(r["version"]), reverse=True)
             releases.extend(prev_items)
@@ -197,7 +199,7 @@ def main(app, pkg, version, out, prev_dir=None):
     html = (SRC / "web" / "installer.html").read_text(encoding="utf-8")
     lib = "\n".join(strip_module((SRC / "web" / f).read_text(encoding="utf-8"))
                     for f in ("fm1ports.js", "fm1pkg.js", "fm1ota.js"))
-    meta = json.dumps({"version": version, "product": product, "pkg": "../firmware/" + name,
+    meta = json.dumps({"version": version, "hash": pkg_hash, "product": product, "pkg": "../firmware/" + name,
                        "backup": bool(conf.get("backup")),
                        "res": "../firmware/" + res_name if res_src.exists() else None,
                        "releases": releases,
