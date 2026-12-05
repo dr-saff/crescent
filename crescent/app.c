@@ -4567,6 +4567,7 @@ void app_init(void)
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
     settings_load();
     arp_load(); /* the ARP screen's, as SAVE left them */
+    plat_usb_audio_full(1); /* USB audio recording at full scale, independent of speaker/headphone MASTER knob */
     fx_two_cores = plat_cpu2_set(1) == 0; /* the FX on the second core (app_render); -1: one core, all here */
     boot_splash_until = plat_ms() + (plat_ota_just_booted() ? BOOT_SPLASH_OTA_MS : BOOT_SPLASH_MS);
 }

@@ -4,7 +4,13 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
-## `v0.7.2` (Current)
+## `v0.7.3` (Current)
+
+- **USB Audio Recording (`usb_audio_in`):** Re-enabled 44.1 kHz stereo USB audio output from the FM-1 to the host computer (exposed as **`CRESCENT FM-1`**, at full scale independent of the `MASTER` speaker/headphone knob via `plat_usb_audio_full(1)`), allowing direct USB recording and zero-config automated audio capture in `tools/fm1_stress_test.py` (`usb_audio_out` remains off).
+
+---
+
+## `v0.7.2`
 
 - **Visualizations:** Replaced Marbly's recessed keyboard layout with a crisp vertical column of uniform-width white/black chromatic tiles (eliminating orientation ambiguity, stray sub-boxes, and border overlap while keeping high-contrast dimmed white/black keys, yellow selected targets, and green impact highlights).
 

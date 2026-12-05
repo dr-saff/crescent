@@ -31,8 +31,8 @@ cpu2_fallback = true
 cpu2_stack = 4096
 input_hz = 5000                # 5 kHz GPIO scan frees ~4% of Core 0 (455 Hz LEDs, zero flicker; USB MIDI full rate)
 audio_aside = true             # render each audio half aside (2 KiB RAM, 0 latency): prevents tearing on late spikes
-# USB audio disabled for now: isochronous USB audio interrupts caused audio glitching under synth/FX load (future work).
-usb_audio_in = false
+# USB audio in (FM-1 -> computer 44.1 kHz stereo recording as "CRESCENT FM-1"); usb_audio_out stays off.
+usb_audio_in = true
 usb_audio_out = false
 crash_history = true           # crash records kept in flash (fm1_remote.py crashes): chasing a SIX-OP crash seen once
 
