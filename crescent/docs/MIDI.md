@@ -62,7 +62,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | --- | --- | --- |
 | **1** | Depth (`K4`, Mod Wheel) | `0–127` → `0–100%` |
 | **81** | Shape (`PRESET`) | `0` Tri, `1` Square, `2` Turing, `3` Marbly, `4` ASR, `5` Steps |
-| **82** | Destination (`SELECT`) | `0–34` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
+| **82** | Destination (`SELECT`) | `0–35` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
 | **83** | `K1` (Context) | **Tri/Square:** log `0.02–20 Hz` · **Turing/Marbly/Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
 | **84** | `K2` (Context) | **Turing:** Prob `0–100%` · **Marbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
 | **85** | `K3` (Context) | **Turing/Marbly/Steps:** Length `1–16` · **ASR:** Release `1 ms – 4 s` |
@@ -70,28 +70,31 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 *Rate Divisions (`0–6`): `0` = 1/16, `1` = 1/8, `2` = 1/4, `3` = 1/2, `4` = 1 Bar, `5` = 2 Bar, `6` = 4 Bar.*
 
-### Master FX (`FX`)
+### FX1 (`FX`)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **87** | FX Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong *(clears Freeze)* |
-| **88** | FX Mix (`SELECT`) | `0–127` → `0–100%` |
-| **89** | FX `K1` | `0–127` → `0–100%` |
-| **90** | FX `K2` | `0–127` → `0–100%` |
-| **92** | FX `K3` | `0–127` → `0–100%` |
-| **93** | FX `K4` | `0–127` → `0–100%` |
-| **94** | FX `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
-| **95** | FX Freeze (`OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
+| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb *(clears Freeze; `4` rejected if FX2 already holds Spectral)* |
+| **88** | FX1 Mix (`SELECT`) | `0–127` → `0–100%` |
+| **89** | FX1 `K1` | `0–127` → `0–100%` |
+| **90** | FX1 `K2` | `0–127` → `0–100%` |
+| **92** | FX1 `K3` | `0–127` → `0–100%` |
+| **93** | FX1 `K4` | `0–127` → `0–100%` |
+| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
+| **95** | FX1 Freeze (`OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
 
-### Global Cloudy Reverb (`HOME`)
+### FX2 (`HOME`, series after FX1; defaults to Reverb)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **91** | Reverb Mix (`SELECT`) | `0–127` → `0–100%` (`0` bypasses Reverb) |
-| **96** | Decay (`K1`) | `0–127` → `0–100%` |
-| **97** | Lo Damp (`K2`) | `0–127` → `0–100%` |
-| **98** | Hi Damp (`K3`) | `0–127` → `0–100%` |
-| **99** | Width (`K4`) | `0–127` → `0–100%` |
+| **100** | FX2 Algorithm (`PRESET`) | `0–7` (same table as **CC 87**; default `7` = Reverb; clears Freeze; `4` rejected if FX1 already holds Spectral) |
+| **91** | FX2 Mix (`SELECT`) | `0–127` → `0–100%` (standard Reverb Send CC; `0` bypasses Reverb/Distort) |
+| **96** | FX2 `K1` (Reverb Decay) | `0–127` → `0–100%` |
+| **97** | FX2 `K2` (Reverb Lo Damp) | `0–127` → `0–100%` |
+| **98** | FX2 `K3` (Reverb Hi Damp) | `0–127` → `0–100%` |
+| **99** | FX2 `K4` (Reverb Width) | `0–127` → `0–100%` |
+| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
+| **113** | FX2 Freeze (`OCT-`+`OCT+` on `HOME`) | `0–63` OFF, `64–127` ON |
 
 ### Arpeggiator, Generative & Drone (`ARP`)
 
@@ -100,7 +103,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **102** | Arp Mode (`PRESET`) | `0` Disabled, `1` Arp, `2` Turing, `3` Raintree, `4` Marbly, `5` Drone |
 | **103** | Arp `K1` | **Arp:** Subdiv (`0` 1/4, `1` 1/8, `2` 1/16, `3` 1/8T) · **Turing:** Prob · **Raintree:** Speed · **Marbly:** Gates · **Drone:** Rate Div (`0–6`) |
 | **104** | Arp `K2` | **Arp:** Octaves (`1–4`) · **Turing:** Accent · **Raintree:** Centre · **Marbly:** Deja Vu · **Drone:** Deja Vu |
-| **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–34`) |
+| **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–35`) |
 | **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Depth |
 | **107** | Arp `SELECT` | **Arp:** Hold (`≥ 64` ON) · **Turing/Marbly/Drone:** Length (`1–16`) · **Raintree:** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
 
@@ -143,15 +146,15 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | Index | Dest | Index | Dest | Index | Dest | Index | Dest |
 | ---: | --- | ---: | --- | ---: | --- | ---: | --- |
-| `0` | None | `9` | FX K2 | `18` | Env Attack | `27` | Rev Width |
-| `1` | Filter Cutoff | `10` | FX K3 | `19` | Env Decay | `28` | Arp K1 |
-| `2` | Osc K1 | `11` | FX K4 | `20` | Env Sustain | `29` | Arp K2 |
-| `3` | Osc K2 | `12` | FX Mix (`KS`) | `21` | Env Release | `30` | Arp K3 |
-| `4` | Osc K3 | `13` | FX Algo (`KA`) | `22` | Env Shape | `31` | Arp K4 |
-| `5` | Osc K4 | `14` | Filter Reso | `23` | Rev Mix | `32` | Arp Select (`KS`) |
-| `6` | Osc Select (`KS`) | `15` | Filter Drive | `24` | Rev Decay | `33` | Seq Length |
-| `7` | Osc Algo (`KA`) | `16` | Filter Keytrack | `25` | Rev Lo Damp | `34` | Seq Rate |
-| `8` | FX K1 | `17` | Filter Env Amt | `26` | Rev Hi Damp | | |
+| `0` | None | `9` | FX1 K2 | `18` | Env Attack | `27` | FX2 K4 (Width) |
+| `1` | Filter Cutoff | `10` | FX1 K3 | `19` | Env Decay | `28` | Arp K1 |
+| `2` | Osc K1 | `11` | FX1 K4 | `20` | Env Sustain | `29` | Arp K2 |
+| `3` | Osc K2 | `12` | FX1 Mix (`KS`) | `21` | Env Release | `30` | Arp K3 |
+| `4` | Osc K3 | `13` | FX1 Algo (`KA`) | `22` | Env Shape | `31` | Arp K4 |
+| `5` | Osc K4 | `14` | Filter Reso | `23` | FX2 Mix (`KS`) | `32` | Arp Select (`KS`) |
+| `6` | Osc Select (`KS`) | `15` | Filter Drive | `24` | FX2 K1 (Decay) | `33` | Seq Length |
+| `7` | Osc Algo (`KA`) | `16` | Filter Keytrack | `25` | FX2 K2 (Lo Damp) | `34` | Seq Rate |
+| `8` | FX1 K1 | `17` | Filter Env Amt | `26` | FX2 K3 (Hi Damp) | `35` | FX2 Algo (`KA`) |
 
 ---
 

@@ -38,6 +38,13 @@ static void reverb_defaults(patch_t *p)
     p->rev_lo_damp = 0.15f;
     p->rev_width = 0.5f;
 }
+static void fx2_defaults(patch_t *p)
+{
+    p->fx2_algo = FX_REVERB;
+    p->fx2_dist_type = DIST_SCURVE;
+    p->fx2_pitch = 0;
+    p->fx2_freeze = 0;
+}
 static void patch_defaults(patch_t *p)
 {
     p->magic = PATCH_MAGIC;
@@ -73,6 +80,7 @@ static void patch_defaults(patch_t *p)
     p->filter_type = FILTER_LP12;
     lfo_steps_defaults(p);
     reverb_defaults(p);
+    fx2_defaults(p);
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -124,7 +132,7 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
  * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
  * visualizations). */
 enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_FILTER, LIST_LFOSHAPE, LIST_FX,
-       LIST_GLO, LIST_LFODEST, LIST_DRDEST };
+       LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
 static uint32_t rt_grow_t0; /* RAINTREE: plat_ms() when the tree shown started growing; 0: not yet (rt_reveal_update) */
@@ -180,17 +188,17 @@ static const float LFODIV_INV_S[N_LFODIV] = {
 static const char *const LFODEST_NAMES[N_LFODEST] = {
     "NONE", "CUTOFF",
     "OSC K1", "OSC K2", "OSC K3", "OSC K4", "OSC KS", "OSC KA",
-    "FX K1", "FX K2", "FX K3", "FX K4", "FX KS", "FX KA",
+    "FX1 K1", "FX1 K2", "FX1 K3", "FX1 K4", "FX1 KS", "FX1 KA",
     "FLT RES", "FLT DRV", "FLT KEY", "FLT AMT",
     "ENV ATK", "ENV DCY", "ENV SUS", "ENV REL", "ENV SHP",
-    "REV MIX", "REV DCY", "REV LO", "REV HI", "REV WID",
+    "FX2 KS", "FX2 K1", "FX2 K2", "FX2 K3", "FX2 K4",
     "ARP K1", "ARP K2", "ARP K3", "ARP K4", "ARP KS",
-    "SEQ LEN", "SEQ RATE"
+    "SEQ LEN", "SEQ RATE", "FX2 KA"
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG"
-}; /* Global Cloudy Reverb lives on HOME; DELAY dropped for RAM (docs/HARDWARE_BRINGUP.md Phase 2). */
+    "BEADY", "PING PONG", "REVERB"
+}; /* Both FX1 (FX) and FX2 (HOME) run all 8 algorithms (Cloudy Spectral restricted to one slot at a time). */
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
 /* K4 is free on distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
 static const char *const FX_K_LABELS[N_FX][4] = {
@@ -201,6 +209,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"POSITION", "WARP", "DENSITY", "TEXTURE"},  /* CLOUDY SPECTRAL */
     {"TIME", "SIZE", "DENSITY", "FEEDBACK"},     /* BEADY (SIZE fully up = delay mode) */
     {"TIME", "FEEDBACK", "TONE", "WIDTH"},       /* PING PONG */
+    {"DECAY", "LO DAMP", "HI DAMP", "WIDTH"},    /* REVERB */
 };
 static const char *const DIST_CRUSH_LABELS[4] = {"RATE", "LEVEL", "BITS", "TONE"};
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
@@ -240,11 +249,13 @@ static void settings_load(void)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     int n = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V3 &&
+         n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
     else {
         if (n == (int)PATCH_SIZE_V1) lfo_steps_defaults(&patch); /* saved before STEPS LFO */
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2) reverb_defaults(&patch); /* saved before HOME reverb */
+        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3) fx2_defaults(&patch); /* saved before dual FX */
     }
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     if (patch.lfo_st_length < 1 || patch.lfo_st_length > LFO_STEPS_MAX) patch.lfo_st_length = 8;
@@ -255,12 +266,23 @@ static void settings_load(void)
     if (patch.fx_algo >= N_FX) patch.fx_algo = FX_DISTORT;
     if (patch.fx_dist_type >= N_DIST) patch.fx_dist_type = DIST_SCURVE;
     if (patch.fx_pitch < -24 || patch.fx_pitch > 24) patch.fx_pitch = 0;
+    if (patch.fx2_algo >= N_FX) patch.fx2_algo = FX_REVERB;
+    if (patch.fx2_dist_type >= N_DIST) patch.fx2_dist_type = DIST_SCURVE;
+    if (patch.fx2_pitch < -24 || patch.fx2_pitch > 24) patch.fx2_pitch = 0;
+    if (patch.fx_algo == FX_CLOUDY_SPECTRAL && patch.fx2_algo == FX_CLOUDY_SPECTRAL)
+        patch.fx2_algo = FX_REVERB; /* Spectral exclusivity invariant */
     {
         int fi;
         for (fi = 0; fi < 4; fi++) patch.fx_k[fi] = fm_clampf(patch.fx_k[fi], 0.0f, 1.0f);
         patch.fx_mix = fm_clampf(patch.fx_mix, 0.0f, 1.0f);
+        patch.reverb_send = fm_clampf(patch.reverb_send, 0.0f, 1.0f);
+        patch.rev_decay = fm_clampf(patch.rev_decay, 0.0f, 1.0f);
+        patch.rev_lo_damp = fm_clampf(patch.rev_lo_damp, 0.0f, 1.0f);
+        patch.rev_hi_damp = fm_clampf(patch.rev_hi_damp, 0.0f, 1.0f);
+        patch.rev_width = fm_clampf(patch.rev_width, 0.0f, 1.0f);
     }
     patch.fx_freeze = 0; /* never boot frozen onto an empty audio buffer */
+    patch.fx2_freeze = 0;
     if (n_inst > 0u && patch.sampler_inst >= n_inst) patch.sampler_inst = 0;
     voice_set_sampler_bank(voices, bank);
     voice_set_mode(voices, patch.voice_mode);
@@ -529,11 +551,14 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         if (patch.lfo_shape == LFO_STEPS)
             lfo_st_cursor = (uint8_t)clampi((int32_t)val, 0, (int32_t)patch.lfo_st_length - 1);
         break;
-    /* Master FX (FX) + Global Reverb (HOME, CC 91 standard Reverb Send) */
-    case 87:
-        patch.fx_algo = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
+    /* Dual Master FX: FX1 (CC 87..90, 92..95) + FX2 / HOME (CC 91, 96..101, 113) */
+    case 87: {
+        uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
+        if (next == FX_CLOUDY_SPECTRAL && patch.fx2_algo == FX_CLOUDY_SPECTRAL) break;
+        patch.fx_algo = next;
         patch.fx_freeze = 0;
         break;
+    }
     case 88: patch.fx_mix = v01; break;
     case 89: patch.fx_k[0] = v01; break;
     case 90: patch.fx_k[1] = v01; break;
@@ -551,6 +576,19 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 97: patch.rev_lo_damp = v01; break;
     case 98: patch.rev_hi_damp = v01; break;
     case 99: patch.rev_width = v01; break;
+    case 100: {
+        uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
+        if (next == FX_CLOUDY_SPECTRAL && patch.fx_algo == FX_CLOUDY_SPECTRAL) break;
+        patch.fx2_algo = next;
+        patch.fx2_freeze = 0;
+        break;
+    }
+    case 101:
+        if (patch.fx2_algo == FX_DISTORT)
+            patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_DIST - 1);
+        else
+            patch.fx2_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
+        break;
     /* Arpeggiator / Generative / Drone (ARP) */
     case 102: arp_set_mode(&arp, voices, (uint8_t)clampi((int32_t)val, 0, N_ARPMODE - 1)); break;
     case 103:
@@ -609,6 +647,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         arp.gate_open = 0;
         arp.tm_tie = 0;
         break;
+    case 113: patch.fx2_freeze = (uint8_t)(val >= 64u); break;
     /* Standard Panic: All Sound Off (120) and All Notes Off (123) */
     case 120:
     case 123:
@@ -997,34 +1036,65 @@ static int input_lfo(uint32_t k, int32_t e)
 }
 
 
-/* PRESET picks FX family; SELECT = MIX; ALGORITHM cycles distortion/bitcrush curves on FX_DISTORT or PITCH (-24..+24 st)
- * on Cloudy/Beady FX; K1-K4 per mode; OCT- + OCT+ chord toggles FREEZE. */
-static int input_fx(uint32_t k, int32_t e)
+static uint8_t fx_step_algo(uint8_t cur, int32_t e, uint8_t other_algo)
 {
-    if (k == EN_PRESET && e) {
-        patch.fx_algo = (uint8_t)step_enum(patch.fx_algo, e, N_FX);
-        patch.fx_freeze = 0; /* switching FX clears freeze so a fresh mode doesn't lock an empty buffer */
-        touch_list("FX ALGORITHM", LIST_FX);
+    int32_t dir = e > 0 ? 1 : -1;
+    int32_t steps = e > 0 ? e : -e;
+    int32_t v = (int32_t)cur;
+    while (steps-- > 0) {
+        v = (v + dir + N_FX) % N_FX;
+        if (v == FX_CLOUDY_SPECTRAL && other_algo == FX_CLOUDY_SPECTRAL)
+            v = (v + dir + N_FX) % N_FX;
+    }
+    return (uint8_t)v;
+}
+
+/* PRESET picks FX family (skipping Cloudy Spectral if the other slot holds it); SELECT = MIX; ALGORITHM cycles
+ * distortion/bitcrush curves on FX_DISTORT or PITCH (-24..+24 st) on Cloudy/Beady FX; K1-K4 per mode;
+ * OCT- + OCT+ chord toggles FREEZE. Works identically for slot 0 (FX1 on FX) and slot 1 (FX2 on HOME). */
+static int input_fx_slot(int slot, uint32_t k, int32_t e)
+{
+    uint8_t *algo = slot ? &patch.fx2_algo : &patch.fx_algo;
+    uint8_t other = slot ? patch.fx_algo : patch.fx2_algo;
+    uint8_t *dist = slot ? &patch.fx2_dist_type : &patch.fx_dist_type;
+    int8_t  *pitch = slot ? &patch.fx2_pitch : &patch.fx_pitch;
+    uint8_t *freeze = slot ? &patch.fx2_freeze : &patch.fx_freeze;
+    float   *mix = slot ? &patch.reverb_send : &patch.fx_mix;
+    float   *kp[4];
+    kp[0] = slot ? &patch.rev_decay : &patch.fx_k[0];
+    kp[1] = slot ? &patch.rev_lo_damp : &patch.fx_k[1];
+    kp[2] = slot ? &patch.rev_hi_damp : &patch.fx_k[2];
+    kp[3] = slot ? &patch.rev_width : &patch.fx_k[3];
+
+    if (!e) return 0;
+    if (k == EN_PRESET) {
+        *algo = fx_step_algo(*algo, e, other);
+        *freeze = 0; /* switching FX clears freeze so a fresh mode doesn't lock an empty buffer */
+        touch_list(slot ? "FX2 ALGORITHM" : "FX1 ALGORITHM", slot ? LIST_FX2 : LIST_FX);
         return 1;
     }
-    if (k == EN_SELECT && e) { patch.fx_mix = step01(patch.fx_mix, e, 0.02f); touch_param("MIX"); return 1; }
-    if (k == EN_ALGO && e) {
-        if (patch.fx_algo == FX_DISTORT) {
-            patch.fx_dist_type = (uint8_t)step_enum(patch.fx_dist_type, e, N_DIST);
-            touch_param(DIST_NAMES[patch.fx_dist_type]);
+    if (k == EN_SELECT) {
+        *mix = step01(*mix, e, 0.02f);
+        touch_param("MIX");
+        return 1;
+    }
+    if (k == EN_ALGO) {
+        if (*algo == FX_DISTORT) {
+            *dist = (uint8_t)step_enum(*dist, e, N_DIST);
+            touch_param(DIST_NAMES[*dist]);
             return 1;
         }
-        if (fx_has_pitch_freeze(patch.fx_algo)) {
-            patch.fx_pitch = (int8_t)clampi((int32_t)patch.fx_pitch + e, -24, 24);
+        if (fx_has_pitch_freeze(*algo)) {
+            *pitch = (int8_t)clampi((int32_t)*pitch + e, -24, 24);
             touch_param("PITCH");
             return 1;
         }
     }
-    /* K1-K4 the algorithm's own (the reverb send moved to HOME K4, freeing K4) */
     if (k >= EN_K1 && k <= EN_K4) {
-        const char *lbl = fx_k_label(patch.fx_algo, patch.fx_dist_type, (int)(k - EN_K1));
+        int idx = (int)(k - EN_K1);
+        const char *lbl = fx_k_label(*algo, *dist, idx);
         if (lbl[0]) {
-            patch.fx_k[k - EN_K1] = step01(patch.fx_k[k - EN_K1], e, 0.01f);
+            *kp[idx] = step01(*kp[idx], e, 0.01f);
             touch_param(lbl);
             return 1;
         }
@@ -1032,16 +1102,8 @@ static int input_fx(uint32_t k, int32_t e)
     return 0;
 }
 
-static int input_home(uint32_t k, int32_t e)
-{
-    if (!e) return 0;
-    if (k == EN_SELECT) { patch.reverb_send = step01(patch.reverb_send, e, 0.02f); touch_param("REVERB MIX"); return 1; }
-    if (k == EN_K1) { patch.rev_decay = step01(patch.rev_decay, e, 0.01f); touch_param("DECAY"); return 1; }
-    if (k == EN_K2) { patch.rev_lo_damp = step01(patch.rev_lo_damp, e, 0.01f); touch_param("LO DAMP"); return 1; }
-    if (k == EN_K3) { patch.rev_hi_damp = step01(patch.rev_hi_damp, e, 0.01f); touch_param("HI DAMP"); return 1; }
-    if (k == EN_K4) { patch.rev_width = step01(patch.rev_width, e, 0.01f); touch_param("WIDTH"); return 1; }
-    return 0;
-}
+static int input_fx(uint32_t k, int32_t e) { return input_fx_slot(0, k, e); }
+static int input_home(uint32_t k, int32_t e) { return input_fx_slot(1, k, e); }
 
 static int input_glo(uint32_t k, int32_t e)
 {
@@ -1137,13 +1199,19 @@ static void input(void)
         uint32_t bit = 1u << k;
         if ((keys & bit) && !(ui_keys & bit)) { live_keys |= bit; handle_key(k, 1, live_keys, now); }
     }
-    {   /* OCT- + OCT+ pressed together toggles FX Freeze without shifting octave; single OCT taps shift silently on release. */
+    {   /* OCT- + OCT+ pressed together toggles FX Freeze without shifting octave; single OCT taps shift silently on release.
+         * Targets FX2 when on HOME with a freeze-capable FX2 algorithm; otherwise targets FX1. */
         uint32_t oct_both = (1u << B_OCTDN) | (1u << B_OCTUP);
         if ((btn & oct_both) == oct_both) {
             if (!oct_chord_used) {
                 oct_chord_used = 1;
-                patch.fx_freeze = (uint8_t)(!patch.fx_freeze);
-                app_say("FREEZE", patch.fx_freeze ? "ON" : "OFF");
+                if (screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) {
+                    patch.fx2_freeze = (uint8_t)(!patch.fx2_freeze);
+                    app_say("FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
+                } else {
+                    patch.fx_freeze = (uint8_t)(!patch.fx_freeze);
+                    app_say("FREEZE", patch.fx_freeze ? "ON" : "OFF");
+                }
                 ui_redraw = 1;
             }
         } else {
@@ -1226,7 +1294,9 @@ static void input(void)
         };
         static uint32_t arp_led_prev, arp_key_t0[NKEYS];
         uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
-        uint32_t freeze_leds = (patch.fx_freeze && fx_has_pitch_freeze(patch.fx_algo))
+        int fx1_frz = patch.fx_freeze && fx_has_pitch_freeze(patch.fx_algo);
+        int fx2_frz = patch.fx2_freeze && fx_has_pitch_freeze(patch.fx2_algo);
+        uint32_t freeze_leds = ((screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) ? fx2_frz : (fx1_frz || fx2_frz))
                              ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
         uint32_t save_mid = (patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
         int hold_leds = arp_is_holding(&arp) || (arp.mode == ARP_DISABLED && seq.mode == SEQ_KEYS && seq.chord_hold);
@@ -1367,26 +1437,31 @@ static float drone_process(float tempo_bpm, float lfo_v, uint8_t lfo_dest)
  * platform's total (plat_cpu_pct). Two tick reads around each part, per sample: a register read each on the device. */
 static uint32_t prof_voice_q8, prof_fx_q8; /* % x 256 */
 
-/* The FX run on the second core, one block behind (+5.8 ms): each render hands it the previous block's dry voices
- * (and the LFO beside each sample, for the FX destinations) while this core renders the voices of the next. With
- * CLOUD and the LFO on its knobs both on one core, the render overran (PEAK 97 %, late blocks). The job reads only
- * its own buffers and a copy of the patch taken in the render; the FX state is touched by nothing else after
- * app_init. One core (it failed, or the host): the same job, run here. */
+/* Dual FX + master DC blocker (and Voice 3 during 4-voice poly chords) run on Core 2: each render hands Core 2
+ * the previous block's dry voices while Core 1 renders the next block's voices [0..2] (or all 4 when seq/arp run
+ * sample-accurate note-ons mid-block). Core 1 writes only voices[0..2] + fx_dry[fx_cur]; Core 2 writes only
+ * voices[3] + cpu2_v3 + fx + fx_wet + fx_dry[prev]. One core (host or fallback): the same job runs here. */
 #define FX_BLOCK_MAX 256u
 static float fx_dry[2][FX_BLOCK_MAX], fx_lfo[2][FX_BLOCK_MAX], fx_wet[FX_BLOCK_MAX];
+static float cpu2_v3[FX_BLOCK_MAX] PLAT_POOL; /* Core 2 scratch buffer for offloaded Voice 3 */
 /* the right channel: written over the dry block the job has just read (no RAM for a buffer of its own) */
 static patch_t fx_job_patch;      /* the patch as the block handed over was rendered */
 /* DRONE's modulator for the FX: slow (a step a beat at least, slewed), so a value at each end of the block, ramped */
 static float fx_dr0[2], fx_dr1[2];
 static uint8_t fx_dr_dest[2];
-static uint32_t fx_job_n, fx_job_ticks;
+static uint32_t fx_job_n, fx_job_ticks, cpu2_cur;
 static uint8_t fx_cur, fx_two_cores;
+static volatile uint8_t cpu2_do_v3;
 
 static void fx_job(uint32_t which)
 {
     uint32_t t0 = plat_ticks24();
     fx_process_block(&fx, &fx_job_patch, fx_dry[which], fx_wet, fx_lfo[which], fx_job_patch.lfo_dest,
                      fx_dr0[which], fx_dr1[which], fx_dr_dest[which], fx_job_n);
+    if (cpu2_do_v3)
+        voice_render_range(voices, 3, 4, &fx_job_patch, 44100.0f, cpu2_v3, fx_job_n,
+                           fx_lfo[cpu2_cur], fx_job_patch.lfo_dest,
+                           fx_dr0[cpu2_cur], fx_dr1[cpu2_cur], fx_dr_dest[cpu2_cur]);
     fx_job_ticks = plat_ticks24() - t0;
 }
 
@@ -1413,10 +1488,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     dr_dest = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
     seq_active = (seq.mode == SEQ_STEP && seq.running);
     arp_active = (arp.mode != ARP_DISABLED);
-    /* the previous block's FX, on the second core while this one renders the voices */
-    fx_job_patch = patch;
-    fx_job_n = n;
-    handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
     fx_dr_dest[fx_cur] = dr_dest;
 
     if (!seq_active && !arp_active) {
@@ -1434,13 +1505,24 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         lfo_last = lv;
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
         mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
+        /* Hand previous block's dual FX + DC blocker AND active Voice 3 to Core 2 in parallel with Voices 0..2. */
+        fx_job_patch = patch;
+        fx_job_n = n;
+        cpu2_cur = fx_cur;
+        cpu2_do_v3 = (uint8_t)(voices[3].note >= 0);
+        handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
+        if (!handed) cpu2_do_v3 = 0;
         t = plat_ticks24();
-        voice_render_block(voices, &patch, 44100.0f, fx_dry[fx_cur], n,
+        voice_render_range(voices, 0, cpu2_do_v3 ? 3 : POLY, &patch, 44100.0f, fx_dry[fx_cur], n,
                            fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
         tv = plat_ticks24() - t;
     } else {
         uint32_t off = 0u;
         float dr_v = 0.0f, lv = 0.0f;
+        fx_job_patch = patch;
+        fx_job_n = n;
+        cpu2_do_v3 = 0;
+        handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
         while (off < n) {
             uint32_t sub = n - off;
             float sub_dr0 = dr_v;
@@ -1469,6 +1551,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
     }
 
+    if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
+    if (cpu2_do_v3) {
+        for (i = 0; i < n; i++) fx_dry[fx_cur][i] += cpu2_v3[i];
+    }
     if (screen == SCR_EDIT) {
         uint16_t wp = edit_cap_pos;
         for (i = 0; i < n; i++) {
@@ -1478,21 +1564,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         edit_cap_pos = wp;
     }
-    if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
-    {
-        static float dc_x[2], dc_y[2];
-        for (i = 0; i < n; i++) {
-            float xl = fx_wet[i], xr = fx_dry[prev][i];
-            float yl = xl - dc_x[0] + 0.9985f * dc_y[0];
-            float yr = xr - dc_x[1] + 0.9985f * dc_y[1];
-            float s, sr;
-            dc_x[0] = xl; dc_y[0] = yl;
-            dc_x[1] = xr; dc_y[1] = yr;
-            s = fm_clampf(yl * gain, -1.0f, 1.0f);
-            sr = fm_clampf(yr * gain, -1.0f, 1.0f);
-            lr[2 * i] = (int32_t)(s * 8000000.0f);
-            lr[2 * i + 1] = (int32_t)(sr * 8000000.0f); /* stereo since PING PONG and the reverb's WIDTH */
-        }
+    for (i = 0; i < n; i++) {
+        float s = fm_clampf(fx_wet[i] * gain, -1.0f, 1.0f);
+        float sr = fm_clampf(fx_dry[prev][i] * gain, -1.0f, 1.0f);
+        lr[2 * i] = (int32_t)(s * 8000000.0f);
+        lr[2 * i + 1] = (int32_t)(sr * 8000000.0f); /* stereo (DC blocker ran on Core 2 in fx_process_block) */
     }
     fx_cur = (uint8_t)prev;
     {   /* budget: n samples at 44.1 kHz, in ticks. FX: its own core's share when it has one */
@@ -1727,6 +1803,8 @@ static void draw_ctl_popup(uint32_t now)
         knob_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.label, alg_pending.v, alg_pending.val);
         if (screen == SCR_FX && lfo_mods(LFODEST_FXKA))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FXKA) * 0.5f);
+        else if (screen == SCR_HOME && lfo_mods(LFODEST_FX2_KA))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FX2_KA) * 0.5f);
     }
 }
 
@@ -1781,7 +1859,25 @@ static void draw_hot_list(void)
     }
     case LIST_FILTER: list_options(8, 224, 36, FILTER_NAMES, N_FILTER, patch.filter_type); break;
     case LIST_LFOSHAPE: list_options(8, 224, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape); break;
-    case LIST_FX: list_options(8, 224, 36, FX_NAMES, N_FX, patch.fx_algo); break;
+    case LIST_FX:
+    case LIST_FX2: {
+        int slot = (hot_list == LIST_FX2);
+        uint8_t cur = slot ? patch.fx2_algo : patch.fx_algo;
+        uint8_t other = slot ? patch.fx_algo : patch.fx2_algo;
+        int32_t i;
+        for (i = 0; i < N_FX; i++) {
+            int32_t ry = 36 + i * LIST_ROW_H;
+            int on = (i == (int32_t)cur);
+            int locked = (i == FX_CLOUDY_SPECTRAL && other == FX_CLOUDY_SPECTRAL);
+            if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
+            cv_text(12, ry + 2, &FONT_S, FX_NAMES[i], on ? C_BLACK : (locked ? C_DIM : CR_YELLOW_DIM));
+            if (locked) {
+                const char *tag = slot ? "FX1" : "FX2";
+                cv_text(228 - text_w(&FONT_XS, tag), ry + 4, &FONT_XS, tag, C_DIM);
+            }
+        }
+        break;
+    }
     case LIST_GLO: list_options(8, 224, 36, GLO_NAMES, N_GLOITEM, glo_item); break;
     case LIST_LFODEST: list_options(8, 224, 36, LFODEST_NAMES, N_LFODEST, patch.lfo_dest); break;
     case LIST_DRDEST: list_options(8, 224, 36, LFODEST_NAMES, N_LFODEST, arp.dr_dest); break;
@@ -3161,48 +3257,76 @@ static void fmt_time(char *t, float sec)
         itoa_dec(d % 10, f); str_append(t, f); str_append(t, "s");
     }
 }
+/* Unified FX slot accessors: slot 0 = FX1 (SCR_FX), slot 1 = FX2 (SCR_HOME). */
+static uint8_t fx_slot_algo(int slot)   { return slot ? patch.fx2_algo : patch.fx_algo; }
+static uint8_t fx_slot_dist(int slot)   { return slot ? patch.fx2_dist_type : patch.fx_dist_type; }
+static int8_t  fx_slot_pitch(int slot)  { return slot ? patch.fx2_pitch : patch.fx_pitch; }
+static uint8_t fx_slot_freeze(int slot) { return slot ? patch.fx2_freeze : patch.fx_freeze; }
+static float   fx_slot_mix(int slot)    { return slot ? patch.reverb_send : patch.fx_mix; }
+static float   fx_slot_k(int slot, int i)
+{
+    if (!slot) return patch.fx_k[i];
+    return i == 0 ? patch.rev_decay : (i == 1 ? patch.rev_lo_damp : (i == 2 ? patch.rev_hi_damp : patch.rev_width));
+}
+static uint8_t fx_slot_k_dest(int slot, int i)
+{
+    static const uint8_t D2[4] = {LFODEST_REV_DCY, LFODEST_REV_LO, LFODEST_REV_HI, LFODEST_REV_WID};
+    return slot ? D2[i] : (uint8_t)(LFODEST_FXK1 + i);
+}
+static float fx_slot_k_eff(int slot, int i)
+{
+    return fm_clampf(fx_slot_k(slot, i) + mod_now(fx_slot_k_dest(slot, i)), 0.0f, 1.0f);
+}
+static float fx_slot_mix_eff(int slot)
+{
+    return fm_clampf(fx_slot_mix(slot) + mod_now(slot ? LFODEST_REV_MIX : LFODEST_FXKS), 0.0f, 1.0f);
+}
+
 /* K3 DENSITY, bipolar (BEADS, CLOUD): OFF at noon, a rate and RND (clockwise) or REG (counterclockwise) */
-static void density_knob(void)
+static void density_knob(int slot)
 {
     char t[16];
-    float hz = fx_density_hz(patch.fx_k[2]);
-    if (hz <= 0.0f) { knob(2, "DENSITY", patch.fx_k[2], "OFF"); return; }
+    float k2 = fx_slot_k(slot, 2);
+    float hz = fx_density_hz(k2);
+    if (hz <= 0.0f) { knob(2, "DENSITY", k2, "OFF"); return; }
     if (hz < 10.0f) { /* one decimal under 10 Hz */
         int32_t d = (int32_t)(hz * 10.0f + 0.5f);
         char f[4];
         itoa_dec(d / 10, t); str_append(t, "."); itoa_dec(d % 10, f); str_append(t, f);
     } else itoa_dec((int32_t)(hz + 0.5f), t);
-    str_append(t, patch.fx_k[2] > 0.5f ? "Hz RND" : "Hz REG");
-    knob(2, "DENSITY", patch.fx_k[2], t);
+    str_append(t, k2 > 0.5f ? "Hz RND" : "Hz REG");
+    knob(2, "DENSITY", k2, t);
 }
 /* BEADS' knobs in their units (fx.c): TIME, SIZE (or DELAY), DENSITY (OFF / RND / REG and a rate) or FEEDBACK */
-static void draw_beads_knobs(void)
+static void draw_beads_knobs(int slot)
 {
     char t[16];
-    fmt_time(t, fx_beads_time_s(patch.fx_k[0]));
-    knob(0, "TIME", patch.fx_k[0], t);
-    knob_pct(3, "FEEDBACK", patch.fx_k[3]);
-    if (patch.fx_k[1] >= FX_BEADS_DELAY_K) { /* delay mode: one tap at TIME, no grains */
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    fmt_time(t, fx_beads_time_s(k0));
+    knob(0, "TIME", k0, t);
+    knob_pct(3, "FEEDBACK", k3);
+    if (k1 >= FX_BEADS_DELAY_K) { /* delay mode: one tap at TIME, no grains */
         knob(1, "SIZE", 1.0f, "DELAY");
-        knob(2, "DENSITY", patch.fx_k[2], "--");
+        knob(2, "DENSITY", k2, "--");
         return;
     }
-    fmt_time(t, fx_beads_size_s(patch.fx_k[1]));
-    knob(1, "SIZE", patch.fx_k[1], t);
-    density_knob();
+    fmt_time(t, fx_beads_size_s(k1));
+    knob(1, "SIZE", k1, t);
+    density_knob(slot);
 }
 /* CLOUDY GRANULAR's knobs in their units: POSITION, SIZE, DENSITY, TEXTURE (DIFF past 75 %: the diffuser) */
-static void draw_cloud_knobs(void)
+static void draw_cloud_knobs(int slot)
 {
     char t[16];
-    fmt_time(t, (100.0f + patch.fx_k[0] * (float)(FX_GRAIN_BUF_LEN - 4000)) / 44100.0f);
-    knob(0, "POSITION", patch.fx_k[0], t);
-    fmt_time(t, fx_cloud_size_s(patch.fx_k[1]));
-    knob(1, "SIZE", patch.fx_k[1], t);
-    density_knob();
-    itoa_dec((int32_t)(patch.fx_k[3] * 100.0f + 0.5f), t);
-    str_append(t, patch.fx_k[3] > 0.75f ? "% DIFF" : "%");
-    knob(3, "TEXTURE", patch.fx_k[3], t);
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k3 = fx_slot_k(slot, 3);
+    fmt_time(t, (100.0f + k0 * (float)(FX_GRAIN_BUF_LEN - 4000)) / 44100.0f);
+    knob(0, "POSITION", k0, t);
+    fmt_time(t, fx_cloud_size_s(k1));
+    knob(1, "SIZE", k1, t);
+    density_knob(slot);
+    itoa_dec((int32_t)(k3 * 100.0f + 0.5f), t);
+    str_append(t, k3 > 0.75f ? "% DIFF" : "%");
+    knob(3, "TEXTURE", k3, t);
 }
 static void fmt_pitch_st(char *t, int8_t st)
 {
@@ -3228,58 +3352,60 @@ static void draw_cloudy_tex_knob(int32_t col, float tex)
     }
     knob(col, "TEXTURE", tex, t);
 }
-static void draw_cloudy_stretch_knobs(void)
+static void draw_cloudy_stretch_knobs(int slot)
 {
     char t[16];
-    fmt_time(t, patch.fx_k[0] * (70000.0f / 44100.0f));
-    knob(0, "POSITION", patch.fx_k[0], t);
-    fmt_time(t, 0.008f + patch.fx_k[1] * patch.fx_k[1] * 0.085f);
-    knob(1, "SIZE", patch.fx_k[1], t);
-    knob_pct(2, "FEEDBACK", patch.fx_k[2]);
-    draw_cloudy_tex_knob(3, patch.fx_k[3]);
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    fmt_time(t, k0 * (41800.0f / 44100.0f));
+    knob(0, "POSITION", k0, t);
+    fmt_time(t, 0.008f + k1 * k1 * 0.085f);
+    knob(1, "SIZE", k1, t);
+    knob_pct(2, "FEEDBACK", k2);
+    draw_cloudy_tex_knob(3, k3);
 }
-static void draw_cloudy_loop_knobs(void)
+static void draw_cloudy_loop_knobs(int slot)
 {
     char t[16];
-    const float max_s = 66000.0f / 44100.0f;
-    fmt_time(t, patch.fx_k[0] * max_s);
-    knob(0, patch.fx_freeze ? "START" : "TIME", patch.fx_k[0], t);
+    const float max_s = 37700.0f / 44100.0f;
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    uint8_t frz = fx_slot_freeze(slot);
+    fmt_time(t, k0 * max_s);
+    knob(0, frz ? "START" : "TIME", k0, t);
     {
-        float d = patch.fx_k[1];
-        float len_s = (0.01f + 0.99f * d * d * d) * max_s;
+        float len_s = (0.01f + 0.99f * k1 * k1 * k1) * max_s;
         fmt_time(t, len_s);
-        knob(1, patch.fx_freeze ? "LENGTH" : "SIZE", patch.fx_k[1], t);
+        knob(1, frz ? "LENGTH" : "SIZE", k1, t);
     }
-    knob_pct(2, "FEEDBACK", patch.fx_k[2]);
-    draw_cloudy_tex_knob(3, patch.fx_k[3]);
+    knob_pct(2, "FEEDBACK", k2);
+    draw_cloudy_tex_knob(3, k3);
 }
-static void draw_cloudy_spectral_knobs(void)
+static void draw_cloudy_spectral_knobs(int slot)
 {
     char t[16];
-    int32_t slot = 1 + (int32_t)(patch.fx_k[0] * 5.0f + 0.5f);
-    if (slot > 6) slot = 6;
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    int32_t tex_slot = 1 + (int32_t)(k0 * 5.0f + 0.5f);
+    if (tex_slot > 6) tex_slot = 6;
     str_set(t, "TEX ");
-    { char n[4]; itoa_dec(slot, n); str_append(t, n); }
-    knob(0, "POSITION", patch.fx_k[0], t);
+    { char n[4]; itoa_dec(tex_slot, n); str_append(t, n); }
+    knob(0, "POSITION", k0, t);
     {
-        int32_t w = (int32_t)((patch.fx_k[1] - 0.5f) * 200.0f);
+        int32_t w = (int32_t)((k1 - 0.5f) * 200.0f);
         if (w > -5 && w < 5) str_set(t, "FLAT");
         else { if (w > 0) { t[0] = '+'; itoa_dec(w, t + 1); } else itoa_dec(w, t); str_append(t, "%"); }
-        knob(1, "WARP", patch.fx_k[1], t);
+        knob(1, "WARP", k1, t);
     }
-    knob_pct(2, "DENSITY", patch.fx_k[2]);
+    knob_pct(2, "DENSITY", k2);
     {
-        float q = patch.fx_k[3];
-        if (q < 0.48f) {
+        if (k3 < 0.48f) {
             str_set(t, "Q ");
-            { char n[8]; itoa_dec((int32_t)((0.48f - q) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
-        } else if (q > 0.52f) {
+            { char n[8]; itoa_dec((int32_t)((0.48f - k3) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
+        } else if (k3 > 0.52f) {
             str_set(t, "F ");
-            { char n[8]; itoa_dec((int32_t)((q - 0.52f) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
+            { char n[8]; itoa_dec((int32_t)((k3 - 0.52f) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
         } else {
             str_set(t, "CLEAN");
         }
-        knob(3, "TEXTURE", q, t);
+        knob(3, "TEXTURE", k3, t);
     }
 }
 
@@ -3310,14 +3436,15 @@ static void draw_dist_tone_knob(int32_t col, float tone)
     knob(col, "TONE", tone, t);
 }
 /* FX_DISTORT's knobs: DRIVE/LEVEL/TONE on the 5 distortion curves; RATE/LEVEL/BITS/TONE on BITCRUSH. */
-static void draw_dist_knobs(void)
+static void draw_dist_knobs(int slot)
 {
-    if (patch.fx_dist_type == DIST_CRUSH) {
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    if (fx_slot_dist(slot) == DIST_CRUSH) {
         char t[16];
-        float bits = fx_crush_bits(patch.fx_k[2]);
-        fmt_hz_short(t, fx_crush_rate_hz(patch.fx_k[0]));
-        knob(0, "RATE", patch.fx_k[0], t);
-        knob_pct(1, "LEVEL", patch.fx_k[1]);
+        float bits = fx_crush_bits(k2);
+        fmt_hz_short(t, fx_crush_rate_hz(k0));
+        knob(0, "RATE", k0, t);
+        knob_pct(1, "LEVEL", k1);
         if (bits >= 9.95f) {
             itoa_dec((int32_t)(bits + 0.5f), t);
         } else {
@@ -3326,12 +3453,12 @@ static void draw_dist_knobs(void)
             itoa_dec(d / 10, t); str_append(t, "."); itoa_dec(d % 10, f); str_append(t, f);
         }
         str_append(t, "b");
-        knob(2, "BITS", patch.fx_k[2], t);
-        draw_dist_tone_knob(3, patch.fx_k[3]);
+        knob(2, "BITS", k2, t);
+        draw_dist_tone_knob(3, k3);
     } else {
-        knob_pct(0, "DRIVE", patch.fx_k[0]);
-        knob_pct(1, "LEVEL", patch.fx_k[1]);
-        draw_dist_tone_knob(2, patch.fx_k[2]);
+        knob_pct(0, "DRIVE", k0);
+        knob_pct(1, "LEVEL", k1);
+        draw_dist_tone_knob(2, k2);
     }
 }
 
@@ -3399,32 +3526,23 @@ static void fx_draw_ring_bead(int32_t cx, int32_t cy, int32_t r, uint16_t c)
     }
 }
 
-static float fx_k_eff(int i)
-{
-    return fm_clampf(patch.fx_k[i] + mod_now((uint8_t)(LFODEST_FXK1 + i)), 0.0f, 1.0f);
-}
-
-static float fx_mix_eff(void)
-{
-    return fm_clampf(patch.fx_mix + mod_now(LFODEST_FXKS), 0.0f, 1.0f);
-}
-
 /* DISTORT: left = true-square transfer curve of the active Typhon FX1 algorithm (S-CURVE, HARD CLIP, FOLDBACK,
  * TRI CLIP, SHRED, or BITCRUSH staircase) with live green operating dot; right = dry (dim) vs shaped/crushed
  * waveform with dashed LEVEL ceiling rails and green highlights where drive/folding/shredding/crushing bites. */
-static void draw_fx_distort(void)
+static void draw_fx_distort(int slot)
 {
+    const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     const int32_t bw = 96, bh = 96;
     const int32_t bx0 = FX_VIZ_X0, by0 = cy - bh / 2;
     const int32_t bcx = bx0 + bw / 2, bcy = cy, bhalf = bw / 2 - 4;
     const int32_t wx0 = bx0 + bw + 10, wx1 = FX_VIZ_X1, ww = wx1 - wx0, wh = bh / 2 - 2;
-    uint8_t dt = patch.fx_dist_type < N_DIST ? patch.fx_dist_type : DIST_SCURVE;
-    float k0 = fx_k_eff(0);
-    float level = fx_k_eff(1);
-    float k2 = fx_k_eff(2);
-    float mix = fx_mix_eff();
-    float live_in = fm_clampf(fx.env_in * 1.8f, 0.0f, 1.0f);
+    uint8_t dt = fx_slot_dist(slot) < N_DIST ? fx_slot_dist(slot) : DIST_SCURVE;
+    float k0 = fx_slot_k_eff(slot, 0);
+    float level = fx_slot_k_eff(slot, 1);
+    float k2 = fx_slot_k_eff(slot, 2);
+    float mix = fx_slot_mix_eff(slot);
+    float live_in = fm_clampf(fs->env_in * 1.8f, 0.0f, 1.0f);
     int32_t i, px = 0, py = 0, rail;
     float phase, amp;
 
@@ -3446,7 +3564,7 @@ static void draw_fx_distort(void)
         }
         px = sx; py = sy;
     }
-    /* Live operating-point dot riding the transfer curve with fx.env_in */
+    /* Live operating-point dot riding the transfer curve with fs->env_in */
     {
         float dx = live_in > 0.015f ? live_in : 0.55f;
         float dy = dx * (1.0f - mix) + fx_dist_shape(dt, dx, k0, k2) * level * mix;
@@ -3518,15 +3636,16 @@ static void draw_fx_distort(void)
 /* REVERB: concentric isometric acoustic ripples expanding outward from the center source.
  * DECAY controls ring count and spatial reach; DAMPING absorbs high-frequency sparkle glints and softens
  * outer rings; MIX scales contrast; live input/reverb-tail energy pulses the green central wavefront. */
-static void draw_fx_reverb(void)
+static void draw_fx_reverb(int slot)
 {
+    const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     const float max_rx = 104.0f, max_ry = 34.0f * FX_VS;
-    float decay = fm_clampf(patch.rev_decay + mod_now(LFODEST_REV_DCY), 0.0f, 1.0f);
-    float damp = fm_clampf(patch.rev_hi_damp + mod_now(LFODEST_REV_HI), 0.0f, 1.0f);
-    float mix = fm_clampf(patch.reverb_send + mod_now(LFODEST_REV_MIX), 0.0f, 1.0f);
-    float env_in = fm_clampf(fx.env_in * 2.2f, 0.0f, 1.0f);
-    float env_wet = fm_clampf(fx.env_wet * 2.4f, 0.0f, 1.0f);
+    float decay = fx_slot_k_eff(slot, 0);
+    float damp = fx_slot_k_eff(slot, 2);
+    float mix = fx_slot_mix_eff(slot);
+    float env_in = fm_clampf(fs->env_in * 2.2f, 0.0f, 1.0f);
+    float env_wet = fm_clampf(fs->env_wet * 2.4f, 0.0f, 1.0f);
     float t = (float)(plat_ms() % 60000u) * 0.001f;
     float reach = 0.44f + 0.56f * decay;
     float speed = 0.22f - 0.09f * decay + 0.14f * env_wet;
@@ -3597,31 +3716,33 @@ static void draw_fx_reverb(void)
     }
 }
 
-/* True whenever real audio is entering or coming out of the active FX (gates CLOUDS/BEADS animation). */
-static int fx_audio_active(void) { return fx.env_in > 0.002f || fx.env_wet > 0.002f; }
-static float fx_in_phase;    /* advances ONLY while new sound enters the FX (reshapes CLOUDS / plucks BEADS wire) */
-static float fx_wet_phase;   /* advances ONLY while audible wet output plays (CLOUDS dust / BEADS traveling rings) */
+/* True whenever real audio is entering or coming out of slot (0=FX1, 1=FX2) — gates FX animation. */
+static int fx_slot_audio_active(int slot) { return fx.slot[slot].env_in > 0.002f || fx.slot[slot].env_wet > 0.002f; }
+static float fx_in_phase[2];  /* advances ONLY while new sound enters slot (reshapes CLOUDS / plucks BEADS wire) */
+static float fx_wet_phase[2]; /* advances ONLY while audible wet output plays (CLOUDS dust / BEADS traveling rings) */
 static uint32_t fx_anim_ms;
 
 /* CLOUDS: calm static yellow cloud body that gently reshapes ONLY when new sound comes in (env_in), while
  * delicate ascending white/green light dust puffs appear ONLY when Clouds is actually playing audible grains
  * (env_wet > threshold, MIX > 0, DENSITY active). Completely still when silent. */
-static void draw_fx_cloud(void)
+static void draw_fx_cloud(int slot)
 {
+    const fx_slot_t *fs = &fx.slot[slot];
+    const uint8_t frozen = fx_slot_freeze(slot);
     const int32_t span = (FX_VIZ_X1 - FX_VIZ_X0) - 28;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 - 2;
     const int32_t rail_y = FX_VIZ_Y1 - 2;
-    float pos01 = fx_k_eff(0);
-    float size01 = fx_k_eff(1);
-    float dens_k = fx_k_eff(2);
+    float pos01 = fx_slot_k_eff(slot, 0);
+    float size01 = fx_slot_k_eff(slot, 1);
+    float dens_k = fx_slot_k_eff(slot, 2);
     float dens = fm_fabsf(dens_k - 0.5f) * 2.0f;
     int is_rnd = dens_k > 0.5f;
-    float tex = fx_k_eff(3);
+    float tex = fx_slot_k_eff(slot, 3);
     float soft = fm_clampf(tex / 0.75f, 0.0f, 1.0f);
     float diff = tex > 0.75f ? (tex - 0.75f) * 4.0f : 0.0f;
-    float mix = fx_mix_eff();
-    float env_in = fx.env_in > 0.002f ? fm_sqrtf(fm_clampf(fx.env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
-    float env_wet = fx.env_wet > 0.003f ? fm_sqrtf(fm_clampf(fx.env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
+    float mix = fx_slot_mix_eff(slot);
+    float env_in = fs->env_in > 0.002f ? fm_sqrtf(fm_clampf(fs->env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
+    float env_wet = fs->env_wet > 0.003f ? fm_sqrtf(fm_clampf(fs->env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
     int grains_audible = env_wet > 0.0f && mix > 0.01f && dens >= 0.04f;
     int32_t pos_x = FX_VIZ_X0 + 14 + (int32_t)fm_floorf(pos01 * (float)span + 0.5f);
     int32_t i, m;
@@ -3648,15 +3769,15 @@ static void draw_fx_cloud(void)
             float nx = (fx_hashf(seed) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 1u) * soft;
             float ny = (fx_hashf(seed + 2u) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
             float spd = 1.4f + fx_hashf((uint32_t)(m * 17 + 3)) * 3.8f;
-            float morph = fx_in_phase * spd;
+            float morph = fx_in_phase[slot] * spd;
             float ox = nx * spread_x + fm_sinf(morph * 0.36f + (float)m) * (4.0f + 4.5f * diff);
             float oy = ny * spread_y + fm_cosf(morph * 0.26f + (float)m * 0.7f) * (2.5f + 3.0f * diff);
             float d2 = nx * nx + ny * ny;
             float wet_roll = fx_hashf(seed + 5u);
-            int is_wet = patch.fx_freeze ? 1 : (wet_roll < mix);
+            int is_wet = frozen ? 1 : (wet_roll < mix);
             uint16_t col;
             if (is_wet) {
-                if (d2 < 0.24f && (mix > 0.35f || env_wet > 0.08f || patch.fx_freeze)) col = CR_GREEN;
+                if (d2 < 0.24f && (mix > 0.35f || env_wet > 0.08f || frozen)) col = CR_GREEN;
                 else if (d2 < 0.56f) col = (m % 3 == 0 && mix > 0.65f) ? CR_GREEN : CR_GREEN_DIM;
                 else col = (m % 3 == 0) ? C_DIM : CR_GREEN_DIM;
             } else {
@@ -3673,7 +3794,7 @@ static void draw_fx_cloud(void)
         float mix_vis = fm_clampf(mix, 0.0f, 1.0f);
         float lift = (10.0f + 14.0f * mix_vis) * FX_VS;
         for (i = 0; i < FX_N_GRAINS; i++) {
-            const fx_grain_t *g = &fx.grains[i];
+            const fx_grain_t *g = &fs->grains[i];
             float prog, env, gx, gy;
             int32_t n_motes, fresh;
             if (g->len <= 1.0f || g->age >= g->len) continue;
@@ -3686,7 +3807,7 @@ static void draw_fx_cloud(void)
                                     : (((float)(i % 3) - 1.0f) * 6.0f)) * FX_VS;
                 gy = (float)cy + alt - lift * prog;
             }
-            fresh = (i == (int32_t)fx.last_grain && prog < 0.55f);
+            fresh = (i == (int32_t)fs->last_grain && prog < 0.55f);
             n_motes = (int32_t)((12.0f + 36.0f * mix_vis) * (0.55f + 0.45f * dens) * env * (0.35f + 0.65f * env_wet));
             if (n_motes > 48) n_motes = 48;
             for (m = 0; m < n_motes; m++) {
@@ -3696,7 +3817,7 @@ static void draw_fx_cloud(void)
                 float nx = ux * (1.0f - soft) + fx_bellf(seed + 2u) * soft;
                 float ny = uy * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
                 float d2 = nx * nx + ny * ny;
-                float swirl = fm_sinf(fx_wet_phase * 2.2f + (float)m * 0.9f) * 2.0f;
+                float swirl = fm_sinf(fx_wet_phase[slot] * 2.2f + (float)m * 0.9f) * 2.0f;
                 uint16_t col;
                 if (fresh && d2 < 0.24f)
                     col = CR_WHITE;
@@ -3735,18 +3856,19 @@ static void beads_wire_pt(float u, float fb, float pluck_phase, float env_in, in
 /* BEADS: tactile, kinetic 3D beads threaded on a sinuous folding wire (contrasting Clouds' gaseous mist).
  * Completely still when silent; incoming audio plucks the wire (env_in); audible granular/delay output (env_wet)
  * pops individual chunky 3D beads sharply in place and marches hollow feedback rings along the folded snake. */
-static void draw_fx_beads(void)
+static void draw_fx_beads(int slot)
 {
-    float time01 = fx_k_eff(0);
-    float size01 = fx_k_eff(1);
+    const fx_slot_t *fs = &fx.slot[slot];
+    float time01 = fx_slot_k_eff(slot, 0);
+    float size01 = fx_slot_k_eff(slot, 1);
     int is_delay = size01 >= FX_BEADS_DELAY_K;
-    float dens_k = fx_k_eff(2);
+    float dens_k = fx_slot_k_eff(slot, 2);
     float dens = fm_fabsf(dens_k - 0.5f) * 2.0f;
     int is_rnd = dens_k > 0.5f;
-    float fb = fx_k_eff(3);
-    float mix = fx_mix_eff();
-    float env_in = fx.env_in > 0.002f ? fm_sqrtf(fm_clampf(fx.env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
-    float env_wet = fx.env_wet > 0.003f ? fm_sqrtf(fm_clampf(fx.env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
+    float fb = fx_slot_k_eff(slot, 3);
+    float mix = fx_slot_mix_eff(slot);
+    float env_in = fs->env_in > 0.002f ? fm_sqrtf(fm_clampf(fs->env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
+    float env_wet = fs->env_wet > 0.003f ? fm_sqrtf(fm_clampf(fs->env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
     int wet_audible = env_wet > 0.0f && mix > 0.01f;
     float u_time;
     int32_t i, px = 0, py = 0, tx, ty;
@@ -3756,29 +3878,29 @@ static void draw_fx_beads(void)
         uint16_t wcol = env_in > 0.05f ? C_GRAY : (mix > 0.12f ? C_DIM : C_LINE);
         for (i = 0; i <= 72; i++) {
             int32_t x, y;
-            beads_wire_pt((float)i / 72.0f, fb, fx_in_phase, env_in, &x, &y);
+            beads_wire_pt((float)i / 72.0f, fb, fx_in_phase[slot], env_in, &x, &y);
             if (i > 0) cv_line(px, py, x, y, wcol);
             px = x; py = y;
         }
         /* End-cap ticks at u = 0 and u = 1 */
-        beads_wire_pt(0.0f, fb, fx_in_phase, env_in, &px, &py);
+        beads_wire_pt(0.0f, fb, fx_in_phase[slot], env_in, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
-        beads_wire_pt(1.0f, fb, fx_in_phase, env_in, &px, &py);
+        beads_wire_pt(1.0f, fb, fx_in_phase[slot], env_in, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
     }
 
     /* Read anchor position along the wire (uses slewed bd_back in DELAY mode so pitch-bend slew is visible) */
     if (is_delay) {
-        float bd_s = fx.last_algo == FX_GRAIN_BEADS ? (fx.bd_back / 44100.0f) : fx_beads_time_s(time01);
-        float slew_s = fm_clampf(bd_s, 0.01f, 1.75f);
-        float slew01 = fm_clampf(fm_log2f(slew_s / 0.01f) / 7.45f, 0.0f, 1.0f);
+        float bd_s = fs->last_algo == FX_GRAIN_BEADS ? (fs->bd_back / 44100.0f) : fx_beads_time_s(time01);
+        float slew_s = fm_clampf(bd_s, 0.01f, 1.08f);
+        float slew01 = fm_clampf(fm_log2f(slew_s / 0.01f) / 6.75f, 0.0f, 1.0f);
         u_time = 0.12f + slew01 * 0.76f;
     } else {
         u_time = 0.12f + time01 * 0.76f;
     }
 
     /* TIME caret below the wire (bright green when sound enters or echoes play, dim at rest) */
-    beads_wire_pt(u_time, fb, fx_in_phase, env_in, &tx, &ty);
+    beads_wire_pt(u_time, fb, fx_in_phase[slot], env_in, &tx, &ty);
     {
         uint16_t cc = (env_in > 0.0f || wet_audible) ? CR_GREEN : CR_GREEN_DIM;
         fx_pset(tx, ty + 6, cc);
@@ -3788,16 +3910,16 @@ static void draw_fx_beads(void)
 
     if (is_delay) {
         /* DELAY mode: static echo beads at TIME spacing when idle; march rhythmically along wire when sounding */
-        float time_s = fm_clampf(fx.bd_back / 44100.0f, 0.02f, 1.75f);
+        float time_s = fm_clampf(fs->bd_back / 44100.0f, 0.02f, 1.08f);
         float step_u = 0.07f + time01 * 0.10f;
-        float march = wet_audible ? (fx_wet_phase / (time_s + 0.12f)) : 0.0f;
+        float march = wet_audible ? (fx_wet_phase[slot] / (time_s + 0.12f)) : 0.0f;
         int32_t n_echo = 2 + (int32_t)(fb * 7.0f);
         march -= fm_floorf(march);
         for (i = n_echo; i >= 1; i--) {
             float ue = u_time + ((float)i - 1.0f + march) * step_u;
             int32_t ex, ey, er;
             while (ue > 0.96f) ue -= 0.90f;
-            beads_wire_pt(ue, fb, fx_in_phase, env_in, &ex, &ey);
+            beads_wire_pt(ue, fb, fx_in_phase[slot], env_in, &ex, &ey);
             er = 5 - (i / 2);
             if (er < 2) er = 2;
             if (i <= 3 && wet_audible)
@@ -3820,12 +3942,12 @@ static void draw_fx_beads(void)
         /* Trailing hollow feedback rings: poised when silent, march along the folded wire while wet echoes play */
         if (fb > 0.06f) {
             int32_t n_fb = 1 + (int32_t)(fb * 6.0f);
-            float travel = fx_wet_phase * (0.14f + 0.14f * fb);
+            float travel = fx_wet_phase[slot] * (0.14f + 0.14f * fb);
             for (i = 0; i < n_fb; i++) {
                 float uf = u_time + 0.09f + (float)i * (0.08f + 0.04f * fb) + travel;
                 int32_t rx, ry, rr;
                 uf -= fm_floorf((uf - 0.06f) / 0.89f) * 0.89f;
-                beads_wire_pt(uf, fb, fx_in_phase, env_in, &rx, &ry);
+                beads_wire_pt(uf, fb, fx_in_phase[slot], env_in, &rx, &ry);
                 rr = base_r - (i / 2);
                 if (rr < 2) rr = 2;
                 fx_draw_ring_bead(rx, ry, rr, (wet_audible && i < 3) ? CR_YELLOW : (i < 3 ? CR_YELLOW_DIM : C_DIM));
@@ -3841,7 +3963,7 @@ static void draw_fx_beads(void)
                     : (((float)i - (float)(n_seed - 1) * 0.5f) * 0.085f);
                 float us = fm_clampf(u_time + off, 0.06f, 0.94f);
                 int32_t sx, sy, sr = base_r > 2 ? base_r - 1 : 2;
-                beads_wire_pt(us, fb, fx_in_phase, env_in, &sx, &sy);
+                beads_wire_pt(us, fb, fx_in_phase[slot], env_in, &sx, &sy);
                 fx_draw_3d_bead(sx, sy, sr, CR_YELLOW_DIM, C_DIM, 1);
             }
         }
@@ -3849,7 +3971,7 @@ static void draw_fx_beads(void)
         /* Kinetic popping 3D grain beads: ONLY fire when Beads actually outputs audible grains (env_wet) */
         if (wet_audible && dens >= 0.04f) {
             for (i = 0; i < FX_N_GRAINS; i++) {
-                const fx_grain_t *g = &fx.grains[i];
+                const fx_grain_t *g = &fs->grains[i];
                 float prog, env, offset, ug;
                 int32_t bx, by, br, fresh;
                 if (g->len <= 1.0f || g->age >= g->len) continue;
@@ -3862,12 +3984,12 @@ static void draw_fx_beads(void)
                     offset = ((float)i - 3.5f) * 0.068f;
                 /* Coarse quantized snap on the wire (beads stay seated and pop radially rather than drifting) */
                 ug = fm_clampf(u_time + offset, 0.05f, 0.95f);
-                beads_wire_pt(ug, fb, fx_in_phase, env_in, &bx, &by);
+                beads_wire_pt(ug, fb, fx_in_phase[slot], env_in, &bx, &by);
                 /* Sharp radial pop: swells up by +1 px at grain peak, snaps back down as it decays */
                 br = (int32_t)fm_floorf((float)base_r * (0.65f + 0.50f * env) + 0.5f);
                 if (br < 2) br = 2;
                 if (br > 5) br = 5;
-                fresh = (i == (int32_t)fx.last_grain && prog < 0.55f);
+                fresh = (i == (int32_t)fs->last_grain && prog < 0.55f);
                 if (fresh)
                     fx_draw_3d_bead(bx, by, br, CR_GREEN, CR_GREEN_DIM, 1);
                 else if (env > 0.25f)
@@ -3884,16 +4006,17 @@ static void draw_fx_beads(void)
 /* PING PONG: the echoes to come, one bar each, alternating sides from the centre (left, right, left...) as far
  * apart as TIME, as tall as FEEDBACK leaves them, shifted vertically by TONE (down = dark/LP, centered = 50%,
  * up = bright/HP); the one sounding now lights green while there is sound */
-static void draw_fx_pingpong(void)
+static void draw_fx_pingpong(int slot)
 {
+    const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2, hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 4;
     const int32_t ymin = FX_VIZ_Y0 + 4, ymax = FX_VIZ_Y1 - 4;
-    float time_s = fx_pp_time_s(fx_k_eff(0), patch.tempo_bpm), fb = 0.95f * fx_k_eff(1);
-    float width = fx_k_eff(3), tone = fx_k_eff(2);
-    float gap = 8.0f + 104.0f * fm_clampf(time_s / 0.9f, 0.0f, 1.0f) / 4.0f;
+    float time_s = fx_pp_time_s(fx_slot_k_eff(slot, 0), patch.tempo_bpm), fb = 0.95f * fx_slot_k_eff(slot, 1);
+    float width = fx_slot_k_eff(slot, 3), tone = fx_slot_k_eff(slot, 2);
+    float gap = 8.0f + 104.0f * fm_clampf(time_s / 0.544f, 0.0f, 1.0f) / 4.0f;
     int32_t y_shift = -(int32_t)((tone - 0.5f) * 2.0f * (float)(hmax / 2));
-    int live = fx.env_wet > 0.004f;
-    int32_t now = live ? (int32_t)(fx_wet_phase / (time_s > 0.01f ? time_s : 0.01f)) % 8 : -1, k;
+    int live = fs->env_wet > 0.004f;
+    int32_t now = live ? (int32_t)(fx_wet_phase[slot] / (time_s > 0.01f ? time_s : 0.01f)) % 8 : -1, k;
     float a = 1.0f;
     cv_line(FX_VIZ_X0, cy, FX_VIZ_X1, cy, C_LINE);
     cv_line(120, cy - hmax, 120, cy + hmax, C_LINE); /* the dry, in the middle */
@@ -3914,21 +4037,23 @@ static void draw_fx_pingpong(void)
             cv_rect(x - 1, ty0, 3, ty1 - ty0 + 1, col);
     }
 }
-/* CLOUDY STRETCH (Tape + Bracket): plots the real ~1.6 s captured audio buffer (oldest left -> newest right)
+/* CLOUDY STRETCH (Tape + Bracket): plots the real captured audio buffer (oldest left -> newest right)
  * with a crisp [ ] scrub bracket for K1 POSITION & K2 SIZE, a green playhead sweeping at pitch speed,
  * and subtle diffuser mist dots past 75% K4 TEXTURE. FREEZE locks the waveform in place and lights it green. */
-static void draw_fx_cloudy_stretch(void)
+static void draw_fx_cloudy_stretch(int slot)
 {
+    const fx_slot_t *fs = &fx.slot[slot];
+    const uint8_t frozen = fx_slot_freeze(slot);
     cloudy_viz_t viz;
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
     const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
-    float pos01 = fx_k_eff(0), size01 = fx_k_eff(1), tex01 = fx_k_eff(3);
-    int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
+    float pos01 = fx_slot_k_eff(slot, 0), size01 = fx_slot_k_eff(slot, 1), tex01 = fx_slot_k_eff(slot, 3);
+    int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
     int32_t win_w = 14 + (int32_t)(size01 * 72.0f);
     int32_t slice_r, slice_l, i;
-    uint16_t bcol = patch.fx_freeze ? CR_GREEN : CR_WHITE;
-    cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_STRETCH, &viz);
+    uint16_t bcol = frozen ? CR_GREEN : CR_WHITE;
+    cloudy_fx_viz(fs->mem.grain_buf, CLOUDY_MODE_STRETCH, &viz);
 
     if (win_w > w - 4) win_w = w - 4;
     slice_r = x1 - (int32_t)(pos01 * (float)(w - win_w) + 0.5f);
@@ -3944,7 +4069,7 @@ static void draw_fx_cloudy_stretch(void)
         int32_t h = (amp * (hmax - 4)) / 255;
         int in_slice = x >= slice_l && x <= slice_r;
         uint16_t col = in_slice
-            ? (patch.fx_freeze ? CR_GREEN : (live ? CR_YELLOW : CR_YELLOW_DIM))
+            ? (frozen ? CR_GREEN : (live ? CR_YELLOW : CR_YELLOW_DIM))
             : CR_YELLOW_DIM;
         if (h < 1 && amp > 2) h = 1;
         if (h > 0) cv_line(x, cy - h, x, cy + h, col);
@@ -3960,9 +4085,9 @@ static void draw_fx_cloudy_stretch(void)
     cv_line(slice_r - 5, cy + hmax - 2, slice_r, cy + hmax - 2, bcol);
 
     /* Sweeping green playhead inside the bracket (speed scales with pitch ratio) */
-    if (live || patch.fx_freeze) {
-        float pitch_r = fm_exp2f((float)patch.fx_pitch / 12.0f);
-        float ph = fx_wet_phase * (0.45f / (0.18f + size01 * 0.82f)) * pitch_r;
+    if (live || frozen) {
+        float pitch_r = fm_exp2f((float)fx_slot_pitch(slot) / 12.0f);
+        float ph = fx_wet_phase[slot] * (0.45f / (0.18f + size01 * 0.82f)) * pitch_r;
         int32_t px;
         ph -= fm_floorf(ph);
         px = slice_l + 1 + (int32_t)(ph * (float)(win_w - 2));
@@ -3972,9 +4097,9 @@ static void draw_fx_cloudy_stretch(void)
     }
 
     /* Subtle diffuser mist dots when TEXTURE > 75% */
-    if (tex01 > 0.75f && (live || patch.fx_freeze)) {
+    if (tex01 > 0.75f && (live || frozen)) {
         int32_t n_mist = 2 + (int32_t)((tex01 - 0.75f) * 48.0f);
-        uint32_t seed = (uint32_t)(fx_wet_phase * 20.0f);
+        uint32_t seed = (uint32_t)(fx_wet_phase[slot] * 20.0f);
         for (i = 0; i < n_mist; i++) {
             uint32_t h1 = (uint32_t)(i * 37 + 11) + seed * 7u;
             int32_t mx = slice_l + 2 + (int32_t)(h1 % (uint32_t)(win_w > 4 ? win_w - 4 : 1));
@@ -3986,19 +4111,22 @@ static void draw_fx_cloudy_stretch(void)
 
 /* CLOUDY LOOPING DELAY: live mode shows tape delay rail + decaying feedback taps; frozen mode turns into a
  * bright green micro-looper bracket [START .. START+LENGTH] with a sweeping playhead. */
-static void draw_fx_cloudy_loop(void)
+static void draw_fx_cloudy_loop(int slot)
 {
+    const fx_slot_t *fs = &fx.slot[slot];
+    const uint8_t frozen = fx_slot_freeze(slot);
     cloudy_viz_t viz;
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
     const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
-    float pos01 = fx_k_eff(0), size01 = fx_k_eff(1), fb = fx_k_eff(2), tex01 = fx_k_eff(3);
-    int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
-    cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_LOOP, &viz);
+    float pos01 = fx_slot_k_eff(slot, 0), size01 = fx_slot_k_eff(slot, 1);
+    float fb = fx_slot_k_eff(slot, 2), tex01 = fx_slot_k_eff(slot, 3);
+    int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
+    cloudy_fx_viz(fs->mem.grain_buf, CLOUDY_MODE_LOOP, &viz);
 
     cv_line(x0, cy, x1, cy, C_LINE);
 
-    if (patch.fx_freeze) {
+    if (frozen) {
         float len01 = 0.05f + 0.90f * (0.01f + 0.99f * size01 * size01 * size01);
         float start01 = pos01 * (1.0f - len01);
         int32_t lx0 = x0 + (int32_t)(start01 * (float)w);
@@ -4009,8 +4137,8 @@ static void draw_fx_cloudy_loop(void)
         outline(lx0, cy - hmax + 4, lx1 - lx0, (hmax - 4) * 2, CR_GREEN);
         /* Sweeping playhead inside the frozen loop */
         {
-            float spd = fm_exp2f((float)patch.fx_pitch * (1.0f / 12.0f));
-            float phase = fx_wet_phase * (0.4f + 1.2f * spd) / (len01 + 0.08f);
+            float spd = fm_exp2f((float)fx_slot_pitch(slot) * (1.0f / 12.0f));
+            float phase = fx_wet_phase[slot] * (0.4f + 1.2f * spd) / (len01 + 0.08f);
             phase -= fm_floorf(phase);
             {
                 int32_t px = lx0 + 1 + (int32_t)(phase * (float)(lx1 - lx0 - 2));
@@ -4029,7 +4157,7 @@ static void draw_fx_cloudy_loop(void)
                    : (tex01 < 0.85f ? (1.0f - (tex01 - 0.75f) * 10.0f) : 0.0f);
         int32_t y_shift = -(int32_t)(tone * (float)(hmax / 2));
         int32_t ymin = FX_VIZ_Y0 + 6, ymax = FX_VIZ_Y1 - 6;
-        int32_t active_k = live ? (int32_t)(fx_wet_phase * (1.5f + 2.5f * (1.0f - pos01))) % (n_taps + 1) : -1;
+        int32_t active_k = live ? (int32_t)(fx_wet_phase[slot] * (1.5f + 2.5f * (1.0f - pos01))) % (n_taps + 1) : -1;
         cv_line(x0 + 8, cy - hmax + 4, x0 + 8, cy + hmax - 4, CR_WHITE); /* dry tap */
         for (k = 1; k <= n_taps; k++) {
             int32_t tx = x0 + 8 + (int32_t)((float)k * gap);
@@ -4048,21 +4176,23 @@ static void draw_fx_cloudy_loop(void)
 
     if (viz.active) {
         int32_t hx = x0 + (int32_t)(fm_clampf(viz.head01, 0.0f, 1.0f) * (float)w);
-        cv_line(hx, cy + hmax - 4, hx, cy + hmax, patch.fx_freeze ? CR_GREEN_DIM : C_GRAY);
+        cv_line(hx, cy + hmax - 4, hx, cy + hmax, frozen ? CR_GREEN_DIM : C_GRAY);
     }
 }
 
 /* CLOUDY SPECTRAL: 16-band live FFT spectrum from cloudy_fx_viz(), polynomial WARP curve overlay,
  * 6 texture-slot indicators along the bottom rail, and crystalline green peak caps when FROZEN. */
-static void draw_fx_cloudy_spectral(void)
+static void draw_fx_cloudy_spectral(int slot)
 {
+    const fx_slot_t *fs = &fx.slot[slot];
+    const uint8_t frozen = fx_slot_freeze(slot);
     cloudy_viz_t viz;
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t y0 = FX_VIZ_Y0 + 18, y1 = FX_VIZ_Y1 - 10, h = y1 - y0;
     int32_t b, bw = (w - 15 * 2) / 16;
-    int32_t slot = (int32_t)(fx_k_eff(0) * 5.0f + 0.5f);
-    float warp = (fx_k_eff(1) - 0.5f) * 2.0f;
-    cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_SPECTRAL, &viz);
+    int32_t tex_slot = (int32_t)(fx_slot_k_eff(slot, 0) * 5.0f + 0.5f);
+    float warp = (fx_slot_k_eff(slot, 1) - 0.5f) * 2.0f;
+    cloudy_fx_viz(fs->mem.grain_buf, CLOUDY_MODE_SPECTRAL, &viz);
     if (bw < 6) bw = 6;
 
     /* Subtle WARP tilt line behind the spectrum */
@@ -4079,8 +4209,8 @@ static void draw_fx_cloudy_spectral(void)
         if (bh < 2) bh = 2;
         if (bh > h) bh = h;
         {
-            uint16_t bar_col = patch.fx_freeze ? CR_GREEN_DIM : (bh > h / 2 ? CR_YELLOW : CR_YELLOW_DIM);
-            uint16_t cap_col = patch.fx_freeze ? CR_GREEN : (bh > 4 ? CR_WHITE : CR_YELLOW_DIM);
+            uint16_t bar_col = frozen ? CR_GREEN_DIM : (bh > h / 2 ? CR_YELLOW : CR_YELLOW_DIM);
+            uint16_t cap_col = frozen ? CR_GREEN : (bh > 4 ? CR_WHITE : CR_YELLOW_DIM);
             cv_rect(bx, y1 - bh, bw, bh, bar_col);
             cv_rect(bx, y1 - bh, bw, 2, cap_col);
         }
@@ -4089,60 +4219,71 @@ static void draw_fx_cloudy_spectral(void)
     /* 6 spectral texture slots along the bottom rail */
     for (b = 0; b < 6; b++) {
         int32_t sx = x0 + 18 + b * ((w - 36) / 5);
-        int on = (b == slot);
-        if (on) cv_rect(sx - 3, y1 + 4, 7, 4, patch.fx_freeze ? CR_GREEN : CR_YELLOW);
+        int on = (b == tex_slot);
+        if (on) cv_rect(sx - 3, y1 + 4, 7, 4, frozen ? CR_GREEN : CR_YELLOW);
         else outline(sx - 3, y1 + 4, 7, 4, C_DIM);
     }
 }
 
-static void draw_fx_screen(void)
+static void draw_fx_screen(int slot)
 {
+    uint8_t algo = fx_slot_algo(slot);
+    uint8_t dist = fx_slot_dist(slot);
+    int8_t  pitch = fx_slot_pitch(slot);
+    uint8_t frozen = fx_slot_freeze(slot);
+    uint32_t now_ms = plat_ms();
+    int popup_up = ctl_shown(EN_SELECT, now_ms) || ctl_shown(EN_ALGO, now_ms);
     int32_t i;
-    title(FX_NAMES[patch.fx_algo]);
-    select_pct("MIX", patch.fx_mix);
-    if (patch.fx_algo == FX_DISTORT) {
-        uint8_t dt = patch.fx_dist_type < N_DIST ? patch.fx_dist_type : DIST_SCURVE;
+
+    title(FX_NAMES[algo]);
+    select_pct("MIX", fx_slot_mix(slot));
+    if (algo == FX_DISTORT) {
+        uint8_t dt = dist < N_DIST ? dist : DIST_SCURVE;
         const char *mode = DIST_NAMES[dt];
         cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_WHITE);
         algo_knob("MODE", (float)dt / (float)(N_DIST - 1), mode);
-    } else if (fx_has_pitch_freeze(patch.fx_algo)) {
+    } else if (fx_has_pitch_freeze(algo)) {
         char pt[16];
-        fmt_pitch_st(pt, patch.fx_pitch);
-        algo_knob("PITCH", ((float)patch.fx_pitch + 24.0f) / 48.0f, pt);
-        if (patch.fx_pitch != 0)
+        fmt_pitch_st(pt, pitch);
+        algo_knob("PITCH", ((float)pitch + 24.0f) / 48.0f, pt);
+        if (pitch != 0)
             cv_text(232 - text_w(&FONT_XS, pt), 22, &FONT_XS, pt, CR_WHITE);
-        if (patch.fx_freeze) {
-            uint32_t now_ms = plat_ms();
-            if (!ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms)) {
-                outline(6, 4, 52, 16, CR_GREEN);
-                cv_text(11, 6, &FONT_XS, "FREEZE", CR_GREEN);
-            }
+    }
+    if (!popup_up) {
+        if (fx_has_pitch_freeze(algo) && frozen) {
+            outline(6, 4, 52, 16, CR_GREEN);
+            cv_text(11, 6, &FONT_XS, "FREEZE", CR_GREEN);
+        } else {
+            cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
         }
     }
-    switch (patch.fx_algo) {
-    case FX_GRAIN_CLOUD: draw_fx_cloud(); break;
-    case FX_CLOUDY_STRETCH: draw_fx_cloudy_stretch(); break;
-    case FX_CLOUDY_LOOP: draw_fx_cloudy_loop(); break;
-    case FX_CLOUDY_SPECTRAL: draw_fx_cloudy_spectral(); break;
-    case FX_GRAIN_BEADS: draw_fx_beads(); break;
-    case FX_PINGPONG: draw_fx_pingpong(); break;
-    default: draw_fx_distort(); break;
+    switch (algo) {
+    case FX_GRAIN_CLOUD: draw_fx_cloud(slot); break;
+    case FX_CLOUDY_STRETCH: draw_fx_cloudy_stretch(slot); break;
+    case FX_CLOUDY_LOOP: draw_fx_cloudy_loop(slot); break;
+    case FX_CLOUDY_SPECTRAL: draw_fx_cloudy_spectral(slot); break;
+    case FX_GRAIN_BEADS: draw_fx_beads(slot); break;
+    case FX_PINGPONG: draw_fx_pingpong(slot); break;
+    case FX_REVERB: draw_fx_reverb(slot); break;
+    default: draw_fx_distort(slot); break;
     }
-    if (patch.fx_algo == FX_GRAIN_BEADS) draw_beads_knobs();
-    else if (patch.fx_algo == FX_GRAIN_CLOUD) draw_cloud_knobs();
-    else if (patch.fx_algo == FX_CLOUDY_STRETCH) draw_cloudy_stretch_knobs();
-    else if (patch.fx_algo == FX_CLOUDY_LOOP) draw_cloudy_loop_knobs();
-    else if (patch.fx_algo == FX_CLOUDY_SPECTRAL) draw_cloudy_spectral_knobs();
-    else if (patch.fx_algo == FX_DISTORT) draw_dist_knobs();
-    else if (patch.fx_algo == FX_PINGPONG) {
-        knob(0, "TIME", patch.fx_k[0], FX_PP_TIME_NAMES[fx_pp_time_idx(patch.fx_k[0])]);
-        for (i = 1; i < 4; i++) knob_pct(i, FX_K_LABELS[FX_PINGPONG][i], patch.fx_k[i]);
+    if (algo == FX_GRAIN_BEADS) draw_beads_knobs(slot);
+    else if (algo == FX_GRAIN_CLOUD) draw_cloud_knobs(slot);
+    else if (algo == FX_CLOUDY_STRETCH) draw_cloudy_stretch_knobs(slot);
+    else if (algo == FX_CLOUDY_LOOP) draw_cloudy_loop_knobs(slot);
+    else if (algo == FX_CLOUDY_SPECTRAL) draw_cloudy_spectral_knobs(slot);
+    else if (algo == FX_DISTORT) draw_dist_knobs(slot);
+    else if (algo == FX_PINGPONG) {
+        knob(0, "TIME", fx_slot_k(slot, 0), FX_PP_TIME_NAMES[fx_pp_time_idx(fx_slot_k(slot, 0))]);
+        for (i = 1; i < 4; i++) knob_pct(i, FX_K_LABELS[FX_PINGPONG][i], fx_slot_k(slot, (int)i));
     } else
         for (i = 0; i < 4; i++)
-            if (FX_K_LABELS[patch.fx_algo][i][0]) knob_pct(i, FX_K_LABELS[patch.fx_algo][i], patch.fx_k[i]);
-    for (i = 0; i < 4; i++)
-        if (fx_k_label(patch.fx_algo, patch.fx_dist_type, (int)i)[0] && lfo_mods((uint8_t)(LFODEST_FXK1 + i)))
-            mod_dot((int32_t)i, patch.fx_k[i] + mod_now((uint8_t)(LFODEST_FXK1 + i)));
+            if (FX_K_LABELS[algo][i][0]) knob_pct(i, FX_K_LABELS[algo][i], fx_slot_k(slot, (int)i));
+    for (i = 0; i < 4; i++) {
+        uint8_t d = fx_slot_k_dest(slot, (int)i);
+        if (fx_k_label(algo, dist, (int)i)[0] && lfo_mods(d))
+            mod_dot((int32_t)i, fx_slot_k(slot, (int)i) + mod_now(d));
+    }
 }
 
 /* GLO: every setting in a list with its value at the right, always on screen; the cursor's row outlined, its
@@ -4212,7 +4353,7 @@ static void draw_glo_perf(void)
     cv_text(8, 204, &FONT_XS, "VOICES", C_GRAY);
     itoa_dec((int32_t)(prof_voice_q8 >> 8), t); str_append(t, "%");
     cv_text(8, 218, &FONT_S, t, CR_YELLOW);
-    cv_text(70, 204, &FONT_XS, fx_two_cores && plat_cpu2_on() ? "FX (CORE 2)" : "FX (1 CORE)", C_GRAY);
+    cv_text(70, 204, &FONT_XS, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX (1 CORE)", C_GRAY);
     itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
     cv_text(70, 218, &FONT_S, t, CR_YELLOW);
     cv_text(140, 204, &FONT_XS, "BUILD", C_GRAY);
@@ -4275,20 +4416,10 @@ static void draw_logo_half(int32_t ox, int32_t oy)
         }
 }
 
-/* HOME: dedicated global Cloudy Reverb (K1 DECAY, K2 LO DAMP, K3 HI DAMP, K4 WIDTH, SELECT MIX). */
+/* HOME: FX2 full generic stereo FX slot (defaults to Cloudy Reverb, series after FX1). */
 static void draw_home_screen(void)
 {
-    title("REVERB");
-    select_pct("MIX", patch.reverb_send);
-    draw_fx_reverb();
-    knob_pct(0, "DECAY", patch.rev_decay);
-    if (lfo_mods(LFODEST_REV_DCY)) mod_dot(0, patch.rev_decay + mod_now(LFODEST_REV_DCY));
-    knob_pct(1, "LO DAMP", patch.rev_lo_damp);
-    if (lfo_mods(LFODEST_REV_LO)) mod_dot(1, patch.rev_lo_damp + mod_now(LFODEST_REV_LO));
-    knob_pct(2, "HI DAMP", patch.rev_hi_damp);
-    if (lfo_mods(LFODEST_REV_HI)) mod_dot(2, patch.rev_hi_damp + mod_now(LFODEST_REV_HI));
-    knob_pct(3, "WIDTH", patch.rev_width);
-    if (lfo_mods(LFODEST_REV_WID)) mod_dot(3, patch.rev_width + mod_now(LFODEST_REV_WID));
+    draw_fx_screen(1);
 }
 
 /* The host simulator has no device/main_fm1.c (APP_SPLASH's app_splash() is device-only, never called here),
@@ -4348,7 +4479,7 @@ static void draw(void)
             case SCR_ENV: draw_env_screen(); break;
             case SCR_EDIT: draw_edit_screen(); break;
             case SCR_LFO: draw_lfo_screen(); break;
-            case SCR_FX: draw_fx_screen(); break;
+            case SCR_FX: draw_fx_screen(0); break;
             case SCR_GLO: draw_glo_screen(); break;
             default: draw_home_screen(); break;
             }
@@ -4385,7 +4516,7 @@ static int dest_on_screen(uint8_t d, uint8_t sc)
     case SCR_SEL:  return d >= LFODEST_OSCK1 && d <= LFODEST_OSCKA;
     case SCR_FX:   return d >= LFODEST_FXK1 && d <= LFODEST_FXKA;
     case SCR_ENV:  return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP;
-    case SCR_HOME: return d >= LFODEST_REV_MIX && d <= LFODEST_REV_WID;
+    case SCR_HOME: return (d >= LFODEST_REV_MIX && d <= LFODEST_REV_WID) || d == LFODEST_FX2_KA;
     case SCR_ARP:  return d >= LFODEST_ARPK1 && d <= LFODEST_ARPKS;
     case SCR_SEQ:  return d == LFODEST_SEQ_LEN || d == LFODEST_SEQ_RATE;
     default: return 0;
@@ -4431,16 +4562,19 @@ void app_frame(void)
     {
         uint32_t dt_ms = fx_anim_ms ? (now - fx_anim_ms) : 0u;
         float dt_s;
+        int sl;
         fx_anim_ms = now;
         if (dt_ms > 100u) dt_ms = 100u;
         dt_s = (float)dt_ms * 0.001f;
-        if (fx.env_in > 0.002f) {
-            fx_in_phase += dt_s * (0.7f + 2.2f * fm_clampf(fx.env_in * 2.0f, 0.0f, 1.0f));
-            if (fx_in_phase > 60.0f) fx_in_phase -= 60.0f;
-        }
-        if (fx.env_wet > 0.002f) {
-            fx_wet_phase += dt_s * (0.7f + 1.8f * fm_clampf(fx.env_wet * 2.0f, 0.0f, 1.0f));
-            if (fx_wet_phase > 60.0f) fx_wet_phase -= 60.0f;
+        for (sl = 0; sl < 2; sl++) {
+            if (fx.slot[sl].env_in > 0.002f) {
+                fx_in_phase[sl] += dt_s * (0.7f + 2.2f * fm_clampf(fx.slot[sl].env_in * 2.0f, 0.0f, 1.0f));
+                if (fx_in_phase[sl] > 60.0f) fx_in_phase[sl] -= 60.0f;
+            }
+            if (fx.slot[sl].env_wet > 0.002f) {
+                fx_wet_phase[sl] += dt_s * (0.7f + 1.8f * fm_clampf(fx.slot[sl].env_wet * 2.0f, 0.0f, 1.0f));
+                if (fx_wet_phase[sl] > 60.0f) fx_wet_phase[sl] -= 60.0f;
+            }
         }
     }
     {   /* Entering Raintree (from another screen, mode, or fullscreen menu): clear stale branch highlights
@@ -4460,9 +4594,11 @@ void app_frame(void)
         static uint16_t last_tm_reg = 0xFFFFu, last_lfo_reg = 0xFFFFu;
         static int8_t last_arp_note = -2, last_dr_notes[POLY] = {-2, -2, -2, -2};
         static uint32_t last_glo_ms;
-        int fx_live = fx_audio_active() || voice_any_active(voices);
-        int fx_anim = screen == SCR_FX && fx_live;
-        int home_anim = screen == SCR_HOME && fx_live && patch.reverb_send > 0.001f;
+        int v_live = voice_any_active(voices);
+        int fx1_live = fx_slot_audio_active(0) || v_live;
+        int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
+        int fx_anim = screen == SCR_FX && fx1_live;
+        int home_anim = screen == SCR_HOME && fx2_live && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f);
         int arp_anim = 0, lfo_anim = 0, seq_anim = 0, glo_anim = 0;
         int event_anim = 0;
 
@@ -4519,7 +4655,7 @@ void app_frame(void)
                 (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty))
                 ui_redraw = 1;
             screen_animating = arp_anim || lfo_anim || fx_anim || home_anim ||
-                (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active)) ||
+                (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
                 screen_has_mod(screen);
         }
     }
@@ -4531,10 +4667,12 @@ void app_frame(void)
     }
     {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
         static uint8_t live_was_active;
-        int fx_live = fx_audio_active() || voice_any_active(voices);
-        uint8_t live = (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active))
-                    || (screen == SCR_FX && fx_live)
-                    || (screen == SCR_HOME && fx_live && patch.reverb_send > 0.001f);
+        int v_live = voice_any_active(voices);
+        int fx1_live = fx_slot_audio_active(0) || v_live;
+        int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
+        uint8_t live = (screen == SCR_EDIT && (v_live || edit_spec_active))
+                    || (screen == SCR_FX && fx1_live)
+                    || (screen == SCR_HOME && fx2_live && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f));
         if (live_was_active && !live) ui_redraw = 1;
         live_was_active = live;
     }
@@ -4598,6 +4736,10 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "fx_dist_type")) *got = patch.fx_dist_type;
     else if (!strcmp(what, "fx_pitch")) *got = patch.fx_pitch;
     else if (!strcmp(what, "fx_freeze")) *got = patch.fx_freeze;
+    else if (!strcmp(what, "fx2_algo")) *got = patch.fx2_algo;
+    else if (!strcmp(what, "fx2_dist_type")) *got = patch.fx2_dist_type;
+    else if (!strcmp(what, "fx2_pitch")) *got = patch.fx2_pitch;
+    else if (!strcmp(what, "fx2_freeze")) *got = patch.fx2_freeze;
     else if (!strcmp(what, "fx_mix_pct")) *got = (int)(patch.fx_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "fx_k1_pct")) *got = (int)(patch.fx_k[0] * 100.0f + 0.5f);
     else if (!strcmp(what, "fx_k2_pct")) *got = (int)(patch.fx_k[1] * 100.0f + 0.5f);

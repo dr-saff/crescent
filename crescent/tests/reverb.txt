@@ -45,3 +45,63 @@ wav algo_reverb.wav
 tapkey 7
 wait 4000
 wavstop
+# Dual generic FX2 on HOME: PRESET switches FX2 to Ping Pong (6), Distort (0), Cloudy Loop (3),
+# and skips Cloudy Spectral (4) when FX1 holds Spectral.
+expect fx2_algo 7
+turn PRESET -1
+wait 30
+expect fx2_algo 6
+shot home_fx2_pingpong.png
+peakreset
+tapkey 7
+wait 800
+expect peak_db_max -0.3
+expect peak_db_min -40
+# Put FX1 on Cloudy Spectral (4), then scroll FX2 across 3 -> 5 (skips 4!)
+tap FX
+turn PRESET 3
+wait 30
+expect fx_algo 4
+tap HOME
+turn PRESET -2
+wait 30
+expect fx2_algo 3
+# OCT- + OCT+ chord on HOME freezes FX2 when FX2 supports freeze (Cloudy Loop)
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 30
+expect fx2_freeze 1
+expect fx_freeze 0
+turn PRESET 1
+wait 30
+expect fx2_algo 5
+expect fx2_freeze 0
+turn PRESET -1
+wait 30
+expect fx2_algo 3
+# Dual FX series audio (FX1 Spectral + FX2 Cloudy Loop) produces real finite non-clipping audio
+peakreset
+tapkey 7
+wait 800
+expect peak_db_max -0.3
+expect peak_db_min -40
+# Put FX1 on Reverb (7) and FX2 on Distort (0) — reversed classic chain!
+tap FX
+turn PRESET 3
+wait 30
+expect fx_algo 7
+tap HOME
+turn PRESET -3
+wait 30
+expect fx2_algo 0
+peakreset
+tapkey 7
+wait 600
+expect peak_db_max -0.3
+expect peak_db_min -40
+

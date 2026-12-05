@@ -57,7 +57,7 @@ OSC_NAMES = [
 
 FX_NAMES = [
     "distort", "cloudy_granular", "cloudy_stretch", "cloudy_loop",
-    "cloudy_spectral", "beady", "ping_pong",
+    "cloudy_spectral", "beady", "ping_pong", "reverb",
 ]
 
 # Crescent MIDI CC numbers (crescent/docs/MIDI.md)
@@ -72,6 +72,7 @@ CC_LFO_SHAPE, CC_LFO_DEST, CC_LFO_K1, CC_LFO_K2, CC_LFO_K3 = 81, 82, 83, 84, 85
 CC_FX_ALGO, CC_FX_MIX, CC_FX_K1, CC_FX_K2, CC_REV_MIX, CC_FX_K3, CC_FX_K4 = 87, 88, 89, 90, 91, 92, 93
 CC_FX_ALGO_PARAM, CC_FX_FREEZE = 94, 95
 CC_REV_DECAY, CC_REV_LO, CC_REV_HI, CC_REV_WIDTH = 96, 97, 98, 99
+CC_FX2_ALGO, CC_FX2_ALGO_PARAM, CC_FX2_FREEZE = 100, 101, 113
 CC_ARP_MODE, CC_ARP_K1, CC_ARP_K2, CC_ARP_K3, CC_ARP_K4, CC_ARP_SEL = 102, 103, 104, 105, 106, 107
 CC_SEQ_MODE, CC_SEQ_LEN, CC_SEQ_RATE, CC_TEMPO, CC_VOICE_MODE = 108, 109, 110, 111, 112
 CC_ALL_SOUND_OFF, CC_ALL_NOTES_OFF = 120, 123
@@ -402,7 +403,9 @@ class CrescentDriver:
         self.cc(CC_FX_ALGO, 1)        # Cloudy Granular
         self.cc(CC_FX_MIX, 0)         # dry
         self.cc(CC_FX_FREEZE, 0)
-        self.cc(CC_REV_MIX, 0)        # reverb bypassed
+        self.cc(CC_FX2_ALGO, 7)       # Reverb (default FX2)
+        self.cc(CC_FX2_FREEZE, 0)
+        self.cc(CC_REV_MIX, 0)        # FX2 bypassed
         self.cc(CC_OSC_K1, 64)
         self.cc(CC_OSC_K2, 64)
         self.cc(CC_OSC_K3, 48)
@@ -567,6 +570,41 @@ def build_scenarios(suite):
                 drv.note_on(n, 100)
             time.sleep(3.0)
         scenarios.append(("heavy_raintree_sixop_granular_rev", setup_raintree, play_raintree))
+
+        dual_fx_cases = [
+            ("heavy_dual_fx_granular_pingpong", 21, 1, 1, 90, 6, 85),  # 4v Six-Op 1 + Cloudy Granular -> Ping Pong
+            ("heavy_dual_fx_distort_spectral", 6, 5, 0, 95, 4, 95),    # 4v Swarm + Comb + Distort -> Cloudy Spectral
+        ]
+        for cname, osc_i, flt_i, fx1_i, fx1_mix, fx2_i, fx2_mix in dual_fx_cases:
+            def make_dual(oi=osc_i, fi=flt_i, f1=fx1_i, m1=fx1_mix, f2=fx2_i, m2=fx2_mix):
+                def setup(drv):
+                    drv.reset_baseline_patch()
+                    drv.pc(oi)
+                    time.sleep(0.08)
+                    drv.cc(CC_FLT_TYPE, fi)
+                    drv.cc(CC_FLT_CUTOFF, 92)
+                    drv.cc(CC_FLT_RESO, 65)
+                    drv.cc(CC_FLT_DRIVE, 55)
+                    drv.cc(CC_FX_ALGO, f1)
+                    drv.cc(CC_FX_MIX, m1)
+                    drv.cc(CC_FX_K1, 64)
+                    drv.cc(CC_FX_K2, 76)
+                    drv.cc(CC_FX_K3, 92)
+                    drv.cc(CC_FX_K4, 72)
+                    drv.cc(CC_FX2_ALGO, f2)
+                    drv.cc(CC_REV_MIX, m2)
+                    drv.cc(CC_REV_DECAY, 70)
+                    drv.cc(CC_REV_LO, 80)
+                    drv.cc(CC_REV_HI, 84)
+                    drv.cc(CC_REV_WIDTH, 96)
+                    drv.cc(CC_FX2_ALGO_PARAM, 76 if f2 != 0 else 2)
+                    time.sleep(0.05)
+
+                def play(drv):
+                    drv.play_chord_sweep(chord4, 2.5, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1, CC_REV_DECAY))
+                return setup, play
+            s, p = make_dual()
+            scenarios.append((cname, s, p))
 
     return scenarios
 

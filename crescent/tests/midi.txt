@@ -137,18 +137,49 @@ wait 10
 expect fx_algo 1
 expect fx_pitch 12
 expect fx_freeze 1
-# Global Reverb: CC 91 (0x5B) Mix, 96..99 (0x60..0x63) Decay, Lo, Hi, Width
+# FX2 (HOME): CC 91 (0x5B) Mix, 96..99 (0x60..0x63) K1..K4, CC 100 (0x64) Algo, CC 101 (0x65) Algo param, CC 113 (0x71) Freeze
 midi B0 5B 40
 midi B0 60 60
 midi B0 61 20
 midi B0 62 7F
 midi B0 63 40
 wait 10
+expect fx2_algo 7
 expect reverb_pct 50
 expect rev_decay_pct 76
 expect rev_lo_damp_pct 25
 expect rev_hi_damp_pct 100
 expect rev_width_pct 50
+# Switch FX2 to Distort (0) + Hard Clip (1), then Cloudy Spectral (4) + Pitch -12 st (52 = 0x34) + Freeze ON
+midi B0 64 00
+midi B0 65 01
+wait 10
+expect fx2_algo 0
+expect fx2_dist_type 1
+midi B0 64 04
+midi B0 65 34
+midi B0 71 7F
+wait 10
+expect fx2_algo 4
+expect fx2_pitch -12
+expect fx2_freeze 1
+# Spectral exclusivity: trying to set FX1 to Spectral (4) while FX2 holds it is rejected (stays 1)
+midi B0 57 04
+wait 10
+expect fx_algo 1
+# Moving FX2 to Ping Pong (6) releases Spectral so FX1 can take it; then FX2 trying Spectral is rejected
+midi B0 64 06
+midi B0 57 04
+midi B0 64 04
+wait 10
+expect fx_algo 4
+expect fx2_algo 6
+# Return FX1 to Granular (1) and FX2 to Reverb (7)
+midi B0 57 01
+midi B0 64 07
+wait 10
+expect fx_algo 1
+expect fx2_algo 7
 
 # 8. Arp / Generative / Drone CCs (102..107 = 0x66..0x6B)
 # ARP mode (1)

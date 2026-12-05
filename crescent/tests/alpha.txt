@@ -302,7 +302,7 @@ expect peak_db_min -40
 
 tap FX
 wait 30
-turn PRESET 2
+turn PRESET 3
 wait 30
 expect fx_algo 0
 

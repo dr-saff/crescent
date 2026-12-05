@@ -774,10 +774,10 @@ static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, fl
   *out_r = stmlib::SoftLimit(wr);
 }
 
-// Compile-time check that all three mode structs + minimum buffers fit in fx->grain_buf (158,760 B).
-static_assert(sizeof(StretchState) + 4096 * sizeof(int16_t) + 16 <= 158760, "StretchState exceeds grain_buf");
-static_assert(sizeof(LoopState) + 4096 * sizeof(int16_t) + 16 <= 158760, "LoopState exceeds grain_buf");
-static_assert(sizeof(SpectralState) + 16 <= 158760, "SpectralState exceeds grain_buf");
+// Compile-time check that all three mode structs + minimum buffers fit in each FX slot's 96,000 B workspace.
+static_assert(sizeof(StretchState) + 4096 * sizeof(int16_t) + 16 <= 96000, "StretchState exceeds FX slot buf");
+static_assert(sizeof(LoopState) + 4096 * sizeof(int16_t) + 16 <= 96000, "LoopState exceeds FX slot buf");
+static_assert(sizeof(SpectralState) + 16 <= 96000, "SpectralState exceeds FX slot buf");
 
 }  // namespace
 

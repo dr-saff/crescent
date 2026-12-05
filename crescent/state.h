@@ -66,11 +66,11 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_ENV_ATK, LFODEST_ENV_DCY, LFODEST_ENV_SUS, LFODEST_ENV_REL, LFODEST_ENV_SHP,
        LFODEST_REV_MIX, LFODEST_REV_DCY, LFODEST_REV_LO, LFODEST_REV_HI, LFODEST_REV_WID,
        LFODEST_ARPK1, LFODEST_ARPK2, LFODEST_ARPK3, LFODEST_ARPK4, LFODEST_ARPKS,
-       LFODEST_SEQ_LEN, LFODEST_SEQ_RATE,
+       LFODEST_SEQ_LEN, LFODEST_SEQ_RATE, LFODEST_FX2_KA,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
-       FX_GRAIN_BEADS, FX_PINGPONG, N_FX }; /* Global Cloudy Reverb lives on HOME (runs after every FX).
-    FX_DELAY dropped for RAM (docs/HARDWARE_BRINGUP.md Phase 2). */
+       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
+    both able to run all 8 effects (Cloudy Spectral restricted to at most one slot at a time). */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
 enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
@@ -90,6 +90,10 @@ typedef struct {
     float accent;              /* 0..1: TURING's accent on this note: opens the filter and drives it (voice.c) */
     float kt_mul, kt_amt;      /* cached keytrack (2^(kt*(note-60)/12) - 1) so fm_exp2f skips unchanged notes */
     int8_t kt_note;
+    uint8_t filter_div;        /* per-voice render counters/flags so voice_render_range() is 100% Core-2 reentrant */
+    uint8_t osc_was_mod;
+    uint8_t env_was_mod;
+    uint8_t sampler_mod_div;
     osc_sampler_t sampler;
     /* a union with max_align_t, not a GNU `__attribute__((aligned))` on the array itself: that attribute's
      * propagation to the *enclosing* struct's own alignment turned out to disagree between this file's two
@@ -216,18 +220,11 @@ static inline float mod_at(const mod_t *m, uint8_t dest)
 }
 
 /* ------------------------------------------------------------------------- fx --- */
-/* FX_GRAIN_CLOUD and FX_GRAIN_BEADS (crescent/fx.c): both read a shared circular capture buffer through a
- * small pool of overlap-add grains, in the spirit of Mutable Instruments' Clouds (a frozen-buffer "texture"
- * granulator) and Beads (a pitched granular delay) -- technique informed by reading
- * third_party/vendor/mutable-instruments/{clouds,beads}/dsp/grain.h, not copied: an original, much simpler
- * plain-C implementation (no LUT envelopes, no interpolated buffer class). One buffer and one grain pool is
- * shared between both FX modes (they differ only in how fx.c maps K1-4 to grain position/pitch/density) rather
- * than doubling the memory footprint for two near-identical engines. FX_GRAIN_BUF_LEN (0.9 s mono at 44.1
- * kHz, ~155 KB) is deliberately shorter than Clouds' typical buffer: this is a bounded alpha on embedded RAM,
- * and 0.9 s is still enough for both a visible "freeze" texture and a felt delay time. Trimmed from an even
- * 1.0 s (was 44100) to close the last 7,184 bytes of a real device link's SRAM overflow -- the user's call,
- * not a mechanical default; see docs/HARDWARE_BRINGUP.md Phase 2. */
-#define FX_GRAIN_BUF_LEN 79380 /* 1.8 s since the ring went 16-bit (was 0.9 s of floats): the same 155 KB */
+/* Two full generic stereo FX slots in series: slot[0] = FX (FX1), slot[1] = HOME (FX2).
+ * Each slot owns a 96,000 B (48,000 16-bit samples = 1.09 s mono, 0.54 s stereo Ping Pong) workspace
+ * unioned with clouds_reverb_t (~32 KiB) so both slots can run any of the 8 FX algorithms with nearly
+ * zero extra SRAM compared to the old 155 KiB grain_buf + 32 KiB reverb split (192 KiB vs 191.5 KiB). */
+#define FX_GRAIN_BUF_LEN 48000 /* 96,000 B per slot (1.09 s mono 16-bit / 0.54 s stereo Ping Pong) */
 #define FX_N_GRAINS 8
 #define FX_DIFF_LEN (113 + 162 + 241 + 399) /* CLOUD TEXTURE's diffuser, its four allpasses (fx.c) */
 typedef struct {
@@ -240,12 +237,11 @@ typedef struct {
 } fx_grain_t;
 
 typedef struct {
-    clouds_reverb_t reverb; /* Mutable Instruments Clouds' own reverb (lib/clouds_reverb.h), shared by FX_REVERB
-        and K4's always-on send: never two passes at once (fx_process skips the send when FX_REVERB runs, folding
-        K4 into that pass's time instead -- fx.c's fx_reverb). 32 KiB; replaced reverb_plate_t (~54 KiB), which
-        sounded sparse and metallic on the first real device. */
-
-    int16_t grain_buf[FX_GRAIN_BUF_LEN]; /* mono capture ring, shared by FX_GRAIN_CLOUD and FX_GRAIN_BEADS; 16-bit */
+    union {
+        int16_t grain_buf[FX_GRAIN_BUF_LEN]; /* 96,000 B: Granular/Beads/PingPong ring OR Cloudy Stretch/Loop/Spectral */
+        clouds_reverb_t reverb;              /* ~32 KiB: Cloudy Reverb delay lines when algo == FX_REVERB */
+        double align_d;
+    } mem;
     uint32_t grain_write;
     fx_grain_t grains[FX_N_GRAINS];
     float grain_next_spawn;            /* samples until the next grain is spawned */
@@ -259,12 +255,17 @@ typedef struct {
     float env_wet;                     /* live FX output/tail envelope (for FX screen visualizations) */
     uint32_t grain_spawn_count;        /* monotonic grain spawn counter (CLOUDS/BEADS UI sync) */
     uint8_t last_grain;                /* index 0..FX_N_GRAINS-1 of the most recently spawned grain */
-    float dist_hp1, dist_hp2, dist_lp; /* FX_DISTORT: 2-pole pre-HPF / 1-pole post-LPF states */
-    float crush_phase, crush_hold;     /* DIST_CRUSH: sample-rate decimation accumulator + held sample */
+    float dist_hp1[2], dist_hp2[2], dist_lp[2]; /* FX_DISTORT: stereo 2-pole pre-HPF / 1-pole post-LPF states */
+    float crush_phase[2], crush_hold[2];        /* DIST_CRUSH: stereo decimation accumulator + held sample */
     float rv_lc[2];                    /* FX_REVERB's LO DAMP: the tail's one-pole low-pass, L and R (subtracted) */
     float pp_back, pp_lp[2];           /* FX_PINGPONG: the slewed delay time (samples), the loop's TONE, L and R */
     uint32_t pp_write;                 /* FX_PINGPONG: the write index into each half of grain_buf (L, then R) */
-    uint8_t last_algo;                 /* the algorithm last run: a change clears the shared ring */
+    uint8_t last_algo;                 /* the algorithm last run: a change re-initializes mem */
+} fx_slot_t;
+
+typedef struct {
+    fx_slot_t slot[2];                 /* slot[0] = FX (FX1), slot[1] = HOME (FX2) */
+    float dc_x[2], dc_y[2];            /* 10 Hz stereo master DC blocker (runs on Core 2 after FX2) */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */
@@ -296,16 +297,14 @@ typedef struct {
     uint8_t lfo_mb_length;            /* MARBLES SELECT: 1..16 */
     float lfo_tm_prob;                /* TURING K1 (its K2 SCALE is lfo_depth) */
     float lfo_mb_dejavu;               /* MARBLES K2 */
-    float reverb_send;                 /* GLO REVERB: the Clouds reverb after every FX (was FX K4). In the slot of the
-                                        * old lfo_mb_spread, so saved patches still load */
+    float reverb_send;                 /* FX2 (HOME) SELECT = MIX (historically HOME Reverb mix; kept in place for saved patches) */
 
     uint8_t fx_algo;
     uint8_t fx_dist_type;             /* DIST_* (FX_DISTORT ALGORITHM); fits in padding before fx_k so saved patches load as S-CURVE (0) */
     int8_t fx_pitch;                  /* -24..+24 st (ALGORITHM on Cloudy/Beady FX); fits in padding (0 = unison) */
     uint8_t fx_freeze;                /* 0/1 (OCT- + OCT+ chord on Cloudy/Beady FX); fits in padding (0 = live) */
     float fx_k[4];
-    float fx_mix;                     /* 0..1, FX's SELECT: dry/wet, now uniform across all 5 algorithms
-                                        * (replaces each algorithm's own fx_k[3]) */
+    float fx_mix;                     /* 0..1, FX's SELECT: dry/wet, uniform across all algorithms */
 
     float tempo_bpm;
     uint8_t clock_source;             /* CLOCK_* */
@@ -315,11 +314,18 @@ typedef struct {
     /* added 2026-11-27: a patch saved before (PATCH_SIZE_V1 bytes) loads, these set to their defaults */
     int8_t lfo_st_val[LFO_STEPS_MAX]; /* LFO STEPS: each step's level, -100..100 % */
     uint8_t lfo_st_length;            /* LFO STEPS: 1..16 */
-    /* added 2026-12-04: HOME global Cloudy Reverb controls (K1-K4; reverb_send is HOME SELECT = MIX).
+    /* added 2026-12-04: FX2 (HOME) K1..K4 (originally HOME Reverb: K1=rev_decay, K2=rev_lo_damp, K3=rev_hi_damp, K4=rev_width).
      * Patches saved before (PATCH_SIZE_V2 bytes) load with default reverb settings. */
     float rev_decay, rev_hi_damp, rev_lo_damp, rev_width;
+    /* added 2026-12-05: FX2 (HOME) generic FX slot algorithm & secondary params.
+     * Patches saved before (PATCH_SIZE_V3 bytes) load with fx2_algo = FX_REVERB. */
+    uint8_t fx2_algo;                 /* FX_* (default FX_REVERB) */
+    uint8_t fx2_dist_type;            /* DIST_* (when fx2_algo == FX_DISTORT) */
+    int8_t fx2_pitch;                 /* -24..+24 st (when fx2_algo is Cloudy/Beady) */
+    uint8_t fx2_freeze;               /* 0/1 (OCT- + OCT+ freeze on HOME) */
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
+#define PATCH_SIZE_V3 ((__builtin_offsetof(patch_t, rev_width) + sizeof(float) + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

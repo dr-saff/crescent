@@ -27,6 +27,10 @@ void voice_init_all(voice_t v[POLY])
         v[i].kt_mul = 0.0f;
         v[i].kt_amt = 0.0f;
         v[i].kt_note = 60;
+        v[i].filter_div = 0;
+        v[i].osc_was_mod = 0;
+        v[i].env_was_mod = 0;
+        v[i].sampler_mod_div = 0;
         osc_sampler_init(&v[i].sampler, 0);
         plaits_voice_init(v[i].plaits_storage.bytes);
         v[i].plaits_block_pos = PLAITS_RENDER_BLOCK; /* empty: the first render() call refills it */
@@ -159,6 +163,7 @@ static void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int 
         if (retrigger || !vv->gate_on) {
             vv->gate_on = 1;
             vv->age = now_ms;
+            vv->filter_div = 0;
             plaits_voice_note_on(vv->plaits_storage.bytes, note_f);
             osc_sampler_note_on(&vv->sampler, note_f, 44100.0f);
             envelope_adsr_gate_on(&vv->env);
@@ -187,14 +192,11 @@ int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_m
  * oscillators directly rather than as an outgoing MIDI Pitch Bend message, per docs/ALPHA.md). Note identity
  * (voice stealing, voice_note_off's matching, key tracking) stays the nearest integer semitone; only the
  * oscillators' actual frequency sees the offset. */
-static uint8_t voice_filter_div;
-
 int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
 {
     int i, free_i = -1, oldest_i = 0, lim = cur_poly_cap <= POLY ? (int)cur_poly_cap : POLY;
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
-    voice_filter_div = 0;
     if (vmode != VMODE_POLY) {
         mono_stack_push(note);
         mono_play(v, note, cents, velocity01, 1, now_ms);
@@ -212,6 +214,7 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
     v[i].age = now_ms;
     v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
     v[i].accent = next_accent;
+    v[i].filter_div = 0;
     voice_attacks++;
     voice_freq(&v[i], note_f, 44100.0f);
     plaits_voice_note_on(v[i].plaits_storage.bytes, note_f);
@@ -319,11 +322,7 @@ static inline int voice_mod_dest(uint8_t d)
            (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
 }
 
-static uint8_t voice_osc_was_mod; /* restore sampler knobs back to the patch's once nothing modulates them */
-static uint8_t voice_env_was_mod; /* restore envelope params back to the patch's once nothing modulates them */
-static uint8_t voice_sampler_mod_div;
-
-void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, float *out, uint32_t n,
+void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float sample_rate, float *out, uint32_t n,
                         const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
 {
     int i, j;
@@ -343,19 +342,24 @@ void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, fl
     uint32_t s;
 
     if (n == 0u) return;
-    if (!env_mod && voice_env_was_mod) {
-        voice_apply_env_times(v, p, sample_rate);
-        voice_apply_env_shape(v, p);
-        voice_env_was_mod = 0;
-    }
-    if (!plaits && !osc_mod && voice_osc_was_mod) {
-        voice_apply_osc_k(v, p);
-        voice_osc_was_mod = 0;
-    }
+    if (v0 < 0) v0 = 0;
+    if (v1 > POLY) v1 = POLY;
 
-    for (i = 0; i < POLY; i++)
+    for (i = v0; i < v1; i++) {
+        if (!env_mod && v[i].env_was_mod) {
+            envelope_adsr_set(&v[i].env, p->env_a, p->env_d, p->env_s, p->env_r, sample_rate);
+            envelope_adsr_set_shape(&v[i].env, p->env_shape);
+            v[i].env_was_mod = 0;
+        }
+        if (!plaits && !osc_mod && v[i].osc_was_mod) {
+            if (algo == OSC_SAMPLER)
+                osc_sampler_set_params(&v[i].sampler, p->sampler_inst,
+                                       p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
+            v[i].osc_was_mod = 0;
+        }
         if (v[i].note != NOTE_NONE && v[i].note != VOICE_CLAIMED)
             active_mask |= (1 << i);
+    }
     if (!active_mask) {
         for (s = 0; s < n; s++) out[s] = 0.0f;
         return;
@@ -367,9 +371,9 @@ void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, fl
         float eff_reso = base_reso, eff_drive = base_drive, eff_keytrack = base_kt, eff_env_amt = base_env_amt;
         float mk[4], aux_mix = p->osc_aux_mix;
         const float *pmk = 0;
+        float ea = 0.0f, ed = 0.0f, es = 0.0f, er = 0.0f, eshp = 0.0f;
+        int env_ready = 0;
         mod_t m;
-        int do_filter = (voice_filter_div == 0u);
-        if (++voice_filter_div >= 8u) voice_filter_div = 0u;
 
         if (any_vmod) {
             m.dest[0] = lfo_dest;
@@ -387,25 +391,39 @@ void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, fl
                 for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(&m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
                 if (plaits) { aux_mix = mk[3]; pmk = mk; }
             }
-            if (do_filter && env_mod) {
-                float ea = fm_clampf(p->env_a + mod_at(&m, LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
-                float ed = fm_clampf(p->env_d + mod_at(&m, LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
-                float es = fm_clampf(p->env_s + mod_at(&m, LFODEST_ENV_SUS), 0.0f, 1.0f);
-                float er = fm_clampf(p->env_r + mod_at(&m, LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
-                float eshp = fm_clampf(p->env_shape + mod_at(&m, LFODEST_ENV_SHP), 0.0f, 1.0f);
-                for (i = 0; i < POLY; i++) {
-                    envelope_adsr_set(&v[i].env, ea, ed, es, er, sample_rate);
-                    envelope_adsr_set_shape(&v[i].env, eshp);
-                }
-                voice_env_was_mod = 1;
-            }
         }
 
-        for (i = 0; i < POLY; i++) {
+        for (i = v0; i < v1; i++) {
             voice_t *vv = &v[i];
             float raw, env_val, filtered;
+            int do_filter;
             if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED)
                 continue;
+
+            do_filter = (vv->filter_div == 0u);
+            if (++vv->filter_div >= 8u) vv->filter_div = 0u;
+
+            if (do_filter && env_mod) {
+                if (!env_ready) {
+                    ea = fm_clampf(p->env_a + mod_at(&m, LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
+                    ed = fm_clampf(p->env_d + mod_at(&m, LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
+                    es = fm_clampf(p->env_s + mod_at(&m, LFODEST_ENV_SUS), 0.0f, 1.0f);
+                    er = fm_clampf(p->env_r + mod_at(&m, LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
+                    eshp = fm_clampf(p->env_shape + mod_at(&m, LFODEST_ENV_SHP), 0.0f, 1.0f);
+                    env_ready = 1;
+                }
+                envelope_adsr_set(&vv->env, ea, ed, es, er, sample_rate);
+                envelope_adsr_set_shape(&vv->env, eshp);
+                vv->env_was_mod = 1;
+            }
+
+            if (!plaits && osc_mod && algo == OSC_SAMPLER) {
+                vv->osc_was_mod = 1;
+                if (++vv->sampler_mod_div >= 32u) {
+                    vv->sampler_mod_div = 0;
+                    osc_sampler_set_params(&vv->sampler, p->sampler_inst, mk[0], mk[1], mk[2], mk[3]);
+                }
+            }
 
             raw = voice_osc_sample(vv, algo, aux_mix, pmk);
 
@@ -429,17 +447,14 @@ void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, fl
             filtered = filter_multi_process(&vv->filter, raw);
             sum += filtered * env_val * vv->vel;
         }
-
-        if (!plaits && osc_mod && algo == OSC_SAMPLER) {
-            voice_osc_was_mod = 1;
-            if (++voice_sampler_mod_div >= 32u) {
-                voice_sampler_mod_div = 0;
-                for (i = 0; i < POLY; i++)
-                    osc_sampler_set_params(&v[i].sampler, p->sampler_inst, mk[0], mk[1], mk[2], mk[3]);
-            }
-        }
         out[s] = sum * 0.5f; /* headroom across up to POLY voices */
     }
+}
+
+void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, float *out, uint32_t n,
+                        const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
+{
+    voice_render_range(v, 0, POLY, p, sample_rate, out, n, lfo_buf, lfo_dest, dr0, dr1, dr_dest);
 }
 
 /* m: this sample's modulation (the LFO, DRONE's modulator), depth in (app.c); each adds to its destination */

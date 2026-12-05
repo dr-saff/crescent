@@ -51,6 +51,10 @@ int voice_max_poly(int osc_algo);
  * lfo_value: the shared LFO's current output, its depth already in (-depth..depth); p->lfo_dest says where it goes. */
 float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, const mod_t *m);
 
-/* Block voice render: hoists per-sample loop invariants and amortizes filter/env/keytrack updates across n samples. */
+/* Block voice render: hoists per-sample loop invariants and amortizes filter/env/keytrack updates across n samples.
+ * voice_render_range renders voices [v0, v1) with zero shared mutable state so Core 1 and Core 2 can run
+ * disjoint voice ranges concurrently (e.g. voices [0..3) on Core 1 and voice [3..4) on Core 2). */
+void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float sample_rate, float *out, uint32_t n,
+                        const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest);
 void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, float *out, uint32_t n,
                         const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest);
