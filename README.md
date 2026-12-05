@@ -59,7 +59,7 @@
 
 ## Latest Release: `v0.8.2` (Public Alpha)
 
-- **Firmware Hub Ready (`FM-1_17`):** Collision-free `FM-1_17` package identity, `fmhub.json` + `firmware.json` metadata with Crescent moon card art, RemoteFM1 `.rfm1` build, and cookie-free Web Installer analytics.
+- **Firmware Hub Ready (`FM-1_37`):** Collision-free `FM-1_37` package identity, `fmhub.json` + `firmware.json` metadata with Crescent moon card art, RemoteFM1 `.rfm1` build, and cookie-free Web Installer analytics.
 - **`STEP` Sequencer Keyboard Display, `REC` LED & Independent Step Editing:** Keyboard displays the current step's held notes; `REC` off adds live keys to the arp input without modifying steps (`REC` LED off); `REC` on (`REC` LED full red) adds/removes notes from both step and arp; turn `K1` to edit any step independently even while `PLAY` is running.
 - **Glitch-Free `SAVE` & Dual Core-2 Stereo FX:** Append-only 32-slot NOR save log + LED line blanking eliminates audio clicks and LED flicker when saving; full 8-FX suite + `NONE` bypass on both Core-2 slots, screaming filter self-oscillation into asymmetric overdrive, 6-curve `DISTORT`, exponential `ENV` portamento (`CC 5`), 44.1 kHz stereo USB audio recording, and verified hardware soak test (0 `LATE`, 0 dropped, 87% peak CPU).
 

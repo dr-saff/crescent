@@ -1,7 +1,7 @@
 # Crescent's build settings (tools/build.py)
 name = "CRESCENT"              # APP_NAME is in app.h; this names the build's files
 title = "Crescent"
-id_prefix = "FM-1_17"          # package identity: dev FM-1_1700, releases FM-1_17XXYYZZ (unique on The Firmware Hub)
+id_prefix = "FM-1_37"          # package identity: dev FM-1_3700, releases FM-1_37XXYYZZ (free on The Firmware Hub)
 usb_manufacturer = "Crescent"
 usb_product = "CRESCENT FM-1"
 words = "words.tsv"
