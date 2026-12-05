@@ -2320,8 +2320,9 @@ static void draw_marbles(void)
         cv_line(wx + R - 1, wy + 6, wx + R + 4, wy + 4, lc);
     }
 
-    /* 5. Right-side scrolling chromatic note column: clean uniform-width white/black tiles strictly inside
-     *    the outer frame (unselected white = dim grey, unselected black = black, selected = yellow, hit = green) */
+    /* 5. Right-side scrolling chromatic note column: white/black tiles stay true to their key color so keyboard
+     *    position is always legible; transient hits flash green; held-pool notes get a left-facing intake mouth
+     *    matching the wheel's launch chute (yellow inside BIAS/SPREAD span, dim yellow outside, green on hit). */
     outline(px_l, py_top, px_r - px_l + 1, py_bot - py_top + 1, C_DIM);
     for (i = vis_lo; i <= vis_hi; i++) {
         int pc = i % 12;
@@ -2332,6 +2333,7 @@ static void draw_marbles(void)
         int32_t yt = iy1 - ((i + 1 - vis_lo) * ih) / n_semi;
         int32_t kh = yb - yt;
         int32_t fh = kh >= 3 ? kh - 1 : kh;
+        int32_t ymid;
         uint32_t best_dt = 9999u;
         uint8_t h;
         int sounding, hit_hot, hit_glow;
@@ -2339,6 +2341,7 @@ static void draw_marbles(void)
 
         if (kh < 1) kh = 1;
         if (fh < 1) fh = 1;
+        ymid = yt + fh / 2;
         if (n_held > 0) {
             for (h = 0; h < MARBLES_HIT_HIST; h++) {
                 if (m->hit_notes[h] == (int8_t)i && m->hit_times[h] != 0u) {
@@ -2353,21 +2356,33 @@ static void draw_marbles(void)
 
         col = hit_hot ? CR_GREEN
             : hit_glow ? CR_GREEN_DIM
-            : (in_pool && in_tgt) ? CR_YELLOW
-            : in_pool ? CR_YELLOW_DIM
             : black ? C_BLACK
             : COL_WHITE_KEY;
         if (col != C_BLACK)
             cv_rect(tile_x, yt, tile_w, fh, col);
 
-        /* Subtle octave-C tick on the right edge so scrolling octaves stay intuitive */
-        if (pc == 0) {
-            int32_t yc = yt + fh / 2;
-            cv_line(px_r + 2, yc, px_r + 3, yc, C_GRAY);
+        /* Intake mouth on the left edge for notes in the active held pool */
+        if (in_pool) {
+            uint16_t mc = hit_hot ? CR_GREEN
+                        : hit_glow ? CR_GREEN_DIM
+                        : in_tgt ? CR_YELLOW
+                        : CR_YELLOW_DIM;
+            if (kh >= 5) {
+                cv_line(px_l - 5, ymid - 2, px_l - 1, ymid - 1, mc);
+                cv_line(px_l - 5, ymid + 2, px_l - 1, ymid + 1, mc);
+                cv_pset(px_l, ymid, hit_hot ? CR_GREEN : C_BLACK); /* open intake slot in the frame */
+            } else {
+                cv_line(px_l - 4, ymid - 1, px_l - 1, ymid, mc);
+                cv_line(px_l - 4, ymid + 1, px_l - 1, ymid, mc);
+            }
         }
+
+        /* Subtle octave-C tick on the right edge so scrolling octaves stay intuitive */
+        if (pc == 0)
+            cv_line(px_r + 2, ymid, px_r + 3, ymid, C_GRAY);
     }
 
-    /* Active BIAS/SPREAD target-span bracket just left of the note column */
+    /* Active BIAS/SPREAD target-span bracket on the right of the note column (keeps the left intake zone clear) */
     {
         int32_t by0 = iy1 - ((tgt_hi + 1 - vis_lo) * ih) / n_semi;
         int32_t by1 = iy1 - ((tgt_lo - vis_lo) * ih) / n_semi - 1;
@@ -2375,9 +2390,9 @@ static void draw_marbles(void)
         if (by0 < iy0) by0 = iy0;
         if (by1 > iy1 - 1) by1 = iy1 - 1;
         if (by1 < by0) by1 = by0;
-        cv_line(px_l - 3, by0, px_l - 3, by1, bc);
-        cv_line(px_l - 3, by0, px_l - 1, by0, bc);
-        cv_line(px_l - 3, by1, px_l - 1, by1, bc);
+        cv_line(px_r + 6, by0, px_r + 6, by1, bc);
+        cv_line(px_r + 4, by0, px_r + 6, by0, bc);
+        cv_line(px_r + 4, by1, px_r + 6, by1, bc);
     }
 }
 
