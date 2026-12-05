@@ -1479,10 +1479,20 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         edit_cap_pos = wp;
     }
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
-    for (i = 0; i < n; i++) {
-        float s = fm_clampf(fx_wet[i] * gain, -1.0f, 1.0f), sr = fm_clampf(fx_dry[prev][i] * gain, -1.0f, 1.0f);
-        lr[2 * i] = (int32_t)(s * 8000000.0f);
-        lr[2 * i + 1] = (int32_t)(sr * 8000000.0f); /* stereo since PING PONG and the reverb's WIDTH */
+    {
+        static float dc_x[2], dc_y[2];
+        for (i = 0; i < n; i++) {
+            float xl = fx_wet[i], xr = fx_dry[prev][i];
+            float yl = xl - dc_x[0] + 0.9985f * dc_y[0];
+            float yr = xr - dc_x[1] + 0.9985f * dc_y[1];
+            float s, sr;
+            dc_x[0] = xl; dc_y[0] = yl;
+            dc_x[1] = xr; dc_y[1] = yr;
+            s = fm_clampf(yl * gain, -1.0f, 1.0f);
+            sr = fm_clampf(yr * gain, -1.0f, 1.0f);
+            lr[2 * i] = (int32_t)(s * 8000000.0f);
+            lr[2 * i + 1] = (int32_t)(sr * 8000000.0f); /* stereo since PING PONG and the reverb's WIDTH */
+        }
     }
     fx_cur = (uint8_t)prev;
     {   /* budget: n samples at 44.1 kHz, in ticks. FX: its own core's share when it has one */
@@ -4390,8 +4400,9 @@ static int screen_has_mod(uint8_t sc)
 
 void app_frame(void)
 {
-    uint32_t now;
+    uint32_t now, cpu_now = plat_cpu_pct();
     int param_popup_expired, splash_done, screen_animating = 0;
+    if (cpu_now > perf_cmax) perf_cmax = cpu_now;
     midi_apply_pending();
     rt_reveal_update(); /* RAINTREE's growth animation runs on whatever the screen */
     now = plat_ms();

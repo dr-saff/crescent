@@ -225,12 +225,12 @@ def analyze_wav(wav_path):
     peak_db = 20.0 * math.log10(max(peak * scale, 1e-7))
     dc_offset = dc_sum / n
 
-    # Detect sudden zero-dropouts (runs of >= 64 exact zeros while audio is active) and step clicks
-    dropouts = 0
-    clicks = 0
+    # Detect sudden zero-dropouts (runs of >= 64 near-zero samples surrounded by active audio) and step clicks
+    dropout_events = []
+    click_events = []
     zero_run = 0
+    zero_start = 0
     active_seen = False
-    # Compute moving derivative threshold in 256-sample blocks
     win = 256
     for i in range(0, n - win, win):
         blk = left[i:i + win]
@@ -241,14 +241,32 @@ def analyze_wav(wav_path):
         avg_d = sum(diffs) / len(diffs) + 1e-5
         max_d = max(diffs)
         if blk_rms > 0.015 and max_d > 0.45 and max_d > avg_d * 14.0:
-            clicks += 1
-        for x in blk:
+            click_events.append(round(1000.0 * i / sr, 1))
+        for j, x in enumerate(blk):
             if abs(x) <= 2:
+                if zero_run == 0:
+                    zero_start = i + j
                 zero_run += 1
             else:
                 if active_seen and zero_run >= 64:
-                    dropouts += 1
+                    dropout_events.append({
+                        "at_ms": round(1000.0 * zero_start / sr, 1),
+                        "len_ms": round(1000.0 * zero_run / sr, 1),
+                    })
                 zero_run = 0
+
+    # 8-slice RMS envelope (dB) across the clip for JSON-only diagnostics
+    n_slices = 8
+    sl_len = max(1, n // n_slices)
+    rms_env_db = []
+    for k in range(n_slices):
+        seg = left[k * sl_len:(k + 1) * sl_len]
+        if seg:
+            sr_val = math.sqrt(sum((x * scale) ** 2 for x in seg) / len(seg))
+            rms_env_db.append(round(20.0 * math.log10(max(sr_val, 1e-7)), 1))
+
+    dropouts = len(dropout_events)
+    clicks = len(click_events)
 
     warnings = []
     if rms_db < -55.0:
@@ -262,7 +280,7 @@ def analyze_wav(wav_path):
     if abs(dc_offset) > 0.05:
         warnings.append(f"dc({dc_offset:+.3f})")
 
-    return {
+    out = {
         "duration_s": round(n / sr, 2),
         "rms_db": round(rms_db, 2),
         "peak_db": round(peak_db, 2),
@@ -270,8 +288,14 @@ def analyze_wav(wav_path):
         "dropouts": dropouts,
         "clicks": clicks,
         "dc_offset": round(dc_offset, 4),
+        "rms_env_db": rms_env_db,
         "warnings": warnings,
     }
+    if dropout_events:
+        out["dropout_events"] = dropout_events[:10]
+    if click_events:
+        out["click_events_ms"] = click_events[:10]
+    return out
 
 
 def compare_reports(cur, base):
@@ -391,28 +415,38 @@ class CrescentDriver:
         stats, s_end = fm1_remote.parse_stats_frames(s_frames)
         return (crashes, c_end), (stats, s_end)
 
+    def read_log(self):
+        frames = self.query_sysex(fm1_remote.LG, 0.8)
+        return [b.decode("latin1").strip() for b in frames if b]
+
 
 def build_scenarios(suite):
-    """Return a list of (name, callable(drv)) test scenarios."""
+    """Return a list of (name, setup(drv), play(drv)) test scenarios.
+
+    setup(drv) runs before WAV recording starts and drv.panic() runs after recording stops, so deliberate
+    patch-reset silence never creates false dropout detections inside the recorded audio.
+    """
     chord4 = [60, 64, 67, 71]
     scenarios = []
 
     if suite in ("all", "osc"):
         for idx, oname in enumerate(OSC_NAMES):
             def make_osc(i=idx):
-                def run(drv):
+                def setup(drv):
                     drv.reset_baseline_patch()
                     drv.pc(i)
                     time.sleep(0.08)  # let main thread complete deferred engine switch
+
+                def play(drv):
                     drv.play_chord_sweep(chord4, 1.4, (CC_OSC_K1, CC_OSC_K2, CC_OSC_K3, CC_OSC_K4))
-                    drv.panic()
-                return run
-            scenarios.append((f"osc_{idx:02d}_{oname}", make_osc()))
+                return setup, play
+            s, p = make_osc()
+            scenarios.append((f"osc_{idx:02d}_{oname}", s, p))
 
     if suite in ("all", "fx"):
         for idx, fname in enumerate(FX_NAMES):
             def make_fx(i=idx):
-                def run(drv):
+                def setup(drv):
                     drv.reset_baseline_patch()
                     drv.pc(6)             # Plaity Swarm (rich harmonic source)
                     time.sleep(0.08)
@@ -424,10 +458,13 @@ def build_scenarios(suite):
                     drv.cc(CC_FX_K4, 64)
                     drv.cc(CC_REV_MIX, 50)
                     drv.cc(CC_REV_DECAY, 85)
+                    time.sleep(0.05)
+
+                def play(drv):
                     drv.play_chord_sweep(chord4, 2.2, (CC_FX_K1, CC_FX_K2, CC_FX_K3, CC_FX_K4))
-                    drv.panic()
-                return run
-            scenarios.append((f"fx_{idx:02d}_{fname}", make_fx()))
+                return setup, play
+            s, p = make_fx()
+            scenarios.append((f"fx_{idx:02d}_{fname}", s, p))
 
     if suite in ("all", "heavy"):
         # Worst-case stress scenarios targeting Core 1 (voices + filters + LFO) & Core 2 (Spectral/Granular + Reverb)
@@ -443,7 +480,7 @@ def build_scenarios(suite):
         ]
         for cname, osc_i, flt_i, fx_i, fx_mix, rev_mix in heavy_cases:
             def make_heavy(oi=osc_i, fi=flt_i, fxi=fx_i, fmx=fx_mix, rmx=rev_mix):
-                def run(drv):
+                def setup(drv):
                     drv.reset_baseline_patch()
                     drv.pc(oi)
                     time.sleep(0.08)
@@ -453,7 +490,7 @@ def build_scenarios(suite):
                     drv.cc(CC_FLT_DRIVE, 60)
                     drv.cc(CC_FLT_ENV, 75)
                     drv.cc(CC_FLT_KEY, 64)
-                    # Active LFO modulating Filter Cutoff + Drone modulating FX K1
+                    # Active LFO modulating Filter Cutoff
                     drv.cc(CC_LFO_SHAPE, 0)        # Triangle
                     drv.cc(CC_LFO_DEST, 1)         # Cutoff
                     drv.cc(CC_LFO_K1, 95)          # fast rate
@@ -468,12 +505,15 @@ def build_scenarios(suite):
                     drv.cc(CC_REV_MIX, rmx)
                     drv.cc(CC_REV_DECAY, 100)
                     drv.cc(CC_REV_WIDTH, 110)
-                    drv.play_chord_sweep(chord4, 2.5, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1, CC_REV_DECAY))
-                    drv.panic()
-                return run
-            scenarios.append((cname, make_heavy()))
+                    time.sleep(0.05)
 
-        def run_raintree_stress(drv):
+                def play(drv):
+                    drv.play_chord_sweep(chord4, 2.5, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1, CC_REV_DECAY))
+                return setup, play
+            s, p = make_heavy()
+            scenarios.append((cname, s, p))
+
+        def setup_raintree(drv):
             drv.reset_baseline_patch()
             drv.pc(21)              # Six-Op 1
             time.sleep(0.08)
@@ -487,11 +527,13 @@ def build_scenarios(suite):
             drv.cc(CC_FX_ALGO, 1)   # Cloudy Granular
             drv.cc(CC_FX_MIX, 80)
             drv.cc(CC_REV_MIX, 80)
+            time.sleep(0.05)
+
+        def play_raintree(drv):
             for n in chord4:
                 drv.note_on(n, 100)
             time.sleep(3.0)
-            drv.panic()
-        scenarios.append(("heavy_raintree_sixop_granular_rev", run_raintree_stress))
+        scenarios.append(("heavy_raintree_sixop_granular_rev", setup_raintree, play_raintree))
 
     return scenarios
 
@@ -536,7 +578,7 @@ def main():
             print(f"Recording from audio input {desc}")
         else:
             recorder = None
-            print("No FM-1 audio input found (Crescent builds with USB audio off): MIDI stress + crash check only. "
+            print("No FM-1 audio input found: MIDI stress + crash check only. "
                   "Pass --audio-device to record from a line-in interface.")
         os.makedirs(args.out_dir, exist_ok=True)
 
@@ -544,27 +586,36 @@ def main():
     print(f"Connected to FM-1 MIDI: {drv.name} (ch {drv.ch + 1})")
 
     (crashes_before, _), _ = drv.read_crashes_and_stats()
+    drv.read_log()  # clear pre-run gap/late/lock high-water marks
     scenarios = build_scenarios(args.suite)
     print(f"Running {len(scenarios)} scenario(s) in suite '{args.suite}'...")
 
     audio_report = {}
-    for idx, (name, fn) in enumerate(scenarios, 1):
+    for idx, (name, setup_fn, play_fn) in enumerate(scenarios, 1):
         print(f"[{idx:02d}/{len(scenarios):02d}] {name} ...", end="", flush=True)
+        setup_fn(drv)
         if recorder:
             wav_path = os.path.join(args.out_dir, f"{name}.wav")
-            recorder.record_during(wav_path, lambda: fn(drv))
+            recorder.record_during(wav_path, lambda: play_fn(drv))
+            drv.panic()
             m = analyze_wav(wav_path)
             audio_report[name] = m
             warn = f"  WARN: {', '.join(m['warnings'])}" if m.get("warnings") else " OK"
-            print(f" RMS {m.get('rms_db', 0):5.1f} dB  drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)}{warn}")
+            print(f" RMS {m.get('rms_db', 0):5.1f} dB  dc={m.get('dc_offset', 0):+.3f} "
+                  f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)}{warn}")
         else:
-            fn(drv)
+            play_fn(drv)
+            drv.panic()
             print(" done")
 
     drv.reset_baseline_patch()
+    log_lines = drv.read_log()
     (crashes_after, c_end), (stats_after, s_end) = drv.read_crashes_and_stats()
     new_crashes = len(crashes_after) - len(crashes_before)
     print(f"\nCrash check: {len(crashes_after)} total in flash ({new_crashes} new during run; end={c_end}).")
+    timing_lines = [ln for ln in log_lines if ln.startswith(("gap ", "lock "))]
+    for ln in timing_lines:
+        print(f"Device timing: {ln}")
     if stats_after:
         print(f"Latest debug stat: {fm1_remote.format_stats(stats_after[-1])}")
 
@@ -575,6 +626,7 @@ def main():
                 "suite": args.suite,
                 "port": drv.name,
                 "new_crashes": new_crashes,
+                "device_timing": timing_lines,
                 "audio": audio_report,
             }, f, indent=2)
         print(f"Saved report to {out_json}")
