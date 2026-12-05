@@ -1187,7 +1187,7 @@ static void input(void)
             else if (k == B_ENV) screen = SCR_ENV;
             else if (k == B_LFO) screen = SCR_LFO;
             else if (k == B_EDIT) screen = SCR_EDIT;
-            else if (k == B_GLO) { screen = SCR_GLO; glo_item = GLO_TEMPO; } /* GLO opens on TEMPO, every time */
+            else if (k == B_GLO) screen = SCR_GLO; /* remembers the last GLO item (e.g. PERF) across screen switches */
             else if (k == B_HOME) screen = SCR_HOME;
             else if (k == B_ARP) screen = SCR_ARP;
             else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP */

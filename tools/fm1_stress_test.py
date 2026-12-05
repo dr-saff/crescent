@@ -225,7 +225,8 @@ def analyze_wav(wav_path):
     peak_db = 20.0 * math.log10(max(peak * scale, 1e-7))
     dc_offset = dc_sum / n
 
-    # Detect sudden zero-dropouts (runs of >= 64 near-zero samples surrounded by active audio) and step clicks
+    # Detect true mid-audio zero-dropouts (>= 64 near-zero samples after 50 ms while audio is actively
+    # playing above -45 dB, ignoring leading pre-note silence and natural percussive decay to silence)
     dropout_events = []
     click_events = []
     zero_run = 0
@@ -248,7 +249,7 @@ def analyze_wav(wav_path):
                     zero_start = i + j
                 zero_run += 1
             else:
-                if active_seen and zero_run >= 64:
+                if active_seen and zero_run >= 64 and zero_start > sr // 20 and blk_rms > 0.008:
                     dropout_events.append({
                         "at_ms": round(1000.0 * zero_start / sr, 1),
                         "len_ms": round(1000.0 * zero_run / sr, 1),

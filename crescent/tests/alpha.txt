@@ -694,7 +694,8 @@ wait 50
 expect any_voice_active 1
 tap GLO
 wait 30
-turn PRESET -2
+expect glo_item 4
+turn PRESET -1
 wait 30
 expect glo_item 3
 turn SELECT 1
