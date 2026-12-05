@@ -256,11 +256,10 @@ static void sampler_load_inst_defaults(uint8_t idx)
 }
 
 /* --------------------------------------------------------------- settings --- */
-static void settings_load(void)
+static void patch_apply_loaded(int n)
 {
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
-    int n = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
     if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 &&
          n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) || patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
@@ -321,7 +320,7 @@ static void outline(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-/* The ARP screen's settings, as SAVE keeps them (OBJ_ARP): every algorithm's knobs, TURING's register (a locked
+/* The ARP screen's settings, as SAVE keeps them: every algorithm's knobs, TURING's register (a locked
  * loop comes back as it was) and the TREE (a new one grows from it: each is grown from a fresh seed) */
 #define ARP_SAVED_MAGIC 0x41525031u /* "ARP1" */
 typedef struct {
@@ -337,61 +336,295 @@ typedef struct {
 } arp_saved_t;
 #define ARP_SAVED_V1 ((int)__builtin_offsetof(arp_saved_t, dr_div)) /* a save from before DRONE */
 
-static int arp_save(void)
+static void arp_pack(arp_saved_t *s)
 {
-    arp_saved_t s;
     unsigned i;
-    for (i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;
-    s.magic = ARP_SAVED_MAGIC;
-    s.mode = arp.mode; s.direction = arp.direction; s.subdiv = arp.subdiv; s.octaves = arp.octaves;
-    s.hold = arp.hold; s.gate_len = arp.gate_len;
-    s.tm_length = arp.tm_length; s.tm_range = arp.tm_range; s.tm_reg = arp.tm.shift_register;
-    s.tm_accent = arp.tm_accent; s.tm_legato = arp.tm_legato; s.tm_prob = arp.tm.probability;
-    s.mb_length = arp.mb.length; s.mb_gates = arp.mb.gates; s.mb_deja_vu = arp.mb.deja_vu;
-    s.mb_spread = arp.mb.spread; s.mb_bias = arp.mb.bias;
-    s.rt_topology = arp.rt_topology; s.rt_speed = arp.rt_speed; s.rt_centre = arp.rt_centre;
-    s.rt_spread = arp.rt_spread; s.rt_bend = arp.rt_bend;
-    s.dr_div = arp.dr_div; s.dr_length = arp.dr_length; s.dr_dest = arp.dr_dest;
-    s.dr_dejavu = arp.dr_dejavu; s.dr_depth = arp.dr_depth;
-    return plat_store_save(OBJ_ARP, &s, sizeof s);
+    for (i = 0; i < sizeof *s; i++) ((uint8_t *)s)[i] = 0;
+    s->magic = ARP_SAVED_MAGIC;
+    s->mode = arp.mode; s->direction = arp.direction; s->subdiv = arp.subdiv; s->octaves = arp.octaves;
+    s->hold = arp.hold; s->gate_len = arp.gate_len;
+    s->tm_length = arp.tm_length; s->tm_range = arp.tm_range; s->tm_reg = arp.tm.shift_register;
+    s->tm_accent = arp.tm_accent; s->tm_legato = arp.tm_legato; s->tm_prob = arp.tm.probability;
+    s->mb_length = arp.mb.length; s->mb_gates = arp.mb.gates; s->mb_deja_vu = arp.mb.deja_vu;
+    s->mb_spread = arp.mb.spread; s->mb_bias = arp.mb.bias;
+    s->rt_topology = arp.rt_topology; s->rt_speed = arp.rt_speed; s->rt_centre = arp.rt_centre;
+    s->rt_spread = arp.rt_spread; s->rt_bend = arp.rt_bend;
+    s->dr_div = arp.dr_div; s->dr_length = arp.dr_length; s->dr_dest = arp.dr_dest;
+    s->dr_dejavu = arp.dr_dejavu; s->dr_depth = arp.dr_depth;
 }
 
-static void arp_load(void)
+static void arp_apply_loaded(const arp_saved_t *s, int got)
 {
-    arp_saved_t s;
-    int got = plat_store_load(OBJ_ARP, &s, sizeof s);
-    if ((got != (int)sizeof s && got != ARP_SAVED_V1) || s.magic != ARP_SAVED_MAGIC) return; /* none: the
+    if ((got != (int)sizeof *s && got != ARP_SAVED_V1) || s->magic != ARP_SAVED_MAGIC) return; /* none: the
         defaults arp_init set */
-    if (got == (int)sizeof s) {
-        arp.dr_div = (uint8_t)(s.dr_div < N_LFODIV ? s.dr_div : LFODIV_1BAR);
-        arp.dr_length = (uint8_t)clampi(s.dr_length, 1, MARBLES_MAX_LEN);
-        arp.dr_dest = (uint8_t)(s.dr_dest < N_LFODEST ? s.dr_dest : LFODEST_CUTOFF);
-        arp.dr_dejavu = fm_clampf(s.dr_dejavu, 0.0f, 1.0f);
-        arp.dr_depth = fm_clampf(s.dr_depth, 0.0f, 1.0f);
+    if (got == (int)sizeof *s) {
+        arp.dr_div = (uint8_t)(s->dr_div < N_LFODIV ? s->dr_div : LFODIV_1BAR);
+        arp.dr_length = (uint8_t)clampi(s->dr_length, 1, MARBLES_MAX_LEN);
+        arp.dr_dest = (uint8_t)(s->dr_dest < N_LFODEST ? s->dr_dest : LFODEST_CUTOFF);
+        arp.dr_dejavu = fm_clampf(s->dr_dejavu, 0.0f, 1.0f);
+        arp.dr_depth = fm_clampf(s->dr_depth, 0.0f, 1.0f);
     }
-    arp.direction = (uint8_t)(s.direction < N_ARPDIR ? s.direction : 0);
-    arp.subdiv = (uint8_t)(s.subdiv < N_ARPSUBDIV ? s.subdiv : 2);
-    arp.octaves = (uint8_t)clampi(s.octaves, 1, 4);
-    arp.gate_len = fm_clampf(s.gate_len, 0.0f, 1.0f);
-    arp.tm_length = (uint8_t)clampi(s.tm_length, 1, 16);
+    arp.direction = (uint8_t)(s->direction < N_ARPDIR ? s->direction : 0);
+    arp.subdiv = (uint8_t)(s->subdiv < N_ARPSUBDIV ? s->subdiv : 2);
+    arp.octaves = (uint8_t)clampi(s->octaves, 1, 4);
+    arp.gate_len = fm_clampf(s->gate_len, 0.0f, 1.0f);
+    arp.tm_length = (uint8_t)clampi(s->tm_length, 1, 16);
     tm_set_length(&arp.tm, arp.tm_length);
-    arp.tm_range = (uint8_t)clampi(s.tm_range, 1, 4);
-    arp.tm.shift_register = s.tm_reg;
-    arp.tm_accent = fm_clampf(s.tm_accent, 0.0f, 1.0f);
-    arp.tm_legato = fm_clampf(s.tm_legato, 0.0f, 1.0f);
-    tm_set_probability(&arp.tm, fm_clampf(s.tm_prob, 0.0f, 1.0f));
-    marbles_set_length(&arp.mb, (uint8_t)clampi(s.mb_length, 1, MARBLES_MAX_LEN));
-    arp.mb.gates = fm_clampf(s.mb_gates, 0.0f, 1.0f);
-    arp.mb.deja_vu = fm_clampf(s.mb_deja_vu, 0.0f, 1.0f);
-    arp.mb.spread = fm_clampf(s.mb_spread, 0.0f, 1.0f);
-    arp.mb.bias = fm_clampf(s.mb_bias, 0.0f, 1.0f);
-    arp.rt_speed = fm_clampf(s.rt_speed, 0.0f, 1.0f);
-    arp.rt_centre = fm_clampf(s.rt_centre, 0.0f, 1.0f);
-    arp.rt_spread = fm_clampf(s.rt_spread, 0.0f, 1.0f);
-    arp.rt_bend = fm_clampf(s.rt_bend, 0.0f, 1.0f);
-    if (s.rt_topology < N_RT_TOPOLOGY && s.rt_topology != arp.rt_topology) arp_raintree_grow(&arp, s.rt_topology);
-    arp_hold_set(&arp, s.hold);
-    arp_set_mode(&arp, voices, (uint8_t)(s.mode < N_ARPMODE ? s.mode : ARP_DISABLED));
+    arp.tm_range = (uint8_t)clampi(s->tm_range, 1, 4);
+    arp.tm.shift_register = s->tm_reg;
+    arp.tm_accent = fm_clampf(s->tm_accent, 0.0f, 1.0f);
+    arp.tm_legato = fm_clampf(s->tm_legato, 0.0f, 1.0f);
+    tm_set_probability(&arp.tm, fm_clampf(s->tm_prob, 0.0f, 1.0f));
+    marbles_set_length(&arp.mb, (uint8_t)clampi(s->mb_length, 1, MARBLES_MAX_LEN));
+    arp.mb.gates = fm_clampf(s->mb_gates, 0.0f, 1.0f);
+    arp.mb.deja_vu = fm_clampf(s->mb_deja_vu, 0.0f, 1.0f);
+    arp.mb.spread = fm_clampf(s->mb_spread, 0.0f, 1.0f);
+    arp.mb.bias = fm_clampf(s->mb_bias, 0.0f, 1.0f);
+    arp.rt_speed = fm_clampf(s->rt_speed, 0.0f, 1.0f);
+    arp.rt_centre = fm_clampf(s->rt_centre, 0.0f, 1.0f);
+    arp.rt_spread = fm_clampf(s->rt_spread, 0.0f, 1.0f);
+    arp.rt_bend = fm_clampf(s->rt_bend, 0.0f, 1.0f);
+    if (s->rt_topology < N_RT_TOPOLOGY && s->rt_topology != arp.rt_topology) arp_raintree_grow(&arp, s->rt_topology);
+    arp_hold_set(&arp, s->hold);
+    arp_set_mode(&arp, voices, (uint8_t)(s->mode < N_ARPMODE ? s->mode : ARP_DISABLED));
+}
+
+/* Glitch-free append-only NOR save log across Crescent's 4 existing save sectors (OBJ_PATCH 0x97000/0x98000 and
+ * OBJ_ARP 0x9B000/0x9C000; OBJ_PANEL 0x99000..0x9AFFF and user sample bank 0x9D000..0xDFFFF are untouched).
+ * A 4 KiB sector erase on the FM-1's XIP SPI NOR holds IRQs off for tens of ms (causing an audio dropout/click and
+ * freezing the multiplexed LED scan). Instead, each SAVE appends one combined patch+arp record (~288 B, 2 page
+ * programs of ~0.6 ms each, NO erase and NO audio_silence) into the next pre-erased 512-byte slot (32 slots across
+ * 4 sectors). Standby sectors are pre-erased at boot in app_init() before audio starts, and existing v0.8.0
+ * plat_store saves are migrated transparently on first boot. */
+#define SAVE_LOG_MAGIC   0x314C5243u /* "CRL1" */
+#define SAVE_LOG_NSEC    4u
+#define SAVE_LOG_SLOT_SZ 512u
+#define SAVE_LOG_SLOTS   (4096u / SAVE_LOG_SLOT_SZ) /* 8 slots/sector -> 32 slots total */
+static const uint32_t SAVE_LOG_SECS[SAVE_LOG_NSEC] = {0x97000u, 0x98000u, 0x9B000u, 0x9C000u};
+
+typedef struct {
+    uint32_t magic;
+    uint32_t crc;       /* CRC-32 over bytes [8 .. 16 + patch_len + arp_len) */
+    uint32_t seq;       /* monotonic >= 1 */
+    uint16_t patch_len;
+    uint16_t arp_len;
+} save_log_hdr_t;
+
+typedef char save_log_hdr_chk_t[sizeof(save_log_hdr_t) == 16u ? 1 : -1];
+typedef char save_log_fits_chk_t[(sizeof(save_log_hdr_t) + sizeof(patch_t) + sizeof(arp_saved_t) <= SAVE_LOG_SLOT_SZ) ? 1 : -1];
+
+static uint8_t save_log_buf[SAVE_LOG_SLOT_SZ];
+static uint32_t save_log_sec, save_log_slot, save_log_seq;
+#ifdef PLAT_HOST
+static uint32_t dbg_save_erases, dbg_save_writes;
+#endif
+
+static uint32_t save_crc32(const void *p, uint32_t n)
+{
+    static const uint32_t T[16] = {
+        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
+    const uint8_t *b = (const uint8_t *)p;
+    uint32_t c = 0xFFFFFFFFu;
+    while (n--) {
+        c ^= *b++;
+        c = (c >> 4) ^ T[c & 15u];
+        c = (c >> 4) ^ T[c & 15u];
+    }
+    return ~c;
+}
+
+static int save_log_range_erased(uint32_t off, uint32_t len)
+{
+    const uint8_t *p = plat_data(off);
+    uint32_t i;
+    if (!p) return 0;
+    for (i = 0; i < len; i++)
+        if (p[i] != 0xFFu) return 0;
+    return 1;
+}
+
+static int save_log_parse_slot(const uint8_t *raw, save_log_hdr_t *h)
+{
+    uint32_t i, total;
+    if (!raw) return 0;
+    for (i = 0; i < sizeof *h; i++) ((uint8_t *)h)[i] = raw[i];
+    if (h->magic != SAVE_LOG_MAGIC || h->seq == 0u) return 0;
+    if (h->patch_len > sizeof(patch_t) || h->arp_len > sizeof(arp_saved_t)) return 0;
+    total = (uint32_t)sizeof(*h) + (uint32_t)h->patch_len + (uint32_t)h->arp_len;
+    if (total > SAVE_LOG_SLOT_SZ) return 0;
+    return save_crc32(raw + 8u, total - 8u) == h->crc;
+}
+
+static uint32_t save_log_pack_cur(uint32_t seq)
+{
+    save_log_hdr_t h;
+    arp_saved_t as;
+    uint32_t i, off = 0u, total = (uint32_t)sizeof(h) + (uint32_t)sizeof(patch) + (uint32_t)sizeof(as);
+    arp_pack(&as);
+    for (i = 0; i < SAVE_LOG_SLOT_SZ; i++) save_log_buf[i] = 0xFFu;
+    h.magic = SAVE_LOG_MAGIC;
+    h.crc = 0u;
+    h.seq = seq;
+    h.patch_len = (uint16_t)sizeof(patch);
+    h.arp_len = (uint16_t)sizeof(as);
+    for (i = 0; i < sizeof h; i++) save_log_buf[off++] = ((const uint8_t *)&h)[i];
+    for (i = 0; i < sizeof patch; i++) save_log_buf[off++] = ((const uint8_t *)&patch)[i];
+    for (i = 0; i < sizeof as; i++) save_log_buf[off++] = ((const uint8_t *)&as)[i];
+    h.crc = save_crc32(save_log_buf + 8u, total - 8u);
+    for (i = 0; i < sizeof h; i++) save_log_buf[i] = ((const uint8_t *)&h)[i];
+    return total;
+}
+
+/* Commit-last write: program the tail page (> 256 B) first, then page 0 (header + CRC) last so a power loss
+ * mid-write never looks valid. Each 256-byte page program takes ~0.6 ms with IRQs restored between pages. */
+static int save_log_write_slot(uint32_t off, uint32_t total)
+{
+    const uint8_t *rd;
+    uint32_t i;
+    if (total > 256u) {
+        if (plat_data_write(off + 256u, save_log_buf + 256u, total - 256u) != 0)
+            return -1;
+        if (plat_data_write(off, save_log_buf, 256u) != 0)
+            return -1;
+    } else {
+        if (plat_data_write(off, save_log_buf, total) != 0)
+            return -1;
+    }
+    rd = plat_data(off);
+    if (!rd) return -1;
+    for (i = 0; i < total; i++)
+        if (rd[i] != save_log_buf[i]) return -1;
+    return 0;
+}
+
+static void save_log_boot_load(void)
+{
+    uint32_t sec, slot, best_sec = 0u, best_slot = 0u, best_seq = 0u;
+    save_log_hdr_t best_h;
+    save_log_sec = 0u;
+    save_log_slot = 0u;
+    save_log_seq = 0u;
+#ifdef PLAT_HOST
+    dbg_save_erases = 0u;
+    dbg_save_writes = 0u;
+#endif
+    for (sec = 0; sec < SAVE_LOG_NSEC; sec++) {
+        for (slot = 0; slot < SAVE_LOG_SLOTS; slot++) {
+            save_log_hdr_t h;
+            const uint8_t *raw = plat_data(SAVE_LOG_SECS[sec] + slot * SAVE_LOG_SLOT_SZ);
+            if (save_log_parse_slot(raw, &h) && h.seq >= best_seq) {
+                best_seq = h.seq;
+                best_sec = sec;
+                best_slot = slot;
+                best_h = h;
+            }
+        }
+    }
+    if (best_seq > 0u) {
+        const uint8_t *raw = plat_data(SAVE_LOG_SECS[best_sec] + best_slot * SAVE_LOG_SLOT_SZ);
+        arp_saved_t as;
+        uint32_t i;
+        for (i = 0; i < sizeof patch; i++) ((uint8_t *)&patch)[i] = 0;
+        for (i = 0; i < best_h.patch_len; i++) ((uint8_t *)&patch)[i] = raw[sizeof(save_log_hdr_t) + i];
+        for (i = 0; i < sizeof as; i++) ((uint8_t *)&as)[i] = 0;
+        for (i = 0; i < best_h.arp_len; i++) ((uint8_t *)&as)[i] = raw[sizeof(save_log_hdr_t) + best_h.patch_len + i];
+        patch_apply_loaded((int)best_h.patch_len);
+        arp_apply_loaded(&as, (int)best_h.arp_len);
+        save_log_sec = best_sec;
+        save_log_slot = best_slot;
+        save_log_seq = best_seq;
+        /* Pre-erase standby sectors here in app_init() (before audio DMA starts) so runtime SAVEs never erase. */
+        for (sec = 0; sec < SAVE_LOG_NSEC; sec++) {
+            if (sec == best_sec) continue;
+            if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
+                plat_data_erase(SAVE_LOG_SECS[sec]);
+        }
+        return;
+    }
+
+    /* No CRL1 log yet: check legacy plat_store OBJ_PATCH / OBJ_ARP (v0.8.0 upgrade path). */
+    {
+        arp_saved_t as;
+        int pn = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
+        int an = plat_store_load(OBJ_ARP, &as, sizeof as);
+        int had_legacy = (pn > 0 && patch.magic == PATCH_MAGIC) || (an > 0 && as.magic == ARP_SAVED_MAGIC);
+        patch_apply_loaded(pn);
+        arp_apply_loaded(&as, an);
+        if (had_legacy) {
+            uint32_t total = save_log_pack_cur(1u);
+            if (plat_data_erase(SAVE_LOG_SECS[0]) == 0 && save_log_write_slot(SAVE_LOG_SECS[0], total) == 0) {
+                save_log_sec = 0u;
+                save_log_slot = 0u;
+                save_log_seq = 1u;
+                for (sec = 1u; sec < SAVE_LOG_NSEC; sec++)
+                    if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
+                        plat_data_erase(SAVE_LOG_SECS[sec]);
+            }
+        } else {
+            for (sec = 0; sec < SAVE_LOG_NSEC; sec++)
+                if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
+                    plat_data_erase(SAVE_LOG_SECS[sec]);
+        }
+    }
+}
+
+static int save_log_save(void)
+{
+    uint32_t next_seq = save_log_seq + 1u;
+    uint32_t total = save_log_pack_cur(next_seq);
+    uint32_t payload_len = total - (uint32_t)sizeof(save_log_hdr_t);
+    uint32_t start_idx, k, target_sec = 0u, target_slot = 0u;
+    int found = 0;
+
+    /* Skip flash write completely if the exact patch + arp state is already the latest saved record. */
+    if (save_log_seq > 0u) {
+        const uint8_t *cur = plat_data(SAVE_LOG_SECS[save_log_sec] + save_log_slot * SAVE_LOG_SLOT_SZ);
+        save_log_hdr_t h;
+        if (save_log_parse_slot(cur, &h) && h.patch_len == sizeof(patch) && h.arp_len == sizeof(arp_saved_t)) {
+            uint32_t i;
+            int same = 1;
+            for (i = 0; i < payload_len; i++) {
+                if (cur[sizeof(save_log_hdr_t) + i] != save_log_buf[sizeof(save_log_hdr_t) + i]) {
+                    same = 0;
+                    break;
+                }
+            }
+            if (same) return 0;
+        }
+    }
+
+    start_idx = (save_log_seq > 0u) ? ((save_log_sec * SAVE_LOG_SLOTS + save_log_slot + 1u) % (SAVE_LOG_NSEC * SAVE_LOG_SLOTS)) : 0u;
+    for (k = 0; k < SAVE_LOG_NSEC * SAVE_LOG_SLOTS; k++) {
+        uint32_t idx = (start_idx + k) % (SAVE_LOG_NSEC * SAVE_LOG_SLOTS);
+        uint32_t sec = idx / SAVE_LOG_SLOTS;
+        uint32_t slot = idx % SAVE_LOG_SLOTS;
+        if (save_log_range_erased(SAVE_LOG_SECS[sec] + slot * SAVE_LOG_SLOT_SZ, SAVE_LOG_SLOT_SZ)) {
+            target_sec = sec;
+            target_slot = slot;
+            found = 1;
+            break;
+        }
+    }
+    if (!found) {
+        /* All 32 slots filled in one continuous session: recycle the oldest non-active sector. */
+        target_sec = (save_log_sec + 1u) % SAVE_LOG_NSEC;
+        target_slot = 0u;
+        if (plat_data_erase(SAVE_LOG_SECS[target_sec]) != 0)
+            return -1;
+#ifdef PLAT_HOST
+        dbg_save_erases++;
+#endif
+    }
+    if (save_log_write_slot(SAVE_LOG_SECS[target_sec] + target_slot * SAVE_LOG_SLOT_SZ, total) != 0)
+        return -1;
+    save_log_sec = target_sec;
+    save_log_slot = target_slot;
+    save_log_seq = next_seq;
+#ifdef PLAT_HOST
+    dbg_save_writes++;
+#endif
+    return 0;
 }
 
 
@@ -1366,7 +1599,7 @@ static void input(void)
             }
         }
         else if (k == B_SAVE) {
-            if (plat_store_save(OBJ_PATCH, &patch, sizeof patch) == 0 && arp_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
+            if (save_log_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
             else app_say("SAVE", "FAILED");
         }
         else if (k == B_FX || k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT ||
@@ -5068,8 +5301,7 @@ void app_init(void)
     marbles_rseq_init(&lfo_mb_seq, 8, &lfo_mb_rng);
     marbles_rseq_init(&dr_seq, 8, &dr_rng);
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
-    settings_load();
-    arp_load(); /* the ARP screen's, as SAVE left them */
+    save_log_boot_load(); /* patch + ARP as SAVE left them, with standby sectors pre-erased before audio starts */
     plat_usb_audio_full(1); /* USB audio recording at full scale, independent of speaker/headphone MASTER knob */
     fx_two_cores = plat_cpu2_set(1) == 0; /* the FX on the second core (app_render); -1: one core, all here */
     boot_splash_until = plat_ms() + (plat_ota_just_booted() ? BOOT_SPLASH_OTA_MS : BOOT_SPLASH_MS);
@@ -5198,6 +5430,9 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "rec_led_lit")) *got = (dbg_lit_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "rec_led_dim")) *got = (dbg_dim_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "key_leds")) *got = (int)dbg_lit_keys;
+    else if (!strcmp(what, "save_erases")) *got = (int)dbg_save_erases;
+    else if (!strcmp(what, "save_writes")) *got = (int)dbg_save_writes;
+    else if (!strcmp(what, "save_seq")) *got = (int)save_log_seq;
     else if (!strcmp(what, "any_voice_active")) *got = voice_any_active(voices);
     else if (!strcmp(what, "rt_excited")) {
         int i; *got = 0;

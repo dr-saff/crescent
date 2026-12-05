@@ -281,18 +281,41 @@ const uint8_t *plat_data(uint32_t off)
 }
 int plat_data_erase(uint32_t off)
 {
-    uint32_t took;
+    uint32_t took, f;
+    int rc;
     if (!flash_ok || (off & 0xFFFu) || !PLAT_DATA_OK(off, 0x1000u) || DATA_STORE_HIT(off, 0x1000u))
         return -1;
     fm1_wdt_feed();                               /* (a run of erases: tens of ms each) */
     audio_silence();
-    return fl_erase4k(off, &took);
+    f = irq_save();
+    fm1__led_lines(0);
+    rc = fl_erase4k(off, &took);
+    irq_restore(f);
+    return rc;
 }
 int plat_data_write(uint32_t off, const void *src, uint32_t n)   /* page programs only (fl_prog_ram, 0x02): bits
                                                                  * clear in place, nothing erased, nothing read back
                                                                  * (plat.h's promise: keep it so) */
 {
-    return flash_ok && PLAT_DATA_OK(off, n) && !DATA_STORE_HIT(off, n) ? fl_write(off, src, n) : -1;
+    const uint8_t *p = src;
+    if (!flash_ok || !PLAT_DATA_OK(off, n) || DATA_STORE_HIT(off, n))
+        return -1;
+    while (n) {
+        uint32_t chunk = 256u - (off & 0xFFu), f;
+        int rc;
+        if (chunk > n)
+            chunk = n;
+        f = irq_save();
+        fm1__led_lines(0);
+        rc = fl_write(off, p, chunk);
+        irq_restore(f);
+        if (rc)
+            return rc;
+        off += chunk;
+        p += chunk;
+        n -= chunk;
+    }
+    return 0;
 }
 /* a pull from the host in the update's framing (ota.c ota_read), and how long it may take */
 int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { return n > 512u ? -1 : ota_read(addr, dst, n); }

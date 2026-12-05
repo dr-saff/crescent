@@ -1,0 +1,155 @@
+# Glitch-free append-only NOR save log: runtime SAVEs use page programs only (0 sector erases),
+# unchanged SAVEs skip flash writes, ARP-only edits persist, boot pre-erases standby sectors, and
+# filling all 32 slots in one session recycles cleanly across reboot:
+#   crescent/build/host/crescent_host crescent/tests/save.txt OUTDIR
+wait 2200
+expect save_seq 0
+expect save_erases 0
+expect save_writes 0
+
+# First edit + SAVE: 1 write, 0 sector erases
+tap EDIT
+wait 30
+turn K2 5
+wait 30
+expect dirty 1
+tap SAVE
+wait 30
+expect dirty 0
+expect save_seq 1
+expect save_writes 1
+expect save_erases 0
+
+# Pressing SAVE again with nothing changed skips flash write completely
+tap SAVE
+wait 30
+expect save_seq 1
+expect save_writes 1
+expect save_erases 0
+
+# ARP-only change (K4 RANGE on TURING) still persists even without patch_dirty
+tap ARP
+wait 30
+turn K4 1
+wait 30
+expect tm_range 3
+tap SAVE
+wait 30
+expect save_seq 2
+expect save_writes 2
+expect save_erases 0
+
+# 10 more consecutive saves (crossing from sector 0 into sector 1): still 0 runtime erases!
+tap EDIT
+wait 30
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+wait 30
+expect save_seq 12
+expect save_writes 12
+expect save_erases 0
+
+# Reboot restores both the latest patch (K2 reso) and ARP (tm_range 3), and pre-erases standby sectors
+reboot
+wait 2200
+expect save_seq 12
+expect save_erases 0
+expect save_writes 0
+expect tm_range 3
+expect filter_reso_pct 30
+
+# Fill all remaining 28 pre-erased slots (4 left in sector 1 + 24 across sectors 2, 3, 0 = 28 -> 0 erases),
+# then one more (29th after reboot) recycles the oldest sector cleanly (1 erase) and survives reboot!
+tap EDIT
+wait 30
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+turn K2 1
+tap SAVE
+wait 30
+expect save_writes 28
+expect save_erases 0
+
+# 29th save after reboot recycles the oldest sector cleanly
+turn K2 1
+tap SAVE
+wait 30
+expect save_writes 29
+expect save_erases 1
+expect save_seq 41
+
+reboot
+wait 2200
+expect save_seq 41
+expect tm_range 3
+expect filter_reso_pct 88
