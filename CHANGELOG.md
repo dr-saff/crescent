@@ -1,0 +1,49 @@
+# Crescent Release Notes
+
+Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases can be flashed or rolled back at any time via the [Web Installer](https://dr-saff.github.io/crescent/install/).
+
+---
+
+## `v0.7.2` (Current)
+
+- **Visualizations:** Replaced Marbly's recessed keyboard layout with a crisp vertical column of uniform-width white/black chromatic tiles (eliminating orientation ambiguity, stray sub-boxes, and border overlap while keeping high-contrast dimmed white/black keys, yellow selected targets, and green impact highlights).
+
+---
+
+## `v0.7.1`
+
+- **Features & Improvements:**
+  - **4-Voice Polyphony + Dual-Core Optimization Pass:** Unified Plaits per-voice storage (`32 KiB → 18 KiB`, freeing ~35 KiB SRAM total even with 4 voices + tear-free `audio_aside` buffering) and optimized voices, envelopes, filters, single-pass Reverb, granular FX, 5 kHz panel scan, and 30 fps idle-gated UI redraws (`-13%` to `-37%` DSP CPU). Automatic 3-voice cap protects headroom on the heaviest physical-modelling/drum engines (`String`, `Modal`, `Bass Drum`, `Snare Drum`).
+  - **Full MIDI Control API ([`MIDI.md`](crescent/docs/MIDI.md)):** MIDI CC control across Oscillator, Filter, Envelope, LFO, Master FX, Global Reverb, Arp/Generative/Drone, Sequencer, and Global settings, plus Program Change engine switching, channel filtering (`GLO → MIDI CH`), Real-Time Start/Stop, CC 64 Sustain/Hold, CC 120/123 Panic, and main-thread deferral for heavy engine/tree switches.
+  - **Automated Hardware Stress-Test Suite (`tools/fm1_stress_test.py`):** Drives a connected FM-1 over USB MIDI across all 25 oscillators, all 7 FX, and heavy modulation loads, with optional WAV capture, dropout/click analysis, baseline comparison, and flash crash/stats inspection.
+  - **Post-OTA Update Splash:** First boot immediately after an OTA update holds the Crescent splash (`FINISHING UPDATE / DO NOT UNPLUG`) across the bootloader handoff so the `HOME` screen never flashes prematurely.
+- **Bug Fixes & UX Refinements:**
+  - **`PLAY/STOP` & Smart Hold:** `PLAY/STOP` now stops the arpeggiator and releases all held/latched notes and voices. Pressing any new key from idle clears previously latched notes first and latches the new chord, while re-tapping a note during the initial hold still deselects it.
+
+---
+
+## `v0.7`
+
+- **Features & Improvements:**
+  - **Full-synth LFO & Drone modulation:** Added 21 new modulation destinations (35 total) covering Filter (Reso, Drive, Key Track, Env Amt), Envelope (Attack, Decay, Sustain, Release, Shape), Global Reverb (Mix, Decay, Lo/Hi Damp, Width), Arp/Drone (`K1`–`K4`, `SELECT`), and Step Sequencer (Length, Rate), with full-screen destination pickers.
+  - **Step Sequencer:** Increased polyphony from 4 to **12 notes per step**.
+  - **Visualizations:**
+    - **Marbly:** Compact scrolling/zooming vertical piano roll on the right edge showing the targeted note range (`BIAS`/`SPREAD`) and lighting keys green on impact.
+    - **Filter (`EDIT`):** Live 56-band log-frequency spectrum aligned 1:1 with a real-time filter response curve driven by `ENV` and `LFO`.
+    - **Raintree:** Luminous drop highlights propagating along connected branches with linger decay.
+    - **FX Screens:** Ping Pong `TONE` vertical shift, Cloudy Looping Delay `SIZE`/`TEXTURE` stick scaling, Cloudy Granular dry/wet color separation, Cloudy Stretch tape+bracket view, and borderless full-area visualizations.
+    - **Oscillators:** Single-line alphabetical `PLAITY` menu, faster zero-crossing-synced waveforms, and static cached Sampler waveform.
+  - **Hardware UX & Feedback:** Subtle keyboard LED flicker on notes played by the arpeggiators (distinguishing them from steady held keys), non-intrusive title-bar status notifications (`FREEZE ON/OFF`, `SAVED`, `PLAY`/`STOP`, `REC`), clean 2-state unsaved `SAVE` LED blink, and `HOME` Reverb `LO DAMP`/`HI DAMP` on `K2`/`K3`.
+  - **Versioning & Installer:** Release version and build ID shown in `GLO → PERF`; Web Installer displays the firmware version before flashing and supports reverting to previous releases.
+- **Bug Fixes:**
+  - Synced all FX screen visualizations immediately with knob positions, live modulation, and mode switches (eliminating initial jump on first knob touch and the `TEXTURE = 75%` jump in Cloudy Looping Delay).
+  - Fixed event-driven redraws on `TURING` and stepped screens to remove playhead lag and DMA beat jitter.
+  - Fixed preserving knob positions when swapping oscillator, FX, or filter types, and allowed deselecting individual held notes while holding another key.
+  - Cleared stale Raintree branch highlights on screen entry, hid unmapped `ALGORITHM` popup dials, dismissed open destination lists on page navigation, and fixed Sampler stuck redraw flag.
+  - Opened default first-boot filter (18 kHz, no default LFO route), disabled unfinished USB audio in/out, and kept the update loader under `m-bootloader`'s size limit.
+
+---
+
+## `v0.1.0`
+
+- Initial dual-core FM-1 firmware bring-up: 24 Plaity engines + Sampler, 6-mode filter, ADSR, 6-shape LFO, Arp / Turing / Raintree / Marbly / Drone, Distort / Cloudy (Granular, Stretch, Looping Delay, Spectral) / Beady / Ping Pong FX, Global Cloudy Reverb, and WebAssembly emulator / Web MIDI installer.
