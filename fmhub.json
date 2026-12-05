@@ -6,5 +6,6 @@
   "cheat": "https://dr-saff.github.io/crescent/manual/",
   "image": "docs/img/crescent_logo.png",
   "color": "#FFB800",
-  "sounds": "none – all synthesised"
+  "sounds": "none – all synthesised",
+  "verify": "hub-f249f19f"
 }
