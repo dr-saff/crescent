@@ -4,7 +4,32 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
-## `v0.8.2` (Current — Public Alpha)
+## Unreleased (Post-`v0.8.2`)
+
+- **Mutable Instruments Rings — Voice Engine (`OSC_RINGS`) & Stereo FX (`FX_RINGS`):**
+  - Ported the vendored MIT-licensed `rings` DSP (`resonator`, `string`, `fm_voice`, `resources`) with zero extra SRAM overhead by reusing the per-voice Plaits arena (3-voice poly cap) and the shared `fx_slot_t` union (exclusive to one FX slot, completing the **Plaits → Rings → Clouds** chain on FM-1).
+  - Four selectable models via `SELECT`/`ALGORITHM` or MIDI CC 25 / CC 94 / CC 101: `MODAL`, `SYMPATH` (sympathetic strings / 6-string Bryan Noll chord bank in FX), `STRING` (dispersed curved-bridge string), and `FM VOICE`, with vibrating harmonic string and concentric resonance ring visuals.
+- **Gritty Tape Delay FX (`FX_TAPE_DELAY`):**
+  - Dual-head stereo tape delay reusing the 96 KiB FX delay buffer (`0 B` extra SRAM) with smoothly slewed `TIME` (`FREE` `30–1000 ms` or tempo-`SYNC` `1/32–1/1` via `ALGORITHM`), soft-saturating `0–110%` self-oscillating `FEEDBACK`, combined wow/flutter/hiss/dropout/HF-erosion `WEAR`, `TONE`, `SELECT = MIX`, and an animated reel-to-reel visual.
+- **Stereo Ring Modulator FX (`FX_RING_MOD`):**
+  - Audio-rate stereo ring modulator & vintage diode-bridge waveshaper with `FREE` (`1 Hz – 4 kHz` log sweep) and MIDI note-`TRACK` (`0.25×–4.0×` ratio) modes on `ALGORITHM`, continuous sine → triangle → diode-ring `WAVE` morph, `0–180°` quadrature `SPREAD`, post-LPF `TONE`, and a dual polar sideband ring visualizer.
+- **64-Step Sequencers & Generative Patterns (`STEP`, `TURING`, `MARBLY`, `DRONE`, `LFO`):**
+  - **`STEP` (`SEQ`):** Expanded from 16 to **64 steps** with stacked `1–4` rows of 16 cells, beat markers, pitch bars, green playhead, and independent white edit cursor.
+  - **`TURING` (`ARP` & `LFO`):** Expanded to a 64-bit shift register (`ARP_SAVED_V2` backward-compatible `SAVE`), adaptive padded `4×4` / `8×4` / `8×8` bit grid clearing the title and knobs, and a symmetric non-linear `PROB` taper with sub-1% steps (`0.1%`, `0.2%`, `0.3%`, `0.5%`, `0.7%`, …) near `LOCK` and `x2 LOCK`.
+  - **`MARBLY` & `DRONE` (`ARP` & `LFO`):** Expanded `MARBLES_MAX_LEN` from 16 to **64 steps** with auto-following 16-step pages and page indicator dots on the marble wheel.
+- **Bipolar Filter Envelope Amount & Negative `COMB`/`NOTCH` Resonance (`EDIT`):**
+  - `SELECT` (`filter_env_amt`, MIDI CC 77) is now bipolar `-100%..+100%` for inverted/ducking filter sweeps.
+  - `K2` (`filter_reso`, MIDI CC 71) is now bipolar `-100%..+100%` on `COMB` (hollow odd-harmonic comb feedback) and `NOTCH` (inverted resonant formant peak), with 12-o'clock bipolar dials and accurate live magnitude curves.
+- **Fine Low-End Knob Taper Audit:**
+  - Added perceptual fine low-end stepping (`0.5%` below `6%`, `1%` below `16%`, fractional `<10%` readout) on LFO/DRONE depth, Marbly `SPREAD`, FX1/FX2 `MIX`, and `DISTORT` `DRIVE`; fine `1%` stepping around `LOCK` on `DEJA VU`; and `1 ms` steps below `20 ms` on `ENV` Attack/Decay/Release, while keeping saved patch values 100% backward-compatible.
+- **Sampler Multi-Zone & Portamento Bugfixes:**
+  - Entering `OSC_SAMPLER` automatically loads the active instrument's loop defaults while stashing/restoring Plaity's `osc_k[0..3]`/`aux_mix` on return, and `osc_sampler_note_on_glide()` selects keyzones from the target note during portamento.
+- **Hosted Web Sample Bank Manager (`/sampler/`):**
+  - Bundled `web/sampler/` into `tools/make_site.py` (with GoatCounter analytics and landing-page link) so custom `CRSB` sample banks can be assembled and flashed directly from GitHub Pages.
+
+---
+
+## `v0.8.2` (Public Alpha)
 
 - **Unique Firmware Identity (`FM-1_37`):** Switched package identity prefix from `FM-1_90` to collision-free `FM-1_37` (`FM-1_37000802`) for clean listing on **The Firmware Hub**.
 - **Hub Metadata & RemoteFM1 Build:** Added `fmhub.json` (with `docs/img/crescent_logo.png` card art), synced `firmware.json`, and built the `.rfm1` package for RemoteFM1 iOS/macOS.

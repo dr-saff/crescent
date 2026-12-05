@@ -37,29 +37,14 @@ and listing on FM-1 firmware hubs.
 
 ## Known / Tabled Issues
 
-- **[READY] Sampler multi-zone discontinuity & portamento keyzone selection** *(full spec in [`docs/FUTURE_TASKS.md`](FUTURE_TASKS.md))*:
-  - Switching from Plaits to `OSC_SAMPLER` without changing instruments inherits Plaits's `osc_k[0..3]` (e.g. default `L.START 55% > L.END 30%`, collapsing to a 32-frame loop that jumps pitch at zone boundaries until an instrument change reloads defaults); also `osc_sampler_note_on()` selects the keyzone from `pitch_cur` rather than `pitch_target` during portamento.
+- *(None currently tabled — Sampler multi-zone & portamento keyzone bugfix landed in `114eeb0`.)*
 
 ---
 
 ## Post-Alpha / Future Tasks
 
 > **Agent Handoff:** Full technical specs, file/symbol pointers, SRAM/FPU/save-compatibility invariants, and verification commands live in **[`docs/FUTURE_TASKS.md`](FUTURE_TASKS.md)**.
-> Tasks marked **`[READY]`** can be picked up straight away without user input; tasks marked **`[NEEDS INPUT]`** require discussing the open questions in `docs/FUTURE_TASKS.md` first.
-
-### Ready to Start Now (`[READY]` — No User Input Needed)
-
-- [ ] **`[READY]` Bipolar filter envelope amount** — allow negative filter envelope depth (`-100%..+100%`) on `EDIT` `SELECT` for inverted/ducking filter sweeps.
-- [ ] **`[READY]` Negative resonance for Comb & Notch filters** — allow negative resonance on `COMB` (inverted feedback for odd-harmonic/hollow clarinet tones) and `NOTCH` filters.
-- [ ] **`[READY]` Turing Machine up to 64 steps, scaled-down grid & sub-1% low-`PROB` sensitivity** — expand `TURING` shift register to 64 steps (`uint64_t` without 64-bit mul), scale down `draw_turing_grid()` to clear the title and bottom knobs, and add a non-linear taper with sub-1% steps (`0.1%`, `0.2%`, `0.5%`, …) at low `PROB` for slowly evolving loops.
-- [ ] **`[READY]` Marbles (Marbly) & DRONE up to 64 steps** — expand `MARBLES_MAX_LEN` from `16` to `64` (~2.0 KiB SRAM, zero save breakage) with auto-following 16-step pages in `draw_marbles()` and 64-bar `DRONE` / `LFO` `MARBLES` renderers.
-- [ ] **`[READY]` Step Sequencer (`STEP`) up to 64 steps** — expand `NSTEPS` from `16` to `64` (+192 B SRAM, zero save breakage) with stacked multi-row 16-step grid rendering (`1..4` rows) in `draw_seq_step()`.
-- [ ] **`[READY]` Knob taper & low-end sensitivity audit** — audit other controls (LFO/DRONE depth, Marbles `DEJA VU`/`SPREAD`, short envelopes, FX mix, gentle `DISTORT` drive) for finer low-end resolution while keeping saved patch values backward-compatible.
-- [ ] **`[READY]` Gritty Tape Delay FX** — tape-style delay (`FX_TAPE_DELAY`, reusing `fx_slot_t.u.grain_buf`) with slewed pitch-warble time, soft-saturating feedback, wow/flutter/wear erosion, and reel-to-reel visual.
-- [ ] **`[READY]` Ring Modulator FX** — audio-rate stereo ring-mod effect (`FX_RING_MOD`) with log carrier frequency (optional key-tracking), continuous sine→diode-grit wave morph, stereo quadrature spread, and Lissajous/ring visual.
-- [ ] **`[READY]` Port of Mutable Instruments Rings (Voice + FX)** — wrap vendored MIT `rings` DSP (`third_party/vendor/mutable-instruments/rings/`) for modal/sympathetic/modulated-string synthesis **and** as an `FX_RINGS` slot processor (Plaits → Rings → Clouds).
-- [ ] **`[READY]` Hosted Web Sample Bank Manager** — publish `web/sampler/` to `gh-pages` (`/sampler/`) with GoatCounter and landing-page link so users can build and flash `CRSB` sample banks in the browser.
-- [ ] **`[READY]` Sampler multi-zone & portamento keyzone bugfix** — see Known / Tabled Issues above and `docs/FUTURE_TASKS.md`.
+> All 11 former **`[READY]`** items have been completed on `main` (see Completed Post-Alpha Work below). Tasks marked **`[NEEDS INPUT]`** require discussing the open questions in `docs/FUTURE_TASKS.md` first.
 
 ### Needs User Input Before Starting (`[NEEDS INPUT]`)
 
@@ -74,3 +59,13 @@ and listing on FM-1 firmware hubs.
 ### Completed Post-Alpha Work
 
 - [x] **Live `STEP` sequencer editing while running** — edit cursor steps via `K1` independently of the playhead while transport plays, alongside `REC` live recording & LED feedback (`f7cea7f`), plus glitch-free append-only NOR `SAVE` (`40fc30f`).
+- [x] **Sampler multi-zone & portamento keyzone bugfix** — loads instrument defaults on `OSC_SAMPLER` entry, stashes/restores Plaity knobs, and picks keyzone from target note during portamento (`114eeb0`).
+- [x] **Bipolar filter envelope amount (`-100%..+100%`) & negative `COMB`/`NOTCH` resonance** — inverted/ducking filter sweeps on `EDIT` `SELECT` / MIDI CC 77, negative `COMB`/`NOTCH` feedback on `K2` / MIDI CC 71 with centered bipolar dials and accurate live curves (`dd561bb`).
+- [x] **Turing Machine 64 steps, scaled-down adaptive grid & sub-1% low-`PROB` sensitivity** — 64-bit shift register (`ARP_SAVED_V2`, zero 64-bit mul), padded `4×4`/`8×4`/`8×8` grid, symmetric `0.1%` low-`PROB` taper (`667b992`).
+- [x] **Marbles (Marbly) & DRONE up to 64 steps** — `MARBLES_MAX_LEN = 64` with auto-following 16-step pages and 64-bar `DRONE` / `LFO` `MARBLES` views (`1fe3ba7`).
+- [x] **Step Sequencer (`STEP`) up to 64 steps** — `NSTEPS = 64` with stacked `1..4` rows of 16 cells (`1706566`).
+- [x] **Knob taper & low-end sensitivity audit** — perceptual fine low-end stepping on LFO/DRONE depth, Marbly `SPREAD`/`DEJA VU`, FX1/FX2 `MIX`, `DISTORT` `DRIVE`, and short `ENV` times (`038277e`).
+- [x] **Gritty Tape Delay FX (`FX_TAPE_DELAY`)** — `FREE`/`SYNC`, slewed pitch-warble `TIME`, `0–110%` soft-saturating `FEEDBACK`, wow/flutter/wear erosion, reel-to-reel visual, `0 B` extra SRAM (`514d509`).
+- [x] **Ring Modulator FX (`FX_RING_MOD`)** — `FREE`/`TRACK`, sine→tri→diode-bridge `WAVE`, `0–180°` stereo quadrature `SPREAD`, sideband ring visual (`375ca4a`).
+- [x] **Port of Mutable Instruments Rings (Voice + FX)** — `OSC_RINGS` (3-voice cap) + `FX_RINGS` (exclusive to one slot, Plaits → Rings → Clouds) reusing existing voice/FX storage (`+4 B` total SRAM) with `MODAL`/`SYMPATH`/`STRING`/`FM VOICE` (`11f5e9f`).
+- [x] **Hosted Web Sample Bank Manager (`/sampler/`)** — `web/sampler/` bundled into `tools/make_site.py` with GoatCounter analytics and landing-page link (`1415be4`).

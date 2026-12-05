@@ -12,39 +12,39 @@ System Real-Time transport messages (`0xFA` Start, `0xFC` Stop) are channel-inde
 | --- | --- | --- |
 | **Note On** | `9n kk vv` (`vv > 0`) | Triggers note `kk` (`0–127`) through the active `ARP` / voice engine |
 | **Note Off** | `8n kk vv` or `9n kk 00` | Releases note `kk` |
-| **Program Change** | `Cn pp` | Selects Oscillator Engine `0–24` (same index table as **CC 20**) |
+| **Program Change** | `Cn pp` | Selects Oscillator Engine `0–25` (same index table as **CC 20**) |
 | **MIDI Start** | `FA` | Starts Step Sequencer if `SEQ` is in `STEP` mode |
 | **MIDI Stop** | `FC` | Stops Step Sequencer & Arp and releases all held/latched notes and voices |
 
-> Heavy operations (**Oscillator Engine switch**, **Sampler instrument load**, and **Raintree tree regrow**) are safely deferred from the audio ISR to the main control thread so real-time audio never glitches.
+> Heavy operations (**Oscillator Engine switch**, **Sampler instrument load / Rings model switch**, and **Raintree tree regrow**) are safely deferred from the audio ISR to the main control thread so real-time audio never glitches.
 
 ---
 
 ## Control Change (CC) Reference
 
-Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log** or **discrete**.
+Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log**, **bipolar**, or **discrete**.
 
 ### Oscillator (`SEL`)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **20** | Oscillator Engine (`PRESET`) | `0–24` (see [Engine Index Table](#oscillator-engine-indices-program-change--cc-20)) |
-| **21** | Osc `K1` (`TIMBRE` / Sampler `START`) | `0–127` → `0–100%` |
-| **22** | Osc `K2` (`MORPH` / Sampler `L.START`) | `0–127` → `0–100%` |
-| **23** | Osc `K3` (`HARM` / Sampler `L.END`) | `0–127` → `0–100%` |
-| **24** | Osc `K4` (`AUX MIX` / Sampler `XFADE`) | `0–127` → `0–100%` |
-| **25** | Sampler Instrument (`SELECT`) | `0–N-1` (clamped to active sample bank) |
+| **20** | Oscillator Engine (`PRESET`) | `0–25` (see [Engine Index Table](#oscillator-engine-indices-program-change--cc-20)) |
+| **21** | Osc `K1` (`TIMBRE` / Rings `STRUCT` / Sampler `START`) | `0–127` → `0–100%` |
+| **22** | Osc `K2` (`MORPH` / Rings `BRIGHT` / Sampler `L.START`) | `0–127` → `0–100%` |
+| **23** | Osc `K3` (`HARM` / Rings `DAMP` / Sampler `L.END`) | `0–127` → `0–100%` |
+| **24** | Osc `K4` (`AUX MIX` / Rings `POS` / Sampler `XFADE`) | `0–127` → `0–100%` |
+| **25** | Sampler Instrument / Rings Model (`SELECT`) | **Sampler:** `0–N-1` (clamped to active sample bank) · **Rings:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice |
 
 ### Filter (`EDIT`)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
 | **74** | Cutoff (`K1`) | `0–127` → **log** `20 Hz – 18,000 Hz` |
-| **71** | Resonance (`K2`) | `0–127` → `0–100%` |
+| **71** | Resonance (`K2`) | **NOTCH / COMB:** **bipolar** `-100%..+100%` (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) · **LP / BP / HP:** `0–127` → `0–100%` |
 | **76** | Drive (`K3`) | `0–127` → `0–100%` |
-| **77** | Env Amount (`SELECT`) | `0–127` → `0–100%` |
+| **77** | Env Amount (`SELECT`) | **bipolar** `-100%..+100%` (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
 | **78** | Key Track (`K4`) | `0–127` → `0–100%` |
-| **79** | Filter Type (`PRESET`) | `0` LP 12, `1` LP 24, `2` BP 12, `3` HP 12, `4` Notch, `5` Comb |
+| **79** | Filter Type (`PRESET`) | `0` LP 12, `1` LP 24, `2` BP 12, `3` HP 12, `4` Notch, `5` Comb *(switching away from Notch/Comb takes `|Reso|`)* |
 
 ### Envelope (`ENV`)
 
@@ -66,7 +66,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **82** | Destination (`SELECT`) | `0–35` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
 | **83** | `K1` (Context) | **Tri/Square:** log `0.02–20 Hz` · **Turing/Marbly/Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
 | **84** | `K2` (Context) | **Turing:** Prob `0–100%` · **Marbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
-| **85** | `K3` (Context) | **Turing/Marbly/Steps:** Length `1–16` · **ASR:** Release `1 ms – 4 s` |
+| **85** | `K3` (Context) | **Turing/Marbly:** Length `1–64` · **Steps:** Length `1–16` · **ASR:** Release `1 ms – 4 s` |
 | **86** | `ALGORITHM` (`STEPS` Cursor) | **Steps:** Active edit step `0–15` |
 
 *Rate Divisions (`0–6`): `0` = 1/16, `1` = 1/8, `2` = 1/4, `3` = 1/2, `4` = 1 Bar, `5` = 2 Bar, `6` = 4 Bar.*
@@ -75,26 +75,26 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb, `8` None *(zero-CPU bypass; clears Freeze; `4` rejected if FX2 already holds Spectral)* |
+| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb, `8` None *(zero-CPU bypass)*, `9` Tape Delay, `10` Ring Mod, `11` Rings *(clears Freeze; `4` Spectral and `11` Rings are each exclusive to one slot)* |
 | **88** | FX1 Mix (`SELECT`) | `0–127` → `0–100%` |
 | **89** | FX1 `K1` | `0–127` → `0–100%` |
 | **90** | FX1 `K2` | `0–127` → `0–100%` |
 | **92** | FX1 `K3` | `0–127` → `0–100%` |
 | **93** | FX1 `K4` | `0–127` → `0–100%` |
-| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
+| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Rings:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
 | **95** | FX1 Freeze (`OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
 
 ### FX2 (`HOME`, series after FX1; defaults to Reverb)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **100** | FX2 Algorithm (`PRESET`) | `0–8` (same table as **CC 87**, including `8` None; default `7` = Reverb; clears Freeze; `4` rejected if FX1 already holds Spectral) |
+| **100** | FX2 Algorithm (`PRESET`) | `0–11` (same table as **CC 87**, including `8` None, `9` Tape Delay, `10` Ring Mod, `11` Rings; default `7` = Reverb; clears Freeze; `4` Spectral and `11` Rings are each exclusive to one slot) |
 | **91** | FX2 Mix (`SELECT`) | `0–127` → `0–100%` (standard Reverb Send CC; `0` bypasses Reverb/Distort) |
 | **96** | FX2 `K1` (Reverb Decay) | `0–127` → `0–100%` |
 | **97** | FX2 `K2` (Reverb Lo Damp) | `0–127` → `0–100%` |
 | **98** | FX2 `K3` (Reverb Hi Damp) | `0–127` → `0–100%` |
 | **99** | FX2 `K4` (Reverb Width) | `0–127` → `0–100%` |
-| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
+| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Rings:** `0–3` Model · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
 | **113** | FX2 Freeze (`OCT-`+`OCT+` on `HOME`) | `0–63` OFF, `64–127` ON |
 
 ### Arpeggiator, Generative & Drone (`ARP`)
@@ -106,14 +106,14 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **104** | Arp `K2` | **Arp:** Octaves (`1–4`) · **Turing:** Accent · **Raintree:** Centre · **Marbly:** Deja Vu · **Drone:** Deja Vu |
 | **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–35`) |
 | **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Depth |
-| **107** | Arp `SELECT` | **Arp:** Hold (`≥ 64` ON) · **Turing/Marbly/Drone:** Length (`1–16`) · **Raintree:** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
+| **107** | Arp `SELECT` | **Arp:** Hold (`≥ 64` ON) · **Turing/Marbly/Drone:** Length (`1–64`) · **Raintree:** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
 
 ### Sequencer (`SEQ`) & Global (`GLO`)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
 | **108** | Seq Mode (`PRESET`) | `0` Keys, `1` Step |
-| **109** | Seq Length (`SELECT`) | `2–16` steps |
+| **109** | Seq Length (`SELECT`) | `2–64` steps |
 | **110** | Seq Rate (`K2`) | `0` 1/16, `1` 1/8, `2` 1/4, `3` 1/2, `4` 1 Bar, `5` 2 Bar, `6` 4 Bar, `7` 8 Bar |
 | **111** | Tempo (`GLO`) | `0–127` → `40–294 BPM` (`40 + 2 × value`; e.g., `40` = `120 BPM`) |
 | **112** | Voice Mode (`GLO`) | `0` Poly x4, `1` Mono, `2` Unison x2, `3` Unison x3 |
@@ -141,7 +141,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | `9` | Plaity Chord | 4 | `22` | Plaity Six-Op 2 | 4 |
 | `10` | Plaity Noise | 4 | `23` | Plaity Six-Op 3 | 4 |
 | `11` | Plaity Particle | 4 | `24` | Sampler | 4 |
-| `12` | Plaity Bass Drum | 3 | | | |
+| `12` | Plaity Bass Drum | 3 | `25` | Rings | 3 |
 
 ### Modulation Destination Indices (CC 82 & CC 105 Drone)
 

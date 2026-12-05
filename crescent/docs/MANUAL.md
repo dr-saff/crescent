@@ -13,7 +13,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 | **`PRESET`** | Pick the active screen's mode or engine from a full-height menu (first click opens the menu without changing selection) |
 | **`K1`–`K4`** | Main performance knobs for the current screen |
 | **`SELECT`** | Hidden secondary dial (routing, mix, length, envelope shape, or list menu) — appears top-left while turning |
-| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Distort mode, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps cursor) — appears top-left while turning |
+| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Rings Voice model, Distort mode, Tape Delay Free/Sync, Ring Mod Free/Track, Rings FX model, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps cursor) — appears top-left while turning |
 | **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release; visual feedback on the keys) |
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** on the active FX slot (`FX` or `HOME`) without changing octave (lights both OCT LEDs while frozen) |
 | **`PLAY`** | Stops the arpeggiator and releases all held/latched notes & voices (toggles transport in `STEP` mode) |
@@ -25,64 +25,74 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 ## Screens
 
 ### HOME — FX2 (Series Stereo FX Slot, Defaults to Cloudy Reverb)
-Full second stereo FX slot running in series after `FX` (FX1), defaulting to **Cloudy Reverb** (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width). Turn `PRESET` to pick any algorithm from the full FX suite — including **`NONE`** for zero-CPU bypass — with `ALGORITHM` for Distort curve or Cloudy/Beady Pitch (`-24..+24 st`) and `OCT-` + `OCT+` for Freeze. *(Cloudy Spectral can run in either `FX` or `HOME`, one slot at a time.)*
+Full second stereo FX slot running in series after `FX` (FX1), defaulting to **Cloudy Reverb** (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width). Turn `PRESET` to pick any algorithm from the full 12-mode FX suite — including **`NONE`** for zero-CPU bypass, **Tape Delay**, **Ring Mod**, and **Rings** — with `ALGORITHM` for sub-modes / Pitch (`-24..+24 st`) and `OCT-` + `OCT+` for Freeze. *(Cloudy Spectral and Rings FX can run in either `FX` or `HOME`, one slot at a time — enabling classic **Plaits → Rings → Clouds** chains.)*
 
-### SEL — Oscillators (25 Engines)
+### SEL — Oscillators (26 Engines)
 ![Plaity Swarm oscillator](img/plaity.png)
 
 - **24 Plaity engines** (labeled `PLAITY` under the title): `VIRT AN`, `WAVSHP`, `FM`, `GRAIN`, `WAVTBL`, `STRING`,
   `SWARM`, `MODAL`, `ADDITIVE`, `CHORD`, `NOISE`, `PARTICLE`, `BASS DR`, `SNARE`, `HI-HAT`, `SPEECH`, `VA VCF`,
   `PH DIST`, `TERRAIN`, `STR MCH`, `CHIPTUNE`, `SIX-OP 1`, `SIX-OP 2`, `SIX-OP 3`. `K1`–`K3` control Timbre, Morph,
   Harmonics; `K4` blends the engine's `AUX` output.
+- **`RINGS`:** Physical-modeling resonator synth powered by Mutable Instruments Rings (`SELECT` or `ALGORITHM` picks
+  `MODAL`, `SYMPATH`, `STRING`, or `FM VOICE`; `K1`–`K4` control Structure, Brightness, Damping, and Position;
+  automatically capped to 3 voices to preserve DSP headroom).
 - **`SAMPLER`:** Flash-backed multi-sample oscillator (`SELECT` opens the fullscreen instrument list; `K1`–`K4` set
-  Start, Loop Start, Loop End, Crossfade).
+  Start, Loop Start, Loop End, Crossfade). Switching into `SAMPLER` automatically loads the active instrument's loop
+  defaults while preserving your Plaity knob positions for when you switch back, and portamento selects keyzones from
+  the target note. Build and flash custom `CRSB` sample banks from your browser using the
+  **[Web Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)**.
 
 ### ENV — Amplifier/Filter Envelope & Portamento
-`K1`–`K4` set Attack, Decay, Sustain, Release; `SELECT` continuously morphs curve shape from exponential through
-linear to logarithmic; `ALGORITHM` sets **Portamento / Glide** time (`OFF`, `5 ms – 1.5 s`) across Poly, Mono, and
-Unison voice modes.
+`K1`–`K4` set Attack, Decay, Sustain, Release (with fine 1 ms low-end stepping below 20 ms); `SELECT` continuously
+morphs curve shape from exponential through linear to logarithmic; `ALGORITHM` sets **Portamento / Glide** time
+(`OFF`, `5 ms – 1.5 s`) across Poly, Mono, and Unison voice modes.
 
 ### EDIT — 6-Mode Resonant Filter & Analogue Overdrive
 `PRESET` picks `LP 12`, `LP 24`, `BP 12`, `HP 12`, `NOTCH`, or `COMB`. `K1` Cutoff, `K2` Resonance (pushes into
-screaming self-oscillation at high settings, lighting the filter curve electric green), `K3` Drive (split pre+post
-analogue overdrive so screaming resonance feeds directly into asymmetric grit), `K4` Key Tracking; `SELECT` sets Filter
-Envelope Amount.
+screaming self-oscillation at high settings, lighting the filter curve electric green; **bipolar `-100%..+100%`** on
+`COMB` for hollow odd-harmonic clarinet resonances and on `NOTCH` for inverted resonant formant peaks), `K3` Drive
+(split pre+post analogue overdrive so screaming resonance feeds directly into asymmetric grit), `K4` Key Tracking;
+`SELECT` sets **bipolar Filter Envelope Amount (`-100%..+100%`)** for both upward and inverted/ducking filter sweeps.
 
 ### LFO — 6-Shape Modulator
-`PRESET` picks `TRI`, `SQUARE`, `TURING`, `MARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer); `K4` sets Depth. On `STEPS`, `ALGORITHM` picks the step and `K2` sets its level.
+`PRESET` picks `TRI`, `SQUARE`, `TURING`, `MARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer); `K4` sets Depth (with fine 0.5% low-end stepping below 6%). `TURING` and `MARBLY` support **1–64 steps** (`TURING` `K2` `PROB` includes sub-1% steps down to `0.1%` for slowly drifting modulation). On `STEPS`, `ALGORITHM` picks the step and `K2` sets its level.
 
 ### ARP — Generative Arpeggiators & Drone
 ![Raintree arpeggiator](img/raintree.png)
 ![Turing arpeggiator](img/turing.png)
 ![Marbly arpeggiator](img/marbly.png)
 
-Switching between active Arp modes preserves your currently held/latched notes; `SELECT` consistently controls `LENGTH` across every pattern mode (`TURING`, `MARBLY`, `DRONE`, and `SEQ STEP`). When no notes are held, clocks and visuals freeze cleanly; tapping a lone held key releases it to stop playing without stopping the sequencer.
+Switching between active Arp modes preserves your currently held/latched notes; `SELECT` consistently controls `LENGTH` across every pattern mode (`TURING`, `MARBLY`, `DRONE`, and `SEQ STEP`, all up to **64 steps**). When no notes are held, clocks and visuals freeze cleanly; tapping a lone held key releases it to stop playing without stopping the sequencer.
 
 - **`ARP`:** Classic arpeggiator with auto-scaled pitch display (`K1` Subdiv, `K2` Octaves, `K3` Gate, `K4` Direction, `SELECT` Hold).
-- **`TURING`:** Mutating shift-register sequencer (`SELECT` Length, `K1` Prob, `K2` Accent, `K3` Legato, `K4` Range).
+- **`TURING`:** 64-step mutating shift-register sequencer with an adaptive `4×4` / `8×4` / `8×8` bit grid (`SELECT` Length `1–64`, `K1` Prob with sub-1% sensitivity down to `0.1%` near `LOCK` and `x2 LOCK`, `K2` Accent, `K3` Legato, `K4` Range).
 - **`RAINTREE`:** Space-colonization branching tree arpeggiator (`K1` Speed, `K2` Centre, `K3` Spread, `K4` Bend, `SELECT` Topology).
-- **`MARBLY`:** Deja Vu cluster gates + Beta pitch shaper with live marble wheel & chromatic intake display (`SELECT` Length, `K1` Gates, `K2` Deja Vu with `LOCK` notch, `K3` Bias, `K4` Spread).
-- **`DRONE`:** Latches the latest held note/chord (up to 4 notes in Poly, 3 on capped engines) and runs a second Marbly modulator (`SELECT` Length, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth).
+- **`MARBLY`:** 64-step Deja Vu cluster gates + Beta pitch shaper with auto-following 16-step pages (page indicator dots), live marble wheel & chromatic intake display (`SELECT` Length `1–64`, `K1` Gates, `K2` Deja Vu with fine 1% resolution around the `LOCK` notch, `K3` Bias, `K4` Spread with fine low-end taper).
+- **`DRONE`:** Latches the latest held note/chord (up to 4 notes in Poly, 3 on capped engines) and runs a second 64-step Marbly modulator (`SELECT` Length `1–64`, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth with fine low-end taper).
 
 ### SEQ — Step Sequencer & Keys
-Defaults to **`STEP`** (16-step polyphonic chord sequencer: `SELECT` Length, `K1` Step cursor, `K2` Rate, `REC` step record, `PLAY` transport). The keyboard LEDs display the held notes of the current step. With **`REC` off** (`REC` LED off), playing keys adds them temporarily to the active arpeggiator input without modifying any step. With **`REC` on** (`REC` LED full red), pressing unlit keys adds notes to the target step and pressing lit keys removes them from both the step and the active arpeggiator input; turn `K1` to edit a different step independently even while `PLAY` is running. `PRESET` switches between `STEP` and `KEYS` (`K4` Chord Hold with single-key tap-to-release).
+Defaults to **`STEP`** (**64-step** polyphonic chord sequencer with stacked 1–4 rows of 16 steps: `SELECT` Length `2–64`, `K1` Step cursor, `K2` Rate, `REC` step record, `PLAY` transport). The keyboard LEDs display the held notes of the current step. With **`REC` off** (`REC` LED off), playing keys adds them temporarily to the active arpeggiator input without modifying any step. With **`REC` on** (`REC` LED full red), pressing unlit keys adds notes to the target step and pressing lit keys removes them from both the step and the active arpeggiator input; turn `K1` to edit a different step independently even while `PLAY` is running. `PRESET` switches between `STEP` and `KEYS` (`K4` Chord Hold with single-key tap-to-release).
 
 ### FX — FX1 (Dual-Core Stereo Master Effects)
 ![Cloudy Granular FX](img/cloudy_granular.png)
 ![Cloudy Spectral FX](img/cloudy_spectral.png)
 ![Beady FX](img/beady.png)
 
-Both `FX` (FX1) and `HOME` (FX2) share the same stereo FX library. `SELECT` is `MIX` on every FX. On all 4 **Cloudy** modes and **Beady**, `ALGORITHM` controls **`PITCH` (`-24..+24 st`)** and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.
+Both `FX` (FX1) and `HOME` (FX2) share the same 12-algorithm stereo FX library (scrollable list). `SELECT` is `MIX` on every FX (with fine 0.5% stepping below 6%). On all 4 **Cloudy** modes and **Beady**, `ALGORITHM` controls **`PITCH` (`-24..+24 st`)** and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.
 
 - **`NONE`:** Clean zero-CPU bypass.
-- **`DISTORT`:** 6 extended-drive modes on `ALGORITHM` (`S-CURVE`, `HARD CLIP`, multi-fold `FOLDBACK`, `TRI CLIP`, `SHRED`, `BITCRUSH`).
+- **`DISTORT`:** 6 extended-drive modes on `ALGORITHM` (`S-CURVE`, `HARD CLIP`, multi-fold `FOLDBACK`, `TRI CLIP`, `SHRED`, `BITCRUSH`), with fine low-end `DRIVE` stepping for gentle saturation.
 - **`CLOUDY GRANULAR`:** 8-grain overlap-add texture granulator (`POSITION`, `SIZE`, `DENSITY`, `TEXTURE` with diffuser past 75%).
 - **`CLOUDY STRETCH`:** WSOLA pitch-shifter / time-stretcher (`POSITION`, `SIZE`, `FEEDBACK`, `TEXTURE`).
 - **`CLOUDY LOOPING DELAY`:** Variable-speed tape & pitch-shifted delay (`TIME`, `SIZE`, `FEEDBACK`, `TEXTURE`); when frozen, turns into a seamless crossfaded micro-looper (`START`, `LENGTH`, `PITCH`).
 - **`CLOUDY SPECTRAL`:** 22.05 kHz 1024-pt pipelined STFT phase vocoder (`POSITION` across 6 spectral textures, `WARP`, `DENSITY`, `TEXTURE` bin quantization/filtering; exclusive to one FX slot).
 - **`BEADY`:** Granular delay (`TIME`, `SIZE`, `DENSITY`, `FEEDBACK`; turn `SIZE` fully clockwise for pure tape delay).
 - **`PING PONG`:** Tempo-synced stereo ping-pong delay (`TIME`, `FEEDBACK`, `TONE`, `WIDTH`).
+- **`TAPE DELAY`:** Gritty reel-to-reel stereo tape delay (`TIME` smoothly slewed for tape pitch-warble, `FEEDBACK` `0–110%` with soft-saturating self-oscillation, `WEAR` combining wow/flutter, oxide hiss, dropouts & HF erosion, `TONE`; `ALGORITHM` switches `FREE` `30–1000 ms` vs tempo-`SYNC` `1/32–1/1`).
 - **`REVERB`:** Stereo Cloudy Reverb (`DECAY`, `LO DAMP`, `HI DAMP`, `WIDTH`).
+- **`RING MOD`:** Audio-rate stereo ring modulator & vintage diode-bridge waveshaper (`FREQ`/`RATIO`, `WAVE` morphing sine → triangle → soft-clipped diode ring, `SPREAD` `0–180°` stereo quadrature phase offset, `TONE` post-LPF; `ALGORITHM` switches `FREE` `1 Hz – 4 kHz` vs MIDI note-`TRACK` `0.25×–4.0×` ratio).
+- **`RINGS`:** Stereo Mutable Instruments Rings resonator processor (`STRUCT`, `BRIGHT`, `DAMP`, `TUNE` `-24..+24 st` around the last played MIDI note with a `0 st` noon detent; `ALGORITHM` selects `MODAL`, `SYMPATH` 6-string Bryan Noll chord bank, `STRING` stereo dispersed strings, or `FM VOICE`; exclusive to one FX slot).
 
 ### GLO — Global Settings & Performance Monitor
 `PRESET` moves the cursor (remembered across screen switches); `SELECT` or `K4` edits `TEMPO`, `VOICES` (`POLY x4`, `MONO`, `UNISON x2`, `UNISON x3`), `CLOCK`, `MIDI CH`, `PANIC` (silences all voices & clears latched notes), `PERF` (live dual-core CPU, Peak, Late blocks, Voices/FX split, build hash — turn `SELECT`/`K4` to reset Peak), and `ABOUT`.
