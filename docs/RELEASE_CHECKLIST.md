@@ -1,6 +1,6 @@
 # Crescent Public Alpha Launch Checklist (`dr-saff/crescent`)
 
-Living checklist for the **`v0.8.1`** public alpha release of Crescent under **Dr. Saff**
+Living checklist for the **`v0.8.2`** public alpha release of Crescent under **Dr. Saff**
 (`https://github.com/dr-saff/crescent`), browser emulator & Web MIDI installer on GitHub Pages,
 and listing on FM-1 firmware hubs.
 
@@ -19,44 +19,58 @@ and listing on FM-1 firmware hubs.
   - Updated `README.md`, `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`, `crescent/fm1.toml`, `firmware.json`, and `CLAUDE.md` to cover dual series FX (`FX1` + `FX2` with `NONE` bypass), split pre+post analogue filter overdrive & self-oscillation, extended distortion drive, `ENV` portamento, `STEP` sequencer LED/REC/independent editing, glitch-free append-only `SAVE`, first-click list peek, Marbly/Arp visual updates, and 44.1 kHz stereo USB audio recording.
 - [x] **Live GitHub Pages site, WASM emulator & Web MIDI installer**
   - `https://dr-saff.github.io/crescent/`, `/emu/`, `/install/` (with version picker + build hash + permanent non-persisted `latest (unstable)` slot), and `/manual/` live via `tools/publish_site.sh`.
-- [x] **Hardware bring-up, soak test & `v0.8.1` Public Alpha Release**
+- [x] **Hardware bring-up, soak test & `v0.8.2` Public Alpha Release**
   - Verified on physical FM-1 hardware (`tools/run_stress.sh`: **0 `LATE`, 0 dropped, 87% peak CPU**; 4-voice polyphony with 3-voice cap on heaviest engines, Core-2 offload for dual FX + Voice 3 + 10 Hz DC blocker, USB audio recording as `CRESCENT FM-1`, automatic speaker mute while USB streaming).
   - All 19 host tests pass (`alpha..voices`, including `step.txt` and `save.txt`); FM-1 firmware builds cleanly with zero warnings, single-precision FPU only, and ~27 KiB free SRAM.
-  - Built and tagged **`v0.8.1`**, published `crescent-0.8.1.fwsc` + `firmware.json` to GitHub Releases and `gh-pages`.
+  - Built and tagged **`v0.8.2`** (`FM-1_37000802`, build `03B28F74`), attached `crescent-0.8.2.fwsc` + `crescent-0.8.2.rfm1` to GitHub Releases, published `gh-pages` (with cookie-free GoatCounter analytics), verified `fmhub.json`, and went **live on The Firmware Hub**.
 
 ---
 
 ## Remaining Public Launch Steps
 
-- [ ] **Submit to FM-1 Firmware Hubs & announce**
-  - [x] Collision-free identity confirmed (`id_prefix = "FM-1_37"`, passes The Firmware Hub checker across all 400 firmwares and reserved ranges) and `fmhub.json` + `firmware.json` ready at repo root.
-  - [ ] Attach `crescent-0.8.2.fwsc` (and `crescent-0.8.2.rfm1`) directly to the `v0.8.2` GitHub Release from browser, finish verifying on `https://thefirmwarehub.com/submit/` (`"verify": "hub-f249f19f"` added to `fmhub.json`), and request RemoteFM1 listing on `Quixotic7/RemoteFM1FW`.
+- [ ] **RemoteFM1 listing & community announcements**
+  - [x] Live on The Firmware Hub (`FM-1_37000802`, `"verify": "hub-f249f19f"` in `fmhub.json`, `.fwsc` & `.rfm1` attached to `v0.8.2`).
+  - [ ] Test `crescent-0.8.2.rfm1` on RemoteFM1 iOS/macOS and request listing on `Quixotic7/RemoteFM1FW`.
   - [ ] Announce on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
 
 ---
 
 ## Known / Tabled Issues
 
-- **Sampler multi-zone discontinuity & portamento keyzone selection** *(tabled for post-`0.8`)*:
+- **[READY] Sampler multi-zone discontinuity & portamento keyzone selection** *(full spec in [`docs/FUTURE_TASKS.md`](FUTURE_TASKS.md))*:
   - Switching from Plaits to `OSC_SAMPLER` without changing instruments inherits Plaits's `osc_k[0..3]` (e.g. default `L.START 55% > L.END 30%`, collapsing to a 32-frame loop that jumps pitch at zone boundaries until an instrument change reloads defaults); also `osc_sampler_note_on()` selects the keyzone from `pitch_cur` rather than `pitch_target` during portamento.
 
 ---
 
 ## Post-Alpha / Future Tasks
 
-- [ ] **Curated factory sampler bank** — replace/expand the 6 procedural factory instruments in `crescent/sampler_bank.h` with a curated collection of original / CC0 / license-safe recordings.
-- [ ] **Bipolar filter envelope amount** — allow negative filter envelope depth (`-100%..+100%`) on `EDIT` `SELECT` for inverted/ducking filter sweeps.
-- [ ] **Negative resonance for Comb & Notch filters** — allow negative resonance on `COMB` (inverted feedback for odd-harmonic/hollow clarinet tones) and `NOTCH` filters.
-- [ ] **Audio-rate modulation ("Audio-Rate LFO")** — use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).
-- [ ] **Port of Mutable Instruments Rings (Voice + FX)** — vendored `rings` DSP (MIT) for modal, sympathetic-strings, and modulated-string resonator synthesis **and** as an FX slot processor fed by the synth audio path (completing the Plaits → Rings → Clouds chain).
-- [ ] **Gritty Tape Delay FX** — tape-style delay algorithm with wow/flutter, saturation, filtering, and gritty tape degradation/wear.
-- [ ] **Ring Modulator FX** — audio-rate ring-mod effect for FX1/FX2 with controllable carrier frequency, wave/grit, and wet/dry mix.
-- [ ] **Unconventional Chorus / Phaser FX** — brainstorm non-cheesy modulation FX (e.g. BBD/tape-warble random-drift ensemble, barber-pole/Shepard endless phaser, envelope/pitch-tracked resonator phaser, or chaotic/asymmetric through-zero flanger).
-- [ ] **Turing Machine up to 64 steps & grid layout polish** — expand `TURING` shift register length from 16 up to 64 steps (`uint64_t` register) and scale down the Turing grid slightly so it clears the top title and has breathing room above the bottom knobs.
-- [ ] **Fine low-end sensitivity for `TURING` `PROB` & knob taper audit** — add a non-linear taper with sub-1% resolution (e.g. `0.1%`, `0.2%`, `0.5%`) at the low end of `TURING` `PROB` for slowly evolving melodies, and audit other controls that would benefit from finer low-end resolution (e.g. LFO/mod depth, jitter, drift/mutation, short envelope times, reverb/delay mix).
-- [ ] **Unquantized Tape Sequencer (`SEQ`)** — free-running real-time note/chord loop recorder (unquantized timing like an OP-1/magnetic tape loop, with overdub and loop-length/varispeed potential).
-- [ ] **RemoteFM1 (`.rfm1`) iOS build** — test and attach `tools/build.py crescent --rfm1` packages for RemoteFM1 iOS.
-- [ ] **Hosted Web Sample Bank Manager** — publish `web/sampler/` on `gh-pages` so users can build and upload custom CRSB sample banks directly from the browser.
-- [ ] **Multi-slot preset bank** — flash storage for saving, naming, and recalling multiple user patches.
-- [ ] **`v1.0` launch & showcase video** — scripted musical performances from curated presets rendered frame-locked via `crescent_host` (audio + pixel-sharp 240×240 screen visualizations) and composited with titles/callouts (`Pillow` + `ffmpeg`).
+> **Agent Handoff:** Full technical specs, file/symbol pointers, SRAM/FPU/save-compatibility invariants, and verification commands live in **[`docs/FUTURE_TASKS.md`](FUTURE_TASKS.md)**.
+> Tasks marked **`[READY]`** can be picked up straight away without user input; tasks marked **`[NEEDS INPUT]`** require discussing the open questions in `docs/FUTURE_TASKS.md` first.
+
+### Ready to Start Now (`[READY]` — No User Input Needed)
+
+- [ ] **`[READY]` Bipolar filter envelope amount** — allow negative filter envelope depth (`-100%..+100%`) on `EDIT` `SELECT` for inverted/ducking filter sweeps.
+- [ ] **`[READY]` Negative resonance for Comb & Notch filters** — allow negative resonance on `COMB` (inverted feedback for odd-harmonic/hollow clarinet tones) and `NOTCH` filters.
+- [ ] **`[READY]` Turing Machine up to 64 steps, scaled-down grid & sub-1% low-`PROB` sensitivity** — expand `TURING` shift register to 64 steps (`uint64_t` without 64-bit mul), scale down `draw_turing_grid()` to clear the title and bottom knobs, and add a non-linear taper with sub-1% steps (`0.1%`, `0.2%`, `0.5%`, …) at low `PROB` for slowly evolving loops.
+- [ ] **`[READY]` Marbles (Marbly) & DRONE up to 64 steps** — expand `MARBLES_MAX_LEN` from `16` to `64` (~2.0 KiB SRAM, zero save breakage) with auto-following 16-step pages in `draw_marbles()` and 64-bar `DRONE` / `LFO` `MARBLES` renderers.
+- [ ] **`[READY]` Step Sequencer (`STEP`) up to 64 steps** — expand `NSTEPS` from `16` to `64` (+192 B SRAM, zero save breakage) with stacked multi-row 16-step grid rendering (`1..4` rows) in `draw_seq_step()`.
+- [ ] **`[READY]` Knob taper & low-end sensitivity audit** — audit other controls (LFO/DRONE depth, Marbles `DEJA VU`/`SPREAD`, short envelopes, FX mix, gentle `DISTORT` drive) for finer low-end resolution while keeping saved patch values backward-compatible.
+- [ ] **`[READY]` Gritty Tape Delay FX** — tape-style delay (`FX_TAPE_DELAY`, reusing `fx_slot_t.u.grain_buf`) with slewed pitch-warble time, soft-saturating feedback, wow/flutter/wear erosion, and reel-to-reel visual.
+- [ ] **`[READY]` Ring Modulator FX** — audio-rate stereo ring-mod effect (`FX_RING_MOD`) with log carrier frequency (optional key-tracking), continuous sine→diode-grit wave morph, stereo quadrature spread, and Lissajous/ring visual.
+- [ ] **`[READY]` Port of Mutable Instruments Rings (Voice + FX)** — wrap vendored MIT `rings` DSP (`third_party/vendor/mutable-instruments/rings/`) for modal/sympathetic/modulated-string synthesis **and** as an `FX_RINGS` slot processor (Plaits → Rings → Clouds).
+- [ ] **`[READY]` Hosted Web Sample Bank Manager** — publish `web/sampler/` to `gh-pages` (`/sampler/`) with GoatCounter and landing-page link so users can build and flash `CRSB` sample banks in the browser.
+- [ ] **`[READY]` Sampler multi-zone & portamento keyzone bugfix** — see Known / Tabled Issues above and `docs/FUTURE_TASKS.md`.
+
+### Needs User Input Before Starting (`[NEEDS INPUT]`)
+
+- [ ] **`[NEEDS INPUT]` Audio-rate modulation ("Audio-Rate LFO")** — needs architecture decision (global audio tap vs per-voice route, destinations, voice-cap tradeoff).
+- [ ] **`[NEEDS INPUT]` Unconventional Chorus / Phaser FX** — needs brainstorming & direction pick (BBD/tape-drift ensemble, barber-pole endless phaser, pitch/envelope resonator phaser, through-zero asymmetric flanger).
+- [ ] **`[NEEDS INPUT]` Unquantized Tape Sequencer (`SEQ`)** — needs UX/workflow alignment (screen placement, live `REC`/overdub/clear/loop-length flow, varispeed/reverse).
+- [ ] **`[NEEDS INPUT]` Curated factory sampler bank** — needs user-curated original / CC0 / license-safe recordings to replace/expand `crescent/sampler_bank.h`.
+- [ ] **`[NEEDS INPUT]` Multi-slot preset bank** — needs UX decision for slot browsing/naming/saving alongside 1-button `SAVE` and flash sector allocation.
+- [ ] **`[NEEDS INPUT]` `v1.0` launch & showcase video** — needs musical direction, preset selection, and script approval.
+- [ ] **`[NEEDS INPUT]` RemoteFM1 (`.rfm1`) iOS verification & listing** — requires physical iOS testing of `crescent-0.8.2.rfm1` and listing on `Quixotic7/RemoteFM1FW`.
+
+### Completed Post-Alpha Work
+
 - [x] **Live `STEP` sequencer editing while running** — edit cursor steps via `K1` independently of the playhead while transport plays, alongside `REC` live recording & LED feedback (`f7cea7f`), plus glitch-free append-only NOR `SAVE` (`40fc30f`).
