@@ -34,6 +34,7 @@ audio_aside = true             # render each audio half aside (2 KiB RAM, 0 late
 # USB audio in (FM-1 -> computer 44.1 kHz stereo recording as "CRESCENT FM-1"); usb_audio_out stays off.
 usb_audio_in = true
 usb_audio_out = false
+headphones = true              # PB5 headphone jack sense: mute internal speaker while USB audio is actively streaming
 crash_history = true           # crash records kept in flash (fm1_remote.py crashes): chasing a SIX-OP crash seen once
 
 # hw/trs_line.h: the TRS jack's line as a level (the analog clock input, GLO CLOCK SYNC): the app's one register

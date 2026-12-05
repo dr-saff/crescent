@@ -69,8 +69,10 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
 #if FELUCCA_UAC
         const int full = uac_full != 0;             /* USB audio full: the render at full level for the USB audio
                                                      * input, MASTER for the speaker after it (plat_usb_audio_full) */
+        const uint32_t out_gain = (full && uac.feed && plat_headphones() != 1) ? 0u : gain;
 #else
         const int full = 0;
+        const uint32_t out_gain = gain;
 #endif
         for (k = 0; k < HALF_FRAMES; k += REND_FRAMES) {
             if (radio_quiet) {                        /* the radio calibrating: no flash reads (radio.c) */
@@ -86,7 +88,7 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
             }
             if (radio_quiet)
                 continue;
-            uac_mix(o + 2u * k, REND_FRAMES, gain, master_pos, full, usb_play_q12);   /* the USB
+            uac_mix(o + 2u * k, REND_FRAMES, out_gain, master_pos, full, usb_play_q12);   /* the USB
                                                      * recording, then the computer's audio, then MASTER if full */
 #if FM1B_BT_AUDIO
 #ifdef APP_BT_FRAMES
