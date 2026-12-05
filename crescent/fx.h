@@ -27,6 +27,10 @@ extern const char *const FX_TD_TIME_NAMES[FX_TD_N_TIMES];
 int fx_td_time_idx(float k1);
 float fx_td_free_time_s(float k1);
 float fx_td_time_s(uint8_t sync_mode, float k1, float bpm);
+/* FX_RING_MOD: FREE (1 Hz .. 4096 Hz) or TRACK (0.25x .. 4.0x of last played MIDI note) */
+float fx_rm_free_hz(float k0);
+float fx_rm_track_ratio(float k0);
+void  fx_set_track_note(fx_state_t *fx, int note);
 /* FX_DISTORT helpers shared by fx.c DSP and app.c's live transfer-curve / knob-unit display */
 float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2);
 int   fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2);

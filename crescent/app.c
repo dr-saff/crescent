@@ -198,11 +198,11 @@ static const char *const LFODEST_NAMES[N_LFODEST] = {
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY"
+    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD"
 }; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral restricted to one slot. */
 static const uint8_t FX_ORDER[N_FX] = {
     FX_NONE, FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP,
-    FX_CLOUDY_SPECTRAL, FX_GRAIN_BEADS, FX_PINGPONG, FX_TAPE_DELAY, FX_REVERB
+    FX_CLOUDY_SPECTRAL, FX_GRAIN_BEADS, FX_PINGPONG, FX_TAPE_DELAY, FX_REVERB, FX_RING_MOD
 };
 static int fx_order_pos(uint8_t algo)
 {
@@ -212,6 +212,7 @@ static int fx_order_pos(uint8_t algo)
 }
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
 static const char *const TAPE_MODE_NAMES[N_TAPE_MODE] = {"FREE", "SYNC"};
+static const char *const RM_MODE_NAMES[N_RM_MODE] = {"FREE", "TRACK"};
 /* K4 is free on distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
 static const char *const FX_K_LABELS[N_FX][4] = {
     {"DRIVE", "LEVEL", "TONE", ""},
@@ -224,6 +225,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"DECAY", "LO DAMP", "HI DAMP", "WIDTH"},    /* REVERB */
     {"", "", "", ""},                            /* NONE (bypass) */
     {"TIME", "FEEDBACK", "WEAR", "TONE"},        /* TAPE DELAY */
+    {"FREQ", "WAVE", "SPREAD", "TONE"},          /* RING MOD */
 };
 static const char *const DIST_CRUSH_LABELS[4] = {"RATE", "LEVEL", "BITS", "TONE"};
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
@@ -876,6 +878,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_DIST - 1);
         else if (patch.fx_algo == FX_TAPE_DELAY)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_TAPE_MODE - 1);
+        else if (patch.fx_algo == FX_RING_MOD)
+            patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else
             patch.fx_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
         break;
@@ -896,6 +900,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_DIST - 1);
         else if (patch.fx2_algo == FX_TAPE_DELAY)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_TAPE_MODE - 1);
+        else if (patch.fx2_algo == FX_RING_MOD)
+            patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else
             patch.fx2_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
         break;
@@ -1547,6 +1553,12 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
             touch_param(TAPE_MODE_NAMES[*dist]);
             return 1;
         }
+        if (*algo == FX_RING_MOD) {
+            uint8_t cur_rm = (*dist == RM_TRACK) ? RM_TRACK : RM_FREE;
+            *dist = (uint8_t)step_enum(cur_rm, e, N_RM_MODE);
+            touch_param(RM_MODE_NAMES[*dist]);
+            return 1;
+        }
         if (fx_has_pitch_freeze(*algo)) {
             *pitch = (int8_t)clampi((int32_t)*pitch + e, -24, 24);
             touch_param("PITCH");
@@ -2052,6 +2064,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         fx_job_patch = patch;
         fx_job_n = n;
         cpu2_do_v3 = 0;
+        if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD) {
+            int vi, best_note = NOTE_NONE;
+            uint32_t best_age = 0u;
+            for (vi = 0; vi < POLY; vi++) {
+                if (voices[vi].note != NOTE_NONE && voices[vi].gate_on &&
+                    (best_note == NOTE_NONE || voices[vi].age >= best_age)) {
+                    best_note = voices[vi].note;
+                    best_age = voices[vi].age;
+                }
+            }
+            if (best_note != NOTE_NONE) fx_set_track_note(&fx, best_note);
+        }
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
         while (off < n) {
             uint32_t sub = n - off;
@@ -5027,6 +5051,111 @@ static void draw_tape_delay_knobs(int slot)
     knob_pct(2, "WEAR", fx_slot_k(slot, 2));
     knob_pct(3, "TONE", fx_slot_k(slot, 3));
 }
+
+/* RING MOD: dual polar sideband-interference rings. Lobe count scales with carrier FREQ, lobe shape morphs
+ * sine -> triangle -> notched diode teeth with WAVE, second ring shifts angularly by SPREAD (0..180 deg),
+ * and radial depth blooms with live input/wet audio. */
+static float rm_viz_wave(float a, float wave)
+{
+    float s = fm_sinf(a);
+    float ph = a * (1.0f / FM_TWO_PI);
+    float u, tri;
+    ph -= fm_floorf(ph);
+    u = ph + 0.25f;
+    if (u >= 1.0f) u -= 1.0f;
+    tri = 1.0f - 4.0f * fm_fabsf(u - 0.5f);
+    if (wave <= 0.5f) return s + (tri - s) * (wave * 2.0f);
+    {
+        float w = (wave - 0.5f) * 2.0f;
+        float sq = fm_clampf(s * 4.5f, -1.0f, 1.0f);
+        sq = sq * (1.5f - 0.5f * sq * sq);
+        return tri + (sq - tri) * w;
+    }
+}
+static void draw_fx_ring_mod(int slot)
+{
+    const fx_slot_t *fs = &fx.slot[slot];
+    float k0 = fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f);
+    float wave = fm_clampf(fx_slot_k_eff(slot, 1), 0.0f, 1.0f);
+    float spread = fm_clampf(fx_slot_k_eff(slot, 2), 0.0f, 1.0f);
+    float tone = fm_clampf(fx_slot_k_eff(slot, 3), 0.0f, 1.0f);
+    int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
+    float env = fm_sqrtf(fm_clampf((fs->env_wet + fs->env_in) * 6.0f, 0.0f, 1.0f));
+    const int32_t cx = 120, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
+    const float r0 = 30.0f;
+    float lobes = (float)(2 + (int)(k0 * 7.0f + 0.5f)); /* 2..9 crisp symmetric carrier lobes */
+    float mod_d = 6.0f + 13.0f * (0.25f + 0.75f * env);
+    float spin = fx_wet_phase[slot] * (0.4f + 2.2f * k0);
+    int32_t i, px = 0, py = 0, rxp = 0, ryp = 0;
+    uint16_t col_l = live ? CR_YELLOW : (tone > 0.35f ? CR_YELLOW_DIM : C_GRAY);
+    uint16_t col_r = live ? CR_GREEN : CR_GREEN_DIM;
+
+    /* Subtle reference carrier circle + center node */
+    for (i = 0; i < 64; i++) {
+        float a = FM_TWO_PI * (float)i / 64.0f;
+        fx_pset(cx + (int32_t)fm_floorf(r0 * fm_cosf(a) + 0.5f),
+                cy + (int32_t)fm_floorf(r0 * fm_sinf(a) + 0.5f), C_LINE);
+    }
+    fx_pset(cx, cy, live ? CR_WHITE : C_DIM);
+
+    /* Right quadrature sideband ring (drawn behind Left when SPREAD > 3%) */
+    if (spread > 0.03f) {
+        float ph_off = spread * 3.14159265f; /* 0..180 deg quadrature shift */
+        for (i = 0; i <= 96; i++) {
+            float a = FM_TWO_PI * (float)i / 96.0f;
+            float m = rm_viz_wave(a * lobes + spin + ph_off, wave);
+            float rr = r0 + mod_d * m;
+            int32_t x = cx + (int32_t)fm_floorf(rr * fm_cosf(a) + 0.5f);
+            int32_t y = cy + (int32_t)fm_floorf(rr * fm_sinf(a) + 0.5f);
+            if (i > 0) cv_line(rxp, ryp, x, y, col_r);
+            rxp = x; ryp = y;
+        }
+    }
+
+    /* Left primary sideband ring */
+    for (i = 0; i <= 96; i++) {
+        float a = FM_TWO_PI * (float)i / 96.0f;
+        float m = rm_viz_wave(a * lobes + spin, wave);
+        float rr = r0 + mod_d * m;
+        int32_t x = cx + (int32_t)fm_floorf(rr * fm_cosf(a) + 0.5f);
+        int32_t y = cy + (int32_t)fm_floorf(rr * fm_sinf(a) + 0.5f);
+        if (i > 0) cv_line(px, py, x, y, col_l);
+        px = x; py = y;
+    }
+}
+
+static void draw_ring_mod_knobs(int slot)
+{
+    uint8_t rm = (fx_slot_dist(slot) == RM_TRACK) ? RM_TRACK : RM_FREE;
+    float k0 = fx_slot_k(slot, 0);
+    char t0[16];
+    if (rm == RM_TRACK) {
+        int32_t r100 = (int32_t)(fx_rm_track_ratio(k0) * 100.0f + 0.5f);
+        char f[4];
+        t0[0] = 'x'; t0[1] = 0;
+        itoa_dec(r100 / 100, t0 + 1);
+        str_append(t0, ".");
+        f[0] = (char)('0' + (r100 / 10) % 10);
+        f[1] = (char)('0' + r100 % 10);
+        f[2] = 0;
+        str_append(t0, f);
+        knob(0, "RATIO", k0, t0);
+    } else {
+        float hz = fx_rm_free_hz(k0);
+        if (hz < 9.95f) {
+            int32_t d10 = (int32_t)(hz * 10.0f + 0.5f);
+            char f[4];
+            itoa_dec(d10 / 10, t0); str_append(t0, ".");
+            itoa_dec(d10 % 10, f); str_append(t0, f); str_append(t0, "Hz");
+        } else {
+            fmt_hz_short(t0, hz);
+        }
+        knob(0, "FREQ", k0, t0);
+    }
+    knob_pct(1, "WAVE", fx_slot_k(slot, 1));
+    knob_pct(2, "SPREAD", fx_slot_k(slot, 2));
+    knob_pct(3, "TONE", fx_slot_k(slot, 3));
+}
 /* CLOUDY STRETCH (Tape + Bracket): plots the real captured audio buffer (oldest left -> newest right)
  * with a crisp [ ] scrub bracket for K1 POSITION & K2 SIZE, a green playhead sweeping at pitch speed,
  * and subtle diffuser mist dots past 75% K4 TEXTURE. FREEZE locks the waveform in place and lights it green. */
@@ -5247,6 +5376,11 @@ static void draw_fx_screen(int slot)
         const char *mode = TAPE_MODE_NAMES[tm];
         cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_WHITE);
         algo_knob("MODE", (float)tm, mode);
+    } else if (algo == FX_RING_MOD) {
+        uint8_t rm = (dist == RM_TRACK) ? RM_TRACK : RM_FREE;
+        const char *mode = RM_MODE_NAMES[rm];
+        cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_WHITE);
+        algo_knob("MODE", (float)rm, mode);
     } else if (fx_has_pitch_freeze(algo)) {
         char pt[16];
         fmt_pitch_st(pt, pitch);
@@ -5270,6 +5404,7 @@ static void draw_fx_screen(int slot)
     case FX_GRAIN_BEADS: draw_fx_beads(slot); break;
     case FX_PINGPONG: draw_fx_pingpong(slot); break;
     case FX_TAPE_DELAY: draw_fx_tape_delay(slot); break;
+    case FX_RING_MOD: draw_fx_ring_mod(slot); break;
     case FX_REVERB: draw_fx_reverb(slot); break;
     default: draw_fx_distort(slot); break;
     }
@@ -5280,6 +5415,7 @@ static void draw_fx_screen(int slot)
     else if (algo == FX_CLOUDY_SPECTRAL) draw_cloudy_spectral_knobs(slot);
     else if (algo == FX_DISTORT) draw_dist_knobs(slot);
     else if (algo == FX_TAPE_DELAY) draw_tape_delay_knobs(slot);
+    else if (algo == FX_RING_MOD) draw_ring_mod_knobs(slot);
     else if (algo == FX_PINGPONG) {
         knob(0, "TIME", fx_slot_k(slot, 0), FX_PP_TIME_NAMES[fx_pp_time_idx(fx_slot_k(slot, 0))]);
         for (i = 1; i < 4; i++) knob_pct(i, FX_K_LABELS[FX_PINGPONG][i], fx_slot_k(slot, (int)i));

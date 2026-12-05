@@ -23,6 +23,8 @@ static void fx_slot_init(fx_slot_t *s)
     s->td_hp = 0.0f;
     s->td_hiss_lp = 0.0f;
     s->td_drop_env = 1.0f;
+    s->rm_phase = 0.0f;
+    s->rm_lp[0] = s->rm_lp[1] = 0.0f;
     s->rv_lc[0] = s->rv_lc[1] = 0.0f;
     s->last_algo = 0xFFu; /* force fx_slot_ensure_mode() on first block */
     s->grain_gain = 1.0f;
@@ -47,6 +49,13 @@ void fx_init(fx_state_t *fx)
     fx_slot_init(&fx->slot[1]);
     fx->dc_x[0] = fx->dc_x[1] = 0.0f;
     fx->dc_y[0] = fx->dc_y[1] = 0.0f;
+    fx->rm_track_hz = 261.6256f; /* C4 default until first note plays */
+}
+
+void fx_set_track_note(fx_state_t *fx, int note)
+{
+    if (note >= 0 && note <= 127)
+        fx->rm_track_hz = 440.0f * fm_exp2f((float)(note - 69) * (1.0f / 12.0f));
 }
 
 /* Dreadbox Typhon / Sinevibes FX1-inspired Distortion & Bit Crush suite:
@@ -375,6 +384,73 @@ static void fx_tape_delay(fx_slot_t *s, float target, float fb_gain, float wear,
     *r_out = dry_r + (wr - dry_r) * mix;
 }
 
+/* ------------------------------------------------------------------------ stereo ring modulator --- */
+/* Audio-rate stereo ring modulator & vintage diode-bridge waveshaper (zero delay buffer needed).
+ * K1 FREQ (FREE 1 Hz..4096 Hz log sweep, or TRACK 0.25x..4.0x ratio of last MIDI note via ALGO),
+ * K2 WAVE (sine -> triangle -> soft-clipped square + nonlinear diode bridge),
+ * K3 SPREAD (0..180 deg stereo quadrature carrier phase offset),
+ * K4 TONE (post-mod low-pass warmth), SELECT MIX. */
+float fx_rm_free_hz(float k0)
+{
+    return fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 12.0f); /* 1.0 Hz .. 4096 Hz */
+}
+float fx_rm_track_ratio(float k0)
+{
+    return 0.25f * fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 4.0f); /* 0.25x .. 4.0x */
+}
+static inline float fx_rm_diode(float a)
+{
+    if (a <= 0.08f) return 0.0f;
+    {
+        float d = a - 0.08f;
+        return (d * d) / (0.35f + 0.65f * a);
+    }
+}
+static inline float fx_rm_ch(float in, float ph, float wave)
+{
+    float s = fx_fast_sin01(ph);
+    float sin_v = 0.225f * (s * fm_fabsf(s) - s) + s; /* <0.1% error smooth sine */
+    float u = ph + 0.25f;
+    float tri_v, car, ideal;
+    if (u >= 1.0f) u -= 1.0f;
+    tri_v = 1.0f - 4.0f * fm_fabsf(u - 0.5f);
+    if (wave <= 0.5f) {
+        car = sin_v + (tri_v - sin_v) * (wave * 2.0f);
+        return in * car;
+    } else {
+        float w = (wave - 0.5f) * 2.0f;
+        float sq = fm_clampf(sin_v * 4.5f, -1.0f, 1.0f);
+        float diode_v;
+        sq = sq * (1.5f - 0.5f * sq * sq);
+        car = tri_v + (sq - tri_v) * w;
+        ideal = in * car;
+        diode_v = 0.65f * (fx_rm_diode(fm_fabsf(in + car)) - fx_rm_diode(fm_fabsf(in - car)));
+        return ideal + (diode_v - ideal) * w;
+    }
+}
+static void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
+                        float dry_l, float dry_r, float *l_out, float *r_out, float *wet_aud)
+{
+    float ph_l = s->rm_phase;
+    float ph_r = ph_l + 0.5f * spread;
+    float wl, wr;
+    if (ph_r >= 1.0f) ph_r -= 1.0f;
+    s->rm_phase += ph_inc;
+    if (s->rm_phase >= 1.0f) s->rm_phase -= fm_floorf(s->rm_phase);
+
+    wl = fx_rm_ch(dry_l, ph_l, wave);
+    wr = fx_rm_ch(dry_r, ph_r, wave);
+    if (c_lp < 0.99f) {
+        s->rm_lp[0] += c_lp * (wl - s->rm_lp[0]);
+        s->rm_lp[1] += c_lp * (wr - s->rm_lp[1]);
+        wl = s->rm_lp[0];
+        wr = s->rm_lp[1];
+    }
+    *wet_aud = 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix;
+    *l_out = dry_l + (wl - dry_l) * mix;
+    *r_out = dry_r + (wr - dry_r) * mix;
+}
+
 /* The grain engine shared by Cloudy Granular (FX_GRAIN_CLOUD) and Beady (FX_GRAIN_BEADS): writes `in` into the
  * capture ring (unless frozen), spawns a new grain at `rate_hz` into whichever pool slot just finished, each one
  * centered `center_back` samples into the past with randomized jitter, and overlap-adds through a Hann window. */
@@ -532,6 +608,9 @@ static void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, fl
             s->dist_hp1[c] = s->dist_hp2[c] = s->dist_lp[c] = 0.0f;
             s->crush_phase[c] = s->crush_hold[c] = 0.0f;
         }
+    } else if (algo == FX_RING_MOD) {
+        s->rm_phase = 0.0f;
+        s->rm_lp[0] = s->rm_lp[1] = 0.0f;
     } else {
         uint32_t j;
         uint32_t *w = (uint32_t *)s->mem.grain_buf;
@@ -604,7 +683,7 @@ static void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
 
 static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_dist, int8_t pitch_i,
                                   uint8_t fx_freeze, const float base_k[4], float base_mix, float tempo_bpm,
-                                  float *buf_l, float *buf_r, int mono_in,
+                                  float track_hz, float *buf_l, float *buf_r, int mono_in,
                                   const float *lfo, int sl, float dr0, float dr1, int sd, uint32_t n)
 {
     float cur_k[4] = {base_k[0], base_k[1], base_k[2], base_k[3]};
@@ -715,10 +794,12 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         float pp_target = 0.0f, pp_fb = 0.0f, pp_c = 0.5f, pp_w = 0.5f;
         float td_target = 11025.0f, td_fb = 0.0f, td_wear = 0.0f, td_clp = 0.5f, td_chp = 0.015f;
         uint8_t td_sync = (base_dist == TAPE_SYNC) ? TAPE_SYNC : TAPE_FREE;
+        float rm_inc = 0.001f, rm_wave = 0.0f, rm_spread = 0.0f, rm_clp = 1.0f;
+        uint8_t rm_track = (base_dist == RM_TRACK) ? RM_TRACK : RM_FREE;
         int d_hp = 0;
         float d_tone_a = 0.0f, d_drive = 1.0f, d_cstep = 1.0f, d_clevels = 0.0f, d_cgain = 1.0f;
-        if (fx_algo == FX_DISTORT && !has_mod && base_mix <= 0.001f) {
-            /* Zero-CPU fast bypass for Distortion when MIX == 0 and unmodulated */
+        if ((fx_algo == FX_DISTORT || fx_algo == FX_RING_MOD) && !has_mod && base_mix <= 0.001f) {
+            /* Zero-CPU fast bypass for Distortion/Ring Mod when MIX == 0 and unmodulated */
             for (i = 0; i < n; i += 8u) {
                 float mag = mono_in ? fm_fabsf(buf_l[i]) : 0.5f * (fm_fabsf(buf_l[i]) + fm_fabsf(buf_r[i]));
                 fx_env_step(&s->env_in, mag, 0.11f, 0.00176f);
@@ -751,6 +832,13 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             td_wear = wear;
             td_clp = 0.10f + 0.85f * eff_tone * eff_tone;
             td_chp = 0.008f + 0.008f * wear;
+        } else if (fx_algo == FX_RING_MOD) {
+            float hz = rm_track == RM_TRACK ? (track_hz * fx_rm_track_ratio(base_k[0])) : fx_rm_free_hz(base_k[0]);
+            float tone = fm_clampf(base_k[3], 0.0f, 1.0f);
+            rm_inc = fm_clampf(hz, 0.5f, 16000.0f) * (1.0f / 44100.0f);
+            rm_wave = fm_clampf(base_k[1], 0.0f, 1.0f);
+            rm_spread = fm_clampf(base_k[2], 0.0f, 1.0f);
+            rm_clp = tone >= 0.98f ? 1.0f : (0.04f + 0.94f * tone * tone);
         } else {
             fx_dist_prep(cur_dist, base_k[0], base_k[2], base_k[3],
                          &d_hp, &d_tone_a, &d_drive, &d_cstep, &d_clevels, &d_cgain);
@@ -810,6 +898,13 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                         td_wear = wear;
                         td_clp = 0.10f + 0.85f * eff_tone * eff_tone;
                         td_chp = 0.008f + 0.008f * wear;
+                    } else if (fx_algo == FX_RING_MOD) {
+                        float hz = rm_track == RM_TRACK ? (track_hz * fx_rm_track_ratio(cur_k[0])) : fx_rm_free_hz(cur_k[0]);
+                        float tone = fm_clampf(cur_k[3], 0.0f, 1.0f);
+                        rm_inc = fm_clampf(hz, 0.5f, 16000.0f) * (1.0f / 44100.0f);
+                        rm_wave = fm_clampf(cur_k[1], 0.0f, 1.0f);
+                        rm_spread = fm_clampf(cur_k[2], 0.0f, 1.0f);
+                        rm_clp = tone >= 0.98f ? 1.0f : (0.04f + 0.94f * tone * tone);
                     }
                 }
             }
@@ -854,6 +949,14 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                     fx_env_step(&s->env_wet, wet_aud, 0.105f, 0.00096f);
                 }
                 break;
+            case FX_RING_MOD:
+                fx_ring_mod(s, rm_inc, rm_wave, rm_spread, rm_clp, cur_mix, dl, dr, &ol, &or_, &wet_aud);
+                if ((i & 7u) == 0u) {
+                    float mag_in = mono_in ? fm_fabsf(dl) : 0.5f * (fm_fabsf(dl) + fm_fabsf(dr));
+                    fx_env_step(&s->env_in, mag_in, 0.11f, 0.00176f);
+                    fx_env_step(&s->env_wet, wet_aud, 0.105f, 0.00144f);
+                }
+                break;
             default:
                 ol = fx_distort_ch(s, 0, cur_dist, d_drive, cur_k[1], cur_mix,
                                    d_hp, d_tone_a, d_cstep, d_clevels, d_cgain, dl);
@@ -894,12 +997,12 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
 
     /* Slot 0: FX1 (mono voice input -> stereo L/R). */
     fx_slot_process_block(&fx->slot[0], fx1_algo, p_in->fx_dist_type, p_in->fx_pitch, p_in->fx_freeze,
-                          p_in->fx_k, p_in->fx_mix, p_in->tempo_bpm, out_l, dry_and_r, 1,
+                          p_in->fx_k, p_in->fx_mix, p_in->tempo_bpm, fx->rm_track_hz, out_l, dry_and_r, 1,
                           lfo, fx_dest_slot0(lfo_dest), dr0, dr1, fx_dest_slot0(dr_dest), n);
 
     /* Slot 1: FX2 / HOME (stereo L/R -> stereo L/R in series after FX1). */
     fx_slot_process_block(&fx->slot[1], fx2_algo, p_in->fx2_dist_type, p_in->fx2_pitch, p_in->fx2_freeze,
-                          fx2_k, p_in->reverb_send, p_in->tempo_bpm, out_l, dry_and_r, 0,
+                          fx2_k, p_in->reverb_send, p_in->tempo_bpm, fx->rm_track_hz, out_l, dry_and_r, 0,
                           lfo, fx_dest_slot1(lfo_dest), dr0, dr1, fx_dest_slot1(dr_dest), n);
 
     /* Master 10 Hz stereo DC blocker (runs on Core 2 after FX2 to eliminate asymmetric engine/granular drift). */

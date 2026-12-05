@@ -1,0 +1,86 @@
+# Ring Modulator FX (FX_RING_MOD = 10): FREE (1 Hz..4 kHz) & TRACK (key-tracked carrier ratio),
+# sine -> triangle -> diode-bridge wave morph, stereo quadrature spread, post-LPF tone, and SAVE+reboot.
+wait 2200
+
+# Turn off default TURING arp for clean manual notes
+tap ARP
+turn PRESET -3
+wait 30
+expect arp_mode 0
+
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 3 clicks (incl peek) -> pos 10 (FX_RING_MOD = 10)
+tap FX
+turn PRESET -4
+wait 30
+expect fx_algo 10
+shot fx_ring_mod_menu.png
+wait 1100
+
+# Set MIX 80% (+20 clicks from 40%), FREQ ~55% (audio-rate), WAVE 0% (pure sine), SPREAD 50% (90 deg quad), TONE 80%
+turn SELECT 20
+turn K1 25
+turn K2 -45
+turn K3 -20
+turn K4 20
+wait 1100
+peakreset
+key 7 down
+wait 400
+shot fx_ring_mod_sine.png
+key 7 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Morph WAVE to 100% (soft-clipped square + vintage diode bridge), high FREQ, full SPREAD
+turn K1 25
+turn K2 100
+turn K3 50
+wait 1100
+peakreset
+key 12 down
+wait 400
+shot fx_ring_mod_diode.png
+key 12 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Toggle TRACK mode via ALGORITHM encoder (tracks last played MIDI note ratio)
+turn ALGO 1
+wait 30
+turn K1 -30
+wait 1100
+peakreset
+key 0 down
+wait 300
+key 0 up
+key 14 down
+wait 350
+shot fx_ring_mod_track.png
+key 14 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Verify FX_RING_MOD in FX2 (HOME): REVERB (pos 9) -> +2 clicks (incl peek) -> RING MOD (pos 10)
+tap HOME
+turn PRESET 2
+wait 30
+expect fx2_algo 10
+turn SELECT 20
+wait 1100
+peakreset
+tapkey 7
+wait 600
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# SAVE + reboot preserves FX_RING_MOD on both slots
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 50
+expect fx_algo 10
+expect fx2_algo 10
