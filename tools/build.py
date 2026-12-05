@@ -1727,6 +1727,7 @@ def build_host():
                             "-DTEST", "-DPLAT_HOST"], out / "cxx", cxx_inc)
     base_c_flags = ["-O2", "-ffp-contract=off", "-std=c99", "-Wall", "-Wextra", "-Wno-unused-function",
                     "-Wno-unused-parameter", "-DPLAT_HOST", *opt_flags(), f"-DFM1B_BUILD={build_id():#010x}u",
+                    *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION),
                     *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
                     *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []), *["-DFM1B_WIFI=1"] * WIFI,
                     *(f"-I{d}" for d in (SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
@@ -1893,7 +1894,8 @@ def build_web():
                            *(f"-DFM1B_EMU_{p.upper()}=1" for p in parts), *["-DFM1B_BLE=1"] * BLE,
                            *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
                            *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []),
-                           *["-DFM1B_WIFI=1"] * WIFI, *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION),
+                           *["-DFM1B_WIFI=1"] * WIFI, f"-DFM1B_BUILD={build_id():#010x}u",
+                           *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION),
                            *(f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
                                                 *(APP / d for d in CONF.get("include", [])))),
                            *wf, "-c", str(SRC / "web" / "emu" / "emu_web.c"), "-o", str(emu_web_o)],
@@ -1904,7 +1906,8 @@ def build_web():
         cmd = ["em++", *link_flags, str(emu_web_o), *o2_objs, *cxx_objs, *web_link_files]
     else:
         cmd = ["emcc", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function", "-Wno-unused-parameter",
-               "-Wno-unused-variable", *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION), *link_flags,
+               "-Wno-unused-variable", f"-DFM1B_BUILD={build_id():#010x}u",
+               *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION), *link_flags,
                *(f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
                                     *(APP / d for d in CONF.get("include", [])))),
                str(SRC / "web" / "emu" / "emu_web.c"), *o2_objs, *web_link_files]

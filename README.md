@@ -27,9 +27,9 @@
   - Flash-backed polyphonic **Sampler** (factory bank built in; upload custom multi-sample banks via `web/sampler/`)
 - **6-Mode Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with pre-filter overdrive (`DRIVE`), envelope amount (`SELECT`), and key tracking.
 - **Continuous-Shape ADSR (`ENV`):** Smooth exponential → linear → logarithmic envelope shaping (`SELECT`).
-- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing** (homage to **Music Thing Modular Turing Machine**), **Marbly** (homage to **Mutable Instruments Marbles**), looping **ASR**, and 16-step **Steps**, routing to filter cutoff, oscillator K1–K4/KS/KA, or FX K1–K4/KS/KA (Mix & Pitch/Curve).
+- **6-Shape LFO (`LFO`):** Triangle, Square, **Turing** (homage to **Music Thing Modular Turing Machine**), **Marbly** (homage to **Mutable Instruments Marbles**), looping **ASR**, and 16-step **Steps**, modulating controls across Oscillator, Filter, Envelope, Master FX, Global Reverb, Arp/Drone, and Step Sequencer.
 - **Generative Sequencers & Arpeggiators (`SEQ` / `ARP`):**
-  - `SEQ`: Live **Keys** (with chord hold) and 16-step polyphonic **Step** sequencer (`SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`).
+  - `SEQ`: Live **Keys** (with chord hold) and 16-step polyphonic **Step** sequencer (`SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`, up to 12 notes per step).
   - `ARP`: **Arp**, **Turing** (homage to **Music Thing Modular Turing Machine** — mutating shift-register sequencer), **Raintree** (inspired by the **Runions et al. 2007** space-colonization tree-growth algorithm), **Marbly** (homage to **Mutable Instruments Marbles** — Deja Vu clusters + Beta pitch shaper), and **Drone** (latched chord + dedicated Marbly modulator). Switching Arp modes or pressing `PLAY/STOP` keeps your held notes (`GLO → PANIC` clears all).
 - **Dual-Core Stereo Master FX (`FX`) + Full Global Cloudy Reverb (`HOME`):**
   - **`HOME` — Global Cloudy Reverb** (homage to **Mutable Instruments Clouds**): Runs after every master FX with full controls (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width) and live acoustic-ring visualization.
@@ -47,6 +47,34 @@
   - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (Distort curve, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
   - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** without shifting octave.
 - **USB MIDI**, 3-voice Poly / Mono / Unison x2 / Unison x3 and live performance monitor (`GLO → PERF`), and dual-core audio rendering (voices on Core 1, master FX + global Reverb on Core 2).
+
+---
+
+## Releases
+
+### `v0.7` (Current)
+
+- **Features & Improvements:**
+  - **Full-synth LFO & Drone modulation:** Added 21 new modulation destinations (35 total) covering Filter (Reso, Drive, Key Track, Env Amt), Envelope (Attack, Decay, Sustain, Release, Shape), Global Reverb (Mix, Decay, Lo/Hi Damp, Width), Arp/Drone (`K1`–`K4`, `SELECT`), and Step Sequencer (Length, Rate), with full-screen destination pickers.
+  - **Step Sequencer:** Increased polyphony from 4 to **12 notes per step**.
+  - **Visualizations:**
+    - **Marbly:** Compact scrolling/zooming vertical piano roll on the right edge showing the targeted note range (`BIAS`/`SPREAD`) and lighting keys green on impact.
+    - **Filter (`EDIT`):** Live 56-band log-frequency spectrum aligned 1:1 with a real-time filter response curve driven by `ENV` and `LFO`.
+    - **Raintree:** Luminous drop highlights propagating along connected branches with linger decay.
+    - **FX Screens:** Ping Pong `TONE` vertical shift, Cloudy Looping Delay `SIZE`/`TEXTURE` stick scaling, Cloudy Granular dry/wet color separation, Cloudy Stretch tape+bracket view, and borderless full-area visualizations.
+    - **Oscillators:** Single-line alphabetical `PLAITY` menu, faster zero-crossing-synced waveforms, and static cached Sampler waveform.
+  - **Hardware UX & Feedback:** Subtle keyboard LED flicker on notes played by the arpeggiators (distinguishing them from steady held keys), non-intrusive title-bar status notifications (`FREEZE ON/OFF`, `SAVED`, `PLAY`/`STOP`, `REC`), clean 2-state unsaved `SAVE` LED blink, and `HOME` Reverb `LO DAMP`/`HI DAMP` on `K2`/`K3`.
+  - **Versioning & Installer:** Release version and build ID shown in `GLO → PERF`; Web Installer displays the firmware version before flashing and supports reverting to previous releases.
+- **Bug Fixes:**
+  - Synced all FX screen visualizations immediately with knob positions, live modulation, and mode switches (eliminating initial jump on first knob touch and the `TEXTURE = 75%` jump in Cloudy Looping Delay).
+  - Fixed event-driven redraws on `TURING` and stepped screens to remove playhead lag and DMA beat jitter.
+  - Fixed preserving knob positions when swapping oscillator, FX, or filter types, and allowed deselecting individual held notes while holding another key.
+  - Cleared stale Raintree branch highlights on screen entry, hid unmapped `ALGORITHM` popup dials, dismissed open destination lists on page navigation, and fixed Sampler stuck redraw flag.
+  - Opened default first-boot filter (18 kHz, no default LFO route), disabled unfinished USB audio in/out, and kept the update loader under `m-bootloader`'s size limit.
+
+### `v0.1.0`
+
+- Initial dual-core FM-1 firmware bring-up: 24 Plaity engines + Sampler, 6-mode filter, ADSR, 6-shape LFO, Arp / Turing / Raintree / Marbly / Drone, Distort / Cloudy (Granular, Stretch, Looping Delay, Spectral) / Beady / Ping Pong FX, Global Cloudy Reverb, and WebAssembly emulator / Web MIDI installer.
 
 ---
 

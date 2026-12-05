@@ -20,8 +20,14 @@ else
     PKG="$APP/build/$NAME-$V.fwsc"
 fi
 "$PY" "$HERE/tools/build.py" "$APP" --web --release "$V"
-"$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site"
 REMOTE="$(git -C "$APP" remote get-url origin)"
+PREV_TMP="$(mktemp -d)"
+trap 'rm -rf "$PREV_TMP"' EXIT
+if git clone -q --depth 1 -b gh-pages "$REMOTE" "$PREV_TMP/gh" 2>/dev/null && [ -d "$PREV_TMP/gh/firmware" ]; then
+    "$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site" --prev-dir "$PREV_TMP/gh/firmware"
+else
+    "$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site"
+fi
 SHA="$(git -C "$APP" rev-parse --short HEAD)"
 cd "$APP/build/site"
 rm -rf .git

@@ -49,6 +49,15 @@
   .opt input { margin-top: 6px; accent-color: var(--accent); }
   .backup { border: 2px solid var(--accent); border-radius: 10px; padding: 12px 14px; margin: 0 0 16px; }
   .backup strong { color: var(--accent); }
+  .verbox { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -10px 0 20px;
+            padding: 10px 14px; border-radius: 10px;
+            border: 1px solid color-mix(in srgb, var(--dim) 40%, transparent); }
+  .verbox .vertag { font-size: 15px; }
+  .verbox .verbadge { font-size: 12px; font-weight: 600; color: var(--accent); margin-left: 6px; }
+  .verbox .verpick { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; color: var(--dim); }
+  .verbox select { font: inherit; font-size: 13px; color: var(--fg); background: var(--bg);
+                   border: 1px solid var(--dim); border-radius: 6px; padding: 4px 8px; }
+  #confirmver { font-weight: 600; color: var(--accent); }
   dialog { max-width: 440px; border: 0; border-radius: 12px; padding: 24px; background: var(--bg); color: var(--fg);
            box-shadow: 0 8px 40px rgba(0, 0, 0, .35); }
   dialog::backdrop { background: rgba(0, 0, 0, .45); }
@@ -62,6 +71,13 @@
 <main>
   <button type="button" class="lang" id="lang" lang="ja">日本語</button>
   <h1>Install {{NAME}}</h1>
+  <div id="verbox" class="verbox">
+    <span class="vertag"><span data-t="verlabel">Firmware version</span>: <strong id="vernum"></strong><span id="verbadge" class="verbadge"></span></span>
+    <span id="verpickwrap" class="verpick" hidden>
+      <label for="verpick" data-t="verpick">Version:</label>
+      <select id="verpick"></select>
+    </span>
+  </div>
   <p data-t="intro">Connect the FM-1 by USB, then press Install. It works in Chrome or Edge; the browser asks once to allow MIDI: allow it.</p>
   <p data-t="warn">Do not unplug the USB cable while writing.</p>
   <p class="small" data-t="direct"></p>
@@ -115,6 +131,7 @@
 <dialog id="confirm" aria-labelledby="confirmh">
   <form method="dialog">
     <h2 id="confirmh" data-t="confirmh"></h2>
+    <p id="confirmver"></p>
     <p class="backup"><strong data-t="bakh">Back up first.</strong> <span data-t="confirmbak"></span>
       <a class="baklink" href="../backup/" target="_blank" rel="noopener"><span data-t="backuplink"></span><span class="sr" data-t="newtab"> (opens in a new tab)</span></a></p>
     <p class="opt"><input type="checkbox" id="bakok"><label for="bakok" data-t="bakok"></label></p>
@@ -199,6 +216,8 @@ const TEXT = {
     res22: "書き込んだ内容の確認に失敗しました。", resload: "{{RES_JA}}のファイルを読み込めませんでした。ページを再読み込みしてください。",
     resnoreturn: "インストール後、FM-1 が応答しませんでした。", reslost: "USB の接続が切れました。",
     resother: "エラーコード ",
+    verlabel: "ファームウェアバージョン", verlatest: "（最新）", verolder: "（以前のバージョン）",
+    verpick: "バージョン:", verloading: "読み込み中", confirmver: "書き込み対象: {ver}",
   },
   en: {
     intro: "Connect the FM-1 by USB, then press Install. It works in Chrome or Edge; the browser asks once to allow MIDI: allow it.",
@@ -266,6 +285,8 @@ const TEXT = {
     res22: "what was written did not check.", resload: "the file of {{RES}} did not load. Reload the page.",
     resnoreturn: "the FM-1 did not answer after the update.", reslost: "the USB connection was lost.",
     resother: "error code ",
+    verlabel: "Firmware version", verlatest: "(latest)", verolder: "(previous release)",
+    verpick: "Version:", verloading: "Loading", confirmver: "Installing: {ver}",
   },
 };
 let lang = "en";                                 /* English first; 日本語 is a click away */
@@ -274,6 +295,8 @@ const t = (k) => TEXT[lang][k];
 const FAILS = new Set(["nomidi", "loadfail", "stopped", "error", "denied", "notfound", "model", "lost", "noloader",
                        "noreturn", "mismatch", "badpkg", "stockbad", "stockmodified", "bootrefused", "resfail", "foreign"]);
 let lastKey = null, lastArg = "", lastPct = null;
+let activeRel = null;
+const fmtVer = (v) => (/^\d/.test(v) ? `v${v}` : v);
 const textOf = (k, arg, pct) => t(k) + arg + (pct == null ? "" : t("pct").replace("{n}", pct));
 function show() {
   if (!lastKey) return;
@@ -287,6 +310,7 @@ function applyLang() {
   document.querySelectorAll("[data-t-label]").forEach((e) => { e.setAttribute("aria-label", t(e.dataset.tLabel)); });
   $("lang").textContent = t("other");
   $("lang").lang = lang === "ja" ? "en" : "ja";            /* the button names the other language, in it */
+  if (activeRel) renderVerUi();
   show();
 }
 $("lang").addEventListener("click", () => { lang = lang === "ja" ? "en" : "ja"; applyLang(); });
@@ -309,6 +333,9 @@ const log = (t) => {
 };
 let image = null, boot = null, res = null;
 const meta = /*META*/;
+const releases = Array.isArray(meta.releases) && meta.releases.length
+  ? meta.releases
+  : [{ version: meta.version, product: meta.product, pkg: meta.pkg, res: meta.res || null, latest: true }];
 /* the firmware's own steps around an install (its site's install_app script, or none): before(midi, ui) runs before
    anything is written, may ask (ui.ask) and returns its state, or false to stop there; after(midi, ui, state) once
    the new firmware has started (it waits for it itself). A failure in after is said, the install stays done */
@@ -341,18 +368,69 @@ $("bakok").addEventListener("change", () => { $("confirmgo").disabled = !$("bako
 let writing = false;
 window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault(); e.returnValue = t("leave"); } });
 
-(async () => {
+function renderVerUi() {
+  if (!activeRel) return;
+  $("vernum").textContent = fmtVer(activeRel.version);
+  $("verbadge").textContent = activeRel.latest ? t("verlatest") : t("verolder");
+  const pick = $("verpick");
+  for (let i = 0; i < pick.options.length && i < releases.length; i++) {
+    const r = releases[i];
+    pick.options[i].textContent = fmtVer(r.version) + (r.latest ? " " + t("verlatest") : "");
+  }
+}
+if (releases.length > 1) {
+  const pick = $("verpick");
+  releases.forEach((r, i) => {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    pick.append(opt);
+  });
+  $("verpickwrap").hidden = false;
+  pick.addEventListener("change", () => {
+    const idx = Number(pick.value);
+    if (!writing && releases[idx]) loadRelease(releases[idx]);
+  });
+}
+
+let loadSeq = 0;
+async function loadRelease(rel) {
+  const seq = ++loadSeq;
+  activeRel = rel;
+  image = null;
+  res = null;
+  $("go").disabled = true;
+  renderVerUi();
   if (!navigator.requestMIDIAccess) { sayK("nomidi"); return; }
+  sayK("verloading", ` ${fmtVer(rel.version)}`);
   try {
-    const r = await fetch(meta.pkg);
-    if (!r.ok) throw new Error(`${meta.pkg}: HTTP ${r.status}`);
+    const r = await fetch(rel.pkg);
+    if (seq !== loadSeq) return;
+    if (!r.ok) throw new Error(`${rel.pkg}: HTTP ${r.status}`);
     const pkg = new Uint8Array(await r.arrayBuffer());
-    if (productOf(pkg) !== meta.product) { sayK("badpkg"); return; }
-    image = logicalImage(pkg);
-    try { checkUfw(image); } catch (_) { image = null; sayK("badpkg"); return; }
-    say(`{{NAME}} ${meta.version}`);
-    $("go").disabled = false;
-  } catch (e) { sayK("loadfail", e.message); }
+    if (seq !== loadSeq) return;
+    if (productOf(pkg) !== rel.product) { sayK("badpkg"); return; }
+    const img = logicalImage(pkg);
+    try { checkUfw(img); } catch (_) { sayK("badpkg"); return; }
+    image = img;
+    say(`{{NAME}} ${fmtVer(rel.version)}`);
+    $("go").disabled = writing;
+  } catch (e) { if (seq === loadSeq) sayK("loadfail", e.message); return; }
+  /* the firmware's resource region (make_site: NAME-VERSION-res.bin beside the package), written after the install */
+  if (rel.res) {
+    try {
+      const r = await fetch(rel.res);
+      if (seq !== loadSeq || !r.ok) return;
+      const raw = new Uint8Array(await r.arrayBuffer());
+      if (seq !== loadSeq) return;
+      resPayload(raw);
+      res = raw;
+    } catch (_) { /* resload after the install */ }
+  }
+}
+
+(async () => {
+  loadRelease(releases[0]);
+  if (!navigator.requestMIDIAccess) return;
   /* m-bootloader: offered only when its package is here and is the one the site was made with */
   try {
     if (!meta.boot) return;
@@ -364,18 +442,6 @@ window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault
     boot = logicalImage(raw);
     $("mbootopt").hidden = false;
   } catch (_) { /* no option, then */ }
-})();
-/* the firmware's resource region (make_site: NAME-res.bin beside the package), written after the install; a file
-   that does not load or check is said then (resload), the install itself goes ahead */
-(async () => {
-  try {
-    if (!meta.res) return;
-    const r = await fetch(meta.res);
-    if (!r.ok) return;
-    const raw = new Uint8Array(await r.arrayBuffer());
-    resPayload(raw);
-    res = raw;
-  } catch (_) { /* resload after the install */ }
 })();
 
 /* stock firmware: M-VAVE's FM-1 firmware, any version, chosen by the user (M-VAVE's server allows no cross-site
@@ -448,8 +514,9 @@ async function tryPort(midi, name, button) {
 }
 
 /* before anything is written: the screen, the cable, the time, a backup */
-function confirmed(withBoot) {
+function confirmed(withBoot, verLabel) {
   const d = $("confirm");
+  $("confirmver").textContent = t("confirmver").replace("{ver}", verLabel);
   $("confirmboot").hidden = !withBoot;
   $("bakok").checked = false;                    /* asked every time */
   $("confirmgo").disabled = true;
@@ -458,9 +525,10 @@ function confirmed(withBoot) {
   return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "go"), { once: true }));
 }
 
-async function run(img, product, isStock, sha256) {
+async function run(img, product, isStock, sha256, rel) {
   const withBoot = !isStock && !!boot && $("mboot").checked;
-  if (!(await confirmed(withBoot))) return;
+  const verLabel = isStock ? product : `{{NAME}} ${fmtVer(rel.version)}`;
+  if (!(await confirmed(withBoot, verLabel))) return;
   let midi;
   try { midi = await navigator.requestMIDIAccess({ sysex: true }); }
   catch (e) { sayK("denied"); return; }
@@ -472,7 +540,7 @@ async function run(img, product, isStock, sha256) {
   }
   writing = true;
   $("portpick").hidden = true;
-  $("go").disabled = $("stockgo").disabled = true;
+  $("go").disabled = $("stockgo").disabled = $("verpick").disabled = true;
   let installed = false, up = null;
   try {
     up = updater(midi, log);
@@ -523,7 +591,7 @@ async function run(img, product, isStock, sha256) {
     log(String(e && e.stack || e));
   }
   remember(up ? up.answered : []);   /* (before the resources: their updater finds it by these picks) */
-  if (installed && meta.res && !isStock) await writeRes(midi, product);
+  if (installed && rel && rel.res && !isStock) await writeRes(midi, product, rel.res);
   if (installed && APP && APP.after && !isStock) {
     try { await APP.after(midi, appUi, appState); }
     catch (e) { say(String(e && e.message || e)); log(String(e && e.stack || e)); }
@@ -531,6 +599,7 @@ async function run(img, product, isStock, sha256) {
   writing = false;
   $("go").disabled = !image;
   $("stockgo").disabled = !stock;
+  $("verpick").disabled = false;
 }
 
 /* the resource region (device/res.c) once the new firmware runs: Updater.installRes (fm1ota.js; after Melodee's
@@ -538,10 +607,10 @@ async function run(img, product, isStock, sha256) {
    install: without it the firmware does without them until the next install */
 const RES_WHY = { 2: "res2", 7: "res7", 8: "res8", 10: "res10", 20: "res20", 21: "res21", 22: "res22",
                   noreturn: "resnoreturn", lost: "reslost", stopped: "res2", resbad: "resload" };
-async function writeRes(midi, product) {
+async function writeRes(midi, product, resUrl) {
   let why = null;                                 /* null: written; else the FM-1's code or the error's */
   try {
-    if (!res) throw fail("resbad", `${meta.res} did not load or check`);
+    if (!res) throw fail("resbad", `${resUrl} did not load or check`);
     log("resources");
     $("bar").value = 0;
     sayPct("res", 0);
@@ -552,8 +621,8 @@ async function writeRes(midi, product) {
   else sayK("resfail", RES_WHY[why] ? t(RES_WHY[why]) : t("resother") + why);
 }
 
-$("go").addEventListener("click", () => run(image, meta.product, false));
-$("stockgo").addEventListener("click", () => { if (stock) run(stock.image, stock.product, true, stock.sha256); });
+$("go").addEventListener("click", () => { if (image && activeRel) run(image, activeRel.product, false, null, activeRel); });
+$("stockgo").addEventListener("click", () => { if (stock) run(stock.image, stock.product, true, stock.sha256, null); });
 
 /* the crash report: the firmware's log readout (device/main_fm1.c log_frame: F0 7D 4C 47 F7 asks, a frame a line,
    "end" last), the same as tools/fm1_remote.py log */

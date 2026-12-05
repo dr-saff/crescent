@@ -122,14 +122,20 @@ def page(md, dst, conf, home):
     subprocess.run(args + (["--home"] if home else []), check=True, capture_output=True)
 
 
-def main(app, pkg, version, out):
+def ver_sort_key(v):
+    nums = [int(x) for x in re.findall(r"\d+", v)]
+    return (nums, v)
+
+
+def main(app, pkg, version, out, prev_dir=None):
     app, pkg, out = Path(app).resolve(), Path(pkg), Path(out)
     conf = read_conf(app / "fm1.toml")
     conf.setdefault("name", app.name)
     file_name = conf["name"].lower()
     raw = pkg.read_bytes()
     product = product_of(raw)
-    if not re.fullmatch(re.escape(conf.get("id_prefix", "FM-1_0")) + r"\d{6}", product):
+    id_re = re.compile(re.escape(conf.get("id_prefix", "FM-1_0")) + r"\d{6}")
+    if not id_re.fullmatch(product):
         raise SystemExit(f"{pkg}: identity {product!r}: make a release build (tools/build.py {app} --release X.Y)")
     if b"FELUCCA-LOADER-1" not in raw:
         raise SystemExit(f"{pkg}: no update loader in it")
@@ -151,6 +157,35 @@ def main(app, pkg, version, out):
         except ResError as e:
             raise SystemExit(f"{res_src}: {e}")
         shutil.copy(res_src, out / "firmware" / res_name)
+    # Carry forward previously published releases (from gh-pages firmware/) so the installer can revert to them
+    releases = [{"version": version, "product": product, "pkg": "../firmware/" + name,
+                 "res": "../firmware/" + res_name if res_src.exists() else None, "latest": True}]
+    if prev_dir:
+        pdir = Path(prev_dir)
+        if pdir.is_dir():
+            prefix = file_name + "-"
+            prev_items = []
+            for f in sorted(pdir.glob(f"{prefix}*.fwsc")):
+                if f.name == name:
+                    continue
+                praw = f.read_bytes()
+                if b"FELUCCA-LOADER-1" not in praw:
+                    continue
+                pprod = product_of(praw)
+                if not id_re.fullmatch(pprod):
+                    continue
+                pver = f.stem[len(prefix):]
+                shutil.copy(f, out / "firmware" / f.name)
+                pres = f.with_name(f.stem + "-res.bin")
+                pres_url = None
+                if pres.exists():
+                    shutil.copy(pres, out / "firmware" / pres.name)
+                    pres_url = "../firmware/" + pres.name
+                prev_items.append({"version": pver, "product": pprod, "pkg": "../firmware/" + f.name,
+                                   "res": pres_url, "latest": False})
+            prev_items.sort(key=lambda r: ver_sort_key(r["version"]), reverse=True)
+            releases.extend(prev_items)
+    (out / "firmware" / "releases.json").write_text(json.dumps(releases, indent=2) + "\n", encoding="utf-8")
     # m-bootloader (MIT), which the installer offers to install after the firmware, with its licence
     boot = SRC / "web" / "m-bootloader" / f"fm1-uboot-{MBOOT_VERSION}.fwsc"
     boot_name = f"m-bootloader-{MBOOT_VERSION}.fwsc"
@@ -165,6 +200,7 @@ def main(app, pkg, version, out):
     meta = json.dumps({"version": version, "product": product, "pkg": "../firmware/" + name,
                        "backup": bool(conf.get("backup")),
                        "res": "../firmware/" + res_name if res_src.exists() else None,
+                       "releases": releases,
                        "boot": {"pkg": "../firmware/" + boot_name, "version": MBOOT_VERSION,
                                 "sha256": hashlib.sha256(boot.read_bytes()).hexdigest()}})
     for mark in ("/*LIB*/", "/*META*/"):
@@ -207,12 +243,21 @@ def main(app, pkg, version, out):
         (out / p).parent.mkdir(parents=True, exist_ok=True)
         (out / p).write_text(h, encoding="utf-8")
     (out / ".nojekyll").write_text("")
+    prev_msg = f" (+{len(releases) - 1} prev)" if len(releases) > 1 else ""
     print(f"site: {out}: index.html, install/ ({product}), {'manual/, ' if manual.exists() else ''}emu/, words/, "
-          f"{''.join(d + '/, ' for d in dict.fromkeys(p.split('/')[0] for p in tools if '/' in p))}firmware/{name} ({len(raw)} B)"
+          f"{''.join(d + '/, ' for d in dict.fromkeys(p.split('/')[0] for p in tools if '/' in p))}firmware/{name} ({len(raw)} B){prev_msg}"
           f"{f', firmware/{res_name}' if res_src.exists() else ''}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    args = sys.argv[1:]
+    prev_dir = None
+    if "--prev-dir" in args:
+        idx = args.index("--prev-dir")
+        if idx + 1 >= len(args):
+            sys.exit(__doc__)
+        prev_dir = args[idx + 1]
+        args = args[:idx] + args[idx + 2:]
+    if len(args) != 4:
         sys.exit(__doc__)
-    main(*sys.argv[1:5])
+    main(*args, prev_dir=prev_dir)

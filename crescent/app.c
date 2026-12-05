@@ -16,6 +16,13 @@
                          * (packed 1 bit/pixel), CRESCENT_LOGO_W/H */
 #include "sampler_bank.h" /* built-in factory CRSB sample bank (XIP .rodata, 0 B SRAM) */
 
+#ifndef APP_VERSION
+#define APP_VERSION "DEV"
+#endif
+#ifndef FM1B_BUILD
+#define FM1B_BUILD 0u
+#endif
+
 /* ------------------------------------------------------------------- patch --- */
 static void lfo_steps_defaults(patch_t *p)
 {
@@ -3882,10 +3889,17 @@ static void draw_glo_about(void)
 }
 static void draw_glo_perf(void)
 {
+    static const char HEX[16] = "0123456789ABCDEF";
     char t[16];
-    uint32_t c = plat_cpu_pct(), x = plat_xruns();
+    uint32_t c = plat_cpu_pct(), x = plat_xruns(), bi;
     if (c > perf_cmax) perf_cmax = c;
     title("PERF");
+    if (APP_VERSION[0] >= '0' && APP_VERSION[0] <= '9') {
+        t[0] = 'v'; t[1] = 0; str_append(t, APP_VERSION);
+        cv_text(8, 6, &FONT_B, t, CR_WHITE);
+    } else {
+        cv_text(8, 6, &FONT_B, APP_VERSION, CR_WHITE);
+    }
     draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, (132 - CRESCENT_LOGO_H / 2) / 2);
     itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
     cv_text(8, 136, &FONT_XS, "TEMPO", C_GRAY);
@@ -3910,6 +3924,10 @@ static void draw_glo_perf(void)
     cv_text(70, 204, &FONT_XS, fx_two_cores && plat_cpu2_on() ? "FX (CORE 2)" : "FX (1 CORE)", C_GRAY);
     itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
     cv_text(70, 218, &FONT_S, t, CR_YELLOW);
+    cv_text(140, 204, &FONT_XS, "BUILD", C_GRAY);
+    for (bi = 0; bi < 8u; bi++) t[bi] = HEX[(FM1B_BUILD >> (28u - bi * 4u)) & 0xFu];
+    t[8] = 0;
+    cv_text(140, 218, &FONT_S, t, CR_WHITE);
 }
 static void draw_glo_screen(void)
 {
