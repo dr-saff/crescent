@@ -1134,6 +1134,56 @@ static float tm_prob_to_knob01(float p)
     return 1.0f;
 }
 
+/* Fine low-end stepping: 0.5% below 6%, 1% for 6..16%, 2% above 16% (even percentages 18..100%).
+ * Keeps stored patch/arp values linear 0..1. */
+static float step_fine_low(float cur, int32_t e)
+{
+    int32_t dir = e > 0 ? 1 : -1;
+    int32_t n = e > 0 ? e : -e;
+    int32_t i;
+    float v = fm_clampf(cur, 0.0f, 1.0f);
+    for (i = 0; i < n; i++) {
+        float step;
+        if (dir > 0) step = v < 0.0599f ? 0.005f : (v < 0.1599f ? 0.01f : 0.02f);
+        else         step = v <= 0.0601f ? 0.005f : (v <= 0.1601f ? 0.01f : 0.02f);
+        v = fm_clampf(v + (float)dir * step, 0.0f, 1.0f);
+    }
+    return (float)(int32_t)(v * 200.0f + 0.5f) * 0.005f;
+}
+
+/* Marbles DEJA VU stepping: 1% resolution around the 46..54% LOCK notch (25..75%) for slow mutation/shuffle, 2% outside. */
+static float step_dejavu(float cur, int32_t e)
+{
+    int32_t dir = e > 0 ? 1 : -1;
+    int32_t n = e > 0 ? e : -e;
+    int32_t i;
+    float v = fm_clampf(cur, 0.0f, 1.0f);
+    for (i = 0; i < n; i++) {
+        float step = (v >= 0.249f && v <= 0.751f) ? 0.01f : 0.02f;
+        v = fm_clampf(v + (float)dir * step, 0.0f, 1.0f);
+    }
+    return (float)(int32_t)(v * 100.0f + 0.5f) * 0.01f;
+}
+
+/* Progressive envelope time stepping: 1 ms (1..20 ms), 5 ms (20..100 ms), 10 ms (100..500 ms),
+ * 25 ms (500..1500 ms), 50 ms (1500..4000 ms). Gives 10x finer percussive control and 2.4x faster full sweep. */
+static float step_env_time(float cur, int32_t e)
+{
+    int32_t dir = e > 0 ? 1 : -1;
+    int32_t n = e > 0 ? e : -e;
+    int32_t i;
+    int32_t ms = (int32_t)(fm_clampf(cur, 0.001f, 4.0f) * 1000.0f + 0.5f);
+    for (i = 0; i < n; i++) {
+        int32_t step;
+        if (dir > 0) step = ms < 20 ? 1 : (ms < 100 ? 5 : (ms < 500 ? 10 : (ms < 1500 ? 25 : 50)));
+        else         step = ms <= 20 ? 1 : (ms <= 100 ? 5 : (ms <= 500 ? 10 : (ms <= 1500 ? 25 : 50)));
+        ms += dir * step;
+        if (ms < 1) ms = 1;
+        if (ms > 4000) ms = 4000;
+    }
+    return (float)ms * 0.001f;
+}
+
 /* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLY/DRONE; SELECT is consistently LENGTH on
  * TURING/MARBLY/DRONE (matching SEQ STEP), HOLD on ARPEGGIATE, and TREE topology on RAINTREE. */
 static int input_arp(uint32_t k, int32_t e)
@@ -1194,12 +1244,12 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K4) { arp.rt_bend = step01(arp.rt_bend, e, 0.02f); touch_param("BEND"); }
     } else if (arp.mode == ARP_MARBLES) { /* SELECT LENGTH, K1 GATES, K2 DEJA VU, K3 BIAS, K4 SPREAD */
         if (k == EN_K1) { arp.mb.gates = step01(arp.mb.gates, e, 0.02f); touch_param("GATES"); }
-        else if (k == EN_K2) { arp.mb.deja_vu = step01(arp.mb.deja_vu, e, 0.02f); touch_param("DEJA VU"); }
+        else if (k == EN_K2) { arp.mb.deja_vu = step_dejavu(arp.mb.deja_vu, e); touch_param("DEJA VU"); }
         else if (k == EN_K3) { arp.mb.bias = step01(arp.mb.bias, e, 0.02f); touch_param("BIAS"); }
-        else if (k == EN_K4) { arp.mb.spread = step01(arp.mb.spread, e, 0.02f); touch_param("SPREAD"); }
+        else if (k == EN_K4) { arp.mb.spread = step_fine_low(arp.mb.spread, e); touch_param("SPREAD"); }
     } else if (arp.mode == ARP_DRONE) { /* SELECT LENGTH, K1 RATE, K2 DEJA VU, K3 DEST, K4 DEPTH */
         if (k == EN_K1 && e) { arp.dr_div = (uint8_t)clampi(arp.dr_div + e, 0, N_LFODIV - 1); touch_param("RATE"); }
-        else if (k == EN_K2) { arp.dr_dejavu = step01(arp.dr_dejavu, e, 0.02f); touch_param("DEJA VU"); }
+        else if (k == EN_K2) { arp.dr_dejavu = step_dejavu(arp.dr_dejavu, e); touch_param("DEJA VU"); }
         else if (k == EN_K3 && e) {
             int32_t d = list_step_delta("DESTINATION", LIST_DRDEST, e);
             if (d) {
@@ -1209,7 +1259,7 @@ static int input_arp(uint32_t k, int32_t e)
                 plat_unlock(f);
             }
         }
-        else if (k == EN_K4) { arp.dr_depth = step01(arp.dr_depth, e, 0.02f); touch_param("DEPTH"); }
+        else if (k == EN_K4) { arp.dr_depth = step_fine_low(arp.dr_depth, e); touch_param("DEPTH"); }
     }
     return 0;
 }
@@ -1312,10 +1362,10 @@ static int input_env(uint32_t k, int32_t e)
         touch_param("PORTAMENTO");
         return 1;
     }
-    if (k == EN_K1) { patch.env_a = fm_clampf(patch.env_a + (float)e * 0.01f, 0.001f, 4.0f); touch_param("ATTACK"); changed = 1; }
-    else if (k == EN_K2) { patch.env_d = fm_clampf(patch.env_d + (float)e * 0.01f, 0.001f, 4.0f); touch_param("DECAY"); changed = 1; }
+    if (k == EN_K1) { patch.env_a = step_env_time(patch.env_a, e); touch_param("ATTACK"); changed = 1; }
+    else if (k == EN_K2) { patch.env_d = step_env_time(patch.env_d, e); touch_param("DECAY"); changed = 1; }
     else if (k == EN_K3) { patch.env_s = step01(patch.env_s, e, 0.02f); touch_param("SUSTAIN"); changed = 1; }
-    else if (k == EN_K4) { patch.env_r = fm_clampf(patch.env_r + (float)e * 0.01f, 0.001f, 4.0f); touch_param("RELEASE"); changed = 1; }
+    else if (k == EN_K4) { patch.env_r = step_env_time(patch.env_r, e); touch_param("RELEASE"); changed = 1; }
     if (changed) voice_apply_env_times(voices, &patch, 44100.0f);
     return changed;
 }
@@ -1392,7 +1442,7 @@ static int input_lfo(uint32_t k, int32_t e)
             return 1;
         }
     }
-    if (k == EN_K4) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("DEPTH"); return 1; }
+    if (k == EN_K4) { patch.lfo_depth = step_fine_low(patch.lfo_depth, e); touch_param("DEPTH"); return 1; }
     /* the stepped ones alike (and as DRONE): K1 RATE, K2 the randomness (or STEPS' value), K3 LENGTH, K4 DEPTH */
     if (sh == LFO_TURING) { /* DEPTH is the module's SCALE */
         if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
@@ -1420,7 +1470,7 @@ static int input_lfo(uint32_t k, int32_t e)
     if (sh == LFO_MARBLES) { /* as the MARBLES arp: K1 RATE (its GATES), K2 DEJA VU, K3 LENGTH; DEPTH is its SPREAD
                               * (0 % holds still, as on the module) */
         if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
-        if (k == EN_K2) { patch.lfo_mb_dejavu = step01(patch.lfo_mb_dejavu, e, 0.02f); touch_param("DEJA VU"); return 1; }
+        if (k == EN_K2) { patch.lfo_mb_dejavu = step_dejavu(patch.lfo_mb_dejavu, e); touch_param("DEJA VU"); return 1; }
         if (k == EN_K3) { patch.lfo_mb_length = (uint8_t)clampi(patch.lfo_mb_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); return 1; }
         return 0;
     }
@@ -1475,7 +1525,7 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
     }
     if (*algo == FX_NONE) return 0;
     if (k == EN_SELECT) {
-        *mix = step01(*mix, e, 0.02f);
+        *mix = step_fine_low(*mix, e);
         touch_param("MIX");
         return 1;
     }
@@ -1495,7 +1545,10 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
         int idx = (int)(k - EN_K1);
         const char *lbl = fx_k_label(*algo, *dist, idx);
         if (lbl[0]) {
-            *kp[idx] = step01(*kp[idx], e, 0.01f);
+            if (*algo == FX_DISTORT && idx == 0)
+                *kp[idx] = step_fine_low(*kp[idx], e);
+            else
+                *kp[idx] = step01(*kp[idx], e, 0.01f);
             touch_param(lbl);
             return 1;
         }
@@ -2232,8 +2285,17 @@ static void knob(int32_t col, const char *label, float value01, const char *valt
  * more meaningful unit (most of ARP/SEL/EDIT/LFO/FX's dials), that value is a plain percentage. */
 static void knob_pct_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01)
 {
-    char t[6];
-    itoa_dec((int32_t)(value01 * 100.0f + 0.5f), t);
+    char t[8];
+    int32_t tenths = (int32_t)(fm_clampf(value01, 0.0f, 1.0f) * 1000.0f + 0.5f);
+    if (tenths < 100 && (tenths % 10) != 0) {
+        char frac[4];
+        itoa_dec(tenths / 10, t);
+        str_append(t, ".");
+        itoa_dec(tenths % 10, frac);
+        str_append(t, frac);
+    } else {
+        itoa_dec((tenths + 5) / 10, t);
+    }
     str_append(t, "%");
     knob_at(cx, cy, r, label, value01, t);
 }

@@ -221,7 +221,7 @@ wait 500
 wavstop
 expect peak_db_min -40
 tap HOME
-turn SELECT -50
+turn SELECT -65
 expect reverb_pct 0
 tap FX
 wait 30

@@ -3,14 +3,14 @@
 #   crescent/build/host/crescent_host crescent/tests/reverb.txt OUTDIR
 wait 2200
 tap HOME
-turn SELECT -20
+turn SELECT -30
 expect reverb_pct 0
 wait 30
 wav send000.wav
 tapkey 7
 wait 2500
 wavstop
-turn SELECT 15
+turn SELECT 29
 expect reverb_pct 30
 wait 30
 wav send030.wav

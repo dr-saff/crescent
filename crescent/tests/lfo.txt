@@ -26,10 +26,10 @@ wait 1200
 expect lfo_shape 3
 wait 1000
 shot lfo_marbles.png
-turn K4 -25
+turn K4 -35
 wait 500
 expect lfo_out_pct 0
-turn K4 15
+turn K4 29
 
 # ASR: ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at the top from 0.1 s to 2.1 s.
 turn PRESET 2
