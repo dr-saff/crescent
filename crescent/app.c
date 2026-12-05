@@ -2119,6 +2119,25 @@ static void draw_marble_small(int32_t cx, int32_t cy, uint16_t body, uint16_t sh
     cv_pset(cx + 1, cy + 1, shadow);
 }
 
+static void draw_marble_socket(int32_t cx, int32_t cy)
+{
+    const uint16_t col = RGB(76, 68, 46);
+    cv_pset(cx - 1, cy - 2, col); cv_pset(cx, cy - 2, col); cv_pset(cx + 1, cy - 2, col);
+    cv_pset(cx - 2, cy - 1, col);                           cv_pset(cx + 2, cy - 1, col);
+    cv_pset(cx - 2, cy,     col);                           cv_pset(cx + 2, cy,     col);
+    cv_pset(cx - 2, cy + 1, col);                           cv_pset(cx + 2, cy + 1, col);
+    cv_pset(cx - 1, cy + 2, col); cv_pset(cx, cy + 2, col); cv_pset(cx + 1, cy + 2, col);
+}
+
+static void draw_marble_socket_small(int32_t cx, int32_t cy)
+{
+    const uint16_t col = RGB(76, 68, 46);
+    cv_pset(cx, cy - 1, col);
+    cv_pset(cx - 1, cy, col);
+    cv_pset(cx + 1, cy, col);
+    cv_pset(cx, cy + 1, col);
+}
+
 static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, float t)
 {
     float tt = fm_clampf(t, 0.0f, 1.0f);
@@ -2143,15 +2162,23 @@ static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, 
 
 /* MARBLY visualization:
  *   Left:  spinning wheel with LENGTH compartments rotating in rhythm with tempo; populated gate compartments
- *          hold yellow marbles while rests stay empty. The 3 o'clock chute launches marbles ahead of the beat.
+ *          hold yellow marbles while rests stay empty. Fired marbles leave an empty socket from 3 o'clock to
+ *          6 o'clock, where a fresh marble drops from the center hub into the socket (and likewise when
+ *          randomness or GATES adds/removes slots).
  *   Right: compact vertical chromatic column (uniform-width white/black tiles, high notes at top, low at bottom)
- *          that scrolls and zooms to match the selected notes, BIAS, and SPREAD. Unselected white tiles are dimmed
- *          grey and black tiles stay dark; selected notes light up yellow; marbles arc straight into the played
- *          tile and light it green on impact. */
+ *          that scrolls and zooms to match the selected notes, BIAS, and SPREAD. Held-pool notes get left-facing
+ *          intake mouths; marbles arc into the target tile and flash it green on impact. */
 static void draw_marbles(void)
 {
     static const uint8_t IS_BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
+    static uint8_t mb_viz_sub[MARBLES_MAX_LEN];
+    static uint8_t mb_viz_prev[MARBLES_MAX_LEN];
+    static uint32_t mb_viz_chg_ms[MARBLES_MAX_LEN];
+    static uint8_t mb_viz_inited, mb_viz_last_len;
     const float FLIGHT_LEAD = 0.72f;
+    const float HALF_PI = 0.5f * FM_PI;
+    const float RELOAD_START = HALF_PI - 0.30f;
+    const float RELOAD_END   = HALF_PI + 0.30f;
     const int32_t wx = 60, wy = 88, R = 47, r_in = 13;
     const int32_t px_l = 214, px_r = 228, py_top = 26, py_bot = 156;
     const int32_t iy0 = py_top + 1, iy1 = py_bot, ih = iy1 - iy0;
@@ -2198,7 +2225,7 @@ static void draw_marbles(void)
     if (vis_lo < 12) vis_lo = 12;
     n_semi = vis_hi - vis_lo + 1;
 
-    /* 2. Spinning wheel rim (with 3 o'clock launch opening), inner hub, and LENGTH radial spokes */
+    /* 2. Spinning wheel rim (with 3 o'clock launch opening), inner hub (6 o'clock reload opening), and radial spokes */
     for (i = 0; i < 72; i++) {
         float a = FM_TWO_PI * (float)i / 72.0f;
         if (a < 0.14f || a > FM_TWO_PI - 0.14f) continue; /* 3 o'clock launch slot */
@@ -2207,6 +2234,7 @@ static void draw_marbles(void)
     }
     for (i = 0; i < 32; i++) {
         float a = FM_TWO_PI * (float)i / 32.0f;
+        if (a > HALF_PI - 0.24f && a < HALF_PI + 0.24f) continue; /* 6 o'clock center reload opening */
         cv_pset(wx + (int32_t)fm_floorf((float)r_in * fm_cosf(a) + 0.5f),
                 wy + (int32_t)fm_floorf((float)r_in * fm_sinf(a) + 0.5f), C_DIM);
     }
@@ -2227,46 +2255,113 @@ static void draw_marbles(void)
                 wx + (int32_t)((float)(R - 2) * fm_cosf(a)), wy + (int32_t)((float)(R - 2) * fm_sinf(a)), C_LINE);
     }
 
-    /* 3. Populated gate compartments on the wheel (empty compartments stay dark) */
+    /* 3. Populated gate compartments: seated marbles, empty sockets after 3 o'clock launch, and center-to-socket
+     *    marble drops at 6 o'clock (and whenever randomness / GATES adds new slots). */
     {
+        const uint32_t DROP_MS = 220u;
         int can_launch = (m->started && n_held > 0);
+        if (!can_launch || L != mb_viz_last_len) {
+            mb_viz_last_len = L;
+            mb_viz_inited = 0;
+            for (s = 0; s < MARBLES_MAX_LEN; s++) mb_viz_chg_ms[s] = 0u;
+        }
         for (s = 0; s < L; s++) {
             float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
             uint8_t subdiv = marbles_step_subdiv(g_s, s, eff_gates);
-            int32_t n_show = (int32_t)subdiv;
-            float a_mid;
-            if (subdiv == 0u) continue;
-            /* Subtract marbles that have already left this compartment and are currently in flight / fired */
-            if (can_launch && m->next_ready && s == m->next_beat) {
-                uint8_t sub;
-                for (sub = 0; sub < subdiv; sub++) {
-                    float tl = (1.0f - arp.clock_phase) + (float)sub / (float)subdiv;
-                    if (tl <= FLIGHT_LEAD) n_show--;
-                }
-            } else if (can_launch && s == m->beat) {
-                uint8_t sub;
-                n_show -= (int32_t)m->cur_sub_idx;
-                for (sub = m->cur_sub_idx; sub < subdiv; sub++) {
-                    float tl = (float)sub / (float)subdiv - arp.clock_phase;
-                    if (tl <= FLIGHT_LEAD) n_show--;
+            float raw_steps = wheel_pos - (float)s;
+            float step_mod = raw_steps - fm_floorf(raw_steps / (float)L) * (float)L;
+            float a_norm = step_mod * sector_a; /* [0, 2*PI): 0 = 3 o'clock, PI/2 = 6 o'clock */
+            float ca = fm_cosf(a_norm), sa = fm_sinf(a_norm);
+            int small = (L >= 11u && subdiv >= 2u) || (subdiv >= 3u);
+
+            if (!mb_viz_inited) {
+                mb_viz_sub[s] = subdiv;
+                mb_viz_prev[s] = subdiv;
+                mb_viz_chg_ms[s] = 0u;
+            } else if (subdiv != mb_viz_sub[s]) {
+                uint8_t old_sub = mb_viz_sub[s];
+                mb_viz_sub[s] = subdiv;
+                if (can_launch && subdiv > old_sub) {
+                    mb_viz_prev[s] = old_sub;
+                    mb_viz_chg_ms[s] = now_ms ? now_ms : 1u;
+                } else {
+                    mb_viz_prev[s] = subdiv;
+                    mb_viz_chg_ms[s] = 0u;
                 }
             }
-            if (n_show <= 0) continue;
-            a_mid = (wheel_pos - (float)s) * sector_a;
-            {
-                float ca = fm_cosf(a_mid), sa = fm_sinf(a_mid);
-                int small = (L >= 11u && n_show >= 2) || (n_show >= 3);
-                for (i = 0; i < n_show; i++) {
-                    float rad = (n_show == 1) ? 31.0f
-                              : (n_show == 2) ? (24.0f + (float)i * 14.0f)
-                              : (21.0f + (float)i * (20.0f / (float)(n_show - 1)));
-                    int32_t mx = wx + (int32_t)fm_floorf(rad * ca + 0.5f);
-                    int32_t my = wy + (int32_t)fm_floorf(rad * sa + 0.5f);
-                    if (small) draw_marble_small(mx, my, CR_YELLOW, CR_YELLOW_DIM);
-                    else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+            if (subdiv == 0u) continue;
+
+            for (i = 0; i < (int32_t)subdiv; i++) {
+                float rad = (subdiv == 1u) ? 31.0f
+                          : (subdiv == 2u) ? (24.0f + (float)i * 14.0f)
+                          : (21.0f + (float)i * (20.0f / (float)(subdiv - 1u)));
+                int32_t sx_p = wx + (int32_t)fm_floorf(rad * ca + 0.5f);
+                int32_t sy_p = wy + (int32_t)fm_floorf(rad * sa + 0.5f);
+                int waiting_launch = 0;
+                int just_launched = 0;
+                float drop_t = -1.0f;
+
+                if (!can_launch) {
+                    if (small) draw_marble_small(sx_p, sy_p, CR_YELLOW, CR_YELLOW_DIM);
+                    else draw_marble_dot(sx_p, sy_p, CR_YELLOW, CR_YELLOW_DIM);
+                    continue;
+                }
+
+                if (m->next_ready && s == m->next_beat) {
+                    float tl = (1.0f - arp.clock_phase) + (float)i / (float)subdiv;
+                    if (tl > FLIGHT_LEAD) waiting_launch = 1;
+                    else just_launched = 1;
+                } else if (s == m->beat) {
+                    float tl = (float)i / (float)subdiv - arp.clock_phase;
+                    if (i >= (int32_t)m->cur_sub_idx && tl > FLIGHT_LEAD) waiting_launch = 1;
+                    else just_launched = 1;
+                }
+
+                if (!waiting_launch && (a_norm < RELOAD_START || (just_launched && a_norm > FM_PI))) {
+                    mb_viz_chg_ms[s] = 0u;
+                    if (small) draw_marble_socket_small(sx_p, sy_p);
+                    else draw_marble_socket(sx_p, sy_p);
+                    continue;
+                }
+
+                if (!waiting_launch && a_norm >= RELOAD_START && a_norm <= RELOAD_END) {
+                    float p = (a_norm - RELOAD_START) / (RELOAD_END - RELOAD_START);
+                    if (subdiv == 1u) {
+                        drop_t = p;
+                    } else {
+                        float ord = (float)((int32_t)subdiv - 1 - i);
+                        float span = 0.62f;
+                        float start = (1.0f - span) * ord / (float)(subdiv - 1u);
+                        drop_t = fm_clampf((p - start) / span, 0.0f, 1.0f);
+                    }
+                } else if (mb_viz_chg_ms[s] != 0u && i >= (int32_t)mb_viz_prev[s]) {
+                    if (m->next_ready && s == m->next_beat && waiting_launch) {
+                        float denom = 1.0f - FLIGHT_LEAD;
+                        drop_t = denom > 0.01f ? fm_clampf(arp.clock_phase / denom, 0.0f, 1.0f) : 1.0f;
+                    } else {
+                        uint32_t dt = now_ms - mb_viz_chg_ms[s];
+                        if (dt < DROP_MS) drop_t = (float)dt / (float)DROP_MS;
+                        else mb_viz_chg_ms[s] = 0u;
+                    }
+                }
+
+                if (drop_t >= 0.0f && drop_t < 1.0f) {
+                    if (small) draw_marble_socket_small(sx_p, sy_p);
+                    else draw_marble_socket(sx_p, sy_p);
+                    if (drop_t > 0.01f) {
+                        float r_cur = 3.0f + (rad - 3.0f) * (drop_t * drop_t);
+                        int32_t dx_p = wx + (int32_t)fm_floorf(r_cur * ca + 0.5f);
+                        int32_t dy_p = wy + (int32_t)fm_floorf(r_cur * sa + 0.5f);
+                        if (small) draw_marble_small(dx_p, dy_p, CR_YELLOW, CR_YELLOW_DIM);
+                        else draw_marble_dot(dx_p, dy_p, CR_YELLOW, CR_YELLOW_DIM);
+                    }
+                } else {
+                    if (small) draw_marble_small(sx_p, sy_p, CR_YELLOW, CR_YELLOW_DIM);
+                    else draw_marble_dot(sx_p, sy_p, CR_YELLOW, CR_YELLOW_DIM);
                 }
             }
         }
+        if (can_launch) mb_viz_inited = 1;
 
         /* 4. Flying marbles launched from 3 o'clock straight to the target note tile (only when notes can play) */
         if (can_launch) {
