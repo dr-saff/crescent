@@ -146,18 +146,50 @@ class AudioRecorder:
         self.device = dev
         return f"{dev}: {info['name']} ({self.channels} ch, {self.samplerate} Hz)"
 
-    def record_during(self, wav_path, fn):
+    def __enter__(self):
+        self._frames = None
+        self._stream = None
         if self.sd is not None:
-            frames = []
-
             def cb(indata, _frames, _time_info, status):
                 if status:
                     print(f"  [audio] {status}", file=sys.stderr)
-                frames.append(indata.copy())
+                buf = self._frames
+                if buf is not None:
+                    buf.append(indata.copy())
 
-            with self.sd.InputStream(device=self.device, samplerate=self.samplerate,
-                                     channels=self.channels, dtype="int16", callback=cb):
-                fn()
+            self._stream = self.sd.InputStream(device=self.device, samplerate=self.samplerate,
+                                               channels=self.channels, dtype="int16", callback=cb)
+            self._stream.start()
+            time.sleep(0.15)  # let USB audio stream settle and speaker mute latch before scenario 1
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._frames = None
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
+
+    def record_during(self, wav_path, fn):
+        if self.sd is not None:
+            if self._stream is not None:
+                frames = []
+                self._frames = frames
+                try:
+                    fn()
+                finally:
+                    self._frames = None
+            else:
+                frames = []
+
+                def cb(indata, _frames, _time_info, status):
+                    if status:
+                        print(f"  [audio] {status}", file=sys.stderr)
+                    frames.append(indata.copy())
+
+                with self.sd.InputStream(device=self.device, samplerate=self.samplerate,
+                                         channels=self.channels, dtype="int16", callback=cb):
+                    fn()
             data = self.np.concatenate(frames, axis=0) if frames else self.np.zeros((0, self.channels), dtype="int16")
             with wave.open(wav_path, "wb") as wf:
                 wf.setnchannels(self.channels)
@@ -592,24 +624,26 @@ def main():
     print(f"Running {len(scenarios)} scenario(s) in suite '{args.suite}'...")
 
     audio_report = {}
-    for idx, (name, setup_fn, play_fn) in enumerate(scenarios, 1):
-        print(f"[{idx:02d}/{len(scenarios):02d}] {name} ...", end="", flush=True)
-        setup_fn(drv)
-        if recorder:
-            wav_path = os.path.join(args.out_dir, f"{name}.wav")
-            recorder.record_during(wav_path, lambda: play_fn(drv))
-            drv.panic()
-            m = analyze_wav(wav_path)
-            audio_report[name] = m
-            warn = f"  WARN: {', '.join(m['warnings'])}" if m.get("warnings") else " OK"
-            print(f" RMS {m.get('rms_db', 0):5.1f} dB  dc={m.get('dc_offset', 0):+.3f} "
-                  f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)}{warn}")
-        else:
-            play_fn(drv)
-            drv.panic()
-            print(" done")
+    import contextlib
+    with (recorder if recorder is not None else contextlib.nullcontext()):
+        for idx, (name, setup_fn, play_fn) in enumerate(scenarios, 1):
+            print(f"[{idx:02d}/{len(scenarios):02d}] {name} ...", end="", flush=True)
+            setup_fn(drv)
+            if recorder:
+                wav_path = os.path.join(args.out_dir, f"{name}.wav")
+                recorder.record_during(wav_path, lambda: play_fn(drv))
+                drv.panic()
+                m = analyze_wav(wav_path)
+                audio_report[name] = m
+                warn = f"  WARN: {', '.join(m['warnings'])}" if m.get("warnings") else " OK"
+                print(f" RMS {m.get('rms_db', 0):5.1f} dB  dc={m.get('dc_offset', 0):+.3f} "
+                      f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)}{warn}")
+            else:
+                play_fn(drv)
+                drv.panic()
+                print(" done")
 
-    drv.reset_baseline_patch()
+        drv.reset_baseline_patch()
     log_lines = drv.read_log()
     (crashes_after, c_end), (stats_after, s_end) = drv.read_crashes_and_stats()
     new_crashes = len(crashes_after) - len(crashes_before)

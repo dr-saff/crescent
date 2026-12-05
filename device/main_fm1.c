@@ -67,9 +67,17 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
     {
         uint32_t k, gain = APP_GAIN(master_pos);
 #if FELUCCA_UAC
+        static uint32_t uac_mute_until;
         const int full = uac_full != 0;             /* USB audio full: the render at full level for the USB audio
                                                      * input, MASTER for the speaker after it (plat_usb_audio_full) */
-        const uint32_t out_gain = (full && uac.feed && plat_headphones() != 1) ? 0u : gain;
+        if (!usb.config)
+            uac_mute_until = 0u;
+        else if (uac.alt || uac.feed)
+            uac_mute_until = fm1_ms + 2000u;        /* hold mute 2 s across brief stream restarts (no speaker bursts) */
+        const int uac_spk_mute = full
+            && (uac.alt || uac.feed || (uac_mute_until && (int32_t)(uac_mute_until - fm1_ms) > 0))
+            && plat_headphones() != 1;
+        const uint32_t out_gain = uac_spk_mute ? 0u : gain;
 #else
         const int full = 0;
         const uint32_t out_gain = gain;
