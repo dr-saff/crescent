@@ -52,7 +52,7 @@ and listing on FM-1 firmware hubs.
 - [ ] **Gritty Tape Delay FX** — tape-style delay algorithm with wow/flutter, saturation, filtering, and gritty tape degradation/wear.
 - [ ] **Ring Modulator FX** — audio-rate ring-mod effect for FX1/FX2 with controllable carrier frequency, wave/grit, and wet/dry mix.
 - [ ] **Unconventional Chorus / Phaser FX** — brainstorm non-cheesy modulation FX (e.g. BBD/tape-warble random-drift ensemble, barber-pole/Shepard endless phaser, envelope/pitch-tracked resonator phaser, or chaotic/asymmetric through-zero flanger).
-- [ ] **Turing Machine up to 64 steps** — expand `TURING` shift register length from 16 up to 64 steps (`uint64_t` register, updated circle/ring viz) for long evolving melodic loops.
+- [ ] **Turing Machine up to 64 steps & grid layout polish** — expand `TURING` shift register length from 16 up to 64 steps (`uint64_t` register) and scale down the Turing grid slightly so it clears the top title and has breathing room above the bottom knobs.
 - [ ] **Unquantized Tape Sequencer (`SEQ`)** — free-running real-time note/chord loop recorder (unquantized timing like an OP-1/magnetic tape loop, with overdub and loop-length/varispeed potential).
 - [ ] **RemoteFM1 (`.rfm1`) iOS build** — test and attach `tools/build.py crescent --rfm1` packages for RemoteFM1 iOS.
 - [ ] **Hosted Web Sample Bank Manager** — publish `web/sampler/` on `gh-pages` so users can build and upload custom CRSB sample banks directly from the browser.
