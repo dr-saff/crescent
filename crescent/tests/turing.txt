@@ -54,27 +54,27 @@ expect tm_accent_pct 100
 wait 3000
 expect accent_max_pct 100
 
-# Editing the already-latched chord ({0, 4, 7} = 145): hold highlighted key 0, tap 4 to deselect (-> {0, 7} = 129),
-# tap 11 to add (-> {0, 7, 11} = 2177), then release 0
+# Pressing an already-latched key (key 0) later from idle releases {0, 4, 7} first (-> {0} = 1) and starts a
+# fresh chord: adding 4 (-> {0, 4} = 17) and 11 (-> {0, 4, 11} = 2065) while holding 0
 key 0 down
 wait 20
-expect latched_keys 145
+expect latched_keys 1
 key 4 down
 wait 20
-expect latched_keys 129
+expect latched_keys 17
 key 4 up
 wait 20
 key 11 down
 wait 20
-expect latched_keys 2177
+expect latched_keys 2065
 key 11 up
 wait 20
 key 0 up
 wait 50
-expect latched_keys 2177
+expect latched_keys 2065
 expect arp_held_n 3
 
-# Starting a fresh chord on unselected key 2 replaces {0, 7, 11}; tapping 5 again while holding 2 deselects 5 -> {2, 9} (516)
+# Starting a fresh chord on unselected key 2 replaces {0, 4, 11}; tapping 5 again while still holding 2 deselects 5 -> {2, 9} (516)
 key 2 down
 wait 20
 expect latched_keys 4
@@ -97,7 +97,7 @@ wait 50
 expect latched_keys 516
 expect arp_held_n 2
 
-# Tapping an already-highlighted key alone (without another key) still collapses {2, 9} to just {2} (4)
+# Tapping an already-highlighted key alone from idle releases {2, 9} and holds just {2} (4)
 key 2 down
 wait 20
 key 2 up
@@ -105,7 +105,7 @@ wait 50
 expect latched_keys 4
 expect arp_held_n 1
 
-# SEQ KEYS chord hold (ARP DISABLED): deselecting a highlighted note while holding another key works identically
+# SEQ KEYS chord hold (ARP DISABLED): fresh press from idle releases old chord first; re-tapping during initial hold deselects
 tap ARP
 turn PRESET -2
 wait 30
@@ -124,13 +124,20 @@ key 7 up
 key 0 up
 wait 50
 expect latched_keys 145
+# Fresh press on key 0 from idle releases {0, 4, 7} -> {0} (1), adds 4 (-> 17), re-tapping 4 while holding 0 deselects it (-> 1)
 key 0 down
+wait 20
+expect latched_keys 1
+key 4 down
+wait 20
+expect latched_keys 17
+key 4 up
 wait 20
 key 4 down
 wait 20
-expect latched_keys 129
+expect latched_keys 1
 key 4 up
 key 0 up
 wait 50
-expect latched_keys 129
+expect latched_keys 1
 

@@ -662,7 +662,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# PLAY/STOP keeps currently held/latched notes (does not deselect them); GLO -> PANIC silences all voices.
+# PLAY/STOP stops the arp and releases all held/latched notes & voices; GLO -> PANIC also clears all.
 tap SEQ
 wait 950
 turn K4 1
@@ -684,15 +684,14 @@ press PLAY
 wait 30
 release PLAY
 wait 50
-expect any_voice_active 1
-expect seq_running 1
-press PLAY
-wait 30
-release PLAY
-wait 50
+expect any_voice_active 0
 expect seq_running 0
+# Re-latch and verify GLO -> PANIC (item 3, two steps back from TEMPO=5) also clears all
+key 0 down
+wait 30
+key 0 up
+wait 50
 expect any_voice_active 1
-# GLO -> PANIC (item 3, two steps back from TEMPO=5) clears latched notes and silences all voices
 tap GLO
 wait 30
 turn PRESET -2
@@ -820,6 +819,34 @@ key 9 up
 key 12 up
 wait 100
 expect arp_held_n 4
+# Pressing any note later from idle (even one already latched, key 2) releases old notes first and holds it;
+# tapping an added note (key 7) again while still holding key 2 deselects it.
+key 2 down
+wait 20
+expect arp_held_n 1
+key 7 down
+wait 20
+key 7 up
+wait 20
+expect arp_held_n 2
+key 7 down
+wait 20
+key 7 up
+wait 20
+expect arp_held_n 1
+key 9 down
+wait 20
+key 9 up
+wait 20
+expect arp_held_n 2
+key 2 up
+wait 50
+expect arp_held_n 2
+# PLAY/STOP stops the arp and clears all latched notes
+tap PLAY
+wait 50
+expect arp_held_n 0
+expect any_voice_active 0
 
 # TURING: SELECT is sequence length; K1 is probability; K2 accent; K3 legato; K4 range; smart hold always active.
 turn PRESET 1

@@ -41,7 +41,6 @@ void seq_init(seq_t *s)
     int i;
     s->mode = SEQ_KEYS;
     s->chord_hold = 0;
-    s->chord_repress = NOTE_NONE;
     s->held_keys_phys = 0;
     for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
     s->length = 8;
@@ -93,7 +92,6 @@ static void chord_remove(seq_t *s, int8_t note)
 void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     int i;
-    s->chord_repress = NOTE_NONE;
     for (i = 0; i < ARP_MAX_HELD; i++) {
         if (s->chord_notes[i] != NOTE_NONE) {
             arp_note_in(a, v, s->chord_notes[i], 0, now_ms);
@@ -112,34 +110,24 @@ void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uin
             arp_note_key(a, v, note, on, now_ms);
             return;
         }
-        /* Smart chord-hold latch: overlapping presses accumulate up to ARP_MAX_HELD notes and stay latched after
-         * every physical key is released; pressing an already-selected note while holding another deselects it. */
+        /* Smart chord-hold latch:
+         * - When all keys were up: pressing ANY key releases all previously latched notes first and holds
+         *   the newly pressed key (and any subsequent keys pressed while holding it).
+         * - While holding another key (within the chord-entry hold): pressing an already-selected note
+         *   deselects it; otherwise adds it. */
         if (on) {
             if (prev_phys == 0u) {
-                if (chord_has(s, note)) {
-                    s->chord_repress = note;
-                } else {
-                    s->chord_repress = NOTE_NONE;
-                    seq_chord_release(s, a, v, now_ms);
-                    chord_add(s, note);
-                    arp_note_in(a, v, note, 1, now_ms);
-                }
+                seq_chord_release(s, a, v, now_ms);
+                chord_add(s, note);
+                arp_note_in(a, v, note, 1, now_ms);
+            } else if (chord_has(s, note)) {
+                chord_remove(s, note);
+                arp_held_remove(a, note);
+                arp_note_in(a, v, note, 0, now_ms);
             } else {
-                s->chord_repress = NOTE_NONE;
-                if (chord_has(s, note)) {
-                    chord_remove(s, note);
-                    arp_held_remove(a, note);
-                    arp_note_in(a, v, note, 0, now_ms);
-                } else {
-                    chord_add(s, note);
-                    arp_note_in(a, v, note, 1, now_ms);
-                }
+                chord_add(s, note);
+                arp_note_in(a, v, note, 1, now_ms);
             }
-        } else if (s->chord_repress == note && phys_keys == 0u) {
-            s->chord_repress = NOTE_NONE;
-            seq_chord_release(s, a, v, now_ms);
-            chord_add(s, note);
-            arp_note_in(a, v, note, 1, now_ms);
         }
         return;
     }

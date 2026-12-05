@@ -39,7 +39,6 @@ void arp_init(arp_t *a)
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
     a->phys_n = 0;
-    a->hold_repress = NOTE_NONE;
     a->step_idx = 0;
     a->sounding_note = NOTE_NONE;
     a->clock_phase = 0.0f;
@@ -189,7 +188,6 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     a->mb.cur_sub_idx = 0;
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
-    a->hold_repress = NOTE_NONE;
     a->mode = mode;
     /* Keep held/latched notes when switching between active Arp modes; only sync to physically held keys
      * when turning ARP off, coming from ARP_DISABLED (so physically held keys enter the arp), or entering
@@ -201,7 +199,6 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
 void arp_hold_set(arp_t *a, uint8_t on)
 {
     a->hold = on ? 1 : 0;
-    a->hold_repress = NOTE_NONE;
     if (!arp_is_holding(a))
         held_sync_to_phys(a);
 }
@@ -219,39 +216,26 @@ static void arp_note_in_ex(arp_t *a, voice_t v[POLY], int8_t note, int on, uint3
         int was_empty = (a->phys_n == 0);
         phys_add(a, note);
         if (!hold_active) {
-            a->hold_repress = NOTE_NONE;
             held_add(a, note);
             return;
         }
         /* Smart hold:
-         * - When all keys were up: pressing an unselected note replaces the latched set; pressing an
-         *   already-selected note keeps the chord intact while held so you can tap other notes to
-         *   add/deselect them (and collapses to just that single note if released alone).
-         * - While holding another note: pressing a selected note deselects it; otherwise adds it. */
+         * - When all keys were up: pressing ANY key (even one previously latched) releases all old latched
+         *   notes first and holds the newly pressed key, ready to accumulate a fresh chord.
+         * - While holding another key (within the chord-entry hold): pressing a note already in the chord
+         *   deselects it; otherwise adds it. */
         if (was_empty) {
-            if (allow_toggle && held_has(a, note)) {
-                a->hold_repress = note;
-            } else {
-                a->hold_repress = NOTE_NONE;
-                held_clear(a);
-                held_add(a, note);
-            }
+            held_clear(a);
+            held_add(a, note);
+        } else if (allow_toggle && held_has(a, note)) {
+            held_remove(a, note);
         } else {
-            a->hold_repress = NOTE_NONE;
-            if (allow_toggle && held_has(a, note))
-                held_remove(a, note);
-            else
-                held_add(a, note);
+            held_add(a, note);
         }
     } else {
         phys_remove(a, note);
-        if (!hold_active) {
+        if (!hold_active)
             held_remove(a, note);
-        } else if (a->hold_repress == note && a->phys_n == 0) {
-            a->hold_repress = NOTE_NONE;
-            held_clear(a);
-            held_add(a, note);
-        }
     }
 }
 
@@ -275,7 +259,6 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
     a->phys_n = 0;
-    a->hold_repress = NOTE_NONE;
     a->gate_open = 0;
     a->tm_tie = 0;
     a->clock_phase = 0.0f;

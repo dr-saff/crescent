@@ -912,9 +912,14 @@ static void input(void)
         if (k == B_OCTDN || k == B_OCTUP) continue; /* handled above (single release = octave, chord = freeze) */
         if (!(btn & bit) || (ui_btn & bit)) continue;
         if (k == B_PLAY) {
-            /* Keep currently held / latched notes intact when toggling PLAY/STOP (use GLO -> PANIC to clear all). */
+            /* PLAY/STOP stops the arp and releases all held/latched notes and voices. In STEP mode it toggles
+             * the step sequencer (clearing any prior latched notes first); in KEYS mode it acts as a clean stop. */
             uint32_t f = plat_lock();
-            seq_play(&seq, &arp, voices, !seq.running);
+            int next_run = (seq.mode == SEQ_STEP) ? !seq.running : 0;
+            seq_chord_release(&seq, &arp, voices, now);
+            arp_panic(&arp, voices);
+            voice_all_off(voices);
+            seq_play(&seq, &arp, voices, next_run);
             plat_unlock(f);
             app_say(seq.running ? "PLAY" : "STOP", "");
         }
