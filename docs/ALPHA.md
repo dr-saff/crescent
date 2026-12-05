@@ -624,3 +624,4 @@ Exploratory ideas kept in implementation notes (not a public roadmap or commitme
 - **Presets (save & recall):** Multi-slot patch storage in flash for saving, naming, and recalling user patches directly on the FM-1.
 - **User presets & custom samples (preserved across firmware updates):** Let players import/export their own presets and custom sample banks (e.g., via Web MIDI / companion uploader or SD/USB storage) and keep them intact across firmware updates.
 - **Crescent vs. Full Moon mode:** Curated **Crescent** mode (focused, streamlined set of the best engines/options) alongside an optional **Full Moon** mode unlocking every engine, mode, and advanced option.
+- **Crash report & debug info submission:** A convenient way for players to pull FM-1 crash records, build ID, and diagnostic/debug info (e.g., directly from the web installer/companion page over Web MIDI) and copy or submit a pre-filled bug report.
