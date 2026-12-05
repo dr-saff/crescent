@@ -53,7 +53,11 @@
 
 ## Releases
 
-### `v0.7.1` (Current)
+### `v0.7.2` (Current)
+
+- **Visualizations:** Replaced Marbly's recessed keyboard layout with a crisp vertical column of uniform-width white/black chromatic tiles (eliminating orientation ambiguity, stray sub-boxes, and border overlap while keeping high-contrast dimmed white/black keys, yellow selected targets, and green impact highlights).
+
+### `v0.7.1`
 
 - **Features & Improvements:**
   - **4-Voice Polyphony + Dual-Core Optimization Pass:** Unified Plaits per-voice storage (`32 KiB → 18 KiB`, freeing ~35 KiB SRAM total even with 4 voices + tear-free `audio_aside` buffering) and optimized voices, envelopes, filters, single-pass Reverb, granular FX, 5 kHz panel scan, and 30 fps idle-gated UI redraws (`-13%` to `-37%` DSP CPU). Automatic 3-voice cap protects headroom on the heaviest physical-modelling/drum engines (`String`, `Modal`, `Bass Drum`, `Snare Drum`).

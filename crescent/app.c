@@ -2024,15 +2024,19 @@ static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, 
 /* MARBLY visualization:
  *   Left:  spinning wheel with LENGTH compartments rotating in rhythm with tempo; populated gate compartments
  *          hold yellow marbles while rests stay empty. The 3 o'clock chute launches marbles ahead of the beat.
- *   Right: compact vertical piano roll that scrolls and zooms to match the selected notes, BIAS, and SPREAD.
- *          Unselected keys stay dimmed; selected target notes shine yellow; marbles arc straight into the key
- *          being played and light it green (with a crisp white strike flash) on impact. */
+ *   Right: compact vertical chromatic column (uniform-width white/black tiles, high notes at top, low at bottom)
+ *          that scrolls and zooms to match the selected notes, BIAS, and SPREAD. Unselected white tiles are dimmed
+ *          grey and black tiles stay dark; selected notes light up yellow; marbles arc straight into the played
+ *          tile and light it green on impact. */
 static void draw_marbles(void)
 {
     static const uint8_t IS_BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
     const float FLIGHT_LEAD = 0.72f;
     const int32_t wx = 60, wy = 88, R = 47, r_in = 13;
-    const int32_t px_l = 204, px_r = 230, py_top = 26, py_bot = 156;
+    const int32_t px_l = 214, px_r = 228, py_top = 26, py_bot = 156;
+    const int32_t iy0 = py_top + 1, iy1 = py_bot, ih = iy1 - iy0;
+    const int32_t tile_x = px_l + 1, tile_w = (px_r - px_l) - 1;
+    const uint16_t COL_WHITE_KEY = RGB(108, 108, 116);
     const marbles_t *m = &arp.mb;
     uint8_t L = m->length ? m->length : 1u;
     uint32_t now_ms = plat_ms();
@@ -2051,7 +2055,7 @@ static void draw_marbles(void)
     int32_t i;
     uint8_t s;
 
-    /* 1. Compute active target note span [tgt_lo..tgt_hi] and visible scrolling piano roll [vis_lo..vis_hi] */
+    /* 1. Compute active target note span [tgt_lo..tgt_hi] and visible scrolling note window [vis_lo..vis_hi] */
     if (n_held > 0) {
         marbles_pool_bits(sorted, n_held, pool_bits);
         tgt_lo = (int)marbles_pick_note(sorted, n_held, y_min);
@@ -2142,7 +2146,7 @@ static void draw_marbles(void)
         }
     }
 
-    /* 4. Flying marbles launched from 3 o'clock straight to the target piano-roll key */
+    /* 4. Flying marbles launched from 3 o'clock straight to the target note tile */
     if (m->started) {
         int32_t sx = wx + R + 2, sy = wy;
         uint8_t sub;
@@ -2157,10 +2161,10 @@ static void draw_marbles(void)
                 int32_t yb, yt, ymid;
                 if (tn < vis_lo) tn = vis_lo;
                 if (tn > vis_hi) tn = vis_hi;
-                yb = py_bot - ((tn - vis_lo) * (py_bot - py_top)) / n_semi;
-                yt = py_bot - ((tn + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
+                yb = iy1 - ((tn - vis_lo) * ih) / n_semi;
+                yt = iy1 - ((tn + 1 - vis_lo) * ih) / n_semi;
                 ymid = (yt + yb) / 2;
-                draw_marbles_flight(sx, sy, px_l - 1, ymid, t);
+                draw_marbles_flight(sx, sy, px_l - 2, ymid, t);
                 any_flying = 1;
             }
         }
@@ -2178,10 +2182,10 @@ static void draw_marbles(void)
                     int32_t yb, yt, ymid;
                     if (tn < vis_lo) tn = vis_lo;
                     if (tn > vis_hi) tn = vis_hi;
-                    yb = py_bot - ((tn - vis_lo) * (py_bot - py_top)) / n_semi;
-                    yt = py_bot - ((tn + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
+                    yb = iy1 - ((tn - vis_lo) * ih) / n_semi;
+                    yt = iy1 - ((tn + 1 - vis_lo) * ih) / n_semi;
                     ymid = (yt + yb) / 2;
-                    draw_marbles_flight(sx, sy, px_l - 1, ymid, t);
+                    draw_marbles_flight(sx, sy, px_l - 2, ymid, t);
                     any_flying = 1;
                 }
             }
@@ -2195,22 +2199,25 @@ static void draw_marbles(void)
         cv_line(wx + R - 1, wy + 6, wx + R + 4, wy + 4, lc);
     }
 
-    /* 5. Right-side scrolling vertical piano roll (dimmed keys, brighter yellow for selected notes,
-     *    bright green + white strike sparkle on marble impact, and left bracket for BIAS/SPREAD span) */
+    /* 5. Right-side scrolling chromatic note column: clean uniform-width white/black tiles strictly inside
+     *    the outer frame (unselected white = dim grey, unselected black = black, selected = yellow, hit = green) */
     outline(px_l, py_top, px_r - px_l + 1, py_bot - py_top + 1, C_DIM);
     for (i = vis_lo; i <= vis_hi; i++) {
         int pc = i % 12;
         int black = IS_BLACK[pc];
         int in_pool = (n_held > 0) && ((pool_bits[i >> 5] & (1u << (i & 31))) != 0u);
         int in_tgt = (i >= tgt_lo && i <= tgt_hi);
-        int32_t yb = py_bot - ((i - vis_lo) * (py_bot - py_top)) / n_semi;
-        int32_t yt = py_bot - ((i + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
+        int32_t yb = iy1 - ((i - vis_lo) * ih) / n_semi;
+        int32_t yt = iy1 - ((i + 1 - vis_lo) * ih) / n_semi;
         int32_t kh = yb - yt;
+        int32_t fh = kh >= 3 ? kh - 1 : kh;
         uint32_t best_dt = 9999u;
         uint8_t h;
-        int sounding, hit_fresh, hit_hot, hit_glow;
+        int sounding, hit_hot, hit_glow;
+        uint16_t col;
 
         if (kh < 1) kh = 1;
+        if (fh < 1) fh = 1;
         if (n_held > 0) {
             for (h = 0; h < MARBLES_HIT_HIST; h++) {
                 if (m->hit_notes[h] == (int8_t)i && m->hit_times[h] != 0u) {
@@ -2220,59 +2227,32 @@ static void draw_marbles(void)
             }
         }
         sounding = (n_held > 0 && arp.gate_open && arp.sounding_note == (int8_t)i);
-        hit_fresh = (best_dt < 60u);
         hit_hot = sounding || (best_dt < 220u);
         hit_glow = (best_dt < 380u);
 
-        if (!black) {
-            int32_t fh = kh >= 3 ? kh - 1 : kh;
-            uint16_t col = hit_hot ? CR_GREEN
-                         : hit_glow ? CR_GREEN_DIM
-                         : (in_pool && in_tgt) ? CR_YELLOW
-                         : in_pool ? CR_YELLOW_DIM
-                         : C_LINE;
-            cv_rect(px_l + 1, yt, (px_r - px_l) - 1, fh, col);
-            if (hit_fresh) cv_rect(px_l + 1, yt, 3, fh, CR_WHITE);
-        } else {
-            int32_t bk_x = px_l + 10, bk_w = px_r - bk_x;
-            int32_t fh = kh >= 3 ? kh - 1 : kh;
-            uint16_t col = hit_hot ? CR_GREEN
-                         : hit_glow ? CR_GREEN_DIM
-                         : (in_pool && in_tgt) ? CR_YELLOW
-                         : in_pool ? CR_YELLOW_DIM
-                         : C_BLACK;
-            /* Dimmed white-key front apron on the left so the 2-3 black-key piano silhouette pops clearly */
-            cv_rect(px_l + 1, yt, bk_x - (px_l + 1), kh, C_LINE);
-            if (kh >= 3) cv_line(px_l + 1, yt + kh / 2, bk_x - 1, yt + kh / 2, C_BLACK);
-            /* Recessed black key on the right */
-            if (col != C_BLACK) {
-                cv_rect(bk_x, yt, bk_w, fh, col);
-            } else {
-                cv_rect(bk_x, yt, bk_w, kh, C_BLACK);
-                cv_rect(px_r - 1, yt, 1, fh, C_DIM);
-            }
-            if (hit_hot) {
-                /* Strike bridge connects the left edge straight to the lit black key on impact */
-                cv_rect(px_l + 1, yt, bk_x - (px_l + 1), fh, hit_fresh ? CR_WHITE : CR_GREEN);
-            } else if (in_pool && in_tgt) {
-                cv_rect(px_l + 1, yt, 3, fh, CR_YELLOW);
-            }
-        }
+        col = hit_hot ? CR_GREEN
+            : hit_glow ? CR_GREEN_DIM
+            : (in_pool && in_tgt) ? CR_YELLOW
+            : in_pool ? CR_YELLOW_DIM
+            : black ? C_BLACK
+            : COL_WHITE_KEY;
+        if (col != C_BLACK)
+            cv_rect(tile_x, yt, tile_w, fh, col);
 
         /* Subtle octave-C tick on the right edge so scrolling octaves stay intuitive */
         if (pc == 0) {
-            int32_t yc = yt + kh / 2;
+            int32_t yc = yt + fh / 2;
             cv_line(px_r + 2, yc, px_r + 3, yc, C_GRAY);
         }
     }
 
-    /* Active BIAS/SPREAD target-span bracket just left of the piano roll */
+    /* Active BIAS/SPREAD target-span bracket just left of the note column */
     {
-        int32_t by0 = py_bot - ((tgt_hi + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
-        int32_t by1 = py_bot - ((tgt_lo - vis_lo) * (py_bot - py_top)) / n_semi;
+        int32_t by0 = iy1 - ((tgt_hi + 1 - vis_lo) * ih) / n_semi;
+        int32_t by1 = iy1 - ((tgt_lo - vis_lo) * ih) / n_semi - 1;
         uint16_t bc = any_flying ? CR_YELLOW : CR_YELLOW_DIM;
-        if (by0 < py_top) by0 = py_top;
-        if (by1 > py_bot) by1 = py_bot;
+        if (by0 < iy0) by0 = iy0;
+        if (by1 > iy1 - 1) by1 = iy1 - 1;
         if (by1 < by0) by1 = by0;
         cv_line(px_l - 3, by0, px_l - 3, by1, bc);
         cv_line(px_l - 3, by0, px_l - 1, by0, bc);
