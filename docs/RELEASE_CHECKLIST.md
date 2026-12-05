@@ -51,10 +51,14 @@ and listing it on FM-1 firmware hubs.
 ## Post-Alpha / Future Tasks
 
 - [ ] **Curated factory sampler bank** — replace/expand the 6 procedural factory instruments in `crescent/sampler_bank.h` with a curated collection of original / CC0 / license-safe recordings.
+- [ ] **Bipolar filter envelope amount** — allow negative filter envelope depth (`-100%..+100%`) on `EDIT` `SELECT` for inverted/ducking filter sweeps.
+- [ ] **Negative resonance for Comb & Notch filters** — allow negative resonance on `COMB` (inverted feedback for odd-harmonic/hollow clarinet tones) and `NOTCH` filters.
 - [ ] **Audio-rate modulation ("Audio-Rate LFO")** — use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).
-- [ ] **Port of Mutable Instruments Rings** — vendored `rings` DSP (MIT) for modal, sympathetic-strings, and modulated-string resonator synthesis / FX (completing the Plaits → Rings → Clouds chain).
+- [ ] **Port of Mutable Instruments Rings (Voice + FX)** — vendored `rings` DSP (MIT) for modal, sympathetic-strings, and modulated-string resonator synthesis **and** as an FX slot processor fed by the synth audio path (completing the Plaits → Rings → Clouds chain).
+- [ ] **Gritty Tape Delay FX** — tape-style delay algorithm with wow/flutter, saturation, filtering, and gritty tape degradation/wear.
+- [ ] **Ring Modulator FX** — audio-rate ring-mod effect for FX1/FX2 with controllable carrier frequency, wave/grit, and wet/dry mix.
 - [ ] **RemoteFM1 (`.rfm1`) iOS build** — test and attach `tools/build.py crescent --rfm1` packages for RemoteFM1 iOS.
 - [ ] **Hosted Web Sample Bank Manager** — publish `web/sampler/` on `gh-pages` so users can build and upload custom CRSB sample banks directly from the browser.
 - [ ] **Multi-slot preset bank** — flash storage for saving, naming, and recalling multiple user patches.
 - [ ] **`v1.0` launch & showcase video** — scripted musical performances from curated presets rendered frame-locked via `crescent_host` (audio + pixel-sharp 240×240 screen visualizations) and composited with titles/callouts (`Pillow` + `ffmpeg`).
-- [ ] **Live `STEP` sequencer editing while running** — edit cursor steps while transport plays alongside `REC` live recording.
+- [x] **Live `STEP` sequencer editing while running** — edit cursor steps via `K1` independently of the playhead while transport plays, alongside `REC` live recording & LED feedback (`f7cea7f`), plus glitch-free append-only NOR `SAVE` (`40fc30f`).
