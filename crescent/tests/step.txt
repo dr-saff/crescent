@@ -209,3 +209,59 @@ expect rec_led_dim 0
 tap PLAY
 wait 30
 expect seq_running 0
+
+# 64-step STEP sequencer: 1-row (16), 2-row (32), and 4-row (64) stacked layouts + row 3/4 editing & playback
+turn K2 -3
+wait 30
+expect seq_rate 0
+turn SELECT 12
+wait 1550
+expect seq_length 16
+shot step_16.png
+
+turn SELECT 16
+wait 1550
+expect seq_length 32
+shot step_32.png
+
+turn SELECT 32
+wait 1550
+expect seq_length 64
+# Edit step 47 (row 3, last cell) and step 63 (row 4, last cell) via K1 + REC
+tap REC
+wait 30
+# edit_step is currently 2 -> +45 = 47
+turn K1 45
+wait 30
+expect seq_edit_step 47
+tapkey 0
+tapkey 7
+wait 30
+expect seq_cursor_notes 2
+# +16 = 63 (last step of row 4)
+turn K1 16
+wait 30
+expect seq_edit_step 63
+tapkey 4
+tapkey 11
+wait 30
+expect seq_cursor_notes 2
+tap REC
+wait 30
+shot step_64.png
+
+# Play through all 64 steps at 1/16 (125 ms/step): verify step 47 (key 0+7 = 129) and step 63 (key 4+11 = 2064)
+tap PLAY
+wait 5920
+expect seq_playhead 47
+expect arp_held_n 2
+expect latched_keys 129
+wait 2000
+expect seq_playhead 63
+expect arp_held_n 2
+expect latched_keys 2064
+wait 110
+expect seq_playhead 0
+tap PLAY
+wait 30
+expect seq_running 0

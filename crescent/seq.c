@@ -123,6 +123,7 @@ void seq_set_length(seq_t *s, uint8_t length)
     if (length > NSTEPS) length = NSTEPS;
     s->length = length;
     if (s->edit_step >= length) s->edit_step = length - 1;
+    if (s->playhead >= length) s->playhead = 0;
 }
 
 void seq_set_edit_step(seq_t *s, int delta)

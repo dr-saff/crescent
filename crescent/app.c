@@ -2471,31 +2471,39 @@ static void draw_seq_screen(void)
     if (lfo_mods(LFODEST_SEQ_RATE))
         mod_dot(1, (float)seq.rate / (float)(N_SEQRATE - 1) + mod_now(LFODEST_SEQ_RATE) * (4.0f / (float)(N_SEQRATE - 1)));
     if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_GREEN); /* top left (SELECT's dial is hidden) */
-    {   /* the cells across the width, centred: as wide as the length allows (28 px at most), from under the
-         * title to the knob row */
-        int32_t cw = (232 - 8) / seq.length, x0;
+    {   /* Stacked rows of up to 16 steps (1..4 rows for length 2..64), centred between title and knobs */
+        int32_t rows = ((int32_t)seq.length + 15) / 16;
+        int32_t cols = rows > 1 ? 16 : (int32_t)seq.length;
+        int32_t cw = (232 - 8) / (cols ? cols : 1);
+        int32_t gy0 = CONTENT_Y0 + 22, gy1 = CONTENT_Y1 - 8;
+        int32_t row_gap = rows > 1 ? 6 : 0;
+        int32_t bh = (gy1 - gy0 - (rows - 1) * row_gap) / (rows ? rows : 1);
+        int32_t mh = bh >= 36 ? 2 : 1;
+        int32_t inner = bh > 5 ? bh - 4 - mh : 1;
+        int32_t x0;
         if (cw > 28) cw = 28;
-        x0 = 120 - (cw * seq.length) / 2;
-    for (i = 0; i < seq.length; i++) {
-        int32_t bx = x0 + i * cw, by = CONTENT_Y0 + 22, bw = cw - 2, bh = CONTENT_Y1 - 8 - (CONTENT_Y0 + 22);
-        int play = (uint8_t)i == seq.playhead && seq.running;
-        const step_t *st = &seq.steps[i];
-        if (step_first(st) != NOTE_NONE) { /* filled, a black mark per note of its chord (pitch, two octaves) */
-            int j;
-            cv_rect(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW);
-            for (j = 0; j < STEP_NOTES; j++) {
-                int8_t note = st->notes[j];
-                if (note == NOTE_NONE) continue;
-                cv_rect(bx + 2, by + 2 + (int32_t)((1.0f - (float)(note % 24) / 23.0f) * (float)(bh - 6)), bw - 4, 2,
-                        C_BLACK);
+        x0 = 120 - (cw * cols) / 2;
+        for (i = 0; i < seq.length; i++) {
+            int32_t r = i / 16, c = i % 16;
+            int32_t bx = x0 + c * cw, by = gy0 + r * (bh + row_gap), bw = cw - 2;
+            int play = (uint8_t)i == seq.playhead && seq.running;
+            const step_t *st = &seq.steps[i];
+            if (step_first(st) != NOTE_NONE) { /* filled, a black mark per note of its chord (pitch, two octaves) */
+                int j;
+                cv_rect(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW);
+                for (j = 0; j < STEP_NOTES; j++) {
+                    int8_t note = st->notes[j];
+                    if (note == NOTE_NONE) continue;
+                    cv_rect(bx + 2, by + 2 + (int32_t)((1.0f - (float)(note % 24) / 23.0f) * (float)inner),
+                            bw - 4, mh, C_BLACK);
+                }
+            } else {
+                outline(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW_DIM);
             }
-        } else {
-            outline(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW_DIM);
+            if ((uint8_t)i == seq_target_step(&seq) && (!seq.running || seq.edit_pinned || seq.recording))
+                outline(bx - 1, by - 1, bw + 2, bh + 2, CR_WHITE);
+            if ((i & 3) == 0) cv_rect(bx, by + bh + 2, 2, 2, CR_YELLOW_DIM); /* beat marks */
         }
-        if ((uint8_t)i == seq_target_step(&seq) && (!seq.running || seq.edit_pinned || seq.recording))
-            outline(bx - 1, by - 1, bw + 2, bh + 2, CR_WHITE);
-        if ((i & 3) == 0) cv_rect(bx, by + bh + 3, 2, 2, CR_YELLOW_DIM); /* beat marks */
-    }
     }
 }
 

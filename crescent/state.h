@@ -17,7 +17,7 @@
     voice_max_poly() caps the heaviest physical-modelling/dual-circuit engines to 3 voices on Core 1) */
 #define ARP_MAX_HELD 27 /* matches NKEYS (27): held/latched pitch pool capacity, decoupled from POLY voice count */
 #define NOTE_NONE (-1)
-#define NSTEPS 16
+#define NSTEPS 64
 
 /* ------------------------------------------------------------------- screens --- */
 enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, N_SCREEN };
