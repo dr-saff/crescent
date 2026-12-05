@@ -453,6 +453,7 @@ static void fx_ensure_mode(fx_state_t *fx, const patch_t *p)
         for (j = 0; j < FX_GRAIN_BUF_LEN / 2u; j++) w[j] = 0u;
         for (j = 0; j < FX_N_GRAINS; j++) fx->grains[j].len = 0.0f;
         fx->grain_fb = 0.0f;
+        fx->bd_back = fx_beads_time_s(p->fx_k[0]) * 44100.0f;
         fx->pp_back = fx_pp_time_s(p->fx_k[0], p->tempo_bpm) * 44100.0f;
         fx->pp_lp[0] = fx->pp_lp[1] = 0.0f;
     }

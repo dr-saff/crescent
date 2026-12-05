@@ -243,6 +243,11 @@ static void settings_load(void)
     if (patch.fx_algo >= N_FX) patch.fx_algo = FX_DISTORT;
     if (patch.fx_dist_type >= N_DIST) patch.fx_dist_type = DIST_SCURVE;
     if (patch.fx_pitch < -24 || patch.fx_pitch > 24) patch.fx_pitch = 0;
+    {
+        int fi;
+        for (fi = 0; fi < 4; fi++) patch.fx_k[fi] = fm_clampf(patch.fx_k[fi], 0.0f, 1.0f);
+        patch.fx_mix = fm_clampf(patch.fx_mix, 0.0f, 1.0f);
+    }
     patch.fx_freeze = 0; /* never boot frozen onto an empty audio buffer */
     if (n_inst > 0u && patch.sampler_inst >= n_inst) patch.sampler_inst = 0;
     voice_set_sampler_bank(voices, bank);
@@ -3033,6 +3038,16 @@ static void fx_draw_ring_bead(int32_t cx, int32_t cy, int32_t r, uint16_t c)
     }
 }
 
+static float fx_k_eff(int i)
+{
+    return fm_clampf(patch.fx_k[i] + mod_now((uint8_t)(LFODEST_FXK1 + i)), 0.0f, 1.0f);
+}
+
+static float fx_mix_eff(void)
+{
+    return fm_clampf(patch.fx_mix + mod_now(LFODEST_FXKS), 0.0f, 1.0f);
+}
+
 /* DISTORT: left = true-square transfer curve of the active Typhon FX1 algorithm (S-CURVE, HARD CLIP, FOLDBACK,
  * TRI CLIP, SHRED, or BITCRUSH staircase) with live green operating dot; right = dry (dim) vs shaped/crushed
  * waveform with dashed LEVEL ceiling rails and green highlights where drive/folding/shredding/crushing bites. */
@@ -3044,10 +3059,10 @@ static void draw_fx_distort(void)
     const int32_t bcx = bx0 + bw / 2, bcy = cy, bhalf = bw / 2 - 4;
     const int32_t wx0 = bx0 + bw + 10, wx1 = FX_VIZ_X1, ww = wx1 - wx0, wh = bh / 2 - 2;
     uint8_t dt = patch.fx_dist_type < N_DIST ? patch.fx_dist_type : DIST_SCURVE;
-    float k0 = patch.fx_k[0];
-    float level = patch.fx_k[1];
-    float k2 = patch.fx_k[2];
-    float mix = patch.fx_mix;
+    float k0 = fx_k_eff(0);
+    float level = fx_k_eff(1);
+    float k2 = fx_k_eff(2);
+    float mix = fx_mix_eff();
     float live_in = fm_clampf(fx.env_in * 1.8f, 0.0f, 1.0f);
     int32_t i, px = 0, py = 0, rail;
     float phase, amp;
@@ -3235,15 +3250,15 @@ static void draw_fx_cloud(void)
     const int32_t span = (FX_VIZ_X1 - FX_VIZ_X0) - 28;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 - 2;
     const int32_t rail_y = FX_VIZ_Y1 - 2;
-    float pos01 = patch.fx_k[0];
-    float size01 = patch.fx_k[1];
-    float dens_k = patch.fx_k[2];
+    float pos01 = fx_k_eff(0);
+    float size01 = fx_k_eff(1);
+    float dens_k = fx_k_eff(2);
     float dens = fm_fabsf(dens_k - 0.5f) * 2.0f;
     int is_rnd = dens_k > 0.5f;
-    float tex = patch.fx_k[3];
+    float tex = fx_k_eff(3);
     float soft = fm_clampf(tex / 0.75f, 0.0f, 1.0f);
     float diff = tex > 0.75f ? (tex - 0.75f) * 4.0f : 0.0f;
-    float mix = patch.fx_mix;
+    float mix = fx_mix_eff();
     float env_in = fx.env_in > 0.002f ? fm_sqrtf(fm_clampf(fx.env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
     float env_wet = fx.env_wet > 0.003f ? fm_sqrtf(fm_clampf(fx.env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
     int grains_audible = env_wet > 0.0f && mix > 0.01f && dens >= 0.04f;
@@ -3361,14 +3376,14 @@ static void beads_wire_pt(float u, float fb, float pluck_phase, float env_in, in
  * pops individual chunky 3D beads sharply in place and marches hollow feedback rings along the folded snake. */
 static void draw_fx_beads(void)
 {
-    float time01 = patch.fx_k[0];
-    float size01 = patch.fx_k[1];
+    float time01 = fx_k_eff(0);
+    float size01 = fx_k_eff(1);
     int is_delay = size01 >= FX_BEADS_DELAY_K;
-    float dens_k = patch.fx_k[2];
+    float dens_k = fx_k_eff(2);
     float dens = fm_fabsf(dens_k - 0.5f) * 2.0f;
     int is_rnd = dens_k > 0.5f;
-    float fb = patch.fx_k[3];
-    float mix = patch.fx_mix;
+    float fb = fx_k_eff(3);
+    float mix = fx_mix_eff();
     float env_in = fx.env_in > 0.002f ? fm_sqrtf(fm_clampf(fx.env_in * 7.0f, 0.0f, 1.0f)) : 0.0f;
     float env_wet = fx.env_wet > 0.003f ? fm_sqrtf(fm_clampf(fx.env_wet * 9.0f, 0.0f, 1.0f)) : 0.0f;
     int wet_audible = env_wet > 0.0f && mix > 0.01f;
@@ -3393,7 +3408,8 @@ static void draw_fx_beads(void)
 
     /* Read anchor position along the wire (uses slewed bd_back in DELAY mode so pitch-bend slew is visible) */
     if (is_delay) {
-        float slew_s = fm_clampf(fx.bd_back / 44100.0f, 0.01f, 1.75f);
+        float bd_s = fx.last_algo == FX_GRAIN_BEADS ? (fx.bd_back / 44100.0f) : fx_beads_time_s(time01);
+        float slew_s = fm_clampf(bd_s, 0.01f, 1.75f);
         float slew01 = fm_clampf(fm_log2f(slew_s / 0.01f) / 7.45f, 0.0f, 1.0f);
         u_time = 0.12f + slew01 * 0.76f;
     } else {
@@ -3511,8 +3527,8 @@ static void draw_fx_pingpong(void)
 {
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2, hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 4;
     const int32_t ymin = FX_VIZ_Y0 + 4, ymax = FX_VIZ_Y1 - 4;
-    float time_s = fx_pp_time_s(patch.fx_k[0], patch.tempo_bpm), fb = 0.95f * patch.fx_k[1];
-    float width = patch.fx_k[3], tone = patch.fx_k[2];
+    float time_s = fx_pp_time_s(fx_k_eff(0), patch.tempo_bpm), fb = 0.95f * fx_k_eff(1);
+    float width = fx_k_eff(3), tone = fx_k_eff(2);
     float gap = 8.0f + 104.0f * fm_clampf(time_s / 0.9f, 0.0f, 1.0f) / 4.0f;
     int32_t y_shift = -(int32_t)((tone - 0.5f) * 2.0f * (float)(hmax / 2));
     int live = fx.env_wet > 0.004f;
@@ -3546,7 +3562,7 @@ static void draw_fx_cloudy_stretch(void)
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
     const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
-    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], tex01 = patch.fx_k[3];
+    float pos01 = fx_k_eff(0), size01 = fx_k_eff(1), tex01 = fx_k_eff(3);
     int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
     int32_t win_w = 14 + (int32_t)(size01 * 72.0f);
     int32_t slice_r, slice_l, i;
@@ -3615,7 +3631,7 @@ static void draw_fx_cloudy_loop(void)
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 + 2;
     const int32_t hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 12;
-    float pos01 = patch.fx_k[0], size01 = patch.fx_k[1], fb = patch.fx_k[2], tex01 = patch.fx_k[3];
+    float pos01 = fx_k_eff(0), size01 = fx_k_eff(1), fb = fx_k_eff(2), tex01 = fx_k_eff(3);
     int live = fx.env_wet > 0.003f || fx.env_in > 0.002f;
     cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_LOOP, &viz);
 
@@ -3642,12 +3658,14 @@ static void draw_fx_cloudy_loop(void)
         }
     } else {
         /* Live tape delay: echo sticks spaced by TIME, heights by FEEDBACK, width by SIZE,
-         * and vertical shift by TEXTURE (down = LP, centered = FLAT/DIFF, up = HP). */
+         * and vertical shift by TEXTURE (down = LP, centered = FLAT/DIFF, up = HP; smoothly eases back
+         * to center entering DIFF past 75% so there is no abrupt jump). */
         int32_t n_taps = 1 + (int32_t)(fb * 7.0f), k;
         float gap = 14.0f + pos01 * 38.0f;
         float a = 1.0f;
         int32_t stick_w = 2 + (int32_t)(size01 * 9.0f + 0.5f); /* 2..11 px */
-        float tone = tex01 < 0.75f ? (tex01 * (1.0f / 0.375f) - 1.0f) : 0.0f; /* -1 LP .. 0 FLAT .. +1 HP */
+        float tone = tex01 < 0.75f ? (tex01 * (1.0f / 0.375f) - 1.0f)
+                   : (tex01 < 0.85f ? (1.0f - (tex01 - 0.75f) * 10.0f) : 0.0f);
         int32_t y_shift = -(int32_t)(tone * (float)(hmax / 2));
         int32_t ymin = FX_VIZ_Y0 + 6, ymax = FX_VIZ_Y1 - 6;
         int32_t active_k = live ? (int32_t)(fx_wet_phase * (1.5f + 2.5f * (1.0f - pos01))) % (n_taps + 1) : -1;
@@ -3681,8 +3699,8 @@ static void draw_fx_cloudy_spectral(void)
     const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
     const int32_t y0 = FX_VIZ_Y0 + 18, y1 = FX_VIZ_Y1 - 10, h = y1 - y0;
     int32_t b, bw = (w - 15 * 2) / 16;
-    int32_t slot = (int32_t)(patch.fx_k[0] * 5.0f + 0.5f);
-    float warp = (patch.fx_k[1] - 0.5f) * 2.0f;
+    int32_t slot = (int32_t)(fx_k_eff(0) * 5.0f + 0.5f);
+    float warp = (fx_k_eff(1) - 0.5f) * 2.0f;
     cloudy_fx_viz(fx.grain_buf, CLOUDY_MODE_SPECTRAL, &viz);
     if (bw < 6) bw = 6;
 
