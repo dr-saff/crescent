@@ -130,6 +130,7 @@ typedef struct {
     uint8_t chord_hold;                /* KEYS: KNOB4 -- smart latch a chord until a fresh press after release */
     uint32_t held_keys_phys;           /* physical keys currently down (plat_keys bitmask), for smart latch */
     int8_t chord_notes[ARP_MAX_HELD];  /* KEYS + chord_hold: latched chord notes (NOTE_NONE: unused) */
+    int8_t chord_release_note;         /* KEYS + chord_hold: lone tap on the single held note releases it on key-up */
 
     uint8_t length;            /* STEP: 2..16 */
     uint8_t edit_step;         /* STEP: SELECT's current step, 0..length-1 */
@@ -194,6 +195,7 @@ typedef struct {
     uint8_t held_n;
     int8_t phys[ARP_MAX_HELD]; /* currently down input notes (physical + MIDI + STEP), for smart-hold reset */
     uint8_t phys_n;
+    int8_t hold_release_note;  /* smart-hold: lone tap on the single latched note releases it on key-up */
     uint8_t step_idx;          /* ARP: position in the up/down/as-played sequence */
     int8_t sounding_note;      /* the one mono note arp.c currently has on toward the voice engine, NOTE_NONE if none */
 

@@ -105,7 +105,40 @@ wait 50
 expect latched_keys 4
 expect arp_held_n 1
 
-# PLAY/STOP stops TURING: held notes cleared and register/read-head stop advancing
+# Holding {2} and pressing another key (7) before releasing keeps {2} and builds {2, 7} (132)
+key 2 down
+wait 20
+key 7 down
+wait 20
+key 7 up
+key 2 up
+wait 50
+expect latched_keys 132
+expect arp_held_n 2
+
+# Collapse back to single note {2}, then tap {2} again to release it cleanly without STOP
+key 2 down
+wait 20
+key 2 up
+wait 50
+expect latched_keys 4
+expect arp_held_n 1
+key 2 down
+wait 20
+key 2 up
+wait 50
+expect latched_keys 0
+expect arp_held_n 0
+expect tm_pos_mark 0
+wait 400
+expect tm_pos_moved 0
+
+# Re-latch a note, then verify PLAY/STOP also stops TURING
+key 2 down
+wait 20
+key 2 up
+wait 50
+expect arp_held_n 1
 tap PLAY
 wait 50
 expect arp_held_n 0
@@ -148,4 +181,25 @@ key 4 up
 key 0 up
 wait 50
 expect latched_keys 1
+
+# In SEQ KEYS chord hold with single note {0}: pressing {0, 4} builds {0, 4}; tapping {0} when alone releases it
+key 0 down
+wait 20
+key 4 down
+wait 20
+key 4 up
+key 0 up
+wait 50
+expect latched_keys 17
+key 0 down
+wait 20
+key 0 up
+wait 50
+expect latched_keys 1
+key 0 down
+wait 20
+key 0 up
+wait 50
+expect latched_keys 0
+expect active_gate_voices 0
 

@@ -40,6 +40,7 @@ void arp_init(arp_t *a)
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
     a->phys_n = 0;
+    a->hold_release_note = NOTE_NONE;
     a->step_idx = 0;
     a->sounding_note = NOTE_NONE;
     a->clock_phase = 0.0f;
@@ -190,6 +191,7 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
     a->mode = mode;
+    a->hold_release_note = NOTE_NONE;
     /* Keep held/latched notes when switching between active Arp modes; only sync to physically held keys
      * when turning ARP off, coming from ARP_DISABLED (so physically held keys enter the arp), or entering
      * classic ARP with HOLD disabled. */
@@ -200,6 +202,7 @@ void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
 void arp_hold_set(arp_t *a, uint8_t on)
 {
     a->hold = on ? 1 : 0;
+    a->hold_release_note = NOTE_NONE;
     if (!arp_is_holding(a))
         held_sync_to_phys(a);
 }
@@ -217,26 +220,42 @@ static void arp_note_in_ex(arp_t *a, voice_t v[POLY], int8_t note, int on, uint3
         int was_empty = (a->phys_n == 0);
         phys_add(a, note);
         if (!hold_active) {
+            a->hold_release_note = NOTE_NONE;
             held_add(a, note);
             return;
         }
         /* Smart hold:
-         * - When all keys were up: pressing ANY key (even one previously latched) releases all old latched
-         *   notes first and holds the newly pressed key, ready to accumulate a fresh chord.
+         * - When all keys were up:
+         *   - If the pressed key is the ONLY currently latched note, arm hold_release_note so tapping it
+         *     alone releases it on key-up (stopping playback without stopping the sequencer), while pressing
+         *     another key before release keeps it and builds a chord.
+         *   - Otherwise, release all old latched notes first and hold the newly pressed key.
          * - While holding another key (within the chord-entry hold): pressing a note already in the chord
          *   deselects it; otherwise adds it. */
         if (was_empty) {
-            held_clear(a);
-            held_add(a, note);
-        } else if (allow_toggle && held_has(a, note)) {
-            held_remove(a, note);
+            if (allow_toggle && a->held_n == 1 && held_has(a, note)) {
+                a->hold_release_note = note;
+            } else {
+                a->hold_release_note = NOTE_NONE;
+                held_clear(a);
+                held_add(a, note);
+            }
         } else {
-            held_add(a, note);
+            a->hold_release_note = NOTE_NONE;
+            if (allow_toggle && held_has(a, note))
+                held_remove(a, note);
+            else
+                held_add(a, note);
         }
     } else {
         phys_remove(a, note);
-        if (!hold_active)
+        if (!hold_active) {
+            a->hold_release_note = NOTE_NONE;
             held_remove(a, note);
+        } else if (a->hold_release_note == note && a->phys_n == 0) {
+            a->hold_release_note = NOTE_NONE;
+            held_clear(a);
+        }
     }
 }
 
@@ -261,6 +280,7 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
     a->phys_n = 0;
+    a->hold_release_note = NOTE_NONE;
     a->gate_open = 0;
     a->tm_tie = 0;
     a->clock_phase = 0.0f;
@@ -495,7 +515,16 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const 
         }
 
     live = a->rt_n_live < a->rt_n_branches ? a->rt_n_live : a->rt_n_branches; /* rain on the grown part only */
-    if (a->held_n == 0 || live == 0) { a->rt_next_event_s = 0.2f; return; } /* M=0 (or no tree yet): pause (section 5) */
+    if (a->held_n == 0) {
+        for (i = 0; i < RT_MAX_ACTIVE; i++)
+            if (a->rt_active[i].note != NOTE_NONE) {
+                voice_note_off(v, a->rt_active[i].note);
+                a->rt_active[i].note = NOTE_NONE;
+            }
+        a->rt_next_event_s = 0.2f;
+        return;
+    }
+    if (live == 0) { a->rt_next_event_s = 0.2f; return; } /* no tree yet: pause (section 5) */
 
     a->rt_next_event_s -= 1.0f / 44100.0f;
     if (a->rt_next_event_s > 0.0f) return;
@@ -667,8 +696,15 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
             voice_note_off(v, a->sounding_note);
             a->sounding_note = NOTE_NONE;
         }
+        if (m->started) {
+            int i;
+            m->hit_note = NOTE_NONE;
+            for (i = 0; i < MARBLES_HIT_HIST; i++) { m->hit_notes[i] = NOTE_NONE; m->hit_times[i] = 0u; }
+        }
         a->gate_open = 0;
         m->gate_samples_left = 0.0f;
+        m->cur_subdiv = 0;
+        m->cur_sub_idx = 0;
         m->started = 0;
         a->clock_phase = 0.0f;
         return;
