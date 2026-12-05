@@ -104,6 +104,8 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
                                           * in app_init (plat_ms() isn't meaningful before then); 0 once past,
                                           * same one-shot idiom as msg_until below */
 #define BOOT_SPLASH_MS 2000u
+#define BOOT_SPLASH_OTA_MS 7000u         /* post-OTA hold: covers Stage 1 -> Stage 2 bootloader handoff without flashing HOME */
+#define BOOT_SPLASH_OTA_DISMISS_MS 2500u /* earliest time a key/button press can dismiss the post-OTA splash */
 enum { GLO_ABOUT, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VOICES, N_GLOITEM }; /* alphabetical */
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
 static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
@@ -126,12 +128,15 @@ enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_FILTER
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
 static uint32_t rt_grow_t0; /* RAINTREE: plat_ms() when the tree shown started growing; 0: not yet (rt_reveal_update) */
-static uint8_t sel_preview_dirty = 1; /* SEL's oscillator waveform preview needs a re-render (see draw_sel_screen) */
+static volatile uint8_t sel_preview_dirty = 1; /* SEL's oscillator waveform preview needs a re-render (see draw_sel_screen) */
 static uint32_t ui_keys, ui_btn;
 static int32_t ui_turns[NE];
 static uint32_t ui_turned_at[NE];
-static uint8_t ui_redraw = 1;
+static volatile uint8_t ui_redraw = 1;
 static uint32_t midi_last, midi_count;
+static volatile int8_t midi_pending_osc = -1;     /* deferred from audio ISR to app_frame(): OSC_* engine switch */
+static volatile int8_t midi_pending_sampler = -1; /* deferred from audio ISR to app_frame(): sampler instrument */
+static volatile int8_t midi_pending_rt_topo = -1; /* deferred from audio ISR to app_frame(): Raintree regrow */
 
 static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "ENV", "EDIT", "LFO", "FX", "GLO"};
 static const char *const OSC_NAMES[N_OSC] = {
@@ -443,22 +448,269 @@ static void sync_poll(void)
     }
 }
 
-static void midi_in(void)
+static float midi_log_time(uint32_t v)
+{
+    return fm_clampf(0.001f * fm_exp2f((float)v * (11.965784f / 127.0f)), 0.001f, 4.0f);
+}
+
+/* Complete MIDI CC map (documented in crescent/docs/MIDI.md). Runs in app_render() (audio ISR):
+ * lightweight parameter updates apply immediately; heavy switches (Plaits engine rebuild, sampler
+ * bank load, Raintree Space-Colonization regrow) are queued via midi_pending_* for app_frame(). */
+static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
+{
+    float v01 = (float)val * (1.0f / 127.0f);
+    int handled = 1;
+    switch (cc) {
+    /* LFO Depth (standard Mod Wheel) */
+    case 1: patch.lfo_depth = v01; break;
+    /* Oscillator (SEL) */
+    case 20: midi_pending_osc = (int8_t)clampi((int32_t)val, 0, N_OSC - 1); break;
+    case 21: patch.osc_k[0] = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
+    case 22: patch.osc_k[1] = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
+    case 23: patch.osc_k[2] = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
+    case 24: patch.osc_k[3] = v01; patch.osc_aux_mix = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
+    case 25: midi_pending_sampler = (int8_t)val; break;
+    /* Sustain / Hold (standard CC 64) */
+    case 64:
+        if (arp.mode == ARP_ARPEGGIATE) {
+            arp_hold_set(&arp, (uint8_t)(val >= 64u));
+        } else {
+            seq.chord_hold = (uint8_t)(val >= 64u);
+            if (!seq.chord_hold) seq_chord_release(&seq, &arp, voices, now_ms);
+        }
+        break;
+    /* Envelope (ENV) + Filter (EDIT) — aligned with GM Sound Controllers CC 70..75 */
+    case 70: patch.env_s = v01; voice_apply_env_times(voices, &patch, 44100.0f); break;
+    case 71: patch.filter_reso = v01; break;
+    case 72: patch.env_r = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
+    case 73: patch.env_a = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
+    case 74: patch.filter_cutoff_hz = fm_clampf(20.0f * fm_exp2f(v01 * 9.8137812f), 20.0f, 18000.0f); break;
+    case 75: patch.env_d = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
+    case 76: patch.filter_drive = v01; break;
+    case 77: patch.filter_env_amt = v01; break;
+    case 78: patch.filter_keytrack = v01; break;
+    case 79:
+        patch.filter_type = (uint8_t)clampi((int32_t)val, 0, N_FILTER - 1);
+        voice_set_filter_type(voices, patch.filter_type);
+        break;
+    case 80: patch.env_shape = v01; voice_apply_env_shape(voices, &patch); break;
+    /* LFO (LFO): Shape, Dest, K1..K3, Steps cursor (K4 Depth is CC 1) */
+    case 81: patch.lfo_shape = (uint8_t)clampi((int32_t)val, 0, N_LFOSHAPE - 1); break;
+    case 82:
+        patch.lfo_dest = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+        voice_apply_osc_k(voices, &patch);
+        break;
+    case 83:
+        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE)
+            patch.lfo_rate_hz = fm_clampf(0.02f * fm_exp2f(v01 * 9.965784f), 0.02f, 20.0f);
+        else if (patch.lfo_shape == LFO_ASR)
+            patch.lfo_asr_attack = midi_log_time(val);
+        else
+            patch.lfo_div = (uint8_t)clampi((int32_t)val, 0, N_LFODIV - 1);
+        break;
+    case 84:
+        if (patch.lfo_shape == LFO_TURING) patch.lfo_tm_prob = v01;
+        else if (patch.lfo_shape == LFO_MARBLES) patch.lfo_mb_dejavu = v01;
+        else if (patch.lfo_shape == LFO_ASR) patch.lfo_asr_sustain = val ? midi_log_time(val) : 0.0f;
+        else if (patch.lfo_shape == LFO_STEPS)
+            patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX] = (int8_t)clampi(((int32_t)val - 64) * 100 / 63, -100, 100);
+        break;
+    case 85:
+        if (patch.lfo_shape == LFO_TURING) patch.lfo_tm_length = (uint8_t)clampi((int32_t)val, 1, 16);
+        else if (patch.lfo_shape == LFO_MARBLES) patch.lfo_mb_length = (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN);
+        else if (patch.lfo_shape == LFO_STEPS) {
+            patch.lfo_st_length = (uint8_t)clampi((int32_t)val, 1, LFO_STEPS_MAX);
+            if (lfo_st_cursor >= patch.lfo_st_length) lfo_st_cursor = (uint8_t)(patch.lfo_st_length - 1);
+        } else if (patch.lfo_shape == LFO_ASR) {
+            patch.lfo_asr_release = midi_log_time(val);
+        }
+        break;
+    case 86:
+        if (patch.lfo_shape == LFO_STEPS)
+            lfo_st_cursor = (uint8_t)clampi((int32_t)val, 0, (int32_t)patch.lfo_st_length - 1);
+        break;
+    /* Master FX (FX) + Global Reverb (HOME, CC 91 standard Reverb Send) */
+    case 87:
+        patch.fx_algo = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
+        patch.fx_freeze = 0;
+        break;
+    case 88: patch.fx_mix = v01; break;
+    case 89: patch.fx_k[0] = v01; break;
+    case 90: patch.fx_k[1] = v01; break;
+    case 91: patch.reverb_send = v01; break;
+    case 92: patch.fx_k[2] = v01; break;
+    case 93: patch.fx_k[3] = v01; break;
+    case 94:
+        if (patch.fx_algo == FX_DISTORT)
+            patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_DIST - 1);
+        else
+            patch.fx_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
+        break;
+    case 95: patch.fx_freeze = (uint8_t)(val >= 64u); break;
+    case 96: patch.rev_decay = v01; break;
+    case 97: patch.rev_lo_damp = v01; break;
+    case 98: patch.rev_hi_damp = v01; break;
+    case 99: patch.rev_width = v01; break;
+    /* Arpeggiator / Generative / Drone (ARP) */
+    case 102: arp_set_mode(&arp, voices, (uint8_t)clampi((int32_t)val, 0, N_ARPMODE - 1)); break;
+    case 103:
+        if (arp.mode == ARP_ARPEGGIATE) arp.subdiv = (uint8_t)clampi((int32_t)val, 0, N_ARPSUBDIV - 1);
+        else if (arp.mode == ARP_TURING) tm_set_probability(&arp.tm, v01);
+        else if (arp.mode == ARP_RAINTREE) arp.rt_speed = v01;
+        else if (arp.mode == ARP_MARBLES) arp.mb.gates = v01;
+        else if (arp.mode == ARP_DRONE) arp.dr_div = (uint8_t)clampi((int32_t)val, 0, N_LFODIV - 1);
+        break;
+    case 104:
+        if (arp.mode == ARP_ARPEGGIATE) arp.octaves = (uint8_t)clampi((int32_t)val, 1, 4);
+        else if (arp.mode == ARP_TURING) arp.tm_accent = v01;
+        else if (arp.mode == ARP_RAINTREE) arp.rt_centre = v01;
+        else if (arp.mode == ARP_MARBLES) arp.mb.deja_vu = v01;
+        else if (arp.mode == ARP_DRONE) arp.dr_dejavu = v01;
+        break;
+    case 105:
+        if (arp.mode == ARP_ARPEGGIATE) arp.gate_len = v01;
+        else if (arp.mode == ARP_TURING) arp.tm_legato = v01;
+        else if (arp.mode == ARP_RAINTREE) arp.rt_spread = v01;
+        else if (arp.mode == ARP_MARBLES) arp.mb.bias = v01;
+        else if (arp.mode == ARP_DRONE) {
+            arp.dr_dest = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            voice_apply_osc_k(voices, &patch);
+        }
+        break;
+    case 106:
+        if (arp.mode == ARP_ARPEGGIATE) arp.direction = (uint8_t)clampi((int32_t)val, 0, N_ARPDIR - 1);
+        else if (arp.mode == ARP_TURING) arp.tm_range = (uint8_t)clampi((int32_t)val, 1, 4);
+        else if (arp.mode == ARP_RAINTREE) arp.rt_bend = v01;
+        else if (arp.mode == ARP_MARBLES) arp.mb.spread = v01;
+        else if (arp.mode == ARP_DRONE) arp.dr_depth = v01;
+        break;
+    case 107:
+        if (arp.mode == ARP_ARPEGGIATE) arp_hold_set(&arp, (uint8_t)(val >= 64u));
+        else if (arp.mode == ARP_TURING) {
+            arp.tm_length = (uint8_t)clampi((int32_t)val, 1, 16);
+            tm_set_length(&arp.tm, arp.tm_length);
+        } else if (arp.mode == ARP_RAINTREE) {
+            midi_pending_rt_topo = (int8_t)clampi((int32_t)val, 0, N_RT_TOPOLOGY - 1);
+        } else if (arp.mode == ARP_MARBLES) {
+            marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN));
+        } else if (arp.mode == ARP_DRONE) {
+            arp.dr_length = (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN);
+        }
+        break;
+    /* Sequencer (SEQ) + Global (GLO) */
+    case 108: seq_set_mode(&seq, (uint8_t)clampi((int32_t)val, 0, N_SEQMODE - 1)); break;
+    case 109: seq_set_length(&seq, (uint8_t)clampi((int32_t)val, 2, NSTEPS)); break;
+    case 110: seq.rate = (uint8_t)clampi((int32_t)val, 0, N_SEQRATE - 1); break;
+    case 111: patch.tempo_bpm = fm_clampf(40.0f + (float)val * 2.0f, 20.0f, 300.0f); break;
+    case 112:
+        patch.voice_mode = (uint8_t)clampi((int32_t)val, 0, N_VMODE - 1);
+        voice_set_mode(voices, patch.voice_mode);
+        arp.sounding_note = NOTE_NONE;
+        arp.gate_open = 0;
+        arp.tm_tie = 0;
+        break;
+    /* Standard Panic: All Sound Off (120) and All Notes Off (123) */
+    case 120:
+    case 123:
+        seq_chord_release(&seq, &arp, voices, now_ms);
+        arp_panic(&arp, voices);
+        voice_all_off(voices);
+        break;
+    default:
+        handled = 0;
+        break;
+    }
+    if (handled) ui_redraw = 1;
+}
+
+static void midi_apply_pending(void)
+{
+    int8_t osc = midi_pending_osc;
+    int8_t samp = midi_pending_sampler;
+    int8_t topo = midi_pending_rt_topo;
+    if (osc >= 0) {
+        uint8_t prev = patch.osc_algo;
+        midi_pending_osc = -1;
+        patch.osc_algo = (uint8_t)osc;
+        if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
+            voice_set_sampler_bank(voices, sampler_active_bank());
+            patch.osc_k[3] = patch.osc_aux_mix;
+        } else if (prev == OSC_SAMPLER && patch.osc_algo != OSC_SAMPLER) {
+            patch.osc_aux_mix = patch.osc_k[3];
+        }
+        voice_set_algo(voices, patch.osc_algo);
+        voice_apply_osc_k(voices, &patch);
+        sel_preview_dirty = 1;
+        ui_redraw = 1;
+    }
+    if (samp >= 0) {
+        const uint8_t *bank = sampler_active_bank();
+        int32_t n_inst = (int32_t)sampler_bank_n_inst(bank);
+        midi_pending_sampler = -1;
+        if (n_inst > 0) {
+            patch.sampler_inst = (uint8_t)clampi((int32_t)samp, 0, n_inst - 1);
+            voice_set_sampler_bank(voices, bank);
+            sampler_load_inst_defaults(patch.sampler_inst);
+            patch.osc_aux_mix = patch.osc_k[3];
+            voice_apply_osc_k(voices, &patch);
+            sel_preview_dirty = 1;
+            ui_redraw = 1;
+        }
+    }
+    if (topo >= 0) {
+        midi_pending_rt_topo = -1;
+        arp_raintree_grow(&arp, (int)topo);
+        rt_grow_t0 = 0;
+        ui_redraw = 1;
+    }
+}
+
+static void midi_in(uint32_t now_ms)
 {
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
-        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24;
+        uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu;
         (void)port;
-        if (st == 0xF8u) { /* MIDI clock: 24 per quarter note; only meaningful with clock_source = external */
-            continue;      /* external clock sync is a natural follow-up; this alpha always runs its own tempo */
+        if (st == 0xF8u) continue; /* MIDI clock: 24 ppqn */
+        if (st == 0xFAu) {         /* MIDI Start */
+            if (seq.mode == SEQ_STEP) {
+                seq_chord_release(&seq, &arp, voices, now_ms);
+                arp_panic(&arp, voices);
+                seq_play(&seq, &arp, voices, 1);
+                ui_redraw = 1;
+            }
+            continue;
         }
+        if (st == 0xFCu) {         /* MIDI Stop: stops sequencer, arp, and releases all notes */
+            seq_play(&seq, &arp, voices, 0);
+            seq_chord_release(&seq, &arp, voices, now_ms);
+            arp_panic(&arp, voices);
+            voice_all_off(voices);
+            ui_redraw = 1;
+            continue;
+        }
+        if (st < 0x80u || st >= 0xF0u) continue;
+        if ((st & 0x0Fu) != (uint32_t)(patch.midi_channel & 0x0Fu)) continue;
         midi_last = pkt;
         midi_count++;
-        if ((st & 0xF0u) == 0x90u && d2)
-            note_on((int8_t)d1, plat_ms());
-        else if ((st & 0xF0u) == 0x80u || ((st & 0xF0u) == 0x90u && !d2))
-            note_off((int8_t)d1, plat_ms());
+        switch (st & 0xF0u) {
+        case 0x90u:
+            if (d2) note_on((int8_t)d1, now_ms);
+            else note_off((int8_t)d1, now_ms);
+            break;
+        case 0x80u:
+            note_off((int8_t)d1, now_ms);
+            break;
+        case 0xB0u:
+            midi_cc(d1, d2, now_ms);
+            break;
+        case 0xC0u:
+            midi_pending_osc = (int8_t)clampi((int32_t)d1, 0, N_OSC - 1);
+            break;
+        default:
+            break;
+        }
     }
 }
 
@@ -1149,16 +1401,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     uint32_t i, tv = 0, t, prev = fx_cur ^ 1u;
     uint32_t now_ms = plat_ms();
     float gain = (float)master_q12 / 4096.0f;
-    float lfo_inc = patch.tempo_bpm / (LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f * 44100.0f);
-    float lfo_asr_per = patch.lfo_shape == LFO_ASR ? lfo_asr_period() : 1.0f;
-    float lfo_rate_inc = patch.lfo_rate_hz * (1.0f / 44100.0f);
-    uint8_t lfo_dest = patch.lfo_dest;
-    uint8_t dr_dest = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
-    int seq_active = (seq.mode == SEQ_STEP && seq.running);
-    int arp_active = (arp.mode != ARP_DISABLED);
-    int handed;
+    float lfo_inc, lfo_asr_per, lfo_rate_inc;
+    uint8_t lfo_dest, dr_dest;
+    int seq_active, arp_active, handed;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
-    midi_in();
+    midi_in(now_ms);
+    lfo_inc = patch.tempo_bpm / (LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f * 44100.0f);
+    lfo_asr_per = patch.lfo_shape == LFO_ASR ? lfo_asr_period() : 1.0f;
+    lfo_rate_inc = patch.lfo_rate_hz * (1.0f / 44100.0f);
+    lfo_dest = patch.lfo_dest;
+    dr_dest = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
+    seq_active = (seq.mode == SEQ_STEP && seq.running);
+    arp_active = (arp.mode != ARP_DISABLED);
     /* the previous block's FX, on the second core while this one renders the voices */
     fx_job_patch = patch;
     fx_job_n = n;
@@ -4052,15 +4306,25 @@ static void draw_home_screen(void)
  * on host, web and device for BOOT_SPLASH_MS before the normal HOME screen takes over. */
 static void draw_boot_splash(void)
 {
-    int32_t ox = (240 - CRESCENT_LOGO_W) / 2, oy = (240 - CRESCENT_LOGO_H - 30) / 2, x, y; /* logo + 6 + name (24) */
-    for (y = 0; y < CRESCENT_LOGO_H; y++)
-        for (x = 0; x < CRESCENT_LOGO_W; x++) {
-            int32_t idx = y * CRESCENT_LOGO_W + x;
-            if (crescent_logo_bits[idx >> 3] & (0x80 >> (idx & 7))) /* 0 bits: left undrawn, the canvas is
-                already cleared to C_BLACK (cv_begin, below) before this runs */
-                cv_pset(ox + x, oy + y, CR_YELLOW);
-        }
-    cv_text((240 - text_w(&FONT_M, APP_NAME)) / 2, oy + CRESCENT_LOGO_H + 6, &FONT_M, APP_NAME, CR_YELLOW);
+    if (plat_ota_just_booted()) {
+        static const char U1[] = "FINISHING UPDATE", U2[] = "DO NOT UNPLUG";
+        draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, 24);
+        cv_text((240 - text_w(&FONT_M, APP_NAME)) / 2, 134, &FONT_M, APP_NAME, CR_YELLOW);
+        cv_text((240 - text_w(&FONT_S, U1)) / 2, 178, &FONT_S, U1, CR_WHITE);
+        cv_text((240 - text_w(&FONT_S, U2)) / 2, 202, &FONT_S, U2, CR_YELLOW);
+        return;
+    }
+    {
+        int32_t ox = (240 - CRESCENT_LOGO_W) / 2, oy = (240 - CRESCENT_LOGO_H - 30) / 2, x, y; /* logo + 6 + name (24) */
+        for (y = 0; y < CRESCENT_LOGO_H; y++)
+            for (x = 0; x < CRESCENT_LOGO_W; x++) {
+                int32_t idx = y * CRESCENT_LOGO_W + x;
+                if (crescent_logo_bits[idx >> 3] & (0x80 >> (idx & 7))) /* 0 bits: left undrawn, the canvas is
+                    already cleared to C_BLACK (cv_begin, below) before this runs */
+                    cv_pset(ox + x, oy + y, CR_YELLOW);
+            }
+        cv_text((240 - text_w(&FONT_M, APP_NAME)) / 2, oy + CRESCENT_LOGO_H + 6, &FONT_M, APP_NAME, CR_YELLOW);
+    }
 }
 
 #ifdef APP_SPLASH
@@ -4148,9 +4412,19 @@ void app_frame(void)
 {
     uint32_t now;
     int param_popup_expired, splash_done, screen_animating = 0;
+    midi_apply_pending();
     rt_reveal_update(); /* RAINTREE's growth animation runs on whatever the screen */
-    if (!(boot_splash_until && plat_ms() < boot_splash_until))
+    now = plat_ms();
+    if (boot_splash_until && now < boot_splash_until) {
+        if (plat_ota_just_booted() && now >= BOOT_SPLASH_OTA_DISMISS_MS && (plat_keys() || plat_buttons())) {
+            boot_splash_until = 0u;
+            ui_keys = plat_keys();
+            ui_btn = plat_buttons();
+            ui_redraw = 1;
+        }
+    } else {
         input(); /* no panel input while the splash shows: nothing to act on yet, and nothing should */
+    }
     sync_poll();
     now = plat_ms();
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
@@ -4314,7 +4588,7 @@ void app_init(void)
     settings_load();
     arp_load(); /* the ARP screen's, as SAVE left them */
     fx_two_cores = plat_cpu2_set(1) == 0; /* the FX on the second core (app_render); -1: one core, all here */
-    boot_splash_until = plat_ms() + BOOT_SPLASH_MS;
+    boot_splash_until = plat_ms() + (plat_ota_just_booted() ? BOOT_SPLASH_OTA_MS : BOOT_SPLASH_MS);
 }
 
 #ifdef PLAT_HOST
@@ -4348,11 +4622,33 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_keytrack_pct")) *got = (int)(patch.filter_keytrack * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_env_amt_pct")) *got = (int)(patch.filter_env_amt * 100.0f + 0.5f);
+    else if (!strcmp(what, "env_a_ms")) *got = (int)(patch.env_a * 1000.0f + 0.5f);
+    else if (!strcmp(what, "env_d_ms")) *got = (int)(patch.env_d * 1000.0f + 0.5f);
+    else if (!strcmp(what, "env_s_pct")) *got = (int)(patch.env_s * 100.0f + 0.5f);
+    else if (!strcmp(what, "env_r_ms")) *got = (int)(patch.env_r * 1000.0f + 0.5f);
+    else if (!strcmp(what, "env_shape_pct")) *got = (int)(patch.env_shape * 100.0f + 0.5f);
+    else if (!strcmp(what, "lfo_depth_pct")) *got = (int)(patch.lfo_depth * 100.0f + 0.5f);
+    else if (!strcmp(what, "lfo_rate_chz")) *got = (int)(patch.lfo_rate_hz * 100.0f + 0.5f);
+    else if (!strcmp(what, "lfo_div")) *got = patch.lfo_div;
+    else if (!strcmp(what, "lfo_tm_prob_pct")) *got = (int)(patch.lfo_tm_prob * 100.0f + 0.5f);
+    else if (!strcmp(what, "lfo_tm_length")) *got = patch.lfo_tm_length;
+    else if (!strcmp(what, "lfo_mb_dejavu_pct")) *got = (int)(patch.lfo_mb_dejavu * 100.0f + 0.5f);
+    else if (!strcmp(what, "lfo_mb_length")) *got = patch.lfo_mb_length;
+    else if (!strcmp(what, "lfo_st_length")) *got = patch.lfo_st_length;
+    else if (!strcmp(what, "lfo_st_val0")) *got = patch.lfo_st_val[0];
     else if (!strcmp(what, "arp_hold")) *got = arp.hold;
     else if (!strcmp(what, "arp_held_n")) *got = arp.held_n;
     else if (!strcmp(what, "arp_phys_n")) *got = arp.phys_n;
+    else if (!strcmp(what, "arp_subdiv")) *got = arp.subdiv;
+    else if (!strcmp(what, "arp_octaves")) *got = arp.octaves;
+    else if (!strcmp(what, "arp_gate_pct")) *got = (int)(arp.gate_len * 100.0f + 0.5f);
     else if (!strcmp(what, "arp_direction")) *got = arp.direction;
+    else if (!strcmp(what, "rt_topology")) *got = arp.rt_topology;
+    else if (!strcmp(what, "rt_speed_pct")) *got = (int)(arp.rt_speed * 100.0f + 0.5f);
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
+    else if (!strcmp(what, "mb_gates_pct")) *got = (int)(arp.mb.gates * 100.0f + 0.5f);
+    else if (!strcmp(what, "dr_div")) *got = arp.dr_div;
+    else if (!strcmp(what, "dr_depth_pct")) *got = (int)(arp.dr_depth * 100.0f + 0.5f);
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
     else if (!strcmp(what, "tm_length")) *got = arp.tm.length;
@@ -4363,6 +4659,9 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sel_prev_moved_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - lfo_mark) * 1000.0f + 0.5f);
     else if (!strcmp(what, "trs_pulses")) *got = (int)sync_seen;
     else if (!strcmp(what, "clock_source")) *got = patch.clock_source;
+    else if (!strcmp(what, "midi_channel")) *got = patch.midi_channel;
+    else if (!strcmp(what, "chord_hold")) *got = seq.chord_hold;
+    else if (!strcmp(what, "seq_rate")) *got = seq.rate;
     else if (!strcmp(what, "drone_notes")) { int j; *got = 0; for (j = 0; j < POLY; j++) *got += arp.dr_notes[j] != NOTE_NONE; }
     else if (!strcmp(what, "drone_note0")) *got = arp.dr_notes[0];
     else if (!strcmp(what, "drone_dest")) *got = arp.dr_dest;

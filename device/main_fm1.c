@@ -52,6 +52,8 @@ int plat_bta_streams(void) { return bta_streamed; }
 #else
 int plat_bta_streams(void) { return 0; }
 #endif
+static uint8_t fm1_ota_just_booted;                 /* 1 if ota_boot_cleanup() cleaned staged sectors this boot */
+int plat_ota_just_booted(void) { return fm1_ota_just_booted; }
 static void render_block(int32_t *o)                /* ALNK0: one half, measured */
 {
     uint32_t t0 = fm1_ticks(), us, budget = HALF_FRAMES * 1000000u / FS;
@@ -1297,7 +1299,7 @@ static void fm1_main(void)
 #ifdef APP_STORE_POOL
             st_pool_boot();                         /* the A/B pairs from before the pool moved into it (storage.c) */
 #endif
-            ota_boot_cleanup();
+            fm1_ota_just_booted = (uint8_t)(ota_boot_cleanup() > 0);
             fl_plain_window_init();                 /* the data area read in place, unencrypted (plat_data) */
 #if FM1B_RES
             res_check();                            /* the resource region: this build's? (res.c, plat_res) */

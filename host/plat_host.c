@@ -259,6 +259,7 @@ static uint32_t dim_pulse(void) { return dim_ns_app ? dim_ns_app : dim_glow == 1
 #endif
 static int host_hp;                                /* the headphone jack: a script's "jack in" / "jack out" (0: none) */
 int plat_headphones(void) { return host_hp; }   /* (debounced on the device: here the script's state at once) */
+int plat_ota_just_booted(void) { return 0; }
 /* the lights ("leds"): bright, and dim (glow 0: none); PLAY's green counts as PLAY */
 void plat_lights(uint32_t b, uint32_t k, uint32_t db, uint32_t dk, int glow)
 {

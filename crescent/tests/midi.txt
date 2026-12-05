@@ -1,0 +1,230 @@
+# Crescent MIDI Control API host test:
+# Verifies channel filtering, Note On/Off, Program Change, all CC groups (Osc, Filter, Env, LFO,
+# Master FX, Global Reverb, Arp/Generative/Drone, Seq, Global), Transport Start/Stop, and Panic.
+wait 2200
+
+# 1. Channel filtering: default MIDI CH is 0 (Channel 1). Messages on Ch 2 (0xB1/0x91/0xC1) must be ignored.
+midi B1 4A 00
+midi C1 02
+midi 91 3C 64
+wait 20
+expect filter_cutoff_hz 18000
+expect osc_algo 7
+expect active_voices 0
+
+# 2. Program Change (Ch 1) & Oscillator CCs 20..25
+midi C0 06
+wait 20
+expect osc_algo 6
+midi B0 14 02
+wait 20
+expect osc_algo 2
+midi B0 15 40
+midi B0 16 7F
+midi B0 17 00
+midi B0 18 40
+wait 10
+expect osc_k1_pct 50
+expect osc_k2_pct 100
+expect osc_k3_pct 0
+expect osc_k4_pct 50
+expect osc_aux_mix_pct 50
+# Switch to Sampler (24 = 0x18) and pick instrument 1 via CC 25 (0x19)
+midi B0 14 18
+midi B0 19 01
+wait 20
+expect osc_algo 24
+expect sampler_inst 1
+# Back to Plaity Virtual Analog (0) for polyphony test
+midi C0 00
+wait 20
+expect osc_algo 0
+
+# 3. 4-voice polyphonic Note On / Off + CC 123 All Notes Off (first disable default Turing arp via CC 102)
+midi B0 66 00
+wait 10
+expect arp_mode 0
+midi 90 3C 64
+midi 90 40 64
+midi 90 43 64
+midi 90 47 64
+wait 20
+expect active_gate_voices 4
+midi B0 7B 00
+wait 10
+expect active_voices 0
+
+# 4. Filter CCs: 74 (0x4A) Cutoff, 71 (0x47) Reso, 76 (0x4C) Drive, 77 (0x4D) EnvAmt, 78 (0x4E) Keytrack, 79 (0x4F) Type
+midi B0 4A 40
+midi B0 47 40
+midi B0 4C 60
+midi B0 4D 7F
+midi B0 4E 20
+midi B0 4F 01
+wait 10
+expect filter_cutoff_hz >550
+expect filter_cutoff_hz <700
+expect filter_reso_pct 50
+expect filter_drive_pct 76
+expect filter_env_amt_pct 100
+expect filter_keytrack_pct 25
+expect filter_type 1
+
+# 5. Envelope CCs: 73 (0x49) Atk, 75 (0x4B) Dcy, 70 (0x46) Sus, 72 (0x48) Rel, 80 (0x50) Shape
+midi B0 49 00
+midi B0 4B 7F
+midi B0 46 40
+midi B0 48 40
+midi B0 50 7F
+wait 10
+expect env_a_ms 1
+expect env_d_ms 4000
+expect env_s_pct 50
+expect env_r_ms >50
+expect env_r_ms <80
+expect env_shape_pct 100
+
+# 6. LFO CCs: 1 Depth, 81 (0x51) Shape, 82 (0x52) Dest, 83 (0x53) Rate/Div, 84 (0x54) K2, 85 (0x55) K3, 86 (0x56) Cursor
+midi B0 01 40
+midi B0 51 00
+midi B0 52 01
+midi B0 53 7F
+wait 10
+expect lfo_depth_pct 50
+expect lfo_shape 0
+expect lfo_dest 1
+expect lfo_rate_chz 2000
+# Stepped Turing LFO
+midi B0 51 02
+midi B0 53 03
+midi B0 54 40
+midi B0 55 0C
+wait 10
+expect lfo_shape 2
+expect lfo_div 3
+expect lfo_tm_prob_pct 50
+expect lfo_tm_length 12
+# Steps LFO: set cursor 0 (CC 86) and step value +100 (CC 84 = 127)
+midi B0 51 05
+midi B0 55 0A
+midi B0 56 00
+midi B0 54 7F
+wait 10
+expect lfo_st_length 10
+expect lfo_st_val0 100
+
+# 7. Master FX (87..90, 92..95) & Global Reverb (91, 96..99)
+midi B0 57 00
+midi B0 58 40
+midi B0 59 7F
+midi B0 5A 40
+midi B0 5C 20
+midi B0 5D 00
+midi B0 5E 05
+wait 10
+expect fx_algo 0
+expect fx_mix_pct 50
+expect fx_k1_pct 100
+expect fx_k2_pct 50
+expect fx_k3_pct 25
+expect fx_k4_pct 0
+expect fx_dist_type 5
+# Cloudy Granular + Pitch +12 st (64+12 = 76 = 0x4C) + Freeze ON (0x7F)
+midi B0 57 01
+midi B0 5E 4C
+midi B0 5F 7F
+wait 10
+expect fx_algo 1
+expect fx_pitch 12
+expect fx_freeze 1
+# Global Reverb: CC 91 (0x5B) Mix, 96..99 (0x60..0x63) Decay, Lo, Hi, Width
+midi B0 5B 40
+midi B0 60 60
+midi B0 61 20
+midi B0 62 7F
+midi B0 63 40
+wait 10
+expect reverb_pct 50
+expect rev_decay_pct 76
+expect rev_lo_damp_pct 25
+expect rev_hi_damp_pct 100
+expect rev_width_pct 50
+
+# 8. Arp / Generative / Drone CCs (102..107 = 0x66..0x6B)
+# ARP mode (1)
+midi B0 66 01
+midi B0 67 02
+midi B0 68 03
+midi B0 69 40
+midi B0 6A 03
+midi B0 6B 00
+wait 10
+expect arp_mode 1
+expect arp_subdiv 2
+expect arp_octaves 3
+expect arp_gate_pct 50
+expect arp_direction 3
+expect arp_hold 0
+# CC 64 (0x40) sets arp_hold when in ARP mode
+midi B0 40 7F
+wait 10
+expect arp_hold 1
+# RAINTREE mode (3) + deferred topology regrow via CC 107 (0x6B)
+midi B0 66 03
+midi B0 67 60
+midi B0 6B 04
+wait 20
+expect arp_mode 3
+expect rt_speed_pct 76
+expect rt_topology 4
+# MARBLY mode (4)
+midi B0 66 04
+midi B0 67 40
+midi B0 6B 0C
+wait 10
+expect arp_mode 4
+expect mb_gates_pct 50
+expect mb_length 12
+# DRONE mode (5)
+midi B0 66 05
+midi B0 67 04
+midi B0 69 01
+midi B0 6A 60
+wait 10
+expect arp_mode 5
+expect dr_div 4
+expect drone_dest 1
+expect dr_depth_pct 76
+# Back to ARP_DISABLED (0)
+midi B0 66 00
+wait 10
+expect arp_mode 0
+
+# 9. Sequencer (108..110 = 0x6C..0x6E), Global Tempo (111 = 0x6F), Voice Mode (112 = 0x70), Transport (FA / FC)
+midi B0 6C 01
+midi B0 6D 0C
+midi B0 6E 02
+midi B0 6F 2D
+midi B0 70 02
+wait 10
+expect seq_mode 1
+expect seq_length 12
+expect seq_rate 2
+expect tempo 130
+expect voice_mode 2
+# MIDI Start (FA) starts STEP sequencer; MIDI Stop (FC) stops it
+midi FA
+wait 20
+expect seq_running 1
+midi FC
+wait 20
+expect seq_running 0
+# Back to KEYS + POLY + CC 64 chord hold + CC 120 All Sound Off
+midi B0 6C 00
+midi B0 70 00
+midi B0 40 7F
+wait 10
+expect chord_hold 1
+midi B0 78 00
+wait 10
+expect active_voices 0

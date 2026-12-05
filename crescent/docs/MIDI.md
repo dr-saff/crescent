@@ -1,0 +1,164 @@
+# Crescent MIDI Implementation
+
+Crescent responds to **USB MIDI** and **TRS MIDI** (3.5 mm Type-A) on the channel selected in **`GLO → MIDI CH`** (`1–16`, default **Channel 1**).
+
+System Real-Time transport messages (`0xFA` Start, `0xFC` Stop) are channel-independent.
+
+---
+
+## Notes, Program Change & Transport
+
+| Message | Bytes (Hex) | Behavior |
+| --- | --- | --- |
+| **Note On** | `9n kk vv` (`vv > 0`) | Triggers note `kk` (`0–127`) through the active `ARP` / voice engine |
+| **Note Off** | `8n kk vv` or `9n kk 00` | Releases note `kk` |
+| **Program Change** | `Cn pp` | Selects Oscillator Engine `0–24` (same index table as **CC 20**) |
+| **MIDI Start** | `FA` | Starts Step Sequencer if `SEQ` is in `STEP` mode |
+| **MIDI Stop** | `FC` | Stops Step Sequencer & Arp and releases all held/latched notes and voices |
+
+> Heavy operations (**Oscillator Engine switch**, **Sampler instrument load**, and **Raintree tree regrow**) are safely deferred from the audio ISR to the main control thread so real-time audio never glitches.
+
+---
+
+## Control Change (CC) Reference
+
+Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log** or **discrete**.
+
+### Oscillator (`SEL`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **20** | Oscillator Engine (`PRESET`) | `0–24` (see [Engine Index Table](#oscillator-engine-indices-program-change--cc-20)) |
+| **21** | Osc `K1` (`TIMBRE` / Sampler `START`) | `0–127` → `0–100%` |
+| **22** | Osc `K2` (`MORPH` / Sampler `L.START`) | `0–127` → `0–100%` |
+| **23** | Osc `K3` (`HARM` / Sampler `L.END`) | `0–127` → `0–100%` |
+| **24** | Osc `K4` (`AUX MIX` / Sampler `XFADE`) | `0–127` → `0–100%` |
+| **25** | Sampler Instrument (`SELECT`) | `0–N-1` (clamped to active sample bank) |
+
+### Filter (`EDIT`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **74** | Cutoff (`K1`) | `0–127` → **log** `20 Hz – 18,000 Hz` |
+| **71** | Resonance (`K2`) | `0–127` → `0–100%` |
+| **76** | Drive (`K3`) | `0–127` → `0–100%` |
+| **77** | Env Amount (`SELECT`) | `0–127` → `0–100%` |
+| **78** | Key Track (`K4`) | `0–127` → `0–100%` |
+| **79** | Filter Type (`PRESET`) | `0` LP 12, `1` LP 24, `2` BP 12, `3` HP 12, `4` Notch, `5` Comb |
+
+### Envelope (`ENV`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **73** | Attack (`K1`) | `0–127` → **log** `1 ms – 4.0 s` |
+| **75** | Decay (`K2`) | `0–127` → **log** `1 ms – 4.0 s` |
+| **70** | Sustain (`K3`) | `0–127` → `0–100%` |
+| **72** | Release (`K4`) | `0–127` → **log** `1 ms – 4.0 s` |
+| **80** | Curve Shape (`SELECT`) | `0–127` → Exp (`0`) ↔ Linear (`64`) ↔ Log (`127`) |
+
+### LFO (`LFO`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **1** | Depth (`K4`, Mod Wheel) | `0–127` → `0–100%` |
+| **81** | Shape (`PRESET`) | `0` Tri, `1` Square, `2` Turing, `3` Marbly, `4` ASR, `5` Steps |
+| **82** | Destination (`SELECT`) | `0–34` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
+| **83** | `K1` (Context) | **Tri/Square:** log `0.02–20 Hz` · **Turing/Marbly/Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
+| **84** | `K2` (Context) | **Turing:** Prob `0–100%` · **Marbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
+| **85** | `K3` (Context) | **Turing/Marbly/Steps:** Length `1–16` · **ASR:** Release `1 ms – 4 s` |
+| **86** | `ALGORITHM` (`STEPS` Cursor) | **Steps:** Active edit step `0–15` |
+
+*Rate Divisions (`0–6`): `0` = 1/16, `1` = 1/8, `2` = 1/4, `3` = 1/2, `4` = 1 Bar, `5` = 2 Bar, `6` = 4 Bar.*
+
+### Master FX (`FX`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **87** | FX Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong *(clears Freeze)* |
+| **88** | FX Mix (`SELECT`) | `0–127` → `0–100%` |
+| **89** | FX `K1` | `0–127` → `0–100%` |
+| **90** | FX `K2` | `0–127` → `0–100%` |
+| **92** | FX `K3` | `0–127` → `0–100%` |
+| **93** | FX `K4` | `0–127` → `0–100%` |
+| **94** | FX `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
+| **95** | FX Freeze (`OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
+
+### Global Cloudy Reverb (`HOME`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **91** | Reverb Mix (`SELECT`) | `0–127` → `0–100%` (`0` bypasses Reverb) |
+| **96** | Decay (`K1`) | `0–127` → `0–100%` |
+| **97** | Lo Damp (`K2`) | `0–127` → `0–100%` |
+| **98** | Hi Damp (`K3`) | `0–127` → `0–100%` |
+| **99** | Width (`K4`) | `0–127` → `0–100%` |
+
+### Arpeggiator, Generative & Drone (`ARP`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **102** | Arp Mode (`PRESET`) | `0` Disabled, `1` Arp, `2` Turing, `3` Raintree, `4` Marbly, `5` Drone |
+| **103** | Arp `K1` | **Arp:** Subdiv (`0` 1/4, `1` 1/8, `2` 1/16, `3` 1/8T) · **Turing:** Prob · **Raintree:** Speed · **Marbly:** Gates · **Drone:** Rate Div (`0–6`) |
+| **104** | Arp `K2` | **Arp:** Octaves (`1–4`) · **Turing:** Accent · **Raintree:** Centre · **Marbly:** Deja Vu · **Drone:** Deja Vu |
+| **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–34`) |
+| **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Depth |
+| **107** | Arp `SELECT` | **Arp:** Hold (`≥ 64` ON) · **Turing/Marbly/Drone:** Length (`1–16`) · **Raintree:** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
+
+### Sequencer (`SEQ`) & Global (`GLO`)
+
+| CC | Parameter | Mapping |
+| --- | --- | --- |
+| **108** | Seq Mode (`PRESET`) | `0` Keys, `1` Step |
+| **109** | Seq Length (`SELECT`) | `2–16` steps |
+| **110** | Seq Rate (`K2`) | `0` 1/16, `1` 1/8, `2` 1/4, `3` 1/2, `4` 1 Bar, `5` 2 Bar, `6` 4 Bar, `7` 8 Bar |
+| **111** | Tempo (`GLO`) | `0–127` → `40–294 BPM` (`40 + 2 × value`; e.g., `40` = `120 BPM`) |
+| **112** | Voice Mode (`GLO`) | `0` Poly x4, `1` Mono, `2` Unison x2, `3` Unison x3 |
+| **64** | Sustain / Hold | `0–63` OFF, `64–127` ON (`arp.hold` in Arp mode; `seq.chord_hold` otherwise) |
+| **120** | All Sound Off (Panic) | Any value — silences all voices and clears held/latched notes |
+| **123** | All Notes Off (Panic) | Any value — silences all voices and clears held/latched notes |
+
+---
+
+## Index Tables
+
+### Oscillator Engine Indices (Program Change & CC 20)
+
+| Index | Engine | Max Poly | Index | Engine | Max Poly |
+| ---: | --- | :---: | ---: | --- | :---: |
+| `0` | Plaity Virtual Analog | 4 | `13` | Plaity Snare Drum | 3 |
+| `1` | Plaity Waveshaping | 4 | `14` | Plaity Hi-Hat | 4 |
+| `2` | Plaity FM | 4 | `15` | Plaity Speech | 4 |
+| `3` | Plaity Grain | 4 | `16` | Plaity Virtual Analog VCF | 4 |
+| `4` | Plaity Wavetable | 4 | `17` | Plaity Phase Distortion | 4 |
+| `5` | Plaity String | 3 | `18` | Plaity Wave Terrain | 4 |
+| `6` | Plaity Swarm | 4 | `19` | Plaity String Machine | 4 |
+| `7` | Plaity Modal | 3 | `20` | Plaity Chiptune | 4 |
+| `8` | Plaity Additive | 4 | `21` | Plaity Six-Op 1 | 4 |
+| `9` | Plaity Chord | 4 | `22` | Plaity Six-Op 2 | 4 |
+| `10` | Plaity Noise | 4 | `23` | Plaity Six-Op 3 | 4 |
+| `11` | Plaity Particle | 4 | `24` | Sampler | 4 |
+| `12` | Plaity Bass Drum | 3 | | | |
+
+### Modulation Destination Indices (CC 82 & CC 105 Drone)
+
+| Index | Dest | Index | Dest | Index | Dest | Index | Dest |
+| ---: | --- | ---: | --- | ---: | --- | ---: | --- |
+| `0` | None | `9` | FX K2 | `18` | Env Attack | `27` | Rev Width |
+| `1` | Filter Cutoff | `10` | FX K3 | `19` | Env Decay | `28` | Arp K1 |
+| `2` | Osc K1 | `11` | FX K4 | `20` | Env Sustain | `29` | Arp K2 |
+| `3` | Osc K2 | `12` | FX Mix (`KS`) | `21` | Env Release | `30` | Arp K3 |
+| `4` | Osc K3 | `13` | FX Algo (`KA`) | `22` | Env Shape | `31` | Arp K4 |
+| `5` | Osc K4 | `14` | Filter Reso | `23` | Rev Mix | `32` | Arp Select (`KS`) |
+| `6` | Osc Select (`KS`) | `15` | Filter Drive | `24` | Rev Decay | `33` | Seq Length |
+| `7` | Osc Algo (`KA`) | `16` | Filter Keytrack | `25` | Rev Lo Damp | `34` | Seq Rate |
+| `8` | FX K1 | `17` | Filter Env Amt | `26` | Rev Hi Damp | | |
+
+---
+
+## Automated Hardware Stress Testing
+
+With an FM-1 connected over USB, you can run automated MIDI parameter sweeps, stress-test every oscillator and FX combination, capture audio (via USB audio or an audio interface), detect dropouts/clipping, compare against baseline recordings, and inspect crash/debug stats using:
+
+```sh
+python3 tools/fm1_stress_test.py --help
+```

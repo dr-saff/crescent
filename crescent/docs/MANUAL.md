@@ -16,7 +16,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 | **`ALGORITHM`** | Hidden character dial (Distort mode, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps cursor) — appears top-left while turning |
 | **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release; visual feedback on the keys) |
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** without changing octave (lights both OCT LEDs while frozen) |
-| **`PLAY`** | Start/stop transport (preserves currently held/latched notes; use `GLO → PANIC` to silence all) |
+| **`PLAY`** | Stops the arpeggiator and releases all held/latched notes & voices (toggles transport in `STEP` mode) |
 | **`REC`** | Toggle live step recording (in `STEP` mode) |
 | **`SAVE`** | Save patch + ARP settings to flash (pulses slowly whenever the patch has unsaved edits) |
 
@@ -46,8 +46,7 @@ linear to logarithmic.
 `K4` Key Tracking; `SELECT` sets Filter Envelope Amount.
 
 ### LFO — 6-Shape Modulator
-`PRESET` picks `TRI`, `SQUARE`, `TURING`, `MARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (`CUTOFF`,
-`OSC K1–4`, `OSC KS/KA`, `FX K1–4`, `FX KS` Mix, `FX KA` Pitch/Curve); `K4` sets Depth. On `STEPS`, `ALGORITHM` picks the step and `K2` sets its level.
+`PRESET` picks `TRI`, `SQUARE`, `TURING`, `MARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (35 destinations across Oscillator, Filter, Envelope, Master FX, Global Reverb, Arp/Drone, and Step Sequencer); `K4` sets Depth. On `STEPS`, `ALGORITHM` picks the step and `K2` sets its level.
 
 ### ARP — Generative Arpeggiators & Drone
 ![Raintree arpeggiator](img/raintree.png)
@@ -60,7 +59,7 @@ Switching between active Arp modes preserves your currently held/latched notes; 
 - **`TURING`:** Mutating shift-register sequencer (`SELECT` Length, `K1` Prob, `K2` Accent, `K3` Legato, `K4` Range).
 - **`RAINTREE`:** Space-colonization branching tree arpeggiator (`K1` Speed, `K2` Centre, `K3` Spread, `K4` Bend, `SELECT` Topology).
 - **`MARBLY`:** Deja Vu cluster gates + Beta pitch shaper (`SELECT` Length, `K1` Gates, `K2` Deja Vu with `LOCK` notch, `K3` Bias, `K4` Spread).
-- **`DRONE`:** Latches the latest held note/chord (up to 3 notes in Poly) and runs a second Marbly modulator (`SELECT` Length, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth).
+- **`DRONE`:** Latches the latest held note/chord (up to 4 notes in Poly, 3 on capped engines) and runs a second Marbly modulator (`SELECT` Length, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth).
 
 ### SEQ — Keys & Step Sequencer
 `PRESET` switches between `KEYS` (`K4` Chord Hold) and `STEP` (16-step polyphonic chord sequencer: `SELECT` Length,
@@ -85,6 +84,12 @@ and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.
 ### GLO — Global Settings & Performance Monitor
 `PRESET` moves the cursor; `SELECT` or `K4` edits `TEMPO`, `VOICES` (`POLY x4`, `MONO`, `UNISON x2`, `UNISON x3`),
 `CLOCK`, `MIDI CH`, `PANIC` (silences all voices & clears latched notes), `PERF` (live dual-core CPU, Peak, Late blocks, Voices/FX split — turn `SELECT`/`K4` to reset Peak), and `ABOUT`.
+
+---
+
+## MIDI Control
+
+Crescent supports full external control of notes, parameters, oscillator engines, and transport over USB MIDI and TRS MIDI. See the **[MIDI Reference](MIDI.md)** for the complete CC, Program Change, and Transport tables.
 
 ---
 

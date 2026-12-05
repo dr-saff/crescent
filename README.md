@@ -17,6 +17,7 @@
 - **[Try Crescent in your browser](https://dr-saff.github.io/crescent/emu/)** — runs the real firmware compiled to WebAssembly, with audio.
 - **[Install on your FM-1](https://dr-saff.github.io/crescent/install/)** — one-click Web MIDI installer (Chrome / Edge over USB; can also restore stock firmware).
 - **[User Manual](crescent/docs/MANUAL.md)** — controls, screen map, and rescue mode.
+- **[MIDI Reference](crescent/docs/MIDI.md)** — full CC, Program Change, and Transport API.
 
 ---
 
@@ -52,7 +53,17 @@
 
 ## Releases
 
-### `v0.7` (Current)
+### `v0.7.1` (Current)
+
+- **Features & Improvements:**
+  - **4-Voice Polyphony + Dual-Core Optimization Pass:** Unified Plaits per-voice storage (`32 KiB → 18 KiB`, freeing ~35 KiB SRAM total even with 4 voices + tear-free `audio_aside` buffering) and optimized voices, envelopes, filters, single-pass Reverb, granular FX, 5 kHz panel scan, and 30 fps idle-gated UI redraws (`-13%` to `-37%` DSP CPU). Automatic 3-voice cap protects headroom on the heaviest physical-modelling/drum engines (`String`, `Modal`, `Bass Drum`, `Snare Drum`).
+  - **Full MIDI Control API ([`MIDI.md`](crescent/docs/MIDI.md)):** MIDI CC control across Oscillator, Filter, Envelope, LFO, Master FX, Global Reverb, Arp/Generative/Drone, Sequencer, and Global settings, plus Program Change engine switching, channel filtering (`GLO → MIDI CH`), Real-Time Start/Stop, CC 64 Sustain/Hold, CC 120/123 Panic, and main-thread deferral for heavy engine/tree switches.
+  - **Automated Hardware Stress-Test Suite (`tools/fm1_stress_test.py`):** Drives a connected FM-1 over USB MIDI across all 25 oscillators, all 7 FX, and heavy modulation loads, with optional WAV capture, dropout/click analysis, baseline comparison, and flash crash/stats inspection.
+  - **Post-OTA Update Splash:** First boot immediately after an OTA update holds the Crescent splash (`FINISHING UPDATE / DO NOT UNPLUG`) across the bootloader handoff so the `HOME` screen never flashes prematurely.
+- **Bug Fixes & UX Refinements:**
+  - **`PLAY/STOP` & Smart Hold:** `PLAY/STOP` now stops the arpeggiator and releases all held/latched notes and voices. Pressing any new key from idle clears previously latched notes first and latches the new chord, while re-tapping a note during the initial hold still deselects it.
+
+### `v0.7`
 
 - **Features & Improvements:**
   - **Full-synth LFO & Drone modulation:** Added 21 new modulation destinations (35 total) covering Filter (Reso, Drive, Key Track, Env Amt), Envelope (Attack, Decay, Sustain, Release, Shape), Global Reverb (Mix, Decay, Lo/Hi Damp, Width), Arp/Drone (`K1`–`K4`, `SELECT`), and Step Sequencer (Length, Rate), with full-screen destination pickers.

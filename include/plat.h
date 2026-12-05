@@ -73,6 +73,8 @@ int plat_headphones(void);             /* the headphone jack's switch (PB5: 0 wi
                                         * pass and debounced (a state counts once the pin held it 100 ms: the contact
                                         * bounces ~150 ms a plug): 1 headphones in, 0 nothing plugged; -1 not read yet (the
                                         * host: its script's "jack"). The speaker mutes itself in hardware on a plug */
+int plat_ota_just_booted(void);        /* 1 on the first boot immediately after an OTA update (ota_boot_cleanup() cleaned
+                                        * staged sectors), 0 on normal power-on / host / web */
 
 /* lights: bright buttons and keys, and dim ones (a short pulse each scan frame; a bright bit wins); glow 0 the dim
  * ones off, 1 low, 2 high. Bit NB in buttons / dim_buttons is PLAY's second, green LED */
