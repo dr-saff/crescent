@@ -1,0 +1,10 @@
+{
+  "what": "OP-1 and Elektron-inspired poly synth: 24 Mutable Instruments Plaits engines plus a flash sampler, self-oscillating overdrive filter, dual stereo FX (Clouds, Beads, Ping Pong, Distort), 16-step chord sequencer, Turing, Marbles, Drone, and Raintree.",
+  "author": "Dr. Saff",
+  "kinds": ["synth"],
+  "play": "https://dr-saff.github.io/crescent/emu/",
+  "cheat": "https://dr-saff.github.io/crescent/manual/",
+  "image": "docs/img/crescent_logo.png",
+  "color": "#FFB800",
+  "sounds": "none – all synthesised"
+}

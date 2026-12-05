@@ -10,7 +10,7 @@
   "install": "https://dr-saff.github.io/crescent/install/",
   "site": "https://dr-saff.github.io/crescent/",
   "source": "https://github.com/Dr-Saff/crescent",
-  "screenshot": "docs/img/screen.png",
+  "screenshot": "docs/img/crescent_logo.png",
   "hardware": {
     "models": ["FM-1"],
     "flash": ["856014", "B36014"],

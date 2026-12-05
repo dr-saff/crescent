@@ -594,6 +594,10 @@ async function run(img, product, isStock, sha256, rel) {
     log(String(e && e.stack || e));
   }
   remember(up ? up.answered : []);   /* (before the resources: their updater finds it by these picks) */
+  if (installed && !isStock && window.goatcounter && typeof window.goatcounter.count === "function") {
+    const vtag = rel ? rel.version : product;
+    window.goatcounter.count({ path: `install-complete/${vtag}`, title: `Installed ${vtag}`, event: true });
+  }
   if (installed && rel && rel.res && !isStock) await writeRes(midi, product, rel.res);
   if (installed && APP && APP.after && !isStock) {
     try { await APP.after(midi, appUi, appState); }
@@ -670,5 +674,6 @@ $("reportcopy").addEventListener("click", async () => {
   catch (_) { $("report").select(); }
 });
 </script>
+<script data-goatcounter="https://dr-saff.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </body>
 </html>

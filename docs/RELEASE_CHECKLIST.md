@@ -29,9 +29,9 @@ and listing on FM-1 firmware hubs.
 ## Remaining Public Launch Steps
 
 - [ ] **Submit to FM-1 Firmware Hubs & announce**
-  - Confirm `id_prefix = "FM-1_90"` has no Firmware Hub collision.
-  - Submit `https://github.com/dr-saff/crescent` (`firmware.json` + `v0.8.1` release) to **The Firmware Hub**, **RemoteFM1**, and **M-Flasher** (schema in `docs/FIRMWARE-JSON.md`).
-  - Announce on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
+  - [x] Collision-free identity confirmed (`id_prefix = "FM-1_17"`, zero collisions across 400 firmwares on The Firmware Hub) and `fmhub.json` + `firmware.json` ready at repo root.
+  - [ ] Attach `crescent-0.8.2.fwsc` (and `crescent-0.8.2.rfm1`) directly to the `v0.8.2` GitHub Release from browser, submit `https://thefirmwarehub.com/submit/` (add `"verify": "hub-..."` code to `fmhub.json`), and request RemoteFM1 listing on `Quixotic7/RemoteFM1FW`.
+  - [ ] Announce on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
 
 ---
 

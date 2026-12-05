@@ -1,7 +1,7 @@
 # Crescent's build settings (tools/build.py)
 name = "CRESCENT"              # APP_NAME is in app.h; this names the build's files
 title = "Crescent"
-id_prefix = "FM-1_90"          # package identity: dev FM-1_9000, releases FM-1_90XXYYZZ
+id_prefix = "FM-1_17"          # package identity: dev FM-1_1700, releases FM-1_17XXYYZZ (unique on The Firmware Hub)
 usb_manufacturer = "Crescent"
 usb_product = "CRESCENT FM-1"
 words = "words.tsv"
@@ -13,7 +13,7 @@ tags = ["synth", "sequencer", "sampler", "ambient", "generative", "fm"]
 install = "https://dr-saff.github.io/crescent/install/"
 site = "https://dr-saff.github.io/crescent/"
 repo = "https://github.com/Dr-Saff/crescent"
-screenshot = "docs/img/screen.png"
+screenshot = "docs/img/crescent_logo.png"
 credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo) and MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet)."
 
 # The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2

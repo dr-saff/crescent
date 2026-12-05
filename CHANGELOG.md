@@ -4,7 +4,15 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
-## `v0.8.1` (Current — Public Alpha)
+## `v0.8.2` (Current — Public Alpha)
+
+- **Unique Firmware Identity (`FM-1_17`):** Switched package identity prefix from `FM-1_90` to collision-free `FM-1_17` (`FM-1_17000802`) for clean listing on **The Firmware Hub**.
+- **Hub Metadata & RemoteFM1 Build:** Added `fmhub.json` (with `docs/img/crescent_logo.png` card art), synced `firmware.json`, and built the `.rfm1` package for RemoteFM1 iOS/macOS.
+- **Privacy-Friendly Installer Analytics:** Added cookie-free GoatCounter pageview and install-completion tracking on the Web Installer, emulator, and manual pages.
+
+---
+
+## `v0.8.1`
 
 - **`STEP` Sequencer Keyboard LEDs, `REC` Feedback & Independent Step Editing:**
   - Keyboard LEDs now display the held notes of the current sequencer step (or the edited step when `REC` is active).

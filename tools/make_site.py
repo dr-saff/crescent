@@ -215,7 +215,7 @@ def main(app, pkg, version, out, prev_dir=None):
                 if b"FELUCCA-LOADER-1" not in praw:
                     continue
                 pprod = product_of(praw)
-                if not id_re.fullmatch(pprod):
+                if not re.fullmatch(r"FM-1_\d{6,12}", pprod):
                     continue
                 phash = prev_hashes.get(pver) or hashlib.sha256(praw).hexdigest()[:8].upper()
                 shutil.copy(f, out / "firmware" / f.name)
@@ -236,6 +236,9 @@ def main(app, pkg, version, out, prev_dir=None):
         releases = [unstable_entry]
     primary = releases[0]
     (out / "firmware" / "releases.json").write_text(json.dumps(releases, indent=2) + "\n", encoding="utf-8")
+    rfm1_src = pkg.with_suffix(".rfm1")
+    if rfm1_src.exists():
+        shutil.copy(rfm1_src, out / "firmware" / rfm1_src.name)
     # m-bootloader (MIT), which the installer offers to install after the firmware, with its licence
     boot = SRC / "web" / "m-bootloader" / f"fm1-uboot-{MBOOT_VERSION}.fwsc"
     boot_name = f"m-bootloader-{MBOOT_VERSION}.fwsc"
@@ -287,6 +290,13 @@ def main(app, pkg, version, out, prev_dir=None):
         if (app / "docs" / "img").is_dir():
             shutil.copytree(app / "docs" / "img", out / "manual" / "img")
     shutil.copytree(emu, out / "emu")
+    # Cookie-free GoatCounter analytics across landing, manual, and emulator (installer already includes it)
+    gc_tag = '<script data-goatcounter="https://dr-saff.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>\n</body>'
+    for hp in (out / "index.html", out / "manual" / "index.html", out / "emu" / "index.html"):
+        if hp.exists():
+            txt = hp.read_text(encoding="utf-8")
+            if "goatcounter" not in txt and "</body>" in txt:
+                hp.write_text(txt.replace("</body>", gc_tag, 1), encoding="utf-8")
     if (app / "web" / "words").is_dir():
         shutil.copytree(app / "web" / "words", out / "words")
     tools = tool_pages(app, conf)
