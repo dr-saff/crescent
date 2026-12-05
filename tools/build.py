@@ -2138,6 +2138,7 @@ def main():
         res = OUT / (Path(name).stem + "-res.bin")   # the host's own write (fm1_resources.py, the installer page)
         res.write_bytes(region)
         print(f"res      {res}  {len(region)} B at {res_base():#x} (in the package: the loader writes it after the app)")
+    (OUT / (Path(name).stem + ".build")).write_text(f"{build_id():08X}\n", encoding="utf-8")
     print(f"loader   {LDR / 'ota.bin'}  {len(ota)} B")
     print(f"package  {OUT / name}  {len(pkg)} B, identity {PRODUCT}")
     print(f"build    {build_id():08X}  (FM1B_BUILD: the build a crash record names, fm1_remote.py crashes)")

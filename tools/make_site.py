@@ -157,12 +157,24 @@ def main(app, pkg, version, out, prev_dir=None):
         except ResError as e:
             raise SystemExit(f"{res_src}: {e}")
         shutil.copy(res_src, out / "firmware" / res_name)
-    # Carry forward previously published releases (from gh-pages firmware/) so the installer can revert to them
-    pkg_hash = hashlib.sha256(raw).hexdigest()[:8].upper()
+    # Carry forward previously published releases (from gh-pages firmware/) so the installer can revert to them.
+    # Prefer FM1B_BUILD (written beside .fwsc by tools/build.py as .build) so the installer matches GLO -> PERF BUILD.
+    build_file = pkg.with_suffix(".build")
+    pkg_hash = build_file.read_text(encoding="utf-8").strip().upper() if build_file.exists() \
+        else hashlib.sha256(raw).hexdigest()[:8].upper()
     releases = [{"version": version, "hash": pkg_hash, "product": product, "pkg": "../firmware/" + name,
                  "res": "../firmware/" + res_name if res_src.exists() else None, "latest": True}]
     if prev_dir:
         pdir = Path(prev_dir)
+        prev_hashes = {}
+        prel_json = pdir / "releases.json"
+        if prel_json.exists():
+            try:
+                for entry in json.loads(prel_json.read_text(encoding="utf-8")):
+                    if entry.get("version") and entry.get("hash"):
+                        prev_hashes[entry["version"]] = str(entry["hash"]).upper()
+            except Exception:
+                pass
         if pdir.is_dir():
             prefix = file_name + "-"
             prev_items = []
@@ -176,7 +188,7 @@ def main(app, pkg, version, out, prev_dir=None):
                 if not id_re.fullmatch(pprod):
                     continue
                 pver = f.stem[len(prefix):]
-                phash = hashlib.sha256(praw).hexdigest()[:8].upper()
+                phash = prev_hashes.get(pver) or hashlib.sha256(praw).hexdigest()[:8].upper()
                 shutil.copy(f, out / "firmware" / f.name)
                 pres = f.with_name(f.stem + "-res.bin")
                 pres_url = None
