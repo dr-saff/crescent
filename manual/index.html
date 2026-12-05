@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRESCENT: Crescent User Manual</title>
+<meta name="description" content="Crescent User Manual for CRESCENT, a firmware for the M-VAVE FM-1.">
+<style>
+/* paper and ink: warm white paper, ink-blue type, vermilion for what is played, mustard for asides; a shade of the
+   paper for code and callouts (CTL-1's; a firmware may restyle its site) */
+:root {
+  --paper: #fbf8f1; --sheet: #efe9dc; --rule: #ddd4c2; --ink: #1e2b5a; --muted: #5d6585;
+  --hot: #e5482e; --hot-t: #f8d3c9; --cool: #d9a21b; --cool-t: #f5e4b8;
+  --hot-ink: #c23a22;                                 /* the vermilion as text: 4.5:1 on the paper */
+  color-scheme: light;
+}
+body {
+  background: var(--paper); color: var(--ink); margin: 0;
+  font: 400 17px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  padding-inline: 16px; padding-block: 32px 64px;
+}
+main { max-width: 46rem; margin: 0 auto; }
+.page > .site { max-width: 46rem; margin-inline: auto; }
+main:focus { outline: none; }
+h1, h2, h3 { font-family: inherit; text-wrap: balance; line-height: 1.2; }
+h1 { font-size: 2.2rem; font-weight: 700; margin: 0 0 .4rem; letter-spacing: .02em; }
+h2 { font-size: 1.3rem; font-weight: 700; margin: 3rem 0 .8rem; padding-top: .8rem; border-top: 2px solid var(--ink); }
+h2 .num { color: var(--hot); margin-right: .5em; font-variant-numeric: tabular-nums; }
+h3 { font-size: 1.1rem; font-weight: 700; margin: 2rem 0 .5rem; }
+p, li { max-width: 65ch; }
+p { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+li { margin: .2rem 0; }
+li::marker { color: var(--hot); }
+strong { font-weight: 700; }
+a { color: var(--ink); text-decoration-color: var(--hot); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:hover { background: var(--hot-t); }
+:focus-visible { outline: 3px solid var(--hot-ink); outline-offset: 2px; }
+.skip { position: absolute; left: 16px; top: -100px; background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 0 0 6px 6px; z-index: 1; }
+.skip:focus { top: 0; }
+code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86em; }
+code { background: var(--sheet); padding: .08em .35em; border-radius: 3px; }
+pre { background: var(--sheet); border-radius: 6px; padding: 14px 16px; overflow-x: auto; line-height: 1.45; margin: 0 0 1.2rem; }
+pre code { background: none; padding: 0; font-size: inherit; }
+hr { display: none; }
+.table { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .7rem .45rem 0; border-bottom: 1px solid var(--rule); }
+th { font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: .78rem; color: var(--muted); border-bottom: 2px solid var(--ink); }
+td:first-child { white-space: nowrap; }
+.lede { margin-bottom: 1.6rem; }
+.status { background: var(--sheet); border-radius: 6px; padding: 12px 16px; }
+.status p { margin: 0; }
+.site { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1.2rem; margin: 0 0 1.6rem; padding-bottom: .5rem; border-bottom: 2px solid var(--ink); }
+.site .home { font-size: 1.1rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
+.site .home:hover { color: var(--hot-ink); background: none; }
+.site nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .92rem; }
+.site nav a { color: var(--ink); text-underline-offset: 3px; }
+.site nav a[aria-current] { text-decoration: none; color: var(--hot-ink); }
+a.home { color: inherit; text-decoration: none; }
+a.home:hover { background: none; color: var(--hot-ink); }
+main > a.home { display: inline-block; font-size: .9rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 .4rem; }
+.callout { border-left: 4px solid var(--cool); background: var(--cool-t); padding: 10px 16px; margin: 0 0 1.2rem; max-width: 65ch; border-radius: 0 6px 6px 0; }
+.callout p { margin: 0; }
+details { background: var(--sheet); border-radius: 6px; padding: 0 16px; margin: 0 0 1.2rem; }
+details > summary { cursor: pointer; padding: 10px 0; }
+details[open] > summary { margin-bottom: .4rem; }
+details > :last-child { margin-bottom: 1rem; }
+.swatch { display: inline-block; width: .7em; height: .7em; margin-right: .4em; vertical-align: .02em; }
+nav.contents ol { columns: 2 14rem; column-gap: 2rem; padding-left: 1.3rem; }
+.figs { display: flex; flex-wrap: wrap; gap: 20px; margin: .4rem 0 1.6rem; }
+figure { margin: 0; flex: 0 1 auto; }
+figure img { display: block; max-width: 100%; height: auto; }
+figure.shot img { width: 300px; image-rendering: pixelated; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule); }
+figure.wide { flex-basis: 100%; }
+figure.wide img { width: 100%; }
+figcaption { color: var(--muted); font-size: .88rem; margin-top: .4rem; max-width: 300px; }
+figure.wide figcaption { max-width: none; }
+nav.contents li { break-inside: avoid; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="page">
+<main id="content" tabindex="-1">
+<a class="home" href="../">CRESCENT</a>
+<h1>Crescent User Manual</h1>
+<p>Crescent is a modal polyphonic synthesizer firmware for the M-VAVE FM-1. Each panel button opens one dedicated screen with live visualizations and four always-visible performance dials (<code>K1</code>–<code>K4</code>).</p>
+<div class="figs"><figure class="shot"><img src="img/screen.png" alt="Crescent Home screen" loading="lazy"><figcaption>Crescent Home screen</figcaption></figure></div>
+<h2 id="navigation-core-controls">Navigation &amp; Core Controls</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table: Navigation &amp; Core Controls (Control, Role)"><table><thead><tr><th>Control</th><th>Role</th></tr></thead><tbody><tr><td><strong>Screen buttons</strong> (<code>HOME</code>, <code>SEQ</code>, <code>ARP</code>, <code>SEL</code>, <code>ENV</code>, <code>EDIT</code>, <code>LFO</code>, <code>FX</code>, <code>GLO</code>)</td><td>Switch screens (the active screen's button stays lit bright)</td></tr><tr><td><strong><code>PRESET</code></strong></td><td>Pick the active screen's mode or engine from a full-height menu (first click opens the menu without changing selection)</td></tr><tr><td><strong><code>K1</code>–<code>K4</code></strong></td><td>Main performance knobs for the current screen</td></tr><tr><td><strong><code>SELECT</code></strong></td><td>Hidden secondary dial (routing, mix, length, envelope shape, or list menu) — appears top-left while turning</td></tr><tr><td><strong><code>ALGORITHM</code></strong></td><td>Hidden character dial (ENV Portamento, Distort mode, Cloudy/Beady Pitch <code>-24..+24 st</code>, LFO Steps cursor) — appears top-left while turning</td></tr><tr><td><strong><code>OCT-</code> / <code>OCT+</code></strong> (single tap)</td><td>Shift keyboard octave (<code>-3..+3</code>, acts on release; visual feedback on the keys)</td></tr><tr><td><strong><code>OCT-</code> + <code>OCT+</code> together</strong></td><td>Toggle <strong>FX Freeze</strong> on the active FX slot (<code>FX</code> or <code>HOME</code>) without changing octave (lights both OCT LEDs while frozen)</td></tr><tr><td><strong><code>PLAY</code></strong></td><td>Stops the arpeggiator and releases all held/latched notes &amp; voices (toggles transport in <code>STEP</code> mode)</td></tr><tr><td><strong><code>REC</code></strong></td><td>Toggle step recording in <code>STEP</code> mode (LED off when off, full red when recording)</td></tr><tr><td><strong><code>SAVE</code></strong></td><td>Save patch + ARP settings to flash (pulses slowly whenever the patch has unsaved edits)</td></tr></tbody></table></div>
+<hr>
+<h2 id="screens">Screens</h2>
+<h3 id="home-fx2-series-stereo-fx-slot-defaults-to-cloudy-reverb">HOME — FX2 (Series Stereo FX Slot, Defaults to Cloudy Reverb)</h3>
+<p>Full second stereo FX slot running in series after <code>FX</code> (FX1), defaulting to <strong>Cloudy Reverb</strong> (<code>SELECT</code> Mix, <code>K1</code> Decay, <code>K2</code> Lo Damp, <code>K3</code> Hi Damp, <code>K4</code> Width). Turn <code>PRESET</code> to pick any algorithm from the full FX suite — including <strong><code>NONE</code></strong> for zero-CPU bypass — with <code>ALGORITHM</code> for Distort curve or Cloudy/Beady Pitch (<code>-24..+24 st</code>) and <code>OCT-</code> + <code>OCT+</code> for Freeze. <em>(Cloudy Spectral can run in either <code>FX</code> or <code>HOME</code>, one slot at a time.)</em></p>
+<h3 id="sel-oscillators-25-engines">SEL — Oscillators (25 Engines)</h3>
+<div class="figs"><figure class="shot"><img src="img/plaity.png" alt="Plaity Swarm oscillator" loading="lazy"><figcaption>Plaity Swarm oscillator</figcaption></figure></div>
+<ul><li><strong>24 Plaity engines</strong> (labeled <code>PLAITY</code> under the title): <code>VIRT AN</code>, <code>WAVSHP</code>, <code>FM</code>, <code>GRAIN</code>, <code>WAVTBL</code>, <code>STRING</code>, <code>SWARM</code>, <code>MODAL</code>, <code>ADDITIVE</code>, <code>CHORD</code>, <code>NOISE</code>, <code>PARTICLE</code>, <code>BASS DR</code>, <code>SNARE</code>, <code>HI-HAT</code>, <code>SPEECH</code>, <code>VA VCF</code>, <code>PH DIST</code>, <code>TERRAIN</code>, <code>STR MCH</code>, <code>CHIPTUNE</code>, <code>SIX-OP 1</code>, <code>SIX-OP 2</code>, <code>SIX-OP 3</code>. <code>K1</code>–<code>K3</code> control Timbre, Morph, Harmonics; <code>K4</code> blends the engine's <code>AUX</code> output.</li><li><strong><code>SAMPLER</code>:</strong> Flash-backed multi-sample oscillator (<code>SELECT</code> opens the fullscreen instrument list; <code>K1</code>–<code>K4</code> set Start, Loop Start, Loop End, Crossfade).</li></ul>
+<h3 id="env-amplifier-filter-envelope-portamento">ENV — Amplifier/Filter Envelope &amp; Portamento</h3>
+<p><code>K1</code>–<code>K4</code> set Attack, Decay, Sustain, Release; <code>SELECT</code> continuously morphs curve shape from exponential through linear to logarithmic; <code>ALGORITHM</code> sets <strong>Portamento / Glide</strong> time (<code>OFF</code>, <code>5 ms – 1.5 s</code>) across Poly, Mono, and Unison voice modes.</p>
+<h3 id="edit-6-mode-resonant-filter-analogue-overdrive">EDIT — 6-Mode Resonant Filter &amp; Analogue Overdrive</h3>
+<p><code>PRESET</code> picks <code>LP 12</code>, <code>LP 24</code>, <code>BP 12</code>, <code>HP 12</code>, <code>NOTCH</code>, or <code>COMB</code>. <code>K1</code> Cutoff, <code>K2</code> Resonance (pushes into screaming self-oscillation at high settings, lighting the filter curve electric green), <code>K3</code> Drive (split pre+post analogue overdrive so screaming resonance feeds directly into asymmetric grit), <code>K4</code> Key Tracking; <code>SELECT</code> sets Filter Envelope Amount.</p>
+<h3 id="lfo-6-shape-modulator">LFO — 6-Shape Modulator</h3>
+<p><code>PRESET</code> picks <code>TRI</code>, <code>SQUARE</code>, <code>TURING</code>, <code>MARBLY</code>, <code>ASR</code>, or <code>STEPS</code>. <code>SELECT</code> picks destination (35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer); <code>K4</code> sets Depth. On <code>STEPS</code>, <code>ALGORITHM</code> picks the step and <code>K2</code> sets its level.</p>
+<h3 id="arp-generative-arpeggiators-drone">ARP — Generative Arpeggiators &amp; Drone</h3>
+<div class="figs"><figure class="shot"><img src="img/raintree.png" alt="Raintree arpeggiator" loading="lazy"><figcaption>Raintree arpeggiator</figcaption></figure><figure class="shot"><img src="img/turing.png" alt="Turing arpeggiator" loading="lazy"><figcaption>Turing arpeggiator</figcaption></figure><figure class="shot"><img src="img/marbly.png" alt="Marbly arpeggiator" loading="lazy"><figcaption>Marbly arpeggiator</figcaption></figure></div>
+<p>Switching between active Arp modes preserves your currently held/latched notes; <code>SELECT</code> consistently controls <code>LENGTH</code> across every pattern mode (<code>TURING</code>, <code>MARBLY</code>, <code>DRONE</code>, and <code>SEQ STEP</code>). When no notes are held, clocks and visuals freeze cleanly; tapping a lone held key releases it to stop playing without stopping the sequencer.</p>
+<ul><li><strong><code>ARP</code>:</strong> Classic arpeggiator with auto-scaled pitch display (<code>K1</code> Subdiv, <code>K2</code> Octaves, <code>K3</code> Gate, <code>K4</code> Direction, <code>SELECT</code> Hold).</li><li><strong><code>TURING</code>:</strong> Mutating shift-register sequencer (<code>SELECT</code> Length, <code>K1</code> Prob, <code>K2</code> Accent, <code>K3</code> Legato, <code>K4</code> Range).</li><li><strong><code>RAINTREE</code>:</strong> Space-colonization branching tree arpeggiator (<code>K1</code> Speed, <code>K2</code> Centre, <code>K3</code> Spread, <code>K4</code> Bend, <code>SELECT</code> Topology).</li><li><strong><code>MARBLY</code>:</strong> Deja Vu cluster gates + Beta pitch shaper with live marble wheel &amp; chromatic intake display (<code>SELECT</code> Length, <code>K1</code> Gates, <code>K2</code> Deja Vu with <code>LOCK</code> notch, <code>K3</code> Bias, <code>K4</code> Spread).</li><li><strong><code>DRONE</code>:</strong> Latches the latest held note/chord (up to 4 notes in Poly, 3 on capped engines) and runs a second Marbly modulator (<code>SELECT</code> Length, <code>K1</code> Rate, <code>K2</code> Deja Vu, <code>K3</code> Dest, <code>K4</code> Depth).</li></ul>
+<h3 id="seq-step-sequencer-keys">SEQ — Step Sequencer &amp; Keys</h3>
+<p>Defaults to <strong><code>STEP</code></strong> (16-step polyphonic chord sequencer: <code>SELECT</code> Length, <code>K1</code> Step cursor, <code>K2</code> Rate, <code>REC</code> step record, <code>PLAY</code> transport). The keyboard LEDs display the held notes of the current step. With <strong><code>REC</code> off</strong> (<code>REC</code> LED off), playing keys adds them temporarily to the active arpeggiator input without modifying any step. With <strong><code>REC</code> on</strong> (<code>REC</code> LED full red), pressing unlit keys adds notes to the target step and pressing lit keys removes them from both the step and the active arpeggiator input; turn <code>K1</code> to edit a different step independently even while <code>PLAY</code> is running. <code>PRESET</code> switches between <code>STEP</code> and <code>KEYS</code> (<code>K4</code> Chord Hold with single-key tap-to-release).</p>
+<h3 id="fx-fx1-dual-core-stereo-master-effects">FX — FX1 (Dual-Core Stereo Master Effects)</h3>
+<div class="figs"><figure class="shot"><img src="img/cloudy_granular.png" alt="Cloudy Granular FX" loading="lazy"><figcaption>Cloudy Granular FX</figcaption></figure><figure class="shot"><img src="img/cloudy_spectral.png" alt="Cloudy Spectral FX" loading="lazy"><figcaption>Cloudy Spectral FX</figcaption></figure><figure class="shot"><img src="img/beady.png" alt="Beady FX" loading="lazy"><figcaption>Beady FX</figcaption></figure></div>
+<p>Both <code>FX</code> (FX1) and <code>HOME</code> (FX2) share the same stereo FX library. <code>SELECT</code> is <code>MIX</code> on every FX. On all 4 <strong>Cloudy</strong> modes and <strong>Beady</strong>, <code>ALGORITHM</code> controls <strong><code>PITCH</code> (<code>-24..+24 st</code>)</strong> and pressing <strong><code>OCT-</code> + <code>OCT+</code> together</strong> toggles <strong><code>FREEZE</code></strong>.</p>
+<ul><li><strong><code>NONE</code>:</strong> Clean zero-CPU bypass.</li><li><strong><code>DISTORT</code>:</strong> 6 extended-drive modes on <code>ALGORITHM</code> (<code>S-CURVE</code>, <code>HARD CLIP</code>, multi-fold <code>FOLDBACK</code>, <code>TRI CLIP</code>, <code>SHRED</code>, <code>BITCRUSH</code>).</li><li><strong><code>CLOUDY GRANULAR</code>:</strong> 8-grain overlap-add texture granulator (<code>POSITION</code>, <code>SIZE</code>, <code>DENSITY</code>, <code>TEXTURE</code> with diffuser past 75%).</li><li><strong><code>CLOUDY STRETCH</code>:</strong> WSOLA pitch-shifter / time-stretcher (<code>POSITION</code>, <code>SIZE</code>, <code>FEEDBACK</code>, <code>TEXTURE</code>).</li><li><strong><code>CLOUDY LOOPING DELAY</code>:</strong> Variable-speed tape &amp; pitch-shifted delay (<code>TIME</code>, <code>SIZE</code>, <code>FEEDBACK</code>, <code>TEXTURE</code>); when frozen, turns into a seamless crossfaded micro-looper (<code>START</code>, <code>LENGTH</code>, <code>PITCH</code>).</li><li><strong><code>CLOUDY SPECTRAL</code>:</strong> 22.05 kHz 1024-pt pipelined STFT phase vocoder (<code>POSITION</code> across 6 spectral textures, <code>WARP</code>, <code>DENSITY</code>, <code>TEXTURE</code> bin quantization/filtering; exclusive to one FX slot).</li><li><strong><code>BEADY</code>:</strong> Granular delay (<code>TIME</code>, <code>SIZE</code>, <code>DENSITY</code>, <code>FEEDBACK</code>; turn <code>SIZE</code> fully clockwise for pure tape delay).</li><li><strong><code>PING PONG</code>:</strong> Tempo-synced stereo ping-pong delay (<code>TIME</code>, <code>FEEDBACK</code>, <code>TONE</code>, <code>WIDTH</code>).</li><li><strong><code>REVERB</code>:</strong> Stereo Cloudy Reverb (<code>DECAY</code>, <code>LO DAMP</code>, <code>HI DAMP</code>, <code>WIDTH</code>).</li></ul>
+<h3 id="glo-global-settings-performance-monitor">GLO — Global Settings &amp; Performance Monitor</h3>
+<p><code>PRESET</code> moves the cursor (remembered across screen switches); <code>SELECT</code> or <code>K4</code> edits <code>TEMPO</code>, <code>VOICES</code> (<code>POLY x4</code>, <code>MONO</code>, <code>UNISON x2</code>, <code>UNISON x3</code>), <code>CLOCK</code>, <code>MIDI CH</code>, <code>PANIC</code> (silences all voices &amp; clears latched notes), <code>PERF</code> (live dual-core CPU, Peak, Late blocks, Voices/FX split, build hash — turn <code>SELECT</code>/<code>K4</code> to reset Peak), and <code>ABOUT</code>.</p>
+<hr>
+<h2 id="usb-audio-midi-control">USB Audio &amp; MIDI Control</h2>
+<ul><li><strong>USB Audio Recording:</strong> Connect over USB to record 44.1 kHz stereo audio directly from <strong><code>CRESCENT FM-1</code></strong> at full scale (independent of the <code>MASTER</code> volume knob). The internal speaker mutes automatically while USB audio is actively streaming; headphones remain live.</li><li><strong>MIDI Control:</strong> Full external control of notes, parameters, oscillator engines, and transport over USB MIDI and TRS MIDI. See the <strong><a href="MIDI.md">MIDI Reference</a></strong> for the complete CC, Program Change, and Transport tables.</li></ul>
+<hr>
+<h2 id="rescue-mode">Rescue Mode</h2>
+<p>If an update ever fails or locks up, <strong>hold <code>OCT-</code> while switching the FM-1 on</strong> to boot into update-only mode, then re-flash from the web installer or <code>tools/fm1_install.py</code>.</p>
+</main>
+</div>
+<script data-goatcounter="https://dr-saff.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
