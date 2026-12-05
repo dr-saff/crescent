@@ -27,17 +27,14 @@ and listing it on FM-1 firmware hubs.
 
 ## Remaining Before `v0.8.0` Alpha Release
 
-- [ ] **1. Curate the built-in factory sampler bank (`crescent/sampler_bank.h`)**
-  - Currently ships 6 procedurally synthesized instruments (`tools/pack_samples.py --factory`, 100% MPL-2.0 safe).
-  - Replace/curate with selected CC0/public-domain or original recordings via `tools/pack_samples.py --pack` (or `web/sampler/index.html` → "Export .H").
-
-- [ ] **2. Cut `v0.8.0`, run final hardware soak test & republish `gh-pages`**
+- [ ] **1. Cut `v0.8.0`, run final hardware soak test & republish `gh-pages`**
+  - Ships with the built-in 6-instrument procedural factory sample bank (`crescent/sampler_bank.h`, 100% MPL-2.0 safe).
   - Update `CHANGELOG.md` and `README.md` release notes for `v0.8.0`.
   - Build release package (`tools/build.py crescent --release 0.8.0`), run final hardware smoke & stress test (`tools/run_stress.sh` + `fm1_remote.py crashes`).
   - Republish `gh-pages` (`tools/publish_site.sh crescent 0.8.0 crescent/build/crescent-0.8.0.fwsc`) so the Web Installer & browser emulator match `v0.8.0`.
   - Tag `v0.8.0` and create the GitHub Release attaching `crescent-0.8.0.fwsc` and `firmware.json`.
 
-- [ ] **3. Submit to FM-1 Firmware Hubs & announce**
+- [ ] **2. Submit to FM-1 Firmware Hubs & announce**
   - Confirm `id_prefix = "FM-1_90"` has no Firmware Hub collision.
   - Submit `https://github.com/dr-saff/crescent` (`firmware.json` + `v0.8.0` release) to **The Firmware Hub**, **RemoteFM1**, and **M-Flasher** (schema in `docs/FIRMWARE-JSON.md`).
   - Announce on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
@@ -53,6 +50,9 @@ and listing it on FM-1 firmware hubs.
 
 ## Post-Alpha / Future Tasks
 
+- [ ] **Curated factory sampler bank** — replace/expand the 6 procedural factory instruments in `crescent/sampler_bank.h` with a curated collection of original / CC0 / license-safe recordings.
+- [ ] **Audio-rate modulation ("Audio-Rate LFO")** — use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).
+- [ ] **Port of Mutable Instruments Rings** — vendored `rings` DSP (MIT) for modal, sympathetic-strings, and modulated-string resonator synthesis / FX (completing the Plaits → Rings → Clouds chain).
 - [ ] **RemoteFM1 (`.rfm1`) iOS build** — test and attach `tools/build.py crescent --rfm1` packages for RemoteFM1 iOS.
 - [ ] **Hosted Web Sample Bank Manager** — publish `web/sampler/` on `gh-pages` so users can build and upload custom CRSB sample banks directly from the browser.
 - [ ] **Multi-slot preset bank** — flash storage for saving, naming, and recalling multiple user patches.
