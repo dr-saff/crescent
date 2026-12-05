@@ -61,7 +61,18 @@ key 4 up
 wait 300
 expect drone_notes 1
 
-# another algorithm lets the drone go
+# PLAY/STOP stops DRONE notes and freezes its modulator
+tap PLAY
+wait 50
+expect drone_notes 0
+expect drone_mark 0
+wait 600
+expect drone_diff_pmil 0
+
+# re-latch a note, then switching to another algorithm lets the drone go
+tapkey 0
+wait 100
+expect drone_notes 1
 turn PRESET -1
 wait 300
 expect arp_mode 4

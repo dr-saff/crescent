@@ -1496,7 +1496,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     lfo_asr_per = patch.lfo_shape == LFO_ASR ? lfo_asr_period() : 1.0f;
     lfo_rate_inc = patch.lfo_rate_hz * (1.0f / 44100.0f);
     lfo_dest = patch.lfo_dest;
-    dr_dest = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
+    dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
     seq_active = (seq.mode == SEQ_STEP && seq.running);
     arp_active = (arp.mode != ARP_DISABLED);
     fx_dr_dest[fx_cur] = dr_dest;
@@ -2050,14 +2050,16 @@ static void draw_turing_grid(void)
     int j;
     int32_t rows = (L + cols - 1) / cols, gh = rows * cell + (rows - 1) * gap;
     const int32_t x0 = 120 - gw / 2, y0 = (CONTENT_Y0 + CONTENT_Y1) / 2 - gh / 2; /* centred both ways */
+    int running = arp.held_n > 0;
     int head = pos % L;
     for (j = 0; j < L; j++) {
         int32_t x = x0 + (j % cols) * (cell + gap), y = y0 + (j / cols) * (cell + gap);
         int k = (((int)pos - j) % L + L) % L;
         int bit = (reg >> k) & 1;
-        if (bit) cv_rect(x, y, cell, cell, j == head ? CR_GREEN : CR_YELLOW);
-        else outline(x, y, cell, cell, j == head ? CR_GREEN : CR_YELLOW_DIM);
-        if (j == head && !bit) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
+        int active = running && j == head;
+        if (bit) cv_rect(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW);
+        else outline(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW_DIM);
+        if (active && !bit) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
     }
 }
 
@@ -2073,6 +2075,7 @@ static int8_t arp_score_last_note;
 static void draw_arp_score(void)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
+    int running = arp.held_n > 0;
     int i;
     if (arp.sounding_note != arp_score_last_note) {
         arp_score_last_note = arp.sounding_note;
@@ -2092,7 +2095,7 @@ static void draw_arp_score(void)
             playable range (handle_key's key 0 = F3 = note 53, +-3 octaves) */
         x = x0 + (i * (x1 - x0)) / (ARP_SCORE_N - 1);
         y = y1 - (int32_t)(frac * (float)(y1 - y0));
-        cv_rect(x - 2, y - 2, 4, 4, i == ARP_SCORE_N - 1 ? CR_GREEN : CR_YELLOW);
+        cv_rect(x - 2, y - 2, 4, 4, !running ? CR_YELLOW_DIM : (i == ARP_SCORE_N - 1 ? CR_GREEN : CR_YELLOW));
     }
 }
 
@@ -2225,77 +2228,57 @@ static void draw_marbles(void)
     }
 
     /* 3. Populated gate compartments on the wheel (empty compartments stay dark) */
-    for (s = 0; s < L; s++) {
-        float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
-        uint8_t subdiv = marbles_step_subdiv(g_s, s, eff_gates);
-        int32_t n_show = (int32_t)subdiv;
-        float a_mid;
-        if (subdiv == 0u) continue;
-        /* Subtract marbles that have already left this compartment and are currently in flight / fired */
-        if (m->started && m->next_ready && s == m->next_beat) {
-            uint8_t sub;
-            for (sub = 0; sub < subdiv; sub++) {
-                float tl = (1.0f - arp.clock_phase) + (float)sub / (float)subdiv;
-                if (tl <= FLIGHT_LEAD) n_show--;
+    {
+        int can_launch = (m->started && n_held > 0);
+        for (s = 0; s < L; s++) {
+            float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
+            uint8_t subdiv = marbles_step_subdiv(g_s, s, eff_gates);
+            int32_t n_show = (int32_t)subdiv;
+            float a_mid;
+            if (subdiv == 0u) continue;
+            /* Subtract marbles that have already left this compartment and are currently in flight / fired */
+            if (can_launch && m->next_ready && s == m->next_beat) {
+                uint8_t sub;
+                for (sub = 0; sub < subdiv; sub++) {
+                    float tl = (1.0f - arp.clock_phase) + (float)sub / (float)subdiv;
+                    if (tl <= FLIGHT_LEAD) n_show--;
+                }
+            } else if (can_launch && s == m->beat) {
+                uint8_t sub;
+                n_show -= (int32_t)m->cur_sub_idx;
+                for (sub = m->cur_sub_idx; sub < subdiv; sub++) {
+                    float tl = (float)sub / (float)subdiv - arp.clock_phase;
+                    if (tl <= FLIGHT_LEAD) n_show--;
+                }
             }
-        } else if (m->started && s == m->beat) {
-            uint8_t sub;
-            n_show -= (int32_t)m->cur_sub_idx;
-            for (sub = m->cur_sub_idx; sub < subdiv; sub++) {
-                float tl = (float)sub / (float)subdiv - arp.clock_phase;
-                if (tl <= FLIGHT_LEAD) n_show--;
+            if (n_show <= 0) continue;
+            a_mid = (wheel_pos - (float)s) * sector_a;
+            {
+                float ca = fm_cosf(a_mid), sa = fm_sinf(a_mid);
+                int small = (L >= 11u && n_show >= 2) || (n_show >= 3);
+                for (i = 0; i < n_show; i++) {
+                    float rad = (n_show == 1) ? 31.0f
+                              : (n_show == 2) ? (24.0f + (float)i * 14.0f)
+                              : (21.0f + (float)i * (20.0f / (float)(n_show - 1)));
+                    int32_t mx = wx + (int32_t)fm_floorf(rad * ca + 0.5f);
+                    int32_t my = wy + (int32_t)fm_floorf(rad * sa + 0.5f);
+                    if (small) draw_marble_small(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+                    else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+                }
             }
         }
-        if (n_show <= 0) continue;
-        a_mid = (wheel_pos - (float)s) * sector_a;
-        {
-            float ca = fm_cosf(a_mid), sa = fm_sinf(a_mid);
-            int small = (L >= 11u && n_show >= 2) || (n_show >= 3);
-            for (i = 0; i < n_show; i++) {
-                float rad = (n_show == 1) ? 31.0f
-                          : (n_show == 2) ? (24.0f + (float)i * 14.0f)
-                          : (21.0f + (float)i * (20.0f / (float)(n_show - 1)));
-                int32_t mx = wx + (int32_t)fm_floorf(rad * ca + 0.5f);
-                int32_t my = wy + (int32_t)fm_floorf(rad * sa + 0.5f);
-                if (small) draw_marble_small(mx, my, CR_YELLOW, CR_YELLOW_DIM);
-                else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
-            }
-        }
-    }
 
-    /* 4. Flying marbles launched from 3 o'clock straight to the target note tile */
-    if (m->started) {
-        int32_t sx = wx + R + 2, sy = wy;
-        uint8_t sub;
-        /* Remaining sub-pulses of the current beat */
-        for (sub = m->cur_sub_idx; sub < m->cur_subdiv && sub < 4u; sub++) {
-            float tl = (float)sub / (float)m->cur_subdiv - arp.clock_phase;
-            if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
-                float t = 1.0f - tl / FLIGHT_LEAD;
-                float shaped = marbles_shape(m->cur_u[sub], eff_spread, eff_bias);
-                int tn = n_held > 0 ? (int)marbles_pick_note(sorted, n_held, shaped)
-                                    : (36 + (int)(shaped * 48.0f + 0.5f));
-                int32_t yb, yt, ymid;
-                if (tn < vis_lo) tn = vis_lo;
-                if (tn > vis_hi) tn = vis_hi;
-                yb = iy1 - ((tn - vis_lo) * ih) / n_semi;
-                yt = iy1 - ((tn + 1 - vis_lo) * ih) / n_semi;
-                ymid = (yt + yb) / 2;
-                draw_marbles_flight(sx, sy, px_l - 2, ymid, t);
-                any_flying = 1;
-            }
-        }
-        /* Upcoming beat's lookahead sub-pulses */
-        if (m->next_ready) {
-            uint8_t nsd = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
-            for (sub = 0; sub < nsd && sub < 4u; sub++) {
-                float tl = (1.0f - arp.clock_phase) + (float)sub / (float)nsd;
+        /* 4. Flying marbles launched from 3 o'clock straight to the target note tile (only when notes can play) */
+        if (can_launch) {
+            int32_t sx = wx + R + 2, sy = wy;
+            uint8_t sub;
+            /* Remaining sub-pulses of the current beat */
+            for (sub = m->cur_sub_idx; sub < m->cur_subdiv && sub < 4u; sub++) {
+                float tl = (float)sub / (float)m->cur_subdiv - arp.clock_phase;
                 if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
                     float t = 1.0f - tl / FLIGHT_LEAD;
-                    float u_n = (sub < m->next_u_n) ? m->next_u[sub] : 0.5f;
-                    float shaped = marbles_shape(u_n, eff_spread, eff_bias);
-                    int tn = n_held > 0 ? (int)marbles_pick_note(sorted, n_held, shaped)
-                                        : (36 + (int)(shaped * 48.0f + 0.5f));
+                    float shaped = marbles_shape(m->cur_u[sub], eff_spread, eff_bias);
+                    int tn = (int)marbles_pick_note(sorted, n_held, shaped);
                     int32_t yb, yt, ymid;
                     if (tn < vis_lo) tn = vis_lo;
                     if (tn > vis_hi) tn = vis_hi;
@@ -2304,6 +2287,27 @@ static void draw_marbles(void)
                     ymid = (yt + yb) / 2;
                     draw_marbles_flight(sx, sy, px_l - 2, ymid, t);
                     any_flying = 1;
+                }
+            }
+            /* Upcoming beat's lookahead sub-pulses */
+            if (m->next_ready) {
+                uint8_t nsd = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
+                for (sub = 0; sub < nsd && sub < 4u; sub++) {
+                    float tl = (1.0f - arp.clock_phase) + (float)sub / (float)nsd;
+                    if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
+                        float t = 1.0f - tl / FLIGHT_LEAD;
+                        float u_n = (sub < m->next_u_n) ? m->next_u[sub] : 0.5f;
+                        float shaped = marbles_shape(u_n, eff_spread, eff_bias);
+                        int tn = (int)marbles_pick_note(sorted, n_held, shaped);
+                        int32_t yb, yt, ymid;
+                        if (tn < vis_lo) tn = vis_lo;
+                        if (tn > vis_hi) tn = vis_hi;
+                        yb = iy1 - ((tn - vis_lo) * ih) / n_semi;
+                        yt = iy1 - ((tn + 1 - vis_lo) * ih) / n_semi;
+                        ymid = (yt + yb) / 2;
+                        draw_marbles_flight(sx, sy, px_l - 2, ymid, t);
+                        any_flying = 1;
+                    }
                 }
             }
         }
@@ -2393,6 +2397,7 @@ static void draw_drone(void)
     cw = (x1 - x0) / (L ? L : 1); if (cw > 28) cw = 28; /* across the width, centred */
     xs = 120 - (cw * L) / 2;
     cv_line(x0, cy, x1, cy, C_LINE);
+    int running = arp.held_n > 0;
     for (j = 0; j < L; j++) {
         uint8_t sl = 0, q;
         float u;
@@ -2400,7 +2405,7 @@ static void draw_drone(void)
         u = marbles_rseq_slot(&dr_seq, sl);
         int32_t x = xs + j * cw, y = cy - (int32_t)((marbles_shape(u, arp.dr_depth, 0.5f) * 2.0f - 1.0f) * amp);
         if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
-        cv_rect(x, y - 1, cw, 3, j == head % L ? CR_GREEN : CR_YELLOW);
+        cv_rect(x, y - 1, cw, 3, (running && j == head % L) ? CR_GREEN : CR_YELLOW);
         prev_y = y;
     }
     for (j = 0; j < POLY; j++) ns[j] = arp.dr_notes[j];
@@ -4618,6 +4623,7 @@ void app_frame(void)
         static uint8_t last_lfo_step = 0xFFu;
         static uint16_t last_tm_reg = 0xFFFFu, last_lfo_reg = 0xFFFFu;
         static int8_t last_arp_note = -2, last_dr_notes[POLY] = {-2, -2, -2, -2};
+        static uint8_t last_arp_held_nz = 2u;
         static uint32_t last_glo_ms;
         int v_live = voice_any_active(voices);
         int fx1_live = fx_slot_audio_active(0) || v_live;
@@ -4628,6 +4634,8 @@ void app_frame(void)
         int event_anim = 0;
 
         if (screen == SCR_ARP) {
+            uint8_t held_nz = (uint8_t)(arp.held_n > 0);
+            if (held_nz != last_arp_held_nz) { last_arp_held_nz = held_nz; event_anim = 1; }
             if (arp.mode == ARP_TURING) {
                 uint8_t pos = arp.tm_pos;
                 uint16_t reg = arp.tm.shift_register;
@@ -4647,7 +4655,7 @@ void app_frame(void)
                     event_anim = 1;
                 }
             } else if (arp.mode == ARP_MARBLES) {
-                arp_anim = arp.mb.started != 0;
+                arp_anim = (arp.mb.started != 0 && arp.held_n > 0);
             } else if (arp.mode == ARP_RAINTREE) {
                 int bi;
                 arp_anim = arp.rt_n_live < arp.rt_n_branches;
@@ -4808,11 +4816,14 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "rt_speed_pct")) *got = (int)(arp.rt_speed * 100.0f + 0.5f);
     else if (!strcmp(what, "mb_length")) *got = arp.mb.length;
     else if (!strcmp(what, "mb_gates_pct")) *got = (int)(arp.mb.gates * 100.0f + 0.5f);
+    else if (!strcmp(what, "mb_started")) *got = arp.mb.started;
     else if (!strcmp(what, "dr_div")) *got = arp.dr_div;
     else if (!strcmp(what, "dr_depth_pct")) *got = (int)(arp.dr_depth * 100.0f + 0.5f);
     else if (!strcmp(what, "latched_keys")) *got = (int)latched_keys();
     else if (!strcmp(what, "tm_range")) *got = arp.tm_range;
     else if (!strcmp(what, "tm_length")) *got = arp.tm.length;
+    else if (!strcmp(what, "tm_pos_mark")) { lfo_mark = (float)arp.tm_pos; *got = 0; }
+    else if (!strcmp(what, "tm_pos_moved")) *got = (arp.tm_pos != (uint8_t)lfo_mark) ? 1 : 0;
     else if (!strcmp(what, "tm_accent_pct")) *got = (int)(arp.tm_accent * 100.0f + 0.5f);
     else if (!strcmp(what, "tempo")) *got = (int)(patch.tempo_bpm + 0.5f);
     else if (!strcmp(what, "sel_prev_mod_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - patch.osc_k[0]) * 1000.0f + 0.5f);

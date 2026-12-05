@@ -29,6 +29,7 @@ void arp_init(arp_t *a)
     a->tm_legato = 0.0f;
     a->tm_tie = 0;
     tm_init(&a->tm, 1);
+    tm_set_length(&a->tm, a->tm_length);
     marbles_init(&a->mb, 0x4D52424Cu);
     a->rt_speed = 0.3f; /* ~1 drop a second with the exponential SPEED */
     a->rt_centre = 0.5f; a->rt_spread = 0.3f; a->rt_bend = 0.2f;
@@ -255,6 +256,7 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
+    for (i = 0; i < RT_MAX_BRANCHES; i++) a->rt_branches[i].excitation = 0.0f;
     drone_release(a, v);
     for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
     a->held_n = 0;
@@ -266,6 +268,8 @@ void arp_panic(arp_t *a, voice_t v[POLY])
     a->mb.cur_sub_idx = 0;
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
+    a->mb.hit_note = NOTE_NONE;
+    for (i = 0; i < MARBLES_HIT_HIST; i++) { a->mb.hit_notes[i] = NOTE_NONE; a->mb.hit_times[i] = 0u; }
 }
 
 /* ------------------------------------------------------------- raintree --- */
@@ -658,6 +662,18 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
         }
     }
 
+    if (a->held_n == 0) {
+        if (a->sounding_note != NOTE_NONE) {
+            voice_note_off(v, a->sounding_note);
+            a->sounding_note = NOTE_NONE;
+        }
+        a->gate_open = 0;
+        m->gate_samples_left = 0.0f;
+        m->started = 0;
+        a->clock_phase = 0.0f;
+        return;
+    }
+
     if (!m->started) {
         m->started = 1;
         m->beat = (uint8_t)(m->length - 1); /* so the first step is the downbeat */
@@ -747,6 +763,16 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
     float vel, tie_v, saved_prob, eff_accent, eff_legato;
     int accent;
 
+    if (n <= 0) {
+        if (a->sounding_note != NOTE_NONE) {
+            voice_note_off(v, a->sounding_note);
+            a->sounding_note = NOTE_NONE;
+        }
+        a->gate_open = 0;
+        a->tm_tie = 0;
+        return;
+    }
+
     eff_len = (uint8_t)arp_mod_step((int)a->tm_length, mod ? mod_at(mod, LFODEST_ARPKS) : 0.0f, 8.0f, 1, 16);
     tm_set_length(&a->tm, eff_len);
     saved_prob = a->tm.probability;
@@ -756,17 +782,11 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
     L = a->tm.length;
     a->tm_pos = (uint8_t)((a->tm_pos + 1) % L); /* for the drawing only (app.c) */
 
-    if (n <= 0 || !(reg & 1u)) {           /* a rest: an untied note ends here, a tied one holds through it */
+    if (!(reg & 1u)) {                      /* a rest: an untied note ends here, a tied one holds through it */
         if (!a->tm_tie && a->sounding_note != NOTE_NONE) {
             voice_note_off(v, a->sounding_note);
             a->sounding_note = NOTE_NONE;
             a->gate_open = 0;
-        }
-        if (n <= 0 && a->sounding_note != NOTE_NONE) { /* nothing held any more: let go of a tie too */
-            voice_note_off(v, a->sounding_note);
-            a->sounding_note = NOTE_NONE;
-            a->gate_open = 0;
-            a->tm_tie = 0;
         }
         return;
     }
@@ -826,6 +846,17 @@ void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_m
     if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms, mod); return; }
     if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms, mod); return; }
     if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
+
+    if (a->held_n == 0) {
+        if (a->sounding_note != NOTE_NONE) {
+            voice_note_off(v, a->sounding_note);
+            a->sounding_note = NOTE_NONE;
+        }
+        a->gate_open = 0;
+        a->tm_tie = 0;
+        a->clock_phase = 1.0f; /* first key press fires immediately on the downbeat */
+        return;
+    }
 
     eff_gate = a->mode == ARP_TURING ? 0.5f : fm_clampf(a->gate_len + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.05f, 0.98f);
     if (a->gate_open && !a->tm_tie && a->clock_phase >= eff_gate) {

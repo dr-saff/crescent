@@ -34,9 +34,17 @@ key 7 up
 turn K2 -25
 turn K1 -13
 wait 1500
+expect mb_started 1
 peakreset
 wait 4000
 expect peak_db_min -40
+
+# PLAY/STOP stops MARBLY: held notes cleared, wheel frozen, no marbles leave the wheel.
+tap PLAY
+wait 1000
+expect arp_held_n 0
+expect mb_started 0
+shot marbles_stopped.png
 
 # The arp off: nothing latched, nothing lit.
 turn PRESET -4
@@ -74,7 +82,14 @@ turn PRESET 1
 wait 1600
 expect arp_mode 4
 expect arp_held_n 2
-turn PRESET -4
+# Back to RAINTREE, then PLAY/STOP calms branch excitation immediately.
+turn PRESET -1
+wait 600
+tap PLAY
+wait 100
+expect arp_held_n 0
+expect rt_excited 0
+turn PRESET -3
 wait 300
 expect arp_mode 0
 expect arp_held_n 0

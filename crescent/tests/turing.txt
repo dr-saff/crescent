@@ -105,6 +105,14 @@ wait 50
 expect latched_keys 4
 expect arp_held_n 1
 
+# PLAY/STOP stops TURING: held notes cleared and register/read-head stop advancing
+tap PLAY
+wait 50
+expect arp_held_n 0
+expect tm_pos_mark 0
+wait 600
+expect tm_pos_moved 0
+
 # SEQ KEYS chord hold (ARP DISABLED): fresh press from idle releases old chord first; re-tapping during initial hold deselects
 tap ARP
 turn PRESET -2
