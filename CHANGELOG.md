@@ -4,7 +4,22 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
-## `v0.7.3` (Current)
+## `v0.8.0` (Current)
+
+- **Dual Series Stereo FX (`FX` + `HOME`) & `NONE` Bypass:** Both `FX` (FX1) and `HOME` (FX2, defaulting to Cloudy Reverb) now host the full stereo FX suite (`NONE` zero-CPU bypass, `DISTORT`, `CLOUDY GRANULAR`, `CLOUDY STRETCH`, `CLOUDY LOOPING DELAY`, `CLOUDY SPECTRAL` [exclusive to one slot], `BEADY`, `PING PONG`, and `REVERB`) with per-slot `OCT-`+`OCT+` Freeze, `ALGORITHM` Pitch/Curve, and Core-2 offload for dual FX + Voice 3 + master 10 Hz stereo DC blocker.
+- **Analogue Filter Overdrive & Screaming Self-Oscillation (`EDIT`):** Split `DRIVE` into bounded pre-filter warmth plus heavy post-filter asymmetric overdrive (Sub 37 / MS-20 / 303 topology) so high resonance screams directly into grit without choking; expanded self-oscillation headroom across `LP12`, `LP24`, `BP12`, `HP12`, `NOTCH`, and `COMB`; added electric green-to-white high-resonance glow on the filter curve.
+- **Extended Distortion Drive (`DISTORT`):** Much wider exponential drive range across all 6 curves (`S-CURVE`, `HARD CLIP`, multi-fold `FOLDBACK`, `TRI CLIP`, `SHRED`, and deeper `BITCRUSH`).
+- **Portamento / Glide (`ENV → ALGORITHM` / MIDI CC 5):** Smooth exponential glide (`OFF`, `5 ms – 1.5 s`) across Poly, Mono, and Unison voice modes.
+- **USB Audio Polish & Build Telemetry:** Auto-mutes internal speaker while USB audio recording is streaming (2 s hold-off eliminates `uac.alt` speaker bursts; headphones unaffected); unified 8-hex `FM1B_BUILD` hash across `GLO → PERF` and Web Installer; added global `PEAK` CPU tracking and `tools/run_stress.sh`.
+- **Sequencer, Arp & Workflow Refinements:**
+  - `STEP` is now the default `SEQ` mode on boot; `GLO` remembers its cursor across screen switches.
+  - First click on any closed `PRESET` / `SELECT` menu opens the fullscreen list highlighting the current item without changing selection (including a new fullscreen Sampler instrument list).
+  - Single-note tap-to-release key hold; all arp clocks & idle visuals freeze cleanly when no notes are held.
+  - Visual polish: Marbly empty marble sockets, 6 o'clock center-hub marble reload/mutation drops, and intake mouths on true white/black chromatic keys; auto-scaled `ARPEGGIATE` pitch display for basslines and leads.
+
+---
+
+## `v0.7.3`
 
 - **USB Audio Recording (`usb_audio_in`):** Re-enabled 44.1 kHz stereo USB audio output from the FM-1 to the host computer (exposed as **`CRESCENT FM-1`**, at full scale independent of the `MASTER` speaker/headphone knob via `plat_usb_audio_full(1)`), allowing direct USB recording and zero-config automated audio capture in `tools/fm1_stress_test.py` (`usb_audio_out` remains off).
 

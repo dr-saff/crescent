@@ -5,7 +5,7 @@
   "author": "Dr. Saff",
   "license": "MPL-2.0",
   "tagline": "an OP-1-style modal synth for the FM-1 with Plaity, Cloudy, Marbly, Raintree, and a flash sampler",
-  "description": "Crescent turns the M-VAVE FM-1 into a modal polyphonic synthesizer with an OP-1-style one-screen-per-function UI, live visualizations, and 44.1 kHz stereo USB audio recording. It pairs all 24 Plaity (Mutable Instruments Plaits) engines and a flash-backed multi-sampler with a 6-mode self-oscillating filter (pre+post analogue overdrive), continuous-shape ADSR with portamento, 6-shape LFO, 16-step polyphonic sequencer, and generative arpeggiators (Arp, Turing, Raintree, Marbly, Drone). Two series stereo FX slots (FX1 + FX2) run on the second core: 6-mode Distort, Cloudy Reverb, Cloudy Granular, Cloudy Stretch, Cloudy Looping Delay, Cloudy Spectral, Beady, Ping Pong delay, and None bypass, with OCT-/OCT+ Freeze.",
+  "description": "Crescent turns the M-VAVE FM-1 into an OP-1-style modal polyphonic synth with live visualizations and 44.1 kHz stereo USB audio recording. It pairs all 24 Plaity (Mutable Instruments Plaits) engines and a flash multi-sampler with a 6-mode self-oscillating filter (pre+post analogue overdrive), continuous ADSR with portamento, 6-shape LFO, 16-step poly sequencer, and generative arps (Arp, Turing, Raintree, Marbly, Drone). Two series stereo FX slots run on Core 2: Distort, Cloudy Reverb/Granular/Stretch/Looping Delay/Spectral, Beady, Ping Pong, and None, with OCT-/OCT+ Freeze.",
   "tags": ["synth", "sequencer", "sampler", "ambient", "generative", "fm"],
   "install": "https://dr-saff.github.io/crescent/install/",
   "site": "https://dr-saff.github.io/crescent/",
@@ -14,7 +14,7 @@
   "hardware": {
     "models": ["FM-1"],
     "flash": ["856014", "B36014"],
-    "features": ["second-core", "usb-audio", "screen-reader"]
+    "features": ["usb-audio-in", "second-core", "screen-reader"]
   },
   "credits": "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo) and MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet)."
 }

@@ -53,11 +53,13 @@
 
 ---
 
-## Latest Release: `v0.7.3`
+## Latest Release: `v0.8.0`
 
-- **USB Audio Recording (`usb_audio_in`):** Re-enabled 44.1 kHz stereo USB audio output from the FM-1 to your computer (exposed as **`CRESCENT FM-1`**, full-scale independent of the `MASTER` speaker/headphone knob via `plat_usb_audio_full(1)`), enabling zero-config USB recording and automated audio capture with `tools/fm1_stress_test.py`.
+- **Dual Series Stereo FX (`FX` + `HOME`) & `NONE` Bypass:** Full FX suite on both slots (with `NONE` zero-CPU bypass and Core-2 offload for dual FX + Voice 3 + 10 Hz stereo DC blocker).
+- **Pre+Post Analogue Filter Overdrive & Self-Oscillating Resonance (`EDIT`):** Screaming self-oscillation across all filter modes feeding directly into asymmetric post-filter overdrive, plus electric high-resonance curve glow and much dirtier 6-mode `DISTORT` curves.
+- **Portamento (`ENV → ALGORITHM` / CC 5), `STEP` Default & UX Polish:** Exponential glide (`5 ms – 1.5 s`), first-click list peek across all `PRESET`/`SELECT` menus, single-note tap-to-release hold, clean idle clock/visual freeze, speaker mute during USB audio recording, auto-scaled `ARPEGGIATE` pitch display, and Marbly marble-reload animations.
 
-See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
+See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
 
 ---
 
