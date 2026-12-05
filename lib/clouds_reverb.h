@@ -33,6 +33,9 @@ void clouds_reverb_set(clouds_reverb_t *r, float amount, float time, float diffu
 void clouds_reverb_process(clouds_reverb_t *r, float *l, float *rr);
 /* n stereo frames, in place (amortizes call & Clouds FxEngine loop overhead across the audio block) */
 void clouds_reverb_process_block(clouds_reverb_t *r, float *l, float *rr, uint32_t n);
+/* Single-pass block reverb + post lo-damp HPF + M/S width + dry/wet mix (eliminates double copy) */
+void clouds_reverb_process_mix(clouds_reverb_t *r, float *l, float *rr, uint32_t n,
+                               float lo_c, float width_scale, float mix, float rv_lc[2]);
 #ifdef __cplusplus
 }
 #endif

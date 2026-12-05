@@ -46,7 +46,7 @@
   - `K1`–`K4` are always-visible performance dials.
   - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (Distort curve, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
   - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** without shifting octave.
-- **USB MIDI**, 3-voice Poly / Mono / Unison x2 / Unison x3 and live performance monitor (`GLO → PERF`), and dual-core audio rendering (voices on Core 1, master FX + global Reverb on Core 2).
+- **USB MIDI**, 4-voice Poly (3-voice cap on heaviest engines) / Mono / Unison x2 / Unison x3, live performance monitor (`GLO → PERF`), and dual-core audio rendering (voices on Core 1, master FX + global Reverb on Core 2).
 
 ---
 

@@ -47,13 +47,12 @@ enum {
 };
 
 #define PLAITS_RENDER_BLOCK 24u             /* plaits/dsp/dsp.h's kMaxBlockSize: render in chunks this size or smaller */
-/* WavetableEngine's own LoadUserData() writes kNumBanks*kNumWavesPerBank (4*64=256) pointers into a wave_map_ it
- * allocates for only kNumWavesPerBank (64) of them -- true on real Plaits hardware too, just harmless there
- * because its shared scratch pool is much bigger than any one engine asks for. StringEngine is three full
- * physically-modelled strings (kNumStrings=3), each with its own kDelayLineSize (1024 + 256 floats, >5 KiB):
- * about 16 KiB total. Found by testing (a too-small arena here reproduced every one of these as a crash, not
- * silently): give the arena enough headroom that it never matters, rather than patching the vendored engines. */
-#define PLAITS_VOICE_BYTES 32768u
+/* Unified per-voice storage for the active Plaits Engine object + its stmlib::BufferAllocator scratch arena
+ * (plaits_wrap.cc allocates the concrete Engine subclass from the front of the same arena rather than keeping a
+ * separate 5.9 KiB EngineUnion beside it). Measured peak (object + arena, including WavetableEngine's 256-ptr
+ * LoadUserData overshoot) across all 24 engines is ParticleEngine at 16,632 B (StringEngine 15,952 B, Speech
+ * 15,128 B, SixOpEngine 11,464 B), leaving >1.5 KiB headroom inside 18 KiB while saving 14 KiB per voice. */
+#define PLAITS_VOICE_BYTES 18432u
 
 
 #ifdef __cplusplus

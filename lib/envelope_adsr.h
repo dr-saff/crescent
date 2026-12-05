@@ -16,27 +16,51 @@ typedef struct {
     float attack_inc, decay_inc, release_inc; /* per-sample delta to `t`: 1/(duration_s * sample_rate) */
     float sustain_level;       /* 0..1 */
     float shape01;              /* SELECT on ENV: 0 = exponential/snappy, 0.5 = linear, 1 = logarithmic */
+    float shape_p;              /* cached 2^((shape01 - 0.5) * ENV_SHAPE_K): avoids fm_exp2f per sample */
     float t;                    /* normalized progress (0..1) through the current stage */
     float value;                /* current output, 0..1 */
     float release_start;        /* value captured at gate-off: release always falls from wherever it actually
                                   * was, not always from 1.0 (a release let go mid-attack/decay is shorter) */
+    float sh_val, sh_inc;       /* 8-sample piecewise-linear interpolation of t^shape_p for nonlinear shapes */
+    uint8_t sh_rem;             /* remaining interpolated samples before next fm_powf evaluation */
+    uint8_t shape_linear;       /* 1 when shape01 is within 0.002 of 0.5 (pure linear, zero powf) */
     int stage;                  /* ENV_* */
 } envelope_adsr_t;
+
+#define ENV_SHAPE_K 4.0f
 
 static inline void envelope_adsr_init(envelope_adsr_t *e)
 {
     e->attack_inc = e->decay_inc = e->release_inc = 0.0f;
     e->sustain_level = 1.0f;
     e->shape01 = 0.5f;
+    e->shape_p = 1.0f;
+    e->shape_linear = 1;
     e->t = 0.0f;
     e->value = 0.0f;
     e->release_start = 0.0f;
+    e->sh_val = e->sh_inc = 0.0f;
+    e->sh_rem = 0;
     e->stage = ENV_IDLE;
 }
 
 /* SELECT on ENV (crescent/app.c): a continuous exponential<->linear<->logarithmic shaper, not a discrete
  * choice (an earlier round had this as a 2-way LINEAR/EXPONENTIAL toggle; replaced per the user's own steer). */
-static inline void envelope_adsr_set_shape(envelope_adsr_t *e, float shape01) { e->shape01 = fm_clampf(shape01, 0.0f, 1.0f); }
+static inline void envelope_adsr_set_shape(envelope_adsr_t *e, float shape01)
+{
+    shape01 = fm_clampf(shape01, 0.0f, 1.0f);
+    if (fm_fabsf(shape01 - e->shape01) < 1e-6f && (e->shape_linear || e->shape_p > 0.0f))
+        return;
+    e->shape01 = shape01;
+    if (fm_fabsf(shape01 - 0.5f) < 0.002f) {
+        e->shape_p = 1.0f;
+        e->shape_linear = 1;
+    } else {
+        e->shape_p = fm_exp2f((shape01 - 0.5f) * ENV_SHAPE_K);
+        e->shape_linear = 0;
+    }
+    e->sh_rem = 0;
+}
 
 static inline void envelope_adsr_set(envelope_adsr_t *e, float attack_s, float decay_s, float sustain01,
                                       float release_s, float sample_rate)
@@ -48,12 +72,13 @@ static inline void envelope_adsr_set(envelope_adsr_t *e, float attack_s, float d
     e->decay_inc = 1.0f / (decay_s * sample_rate);
     e->release_inc = 1.0f / (release_s * sample_rate);
     e->sustain_level = fm_clampf(sustain01, 0.0f, 1.0f);
+    e->sh_rem = 0;
 }
 
-static inline void envelope_adsr_gate_on(envelope_adsr_t *e) { e->stage = ENV_ATTACK; e->t = 0.0f; }
+static inline void envelope_adsr_gate_on(envelope_adsr_t *e) { e->stage = ENV_ATTACK; e->t = 0.0f; e->sh_rem = 0; }
 static inline void envelope_adsr_gate_off(envelope_adsr_t *e)
 {
-    if (e->stage != ENV_IDLE) { e->release_start = e->value; e->stage = ENV_RELEASE; e->t = 0.0f; }
+    if (e->stage != ENV_IDLE) { e->release_start = e->value; e->stage = ENV_RELEASE; e->t = 0.0f; e->sh_rem = 0; }
 }
 
 static inline int envelope_adsr_active(const envelope_adsr_t *e) { return e->stage != ENV_IDLE; }
@@ -69,6 +94,7 @@ static inline void envelope_adsr_silence(envelope_adsr_t *e)
 {
     e->value = 0.0f;
     e->t = 0.0f;
+    e->sh_rem = 0;
     e->stage = ENV_IDLE;
 }
 
@@ -78,7 +104,6 @@ static inline void envelope_adsr_silence(envelope_adsr_t *e)
  * p < 1 (shape01 toward 0) front-loads the rise/fall (reaches most of the way there quickly, then eases in --
  * reads as snappy/exponential); p > 1 (toward 1) back-loads it (slow start, fast finish -- reads as
  * logarithmic). ENV_SHAPE_K is tuned by feel, not derived from anything. */
-#define ENV_SHAPE_K 4.0f
 static inline float envelope_adsr_shape(float t, float shape01)
 {
     float p = fm_exp2f((shape01 - 0.5f) * ENV_SHAPE_K);
@@ -87,27 +112,46 @@ static inline float envelope_adsr_shape(float t, float shape01)
     return fm_powf(t, p);
 }
 
+/* Fast stage-curve evaluator: linear shape needs zero transcendentals; nonlinear shapes evaluate t^shape_p
+ * every 8 samples (0.18 ms) and interpolate linearly in between, cutting fm_powf cost by 8x. */
+static inline float envelope_adsr_eval_shape(envelope_adsr_t *e, float inc)
+{
+    if (e->shape_linear) return e->t;
+    if (e->sh_rem == 0u) {
+        float s0 = e->t <= 0.0f ? 0.0f : (e->t >= 1.0f ? 1.0f : fm_powf(e->t, e->shape_p));
+        float t1 = e->t + inc * 8.0f;
+        float s1 = t1 >= 1.0f ? 1.0f : fm_powf(t1, e->shape_p);
+        e->sh_val = s0;
+        e->sh_inc = (s1 - s0) * 0.125f;
+        e->sh_rem = 7u;
+        return s0;
+    }
+    e->sh_rem--;
+    e->sh_val += e->sh_inc;
+    return fm_clampf(e->sh_val, 0.0f, 1.0f);
+}
+
 /* Advances one sample and returns the new value, 0..1. */
 static inline float envelope_adsr_process(envelope_adsr_t *e)
 {
     switch (e->stage) {
     case ENV_ATTACK:
         e->t += e->attack_inc;
-        if (e->t >= 1.0f) { e->t = 0.0f; e->value = 1.0f; e->stage = ENV_DECAY; }
-        else e->value = envelope_adsr_shape(e->t, e->shape01);
+        if (e->t >= 1.0f) { e->t = 0.0f; e->sh_rem = 0; e->value = 1.0f; e->stage = ENV_DECAY; }
+        else e->value = envelope_adsr_eval_shape(e, e->attack_inc);
         break;
     case ENV_DECAY:
         e->t += e->decay_inc;
-        if (e->t >= 1.0f) { e->t = 0.0f; e->value = e->sustain_level; e->stage = ENV_SUSTAIN; }
-        else e->value = 1.0f - envelope_adsr_shape(e->t, e->shape01) * (1.0f - e->sustain_level);
+        if (e->t >= 1.0f) { e->t = 0.0f; e->sh_rem = 0; e->value = e->sustain_level; e->stage = ENV_SUSTAIN; }
+        else e->value = 1.0f - envelope_adsr_eval_shape(e, e->decay_inc) * (1.0f - e->sustain_level);
         break;
     case ENV_SUSTAIN:
         e->value = e->sustain_level;
         break;
     case ENV_RELEASE:
         e->t += e->release_inc;
-        if (e->t >= 1.0f) { e->t = 0.0f; e->value = 0.0f; e->stage = ENV_IDLE; }
-        else e->value = e->release_start * (1.0f - envelope_adsr_shape(e->t, e->shape01));
+        if (e->t >= 1.0f) { e->t = 0.0f; e->sh_rem = 0; e->value = 0.0f; e->stage = ENV_IDLE; }
+        else e->value = e->release_start * (1.0f - envelope_adsr_eval_shape(e, e->release_inc));
         break;
     default:
         e->value = 0.0f;

@@ -204,7 +204,7 @@ static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
     return FX_K_LABELS[fx_algo][idx];
 }
 static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "MIDI CH", "PANIC", "PERF", "TEMPO", "VOICES"};
-static const char *const VMODE_NAMES[N_VMODE] = {"POLY x3", "MONO", "UNISON x2", "UNISON x3"};
+static const char *const VMODE_NAMES[N_VMODE] = {"POLY x4", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
 
@@ -1142,10 +1142,15 @@ static volatile uint16_t edit_cap_pos;
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i, tv = 0, t, prev = fx_cur ^ 1u;
+    uint32_t now_ms = plat_ms();
     float gain = (float)master_q12 / 4096.0f;
     float lfo_inc = patch.tempo_bpm / (LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f * 44100.0f);
     float lfo_asr_per = patch.lfo_shape == LFO_ASR ? lfo_asr_period() : 1.0f;
     float lfo_rate_inc = patch.lfo_rate_hz * (1.0f / 44100.0f);
+    uint8_t lfo_dest = patch.lfo_dest;
+    uint8_t dr_dest = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
+    int seq_active = (seq.mode == SEQ_STEP && seq.running);
+    int arp_active = (arp.mode != ARP_DISABLED);
     int handed;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in();
@@ -1153,23 +1158,58 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     fx_job_patch = patch;
     fx_job_n = n;
     handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
-    fx_dr_dest[fx_cur] = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
-    for (i = 0; i < n; i++) {
-        mod_t m;
-        m.dest[0] = patch.lfo_dest;
-        m.v[0] = lfo_process(lfo_inc, lfo_asr_per, lfo_rate_inc);
-        m.dest[1] = fx_dr_dest[fx_cur];
-        m.v[1] = m.dest[1] != LFODEST_NONE ? drone_process(patch.tempo_bpm, m.v[0], m.dest[0]) : 0.0f;
-        lfo_last = m.v[0];
-        mod_last = m;
-        if (i == 0) fx_dr0[fx_cur] = m.v[1];
-        seq_tick_sample(&seq, &arp, voices, &patch, plat_ms(), &m);
-        arp_tick_sample(&arp, voices, &patch, plat_ms(), &m);
+    fx_dr_dest[fx_cur] = dr_dest;
+
+    if (!seq_active && !arp_active) {
+        float dr_v = 0.0f, lv = 0.0f;
+        for (i = 0; i < n; i++) {
+            lv = lfo_process(lfo_inc, lfo_asr_per, lfo_rate_inc);
+            fx_lfo[fx_cur][i] = lv;
+            if (dr_dest != LFODEST_NONE) {
+                dr_v = drone_process(patch.tempo_bpm, lv, lfo_dest);
+                if (i == 0u) fx_dr0[fx_cur] = dr_v;
+            }
+        }
+        if (dr_dest == LFODEST_NONE) fx_dr0[fx_cur] = 0.0f;
+        fx_dr1[fx_cur] = dr_v;
+        lfo_last = lv;
+        mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
+        mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
         t = plat_ticks24();
-        fx_dry[fx_cur][i] = voice_render_sample(voices, &patch, 44100.0f, &m);
-        tv += plat_ticks24() - t;
-        fx_lfo[fx_cur][i] = m.v[0];
+        voice_render_block(voices, &patch, 44100.0f, fx_dry[fx_cur], n,
+                           fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
+        tv = plat_ticks24() - t;
+    } else {
+        uint32_t off = 0u;
+        float dr_v = 0.0f, lv = 0.0f;
+        while (off < n) {
+            uint32_t sub = n - off;
+            float sub_dr0 = dr_v;
+            if (sub > 8u) sub = 8u;
+            for (i = 0; i < sub; i++) {
+                mod_t m;
+                lv = lfo_process(lfo_inc, lfo_asr_per, lfo_rate_inc);
+                fx_lfo[fx_cur][off + i] = lv;
+                dr_v = dr_dest != LFODEST_NONE ? drone_process(patch.tempo_bpm, lv, lfo_dest) : 0.0f;
+                if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
+                if (i == 0u) sub_dr0 = dr_v;
+                m.dest[0] = lfo_dest; m.v[0] = lv;
+                m.dest[1] = dr_dest;  m.v[1] = dr_v;
+                if (seq_active) seq_tick_sample(&seq, &arp, voices, &patch, now_ms, &m);
+                if (arp_active) arp_tick_sample(&arp, voices, &patch, now_ms, &m);
+            }
+            t = plat_ticks24();
+            voice_render_block(voices, &patch, 44100.0f, fx_dry[fx_cur] + off, sub,
+                               fx_lfo[fx_cur] + off, lfo_dest, sub_dr0, dr_v, dr_dest);
+            tv += plat_ticks24() - t;
+            off += sub;
+        }
+        fx_dr1[fx_cur] = dr_v;
+        lfo_last = lv;
+        mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
+        mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
     }
+
     if (screen == SCR_EDIT) {
         uint16_t wp = edit_cap_pos;
         for (i = 0; i < n; i++) {
@@ -1179,7 +1219,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         edit_cap_pos = wp;
     }
-    fx_dr1[fx_cur] = mod_last.v[1];
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
     for (i = 0; i < n; i++) {
         float s = fm_clampf(fx_wet[i] * gain, -1.0f, 1.0f), sr = fm_clampf(fx_dry[prev][i] * gain, -1.0f, 1.0f);
@@ -1991,8 +2030,8 @@ static void draw_drone(void)
     uint8_t L = dr_seq.length, head = marbles_rseq_cell(&dr_seq, dr_seq.step), j;
     int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0, n = 0;
     float amp = (float)(y1 - y0) / 2.0f;
-    char txt[24];
-    int8_t ns[3], t;
+    char txt[28];
+    int8_t ns[POLY], t;
 #define DR_SWAP(a, b) if ((uint8_t)ns[a] > (uint8_t)ns[b]) { t = ns[a]; ns[a] = ns[b]; ns[b] = t; }
     if (L != arp.dr_length) L = arp.dr_length; /* the next step applies it: show it now */
     cw = (x1 - x0) / (L ? L : 1); if (cw > 28) cw = 28; /* across the width, centred */
@@ -2008,9 +2047,12 @@ static void draw_drone(void)
         cv_rect(x, y - 1, cw, 3, j == head % L ? CR_GREEN : CR_YELLOW);
         prev_y = y;
     }
-    ns[0] = arp.dr_notes[0]; ns[1] = arp.dr_notes[1]; ns[2] = arp.dr_notes[2];
-    DR_SWAP(0, 1); DR_SWAP(1, 2); DR_SWAP(0, 1); /* lowest first, the empty (-1 as 255) last */
-    for (j = 0; j < 3; j++) {
+    for (j = 0; j < POLY; j++) ns[j] = arp.dr_notes[j];
+    for (j = 0; j < POLY - 1; j++) {
+        uint8_t k;
+        for (k = 0; k < POLY - 1 - j; k++) DR_SWAP(k, k + 1);
+    }
+    for (j = 0; j < POLY; j++) {
         int8_t note = ns[j];
         const char *nm;
         if (note == NOTE_NONE) continue;
@@ -4100,7 +4142,7 @@ static int screen_has_mod(uint8_t sc)
 void app_frame(void)
 {
     uint32_t now;
-    int param_popup_expired, splash_done, screen_animating;
+    int param_popup_expired, splash_done, screen_animating = 0;
     rt_reveal_update(); /* RAINTREE's growth animation runs on whatever the screen */
     if (!(boot_splash_until && plat_ms() < boot_splash_until))
         input(); /* no panel input while the splash shows: nothing to act on yet, and nothing should */
@@ -4146,31 +4188,32 @@ void app_frame(void)
         static uint8_t last_tm_pos = 0xFFu, last_seq_head = 0xFFu, last_dr_beat = 0xFFu;
         static uint8_t last_lfo_step = 0xFFu;
         static uint16_t last_tm_reg = 0xFFFFu, last_lfo_reg = 0xFFFFu;
-        static int8_t last_arp_note = -2, last_dr_notes[3] = {-2, -2, -2};
+        static int8_t last_arp_note = -2, last_dr_notes[POLY] = {-2, -2, -2, -2};
         static uint32_t last_glo_ms;
-        int fx_granular = fx_has_pitch_freeze(patch.fx_algo);
-        int fx_anim = screen == SCR_FX && (!fx_granular || fx_audio_active());
-        int home_anim = screen == SCR_HOME && (patch.reverb_send > 0.001f || fx_audio_active());
+        int fx_live = fx_audio_active() || voice_any_active(voices);
+        int fx_anim = screen == SCR_FX && fx_live;
+        int home_anim = screen == SCR_HOME && fx_live && patch.reverb_send > 0.001f;
         int arp_anim = 0, lfo_anim = 0, seq_anim = 0, glo_anim = 0;
+        int event_anim = 0;
 
         if (screen == SCR_ARP) {
             if (arp.mode == ARP_TURING) {
                 uint8_t pos = arp.tm_pos;
                 uint16_t reg = arp.tm.shift_register;
                 if (pos != last_tm_pos || reg != last_tm_reg) {
-                    last_tm_pos = pos; last_tm_reg = reg; arp_anim = 1;
+                    last_tm_pos = pos; last_tm_reg = reg; event_anim = 1;
                 }
             } else if (arp.mode == ARP_ARPEGGIATE) {
                 int8_t sn = arp.sounding_note;
-                if (sn != last_arp_note) { last_arp_note = sn; arp_anim = 1; }
+                if (sn != last_arp_note) { last_arp_note = sn; event_anim = 1; }
             } else if (arp.mode == ARP_DRONE) {
-                if (dr_beat != last_dr_beat || arp.dr_notes[0] != last_dr_notes[0] ||
-                    arp.dr_notes[1] != last_dr_notes[1] || arp.dr_notes[2] != last_dr_notes[2]) {
+                int di, changed = (dr_beat != last_dr_beat);
+                for (di = 0; di < POLY; di++)
+                    if (arp.dr_notes[di] != last_dr_notes[di]) changed = 1;
+                if (changed) {
                     last_dr_beat = dr_beat;
-                    last_dr_notes[0] = arp.dr_notes[0];
-                    last_dr_notes[1] = arp.dr_notes[1];
-                    last_dr_notes[2] = arp.dr_notes[2];
-                    arp_anim = 1;
+                    for (di = 0; di < POLY; di++) last_dr_notes[di] = arp.dr_notes[di];
+                    event_anim = 1;
                 }
             } else if (arp.mode == ARP_MARBLES) {
                 arp_anim = arp.mb.started != 0;
@@ -4187,12 +4230,12 @@ void app_frame(void)
         if (screen == SCR_LFO) {
             if (patch.lfo_shape == LFO_TURING) {
                 if (lfo_tm_pos != last_lfo_step || lfo_tm.shift_register != last_lfo_reg) {
-                    last_lfo_step = lfo_tm_pos; last_lfo_reg = lfo_tm.shift_register; lfo_anim = 1;
+                    last_lfo_step = lfo_tm_pos; last_lfo_reg = lfo_tm.shift_register; event_anim = 1;
                 }
             } else if (patch.lfo_shape == LFO_MARBLES) {
-                if (lfo_mb_beat != last_lfo_step) { last_lfo_step = lfo_mb_beat; lfo_anim = 1; }
+                if (lfo_mb_beat != last_lfo_step) { last_lfo_step = lfo_mb_beat; event_anim = 1; }
             } else if (patch.lfo_shape == LFO_STEPS) {
-                if (lfo_st_pos != last_lfo_step) { last_lfo_step = lfo_st_pos; lfo_anim = 1; }
+                if (lfo_st_pos != last_lfo_step) { last_lfo_step = lfo_st_pos; event_anim = 1; }
             } else {
                 lfo_anim = 1; /* TRIANGLE / SQUARE / ASR: continuous live sweep */
             }
@@ -4201,12 +4244,14 @@ void app_frame(void)
             if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }
         }
 
-        screen_animating = !(boot_splash_until && now < boot_splash_until) &&
-            (arp_anim || lfo_anim || fx_anim || seq_anim || glo_anim ||
-             (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty) ||
-             home_anim ||                             /* HOME: global Cloudy Reverb rings when mix > 0 or audio active */
-             (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active)) || /* EDIT: live aligned spectrum */
-             screen_has_mod(screen)); /* a modulator's dot or curve moving on this screen */
+        if (!(boot_splash_until && now < boot_splash_until)) {
+            if (event_anim || seq_anim || glo_anim ||
+                (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty))
+                ui_redraw = 1;
+            screen_animating = arp_anim || lfo_anim || fx_anim || home_anim ||
+                (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active)) ||
+                screen_has_mod(screen);
+        }
     }
     {   /* SELECT's / ALGORITHM's dial: one redraw once it goes, back to the full picture */
         static uint8_t ctl_was;
@@ -4216,19 +4261,26 @@ void app_frame(void)
     }
     {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
         static uint8_t live_was_active;
+        int fx_live = fx_audio_active() || voice_any_active(voices);
         uint8_t live = (screen == SCR_EDIT && (voice_any_active(voices) || edit_spec_active))
-                    || (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo) && fx_audio_active())
-                    || (screen == SCR_HOME && fx_audio_active());
+                    || (screen == SCR_FX && fx_live)
+                    || (screen == SCR_HOME && fx_live && patch.reverb_send > 0.001f);
         if (live_was_active && !live) ui_redraw = 1;
         live_was_active = live;
     }
-    if (ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done || screen_animating) {
-        if (now >= msg_until) msg_until = 0;
-        if (param_popup_expired) { last_param_at = 0; touch_is_list = 0; } /* one redraw back to the screen
-            title/collapsed label, not one every frame after */
-        if (splash_done) boot_splash_until = 0;      /* likewise: one redraw into HOME, not one every frame after */
-        ui_redraw = 0;
-        draw();
+    {
+        static uint32_t last_anim_ms;
+        int immediate = ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done;
+        int anim_due = screen_animating && (now - last_anim_ms >= 33u);
+        if (immediate || anim_due) {
+            if (now >= msg_until) msg_until = 0;
+            if (param_popup_expired) { last_param_at = 0; touch_is_list = 0; } /* one redraw back to the screen
+                title/collapsed label, not one every frame after */
+            if (splash_done) boot_splash_until = 0;      /* likewise: one redraw into HOME, not one every frame after */
+            ui_redraw = 0;
+            last_anim_ms = now;
+            draw();
+        }
     }
 }
 
@@ -4306,7 +4358,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "sel_prev_moved_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - lfo_mark) * 1000.0f + 0.5f);
     else if (!strcmp(what, "trs_pulses")) *got = (int)sync_seen;
     else if (!strcmp(what, "clock_source")) *got = patch.clock_source;
-    else if (!strcmp(what, "drone_notes")) { int j; *got = 0; for (j = 0; j < 3; j++) *got += arp.dr_notes[j] != NOTE_NONE; }
+    else if (!strcmp(what, "drone_notes")) { int j; *got = 0; for (j = 0; j < POLY; j++) *got += arp.dr_notes[j] != NOTE_NONE; }
     else if (!strcmp(what, "drone_note0")) *got = arp.dr_notes[0];
     else if (!strcmp(what, "drone_dest")) *got = arp.dr_dest;
     else if (!strcmp(what, "drone_mark")) { lfo_mark = mod_last.v[1]; *got = 0; }

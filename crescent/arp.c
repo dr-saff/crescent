@@ -44,7 +44,7 @@ void arp_init(arp_t *a)
     a->sounding_note = NOTE_NONE;
     a->clock_phase = 0.0f;
     a->gate_open = 0;
-    for (i = 0; i < 3; i++) a->dr_notes[i] = NOTE_NONE;
+    for (i = 0; i < POLY; i++) a->dr_notes[i] = NOTE_NONE;
     a->dr_div = LFODIV_1BAR;
     a->dr_length = 8;
     a->dr_dest = LFODEST_CUTOFF;
@@ -55,32 +55,33 @@ void arp_init(arp_t *a)
 static void drone_release(arp_t *a, voice_t v[POLY])
 {
     int i;
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < POLY; i++)
         if (a->dr_notes[i] != NOTE_NONE) { voice_note_off(v, a->dr_notes[i]); a->dr_notes[i] = NOTE_NONE; }
 }
 
 /* DRONE: the newest held notes (latched, as every algorithm but ARP's), sustained for as long as they are held:
- * 3 in POLY x3, else 1. A fresh press (or the sequencer's next step) replaces them; what changes is retriggered,
- * what stays keeps sounding. Its modulator is app.c's (drone_process). Checked every 32 samples (0.7 ms). */
+ * up to voice_max_poly() in POLY x4, else 1. A fresh press (or the sequencer's next step) replaces them; what
+ * changes is retriggered, what stays keeps sounding. Its modulator is app.c's (drone_process). Checked every
+ * 32 samples (0.7 ms). */
 static void arp_drone_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
 {
-    int8_t want[3];
-    int n = p->voice_mode == VMODE_POLY ? 3 : 1, k = 0, i, j;
+    int8_t want[POLY];
+    int n = p->voice_mode == VMODE_POLY ? voice_max_poly(p->osc_algo) : 1, k = 0, i, j;
     a->clock_phase += 1.0f / 32.0f;
     if (a->clock_phase < 1.0f) return;
     a->clock_phase -= 1.0f;
     for (i = ARP_MAX_HELD - 1; i >= 0 && k < n; i--)
         if (a->held[i] != NOTE_NONE) want[k++] = a->held[i];
-    for (i = 0; i < 3; i++) {                     /* out: what is no longer wanted */
+    for (i = 0; i < POLY; i++) {                  /* out: what is no longer wanted */
         int8_t s = a->dr_notes[i];
         if (s == NOTE_NONE) continue;
         for (j = 0; j < k; j++) if (want[j] == s) break;
         if (j == k) { voice_note_off(v, s); a->dr_notes[i] = NOTE_NONE; }
     }
     for (j = 0; j < k; j++) {                     /* in: what is wanted and not sounding yet */
-        for (i = 0; i < 3; i++) if (a->dr_notes[i] == want[j]) break;
-        if (i < 3) continue;
-        for (i = 0; i < 3; i++)
+        for (i = 0; i < POLY; i++) if (a->dr_notes[i] == want[j]) break;
+        if (i < POLY) continue;
+        for (i = 0; i < POLY; i++)
             if (a->dr_notes[i] == NOTE_NONE) { voice_note_on(v, want[j], 1.0f, now_ms); a->dr_notes[i] = want[j]; break; }
     }
 }

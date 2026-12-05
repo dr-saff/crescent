@@ -45,7 +45,8 @@ namespace {
 // for the same reason on the same hardware family.
 const float kTuneOffset = 1.42071f;
 
-const size_t kArenaBytes = 24576;
+const size_t kArenaBytes = 18176;
+const size_t kArenaWords = kArenaBytes / sizeof(uint64_t);
 
 // Real Plaits normalizes each engine's raw Render() output through its own voice.cc (an LPG/output-post-processor
 // chain this wrapper deliberately doesn't replicate -- Crescent applies its own ADSR and filter instead, per
@@ -53,7 +54,7 @@ const size_t kArenaBytes = 24576;
 // engine's own internals happen to produce, which varies a lot (measured here, one note, mid parameters: roughly
 // 0.3 to 19 peak). These are empirical makeup gains from that measurement, not Plaits' own out_gain constants
 // (which don't fully explain the spread either, e.g. WavetableEngine's int16-sourced samples): not calibrated
-// for a full sweep of timbre/morph/harmonics, so the final fm_tanhf below is a deliberate safety limiter, not
+// for a full sweep of timbre/morph/harmonics, so the final soft limiter below is a deliberate safety limiter, not
 // just character.
 const float kEngineGain[N_PLAITS_ENGINE] = {
     0.75f,  // PLAITS_VIRTUAL_ANALOG
@@ -63,11 +64,11 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     0.67f,  // PLAITS_WAVETABLE (was 0.035: ~25 dB under the others, measured in the host on 2026-11-26)
     4.50f,  // PLAITS_STRING (also already-enveloped: see docs/ALPHA.md)
     3.00f,  // PLAITS_SWARM (8-voice sawtooth/sine swarm; matches ~-4.8 dBFS peak of VA/WS/FM/Grain at mid params)
-    0.80f,  // PLAITS_MODAL (mallet-excited resonator; already-enveloped like STRING, tanh tames initial strike)
+    0.80f,  // PLAITS_MODAL (mallet-excited resonator; already-enveloped like STRING, limiter tames initial strike)
     0.80f,  // PLAITS_ADDITIVE (24-harmonic additive synth; aux: 8-harmonic organ)
     0.80f,  // PLAITS_CHORD (wavetable/organ chords; matches VA's -9.6 dBFS RMS at mid params)
     0.65f,  // PLAITS_NOISE (clocked multimode filtered noise; aux: dual bandpass)
-    1.20f,  // PLAITS_PARTICLE (sparse resonant dust + diffuser; tanh soft-limits impulse spikes like voice.cc)
+    1.20f,  // PLAITS_PARTICLE (sparse resonant dust + diffuser; soft-limits impulse spikes like voice.cc)
     3.20f,  // PLAITS_BASS_DRUM (analog 808 kick; aux: synthetic kick; already-enveloped)
     1.00f,  // PLAITS_SNARE_DRUM (analog 808 snare; aux: synthetic snare; already-enveloped)
     1.00f,  // PLAITS_HI_HAT (808 metallic hi-hat; aux: ring-mod metallic hi-hat; already-enveloped)
@@ -82,38 +83,12 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     1.00f,  // PLAITS_SIX_OP_3 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 3)
 };
 
-// The largest of the wired engines plus padding; checked against PLAITS_VOICE_BYTES with a static_assert below.
-union EngineUnion {
-    VirtualAnalogEngine va;
-    WaveshapingEngine ws;
-    FMEngine fm;
-    GrainEngine grain;
-    WavetableEngine wavetable;
-    StringEngine str;
-    SwarmEngine swarm;
-    ModalEngine modal;
-    AdditiveEngine additive;
-    ChordEngine chord;
-    NoiseEngine noise;
-    ParticleEngine particle;
-    BassDrumEngine bass_drum;
-    SnareDrumEngine snare_drum;
-    HiHatEngine hi_hat;
-    SpeechEngine speech;
-    VirtualAnalogVCFEngine va_vcf;
-    PhaseDistortionEngine pd;
-    WaveTerrainEngine wave_terrain;
-    StringMachineEngine string_machine;
-    ChiptuneEngine chiptune;
-    SixOpEngine six_op;
-    EngineUnion() {} // the active member is placement-new'd explicitly; the union itself does nothing
-    ~EngineUnion() {}
-};
-
+// Unified per-voice storage: the active Engine is placement-new'd from the front of `arena` (8-byte rounded)
+// and shares the remainder with its BufferAllocator scratch space. Peak across all 24 engines is ParticleEngine
+// (248 B object + 16,384 B arena = 16,632 B) vs SixOpEngine (5,896 B object + 5,568 B arena = 11,464 B).
 struct Voice {
     BufferAllocator allocator;
-    uint8_t arena[kArenaBytes];
-    EngineUnion engines;
+    uint64_t arena[kArenaWords];
     Engine *active;
     int active_type;
     float note, timbre, morph, harmonics;
@@ -123,33 +98,52 @@ struct Voice {
 
 static_assert(sizeof(Voice) <= PLAITS_VOICE_BYTES, "PLAITS_VOICE_BYTES: too small for Voice");
 
+template <typename T>
+Engine *alloc_engine(BufferAllocator *alloc)
+{
+    size_t words = (sizeof(T) + sizeof(uint64_t) - 1u) / sizeof(uint64_t);
+    void *mem = alloc->Allocate<uint64_t>(words);
+    std::memset(mem, 0, words * sizeof(uint64_t));
+    return new (mem) T();
+}
+
+static inline float fast_soft_limit(float x)
+{
+    if (x < -3.0f) return -1.0f;
+    if (x > 3.0f) return 1.0f;
+    {
+        float x2 = x * x;
+        return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+    }
+}
+
 Engine *construct_engine(Voice *v, int engine)
 {
     switch (engine) {
-    case PLAITS_WAVESHAPING: return new (&v->engines.ws) WaveshapingEngine();
-    case PLAITS_FM: return new (&v->engines.fm) FMEngine();
-    case PLAITS_GRAIN: return new (&v->engines.grain) GrainEngine();
-    case PLAITS_WAVETABLE: return new (&v->engines.wavetable) WavetableEngine();
-    case PLAITS_STRING: return new (&v->engines.str) StringEngine();
-    case PLAITS_SWARM: return new (&v->engines.swarm) SwarmEngine();
-    case PLAITS_MODAL: return new (&v->engines.modal) ModalEngine();
-    case PLAITS_ADDITIVE: return new (&v->engines.additive) AdditiveEngine();
-    case PLAITS_CHORD: return new (&v->engines.chord) ChordEngine();
-    case PLAITS_NOISE: return new (&v->engines.noise) NoiseEngine();
-    case PLAITS_PARTICLE: return new (&v->engines.particle) ParticleEngine();
-    case PLAITS_BASS_DRUM: return new (&v->engines.bass_drum) BassDrumEngine();
-    case PLAITS_SNARE_DRUM: return new (&v->engines.snare_drum) SnareDrumEngine();
-    case PLAITS_HI_HAT: return new (&v->engines.hi_hat) HiHatEngine();
-    case PLAITS_SPEECH: return new (&v->engines.speech) SpeechEngine();
-    case PLAITS_VIRTUAL_ANALOG_VCF: return new (&v->engines.va_vcf) VirtualAnalogVCFEngine();
-    case PLAITS_PHASE_DISTORTION: return new (&v->engines.pd) PhaseDistortionEngine();
-    case PLAITS_WAVE_TERRAIN: return new (&v->engines.wave_terrain) WaveTerrainEngine();
-    case PLAITS_STRING_MACHINE: return new (&v->engines.string_machine) StringMachineEngine();
-    case PLAITS_CHIPTUNE: return new (&v->engines.chiptune) ChiptuneEngine();
+    case PLAITS_WAVESHAPING: return alloc_engine<WaveshapingEngine>(&v->allocator);
+    case PLAITS_FM: return alloc_engine<FMEngine>(&v->allocator);
+    case PLAITS_GRAIN: return alloc_engine<GrainEngine>(&v->allocator);
+    case PLAITS_WAVETABLE: return alloc_engine<WavetableEngine>(&v->allocator);
+    case PLAITS_STRING: return alloc_engine<StringEngine>(&v->allocator);
+    case PLAITS_SWARM: return alloc_engine<SwarmEngine>(&v->allocator);
+    case PLAITS_MODAL: return alloc_engine<ModalEngine>(&v->allocator);
+    case PLAITS_ADDITIVE: return alloc_engine<AdditiveEngine>(&v->allocator);
+    case PLAITS_CHORD: return alloc_engine<ChordEngine>(&v->allocator);
+    case PLAITS_NOISE: return alloc_engine<NoiseEngine>(&v->allocator);
+    case PLAITS_PARTICLE: return alloc_engine<ParticleEngine>(&v->allocator);
+    case PLAITS_BASS_DRUM: return alloc_engine<BassDrumEngine>(&v->allocator);
+    case PLAITS_SNARE_DRUM: return alloc_engine<SnareDrumEngine>(&v->allocator);
+    case PLAITS_HI_HAT: return alloc_engine<HiHatEngine>(&v->allocator);
+    case PLAITS_SPEECH: return alloc_engine<SpeechEngine>(&v->allocator);
+    case PLAITS_VIRTUAL_ANALOG_VCF: return alloc_engine<VirtualAnalogVCFEngine>(&v->allocator);
+    case PLAITS_PHASE_DISTORTION: return alloc_engine<PhaseDistortionEngine>(&v->allocator);
+    case PLAITS_WAVE_TERRAIN: return alloc_engine<WaveTerrainEngine>(&v->allocator);
+    case PLAITS_STRING_MACHINE: return alloc_engine<StringMachineEngine>(&v->allocator);
+    case PLAITS_CHIPTUNE: return alloc_engine<ChiptuneEngine>(&v->allocator);
     case PLAITS_SIX_OP_1:
     case PLAITS_SIX_OP_2:
-    case PLAITS_SIX_OP_3: return new (&v->engines.six_op) SixOpEngine();
-    default: return new (&v->engines.va) VirtualAnalogEngine();
+    case PLAITS_SIX_OP_3: return alloc_engine<SixOpEngine>(&v->allocator);
+    default: return alloc_engine<VirtualAnalogEngine>(&v->allocator);
     }
 }
 
@@ -256,7 +250,12 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
     v->active->Render(p, out, aux, (size_t)n, &enveloped);
     {
         float gain = kEngineGain[v->active_type];
-        for (uint32_t i = 0; i < n; i++)
-            out[i] = fm_tanhf((out[i] + aux[i] * aux_mix01) * gain); /* aux_mix01 = 0: identical to before */
+        if (aux_mix01 <= 0.0f) {
+            for (uint32_t i = 0; i < n; i++)
+                out[i] = fast_soft_limit(out[i] * gain);
+        } else {
+            for (uint32_t i = 0; i < n; i++)
+                out[i] = fast_soft_limit((out[i] + aux[i] * aux_mix01) * gain);
+        }
     }
 }

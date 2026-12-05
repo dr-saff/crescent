@@ -310,7 +310,7 @@ static float fx_grain_common(fx_state_t *fx, float in, float center_back, float 
         g->age += 1.0f;
     }
     {   /* overlapping grains add up: level them by 1/sqrt(the windows' sum), eased (no zipper as grains come and go) */
-        float target = wsum > 1.0f ? 1.0f / fm_sqrtf(wsum) : 1.0f;
+        float target = wsum > 1.0f ? fm_rsqrtf(wsum) : 1.0f;
         fx->grain_gain += (target - fx->grain_gain) * 0.001f;
     }
     return out * fx->grain_gain;
@@ -408,26 +408,8 @@ static void fx_home_reverb_block(fx_state_t *fx, const patch_t *p, float *l_buf,
         float lp = 0.97f - 0.37f * hi;
         float fc = 10.0f * fm_exp2f(7.0f * lo_k);
         float c = fm_clampf(FM_TWO_PI * fc / 44100.0f, 0.0f, 1.0f);
-        float w = 2.0f * wid;
-        float wet_l[32], wet_r[32];
-        uint32_t off = 0u, i;
         clouds_reverb_set(&fx->reverb, 1.0f, time, 0.7f, lp, 0.4f);
-        while (off < n) {
-            uint32_t chunk = n - off;
-            if (chunk > 32u) chunk = 32u;
-            for (i = 0; i < chunk; i++) { wet_l[i] = l_buf[off + i]; wet_r[i] = r_buf[off + i]; }
-            clouds_reverb_process_block(&fx->reverb, wet_l, wet_r, chunk);
-            for (i = 0; i < chunk; i++) {
-                float l = wet_l[i], r = wet_r[i], m, sd;
-                fx->rv_lc[0] += c * (l - fx->rv_lc[0]); l -= fx->rv_lc[0];
-                fx->rv_lc[1] += c * (r - fx->rv_lc[1]); r -= fx->rv_lc[1];
-                m = 0.5f * (l + r); sd = 0.5f * (l - r) * w;
-                l = m + sd; r = m - sd;
-                l_buf[off + i] += (l - l_buf[off + i]) * mix;
-                r_buf[off + i] += (r - r_buf[off + i]) * mix;
-            }
-            off += chunk;
-        }
+        clouds_reverb_process_mix(&fx->reverb, l_buf, r_buf, n, c, 2.0f * wid, mix, fx->rv_lc);
     }
 }
 
@@ -535,8 +517,10 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
                 if (sl == 4 && lfo) mix += lfo[off + i];
                 if (sd == 4) mix += dr0 + dd * (float)(off + i);
                 mix = fm_clampf(mix, 0.0f, 1.0f);
-                fx_env_step(&fx->env_in, fm_fabsf(dry), 0.015f, 0.00022f);
-                fx_env_step(&fx->env_wet, 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix, 0.014f, 0.00014f);
+                if ((i & 7u) == 0u) {
+                    fx_env_step(&fx->env_in, fm_fabsf(dry), 0.11f, 0.00176f);
+                    fx_env_step(&fx->env_wet, 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix, 0.105f, 0.00112f);
+                }
                 out_l[off + i] = dry + (wl - dry) * mix;
                 dry_and_r[off + i] = dry + (wr - dry) * mix;
             }
@@ -611,29 +595,40 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
                     }
                 }
             }
-            fx_env_step(&fx->env_in, fm_fabsf(in), 0.015f, 0.00022f);
             switch (fx_algo) {
             case FX_GRAIN_CLOUD:
                 out = fx_grain_cloud(fx, cur_k[0], cur_k[2], cur_k[3], cur_mix, fx_freeze,
                                      c_size, c_rate, c_pitch, in, &wet_aud);
                 r = out;
-                fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+                if ((i & 7u) == 0u) {
+                    fx_env_step(&fx->env_in, fm_fabsf(in), 0.11f, 0.00176f);
+                    fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.105f, 0.00128f);
+                }
                 break;
             case FX_GRAIN_BEADS:
                 out = fx_grain_beads(fx, cur_k[1], cur_k[2], cur_k[3], cur_mix, fx_freeze,
                                      c_back, c_size, c_rate, c_pitch, in, &wet_aud);
                 r = out;
-                fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.014f, 0.00016f);
+                if ((i & 7u) == 0u) {
+                    fx_env_step(&fx->env_in, fm_fabsf(in), 0.11f, 0.00176f);
+                    fx_env_step(&fx->env_wet, fm_fabsf(wet_aud), 0.105f, 0.00128f);
+                }
                 break;
             case FX_PINGPONG:
                 out = fx_pingpong(fx, pp_target, pp_fb, pp_c, pp_w, cur_mix, in, &r, &wet_aud);
-                fx_env_step(&fx->env_wet, wet_aud, 0.014f, 0.00012f);
+                if ((i & 7u) == 0u) {
+                    fx_env_step(&fx->env_in, fm_fabsf(in), 0.11f, 0.00176f);
+                    fx_env_step(&fx->env_wet, wet_aud, 0.105f, 0.00096f);
+                }
                 break;
             default:
                 out = fx_distort(fx, cur_dist, cur_k[0], cur_k[1], cur_k[2], cur_mix,
                                  d_hp, d_tone_a, d_cstep, d_clevels, in);
                 r = out;
-                fx_env_step(&fx->env_wet, fm_fabsf(out), 0.014f, 0.00018f);
+                if ((i & 7u) == 0u) {
+                    fx_env_step(&fx->env_in, fm_fabsf(in), 0.11f, 0.00176f);
+                    fx_env_step(&fx->env_wet, fm_fabsf(out), 0.105f, 0.00144f);
+                }
                 break;
             }
             out_l[i] = out;

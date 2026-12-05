@@ -13,8 +13,8 @@
 #include "clouds_reverb.h"
 #include "plaits_voice.h"
 
-#define POLY 3 /* was 4; dropped one voice (32 KiB) for RAM, alongside reusing the SEL preview's own arena
-    instead of a dedicated one -- docs/HARDWARE_BRINGUP.md Phase 2, the user's call */
+#define POLY 4 /* 4 voices (restored from 3 after unifying Plaits per-voice storage from 32 KiB -> 18 KiB;
+    voice_max_poly() caps the heaviest physical-modelling/dual-circuit engines to 3 voices on Core 1) */
 #define ARP_MAX_HELD 27 /* matches NKEYS (27): held/latched pitch pool capacity, decoupled from POLY voice count */
 #define NOTE_NONE (-1)
 #define NSTEPS 16
@@ -88,6 +88,8 @@ typedef struct {
     uint32_t age;              /* plat_ms() at note-on, for oldest-steal */
     float vel;                 /* 0..1: scales the voice's output (TURING's ACCENT, RAINTREE's branch thickness) */
     float accent;              /* 0..1: TURING's accent on this note: opens the filter and drives it (voice.c) */
+    float kt_mul, kt_amt;      /* cached keytrack (2^(kt*(note-60)/12) - 1) so fm_exp2f skips unchanged notes */
+    int8_t kt_note;
     osc_sampler_t sampler;
     /* a union with max_align_t, not a GNU `__attribute__((aligned))` on the array itself: that attribute's
      * propagation to the *enclosing* struct's own alignment turned out to disagree between this file's two
@@ -195,8 +197,8 @@ typedef struct {
     float clock_phase;         /* 0..1 of one subdivision tick, sample-accurate (arp.c) */
     uint8_t gate_open;         /* 1 between a tick's note-on and its gate_len-scheduled note-off */
 
-    /* DRONE: the held notes, sustained (1, or 3 in POLY x3), and a second MARBLES-style modulator (app.c) */
-    int8_t dr_notes[3];        /* sounding (NOTE_NONE: none) */
+    /* DRONE: the held notes, sustained (1, or up to POLY in POLY x4), and a second MARBLES-style modulator (app.c) */
+    int8_t dr_notes[POLY];     /* sounding (NOTE_NONE: none) */
     uint8_t dr_div;            /* K1 RATE: LFODIV_* */
     uint8_t dr_length;         /* K3 LENGTH: 1..16 */
     uint8_t dr_dest;           /* SELECT: LFODEST_*, the LFO's own list */

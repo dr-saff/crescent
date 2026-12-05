@@ -83,7 +83,7 @@ and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.
 - **`PING PONG`:** Tempo-synced stereo ping-pong delay (`TIME`, `FEEDBACK`, `TONE`, `WIDTH`).
 
 ### GLO — Global Settings & Performance Monitor
-`PRESET` moves the cursor; `SELECT` or `K4` edits `TEMPO`, `VOICES` (`POLY x3`, `MONO`, `UNISON x2`, `UNISON x3`),
+`PRESET` moves the cursor; `SELECT` or `K4` edits `TEMPO`, `VOICES` (`POLY x4`, `MONO`, `UNISON x2`, `UNISON x3`),
 `CLOCK`, `MIDI CH`, `PANIC` (silences all voices & clears latched notes), `PERF` (live dual-core CPU, Peak, Late blocks, Voices/FX split — turn `SELECT`/`K4` to reset Peak), and `ABOUT`.
 
 ---

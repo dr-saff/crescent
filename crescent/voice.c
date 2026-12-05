@@ -4,16 +4,29 @@
 #include "fastmath.h"
 
 uint32_t voice_attacks;
+static uint8_t cur_poly_cap = POLY;
+
+int voice_max_poly(int osc_algo)
+{
+    if (osc_algo == OSC_PLAITS_STRING || osc_algo == OSC_PLAITS_MODAL ||
+        osc_algo == OSC_PLAITS_BASS_DRUM || osc_algo == OSC_PLAITS_SNARE_DRUM)
+        return 3;
+    return POLY;
+}
 
 void voice_init_all(voice_t v[POLY])
 {
     int i;
+    cur_poly_cap = POLY;
     for (i = 0; i < POLY; i++) {
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
         v[i].age = 0;
         v[i].vel = 1.0f;
         v[i].accent = 0.0f;
+        v[i].kt_mul = 0.0f;
+        v[i].kt_amt = 0.0f;
+        v[i].kt_note = 60;
         osc_sampler_init(&v[i].sampler, 0);
         plaits_voice_init(v[i].plaits_storage.bytes);
         v[i].plaits_block_pos = PLAITS_RENDER_BLOCK; /* empty: the first render() call refills it */
@@ -36,6 +49,13 @@ void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank)
 void voice_set_algo(voice_t v[POLY], int algo)
 {
     int i;
+    cur_poly_cap = (uint8_t)voice_max_poly(algo);
+    for (i = cur_poly_cap; i < POLY; i++) {
+        v[i].note = NOTE_NONE;
+        v[i].gate_on = 0;
+        v[i].sampler.active = 0;
+        envelope_adsr_silence(&v[i].env);
+    }
     if (!osc_is_plaits(algo))
         return;
     /* Main loop, the audio render able to interrupt it at any point: an engine is freed, placement-new'd, Init,
@@ -171,7 +191,7 @@ static uint8_t voice_filter_div;
 
 int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
 {
-    int i, free_i = -1, oldest_i = 0;
+    int i, free_i = -1, oldest_i = 0, lim = cur_poly_cap <= POLY ? (int)cur_poly_cap : POLY;
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
     voice_filter_div = 0;
@@ -180,7 +200,8 @@ int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity
         mono_play(v, note, cents, velocity01, 1, now_ms);
         return 0;
     }
-    for (i = 0; i < POLY; i++) {
+    for (i = 0; i < lim; i++) {
+        if (v[i].note == VOICE_CLAIMED) continue;
         if (v[i].note == NOTE_NONE && free_i < 0)
             free_i = i;
         if (v[i].age < oldest_age) { oldest_age = v[i].age; oldest_i = i; }
@@ -262,12 +283,12 @@ int voice_any_active(const voice_t v[POLY])
 {
     int i;
     for (i = 0; i < POLY; i++)
-        if (v[i].note != NOTE_NONE)
+        if (v[i].note != NOTE_NONE && v[i].note != VOICE_CLAIMED)
             return 1;
     return 0;
 }
 
-static float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float *mk)
+static inline float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float *mk)
 {
     if (algo == OSC_SAMPLER) return osc_sampler_process(&vv->sampler);
     if (vv->engine_busy) return 0.0f; /* its engine half rebuilt (voice_set_algo, interrupted): not rendered */
@@ -280,93 +301,152 @@ static float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float 
     return vv->plaits_block[vv->plaits_block_pos++];
 }
 
-static int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4; }
-static int env_dest(uint8_t d) { return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP; }
+static inline float voice_kt_mul(voice_t *vv, float eff_keytrack)
+{
+    if (vv->kt_note != vv->note || fm_fabsf(vv->kt_amt - eff_keytrack) > 1e-4f) {
+        vv->kt_note = vv->note;
+        vv->kt_amt = eff_keytrack;
+        vv->kt_mul = fm_exp2f(eff_keytrack * (float)(vv->note - 60) * (1.0f / 12.0f)) - 1.0f;
+    }
+    return vv->kt_mul;
+}
+
+static inline int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4; }
+static inline int env_dest(uint8_t d) { return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP; }
+static inline int voice_mod_dest(uint8_t d)
+{
+    return d == LFODEST_CUTOFF || osc_dest(d) || env_dest(d) ||
+           (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
+}
+
+static uint8_t voice_osc_was_mod; /* restore sampler knobs back to the patch's once nothing modulates them */
+static uint8_t voice_env_was_mod; /* restore envelope params back to the patch's once nothing modulates them */
+static uint8_t voice_sampler_mod_div;
+
+void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, float *out, uint32_t n,
+                        const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
+{
+    int i, j;
+    int plaits = osc_is_plaits(p->osc_algo);
+    int osc_mod = osc_dest(lfo_dest) || osc_dest(dr_dest);
+    int env_mod = env_dest(lfo_dest) || env_dest(dr_dest);
+    int any_vmod = voice_mod_dest(lfo_dest) || voice_mod_dest(dr_dest);
+    int active_mask = 0;
+    float dd = (n && voice_mod_dest(dr_dest)) ? (dr1 - dr0) / (float)n : 0.0f;
+    float base_cutoff = p->filter_cutoff_hz;
+    float base_reso = p->filter_reso;
+    float base_drive = p->filter_drive;
+    float base_kt = p->filter_keytrack;
+    float base_env_amt = p->filter_env_amt;
+    uint8_t ftype = p->filter_type;
+    int algo = p->osc_algo;
+    uint32_t s;
+
+    if (n == 0u) return;
+    if (!env_mod && voice_env_was_mod) {
+        voice_apply_env_times(v, p, sample_rate);
+        voice_apply_env_shape(v, p);
+        voice_env_was_mod = 0;
+    }
+    if (!plaits && !osc_mod && voice_osc_was_mod) {
+        voice_apply_osc_k(v, p);
+        voice_osc_was_mod = 0;
+    }
+
+    for (i = 0; i < POLY; i++)
+        if (v[i].note != NOTE_NONE && v[i].note != VOICE_CLAIMED)
+            active_mask |= (1 << i);
+    if (!active_mask) {
+        for (s = 0; s < n; s++) out[s] = 0.0f;
+        return;
+    }
+
+    for (s = 0; s < n; s++) {
+        float sum = 0.0f;
+        float lfo_cutoff_hz = 0.0f;
+        float eff_reso = base_reso, eff_drive = base_drive, eff_keytrack = base_kt, eff_env_amt = base_env_amt;
+        float mk[4], aux_mix = p->osc_aux_mix;
+        const float *pmk = 0;
+        mod_t m;
+        int do_filter = (voice_filter_div == 0u);
+        if (++voice_filter_div >= 8u) voice_filter_div = 0u;
+
+        if (any_vmod) {
+            m.dest[0] = lfo_dest;
+            m.v[0] = lfo_buf ? lfo_buf[s] : 0.0f;
+            m.dest[1] = dr_dest;
+            m.v[1] = dr0 + dd * (float)s;
+            lfo_cutoff_hz = mod_at(&m, LFODEST_CUTOFF) * 6000.0f;
+            eff_reso = fm_clampf(base_reso + mod_at(&m, LFODEST_FLT_RESO), 0.0f, 1.0f);
+            eff_drive = fm_clampf(base_drive + mod_at(&m, LFODEST_FLT_DRIVE), 0.0f, 1.0f);
+            eff_keytrack = fm_clampf(base_kt + mod_at(&m, LFODEST_FLT_KEY), 0.0f, 1.0f);
+            eff_env_amt = fm_clampf(base_env_amt + mod_at(&m, LFODEST_FLT_ENV), 0.0f, 1.0f);
+            if (osc_mod) {
+                mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2];
+                mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
+                for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(&m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
+                if (plaits) { aux_mix = mk[3]; pmk = mk; }
+            }
+            if (do_filter && env_mod) {
+                float ea = fm_clampf(p->env_a + mod_at(&m, LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
+                float ed = fm_clampf(p->env_d + mod_at(&m, LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
+                float es = fm_clampf(p->env_s + mod_at(&m, LFODEST_ENV_SUS), 0.0f, 1.0f);
+                float er = fm_clampf(p->env_r + mod_at(&m, LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
+                float eshp = fm_clampf(p->env_shape + mod_at(&m, LFODEST_ENV_SHP), 0.0f, 1.0f);
+                for (i = 0; i < POLY; i++) {
+                    envelope_adsr_set(&v[i].env, ea, ed, es, er, sample_rate);
+                    envelope_adsr_set_shape(&v[i].env, eshp);
+                }
+                voice_env_was_mod = 1;
+            }
+        }
+
+        for (i = 0; i < POLY; i++) {
+            voice_t *vv = &v[i];
+            float raw, env_val, filtered;
+            if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED)
+                continue;
+
+            raw = voice_osc_sample(vv, algo, aux_mix, pmk);
+
+            env_val = envelope_adsr_process(&vv->env);
+            if (!vv->gate_on && !envelope_adsr_active(&vv->env))
+                vv->note = NOTE_NONE; /* released and settled: free for the next steal */
+
+            if (eff_drive > 0.0f || vv->accent > 0.0f) {
+                float drive_amt = 1.0f + eff_drive * 11.0f + vv->accent * 3.0f; /* 1x .. 15x pre-filter gain */
+                raw = filter_fast_tanh(raw * drive_amt);
+            }
+
+            if (do_filter) {
+                float cutoff = base_cutoff + eff_env_amt * env_val * 8000.0f + lfo_cutoff_hz;
+                if (eff_keytrack > 0.001f || eff_keytrack < -0.001f)
+                    cutoff += base_cutoff * voice_kt_mul(vv, eff_keytrack);
+                if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
+                    cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
+                filter_multi_set(&vv->filter, ftype, cutoff, eff_reso, sample_rate);
+            }
+            filtered = filter_multi_process(&vv->filter, raw);
+            sum += filtered * env_val * vv->vel;
+        }
+
+        if (!plaits && osc_mod && algo == OSC_SAMPLER) {
+            voice_osc_was_mod = 1;
+            if (++voice_sampler_mod_div >= 32u) {
+                voice_sampler_mod_div = 0;
+                for (i = 0; i < POLY; i++)
+                    osc_sampler_set_params(&v[i].sampler, p->sampler_inst, mk[0], mk[1], mk[2], mk[3]);
+            }
+        }
+        out[s] = sum * 0.5f; /* headroom across up to POLY voices */
+    }
+}
 
 /* m: this sample's modulation (the LFO, DRONE's modulator), depth in (app.c); each adds to its destination */
 float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, const mod_t *m)
 {
-    static uint8_t osc_was_mod; /* restore sampler knobs back to the patch's once nothing modulates them */
-    static uint8_t env_was_mod; /* restore envelope params back to the patch's once nothing modulates them */
-    static uint8_t sampler_mod_div;
-    int i, j;
-    float sum = 0.0f;
-    float lfo_cutoff_hz = mod_at(m, LFODEST_CUTOFF) * 6000.0f;
-    float eff_reso = fm_clampf(p->filter_reso + mod_at(m, LFODEST_FLT_RESO), 0.0f, 1.0f);
-    float eff_drive = fm_clampf(p->filter_drive + mod_at(m, LFODEST_FLT_DRIVE), 0.0f, 1.0f);
-    float eff_keytrack = fm_clampf(p->filter_keytrack + mod_at(m, LFODEST_FLT_KEY), 0.0f, 1.0f);
-    float eff_env_amt = fm_clampf(p->filter_env_amt + mod_at(m, LFODEST_FLT_ENV), 0.0f, 1.0f);
-    float mk[4], aux_mix = p->osc_aux_mix;
-    const float *pmk = 0;
-    int plaits = osc_is_plaits(p->osc_algo);
-    int osc_mod = osc_dest(m->dest[0]) || osc_dest(m->dest[1]);
-    int env_mod = env_dest(m->dest[0]) || env_dest(m->dest[1]);
-    if (osc_mod) {
-        /* Plaity: K1-3 TIMBRE/MORPH/HARMONICS, K4 its AUX mix; sampler: K1-K4 */
-        mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2];
-        mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
-        for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
-        if (plaits) { aux_mix = mk[3]; pmk = mk; }
-    }
-    int do_filter = (voice_filter_div == 0u);
-    if (++voice_filter_div >= 8u) voice_filter_div = 0u;
-    if (do_filter) {
-        if (env_mod) {
-            float ea = fm_clampf(p->env_a + mod_at(m, LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
-            float ed = fm_clampf(p->env_d + mod_at(m, LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
-            float es = fm_clampf(p->env_s + mod_at(m, LFODEST_ENV_SUS), 0.0f, 1.0f);
-            float er = fm_clampf(p->env_r + mod_at(m, LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
-            float eshp = fm_clampf(p->env_shape + mod_at(m, LFODEST_ENV_SHP), 0.0f, 1.0f);
-            for (i = 0; i < POLY; i++) {
-                envelope_adsr_set(&v[i].env, ea, ed, es, er, sample_rate);
-                envelope_adsr_set_shape(&v[i].env, eshp);
-            }
-        } else if (env_was_mod) {
-            voice_apply_env_times(v, p, sample_rate);
-            voice_apply_env_shape(v, p);
-        }
-        env_was_mod = (uint8_t)env_mod;
-    }
-    for (i = 0; i < POLY; i++) {
-        voice_t *vv = &v[i];
-        float raw, env_val, filtered;
-        if (vv->note == NOTE_NONE)
-            continue;
-
-        raw = voice_osc_sample(vv, p->osc_algo, aux_mix, pmk);
-
-        env_val = envelope_adsr_process(&vv->env);
-        if (!vv->gate_on && !envelope_adsr_active(&vv->env))
-            vv->note = NOTE_NONE; /* released and settled: free for the next steal */
-
-        if (eff_drive > 0.0f || vv->accent > 0.0f) { /* EDIT's K3: pre-filter overdrive, a real soft clip
-            ahead of the filter stage, not cosmetic -- gated so drive=0 (the default) is an exact passthrough. An
-            accented note (TURING) adds up to 4x more */
-            float drive_amt = 1.0f + eff_drive * 11.0f + vv->accent * 3.0f; /* 1x .. 15x pre-filter gain */
-            raw = fm_tanhf(raw * drive_amt);
-        }
-
-        if (do_filter) {
-            float cutoff = p->filter_cutoff_hz + eff_env_amt * env_val * 8000.0f + lfo_cutoff_hz;
-            if (eff_keytrack > 0.001f || eff_keytrack < -0.001f)
-                cutoff += p->filter_cutoff_hz * (fm_exp2f(eff_keytrack * (float)(vv->note - 60) * (1.0f / 12.0f)) - 1.0f);
-            if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
-                cutoff = cutoff * (1.0f + 3.0f * vv->accent * env_val) + 4000.0f * vv->accent * env_val;
-            filter_multi_set(&vv->filter, p->filter_type, cutoff, eff_reso, sample_rate);
-        }
-        filtered = filter_multi_process(&vv->filter, raw);
-        sum += filtered * env_val * vv->vel;
-    }
-
-    if (!plaits && !osc_mod && osc_was_mod) voice_apply_osc_k(v, p);
-    osc_was_mod = (uint8_t)osc_mod;
-    if (!plaits && osc_mod && p->osc_algo == OSC_SAMPLER) {
-        /* Update loop points at control rate (~1.4 kHz) so zero-crossing snap never runs per sample */
-        if (++sampler_mod_div >= 32u) {
-            sampler_mod_div = 0;
-            for (i = 0; i < POLY; i++)
-                osc_sampler_set_params(&v[i].sampler, p->sampler_inst, mk[0], mk[1], mk[2], mk[3]);
-        }
-    }
-    return sum * 0.5f; /* headroom across up to POLY voices */
+    float s = 0.0f, lv = m ? m->v[0] : 0.0f;
+    voice_render_block(v, p, sample_rate, &s, 1u, &lv, m ? m->dest[0] : LFODEST_NONE,
+                       m ? m->v[1] : 0.0f, m ? m->v[1] : 0.0f, m ? m->dest[1] : LFODEST_NONE);
+    return s;
 }

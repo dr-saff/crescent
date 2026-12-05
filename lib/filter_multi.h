@@ -34,7 +34,7 @@ typedef struct {
     float g, k, a1, a2, a3;
     float ic1eq, ic2eq;
     /* ZDF 4-pole ladder state (LP24) */
-    float lad_G, lad_k, lad_comp;
+    float lad_G, lad_h, lad_G2, lad_G3, lad_k, lad_comp, lad_inv_den;
     float s1, s2, s3, s4;
     /* Feedback comb state (COMB): the delay line is the caller's (FILTER_COMB_LEN int16_t, 1 KiB a voice); none
      * (NULL): COMB passes its input through (the EDIT screen's previews, which draw COMB analytically) */
@@ -43,6 +43,16 @@ typedef struct {
     uint16_t comb_write;
     int16_t *comb_buf;
 } filter_multi_t;
+
+static inline float filter_fast_tanh(float x)
+{
+    if (x < -3.0f) return -1.0f;
+    if (x > 3.0f) return 1.0f;
+    {
+        float x2 = x * x;
+        return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+    }
+}
 
 static inline void filter_multi_reset(filter_multi_t *f)
 {
@@ -61,8 +71,10 @@ static inline void filter_multi_init(filter_multi_t *f, int16_t *comb_buf)
     f->comb_buf = comb_buf;
     f->type = FILTER_LP12;
     f->g = f->k = f->a1 = f->a2 = f->a3 = 0.0f;
-    f->lad_G = f->lad_k = 0.0f;
+    f->lad_G = f->lad_G2 = f->lad_G3 = f->lad_k = 0.0f;
+    f->lad_h = 1.0f;
     f->lad_comp = 1.0f;
+    f->lad_inv_den = 1.0f;
     f->comb_delay = 100.0f;
     f->comb_fb = 0.0f;
     f->comb_out_gain = 1.0f;
@@ -104,9 +116,16 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
 
     if (type == FILTER_LP24) {
         float g = fm_tanf(FM_PI * cutoff_hz / sample_rate);
-        f->lad_G = g / (1.0f + g);
+        float G = g / (1.0f + g);
+        float G2 = G * G;
+        float G4 = G2 * G2;
+        f->lad_G = G;
+        f->lad_h = 1.0f - G;
+        f->lad_G2 = G2;
+        f->lad_G3 = G2 * G;
         f->lad_k = resonance01 * 3.75f;                /* 0 .. 3.75 (just shy of 4.0 self-oscillation) */
         f->lad_comp = 1.0f + f->lad_k * 0.75f;         /* partial passband compensation keeps bass solid */
+        f->lad_inv_den = 1.0f / (1.0f + f->lad_k * G4);
         return;
     }
 
@@ -139,7 +158,7 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
         delayed = d0 + (d1 - d0) * frac;
         f->comb_lp = fm_flush(f->comb_lp + FILTER_COMB_LP_ALPHA * (delayed - f->comb_lp));
         y = in + f->comb_fb * f->comb_lp;
-        stored = 2.0f * fm_tanhf(y * 0.5f); /* soft-limits feedback cleanly within (-2, 2) */
+        stored = 2.0f * filter_fast_tanh(y * 0.5f); /* soft-limits feedback cleanly within (-2, 2) */
         q15 = (int32_t)(stored * 16384.0f);
         if (q15 > 32767) q15 = 32767;
         if (q15 < -32768) q15 = -32768;
@@ -150,15 +169,11 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
 
     if (f->type == FILTER_LP24) {
         float G = f->lad_G;
-        float h = 1.0f - G;
-        float G2 = G * G;
-        float G3 = G2 * G;
-        float G4 = G2 * G2;
-        float S = h * (G3 * f->s1 + G2 * f->s2 + G * f->s3 + f->s4);
-        float u = (in * f->lad_comp - f->lad_k * S) / (1.0f + f->lad_k * G4);
+        float S = f->lad_h * (f->lad_G3 * f->s1 + f->lad_G2 * f->s2 + G * f->s3 + f->s4);
+        float u = (in * f->lad_comp - f->lad_k * S) * f->lad_inv_den;
         float v1, y1, v2, y2, v3, y3, v4, y4;
         /* Gentle saturation inside the ladder core: linear at normal levels, tames high-resonance peaks */
-        u = 3.0f * fm_tanhf(u * (1.0f / 3.0f));
+        u = 3.0f * filter_fast_tanh(u * (1.0f / 3.0f));
         v1 = (u - f->s1) * G;  y1 = v1 + f->s1; f->s1 = y1 + v1;
         v2 = (y1 - f->s2) * G; y2 = v2 + f->s2; f->s2 = y2 + v2;
         v3 = (y2 - f->s3) * G; y3 = v3 + f->s3; f->s3 = y3 + v3;

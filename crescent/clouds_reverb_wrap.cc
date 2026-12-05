@@ -62,3 +62,35 @@ extern "C" void clouds_reverb_process_block(clouds_reverb_t *r, float *l, float 
         off += chunk;
     }
 }
+
+extern "C" void clouds_reverb_process_mix(clouds_reverb_t *r, float *l, float *rr, uint32_t n,
+                                          float lo_c, float width_scale, float mix, float rv_lc[2])
+{
+    clouds::Reverb *v = rv(r);
+    clouds::FloatFrame tmp[32];
+    float lc0 = rv_lc[0], lc1 = rv_lc[1];
+    uint32_t off = 0;
+    while (off < n) {
+        uint32_t chunk = n - off;
+        if (chunk > 32u) chunk = 32u;
+        for (uint32_t i = 0; i < chunk; ++i) {
+            tmp[i].l = l[off + i];
+            tmp[i].r = rr[off + i];
+        }
+        v->Process(tmp, chunk);
+        for (uint32_t i = 0; i < chunk; ++i) {
+            float wl = tmp[i].l, wr = tmp[i].r;
+            lc0 += lo_c * (wl - lc0); wl -= lc0;
+            lc1 += lo_c * (wr - lc1); wr -= lc1;
+            float m = 0.5f * (wl + wr);
+            float sd = 0.5f * (wl - wr) * width_scale;
+            wl = m + sd;
+            wr = m - sd;
+            l[off + i] += (wl - l[off + i]) * mix;
+            rr[off + i] += (wr - rr[off + i]) * mix;
+        }
+        off += chunk;
+    }
+    rv_lc[0] = lc0;
+    rv_lc[1] = lc1;
+}

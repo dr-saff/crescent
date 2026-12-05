@@ -11,13 +11,17 @@ turn PRESET 1
 wait 1200
 expect voice_mode 0
 
-# POLY: two keys, two voices.
+# POLY x4: four keys, four voices on light engines.
 key 0 down
 key 4 down
+key 7 down
+key 11 down
 wait 100
-expect active_gate_voices 2
+expect active_gate_voices 4
 key 0 up
 key 4 up
+key 7 up
+key 11 up
 wait 100
 
 # MONO: two keys, one voice; releasing the newer one returns to the older without a new attack.
@@ -65,3 +69,19 @@ expect active_gate_voices 2
 key 0 up
 turn SELECT 2
 expect voice_mode 0
+
+# Heavy engine (Modal) caps gracefully at 3 voices to protect Core 1 headroom.
+tap SEL
+turn PRESET -14
+wait 100
+key 0 down
+key 4 down
+key 7 down
+key 11 down
+wait 100
+expect active_gate_voices 3
+key 0 up
+key 4 up
+key 7 up
+key 11 up
+wait 100
