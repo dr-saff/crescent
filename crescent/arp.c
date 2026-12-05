@@ -640,9 +640,10 @@ static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_
         return;
 
     {
-        int cup = marbles_pick_cup(sorted, n, note);
-        if (cup >= 0 && cup < MARBLES_MAX_LEN)
-            m->hit_ms[cup] = now_ms ? now_ms : 1u;
+        uint8_t idx = m->hit_wr & (MARBLES_HIT_HIST - 1u);
+        m->hit_notes[idx] = note;
+        m->hit_times[idx] = now_ms ? now_ms : 1u;
+        m->hit_wr = (uint8_t)((idx + 1u) & (MARBLES_HIT_HIST - 1u));
         m->hit_note = note;
     }
 

@@ -55,8 +55,11 @@ typedef struct {
     uint8_t next_beat;           /* upcoming metric beat index (0..length-1) */
     uint8_t next_u_n;            /* number of pre-rolled sub-pulse note uniforms in next_u[] */
     uint8_t next_ready;          /* 1 once next_* is populated */
-    uint32_t hit_ms[16];         /* plat_ms() of last marble impact per sorted held-note cup */
-    int8_t hit_note;             /* last fired MIDI note (-1 if none) */
+#define MARBLES_HIT_HIST 8u
+    int8_t hit_notes[MARBLES_HIT_HIST];   /* recent fired MIDI notes for piano-roll impact highlights */
+    uint32_t hit_times[MARBLES_HIT_HIST]; /* plat_ms() of each impact (0 = unused) */
+    uint8_t hit_wr;                       /* circular write index into hit_notes/hit_times */
+    int8_t hit_note;                      /* last fired MIDI note (-1 if none) */
 } marbles_t;
 
 static inline uint32_t marbles__xorshift32(uint32_t *state)
@@ -227,17 +230,13 @@ static inline float marbles_shape(float u, float spread, float bias)
     return fm_clampf(y, 0.0f, 1.0f);
 }
 
-/* Maps shaped_y in [0, 1] onto the held keyboard notes expanded by -2..-1..0..+1..+2 octaves.
- * Uses a 128-bit MIDI bitset (16 bytes of stack) to deduplicate overlapping octaves and keep strict
- * ascending pitch order without allocating a large array. */
-static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shaped_y)
+/* Builds a 128-bit MIDI bitset of the held notes expanded across -2..+2 octaves (clamped 12..115).
+ * Returns total unique notes in the pool. */
+static inline int marbles_pool_bits(const int8_t sorted[], int n, uint32_t bits[4])
 {
-    uint32_t bits[4] = {0u, 0u, 0u, 0u};
-    int i, oct, total = 0, target, word, bit;
-
-    if (n <= 0)
-        return -1;
-
+    int i, oct, total = 0;
+    bits[0] = bits[1] = bits[2] = bits[3] = 0u;
+    if (n <= 0) return 0;
     for (oct = -2; oct <= 2; oct++) {
         for (i = 0; i < n; i++) {
             int note = (int)sorted[i] + 12 * oct;
@@ -250,7 +249,6 @@ static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shape
             }
         }
     }
-    /* Fallback if all held notes were outside 12..115: include raw notes clamped to 0..127. */
     if (total == 0) {
         for (i = 0; i < n; i++) {
             int note = (int)sorted[i];
@@ -262,6 +260,19 @@ static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shape
             }
         }
     }
+    return total;
+}
+
+/* Maps shaped_y in [0, 1] onto the held keyboard notes expanded by -2..-1..0..+1..+2 octaves.
+ * Uses a 128-bit MIDI bitset (16 bytes of stack) to deduplicate overlapping octaves and keep strict
+ * ascending pitch order without allocating a large array. */
+static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shaped_y)
+{
+    uint32_t bits[4];
+    int total = marbles_pool_bits(sorted, n, bits), target, word, bit;
+
+    if (total <= 0)
+        return -1;
 
     target = (int)(fm_clampf(shaped_y, 0.0f, 1.0f) * (float)total);
     if (target >= total) target = total - 1;
@@ -281,23 +292,6 @@ static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shape
     return sorted[0];
 }
 
-/* Maps a fired MIDI note back to its held-note target compartment index (0..n-1) by pitch class,
- * breaking octave ties toward the nearest held note. */
-static inline int marbles_pick_cup(const int8_t sorted[], int n, int8_t note)
-{
-    int i, best = 0, best_dist = 999;
-    if (n <= 1) return 0;
-    for (i = 0; i < n; i++) {
-        int d = (int)note - (int)sorted[i];
-        int pc = d % 12;
-        if (pc == 0) {
-            int ad = d < 0 ? -d : d;
-            if (ad < best_dist) { best_dist = ad; best = i; }
-        }
-    }
-    return best;
-}
-
 static inline void marbles_init(marbles_t *m, uint32_t seed)
 {
     int s, sub;
@@ -313,8 +307,9 @@ static inline void marbles_init(marbles_t *m, uint32_t seed)
         for (sub = 0; sub < 4; sub++)
             m->viz_u[s][sub] = m->note_seq.loop[(s + sub) % MARBLES_MAX_LEN];
         m->viz_g[s] = marbles_rseq_slot(&m->gate_seq, (uint8_t)s);
-        m->hit_ms[s] = 0u;
     }
+    for (s = 0; s < (int)MARBLES_HIT_HIST; s++) { m->hit_notes[s] = -1; m->hit_times[s] = 0u; }
+    m->hit_wr = 0u;
     for (sub = 0; sub < 4; sub++) { m->cur_u[sub] = 0.5f; m->next_u[sub] = 0.5f; }
     m->beat = (uint8_t)(m->length - 1); /* the first base step lands on beat 0, as the sequences' own step */
     m->cur_subdiv = 0;

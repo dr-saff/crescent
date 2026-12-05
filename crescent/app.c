@@ -1719,55 +1719,55 @@ static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, 
 /* MARBLY visualization:
  *   Left:  spinning wheel with LENGTH compartments rotating in rhythm with tempo; populated gate compartments
  *          hold yellow marbles while rests stay empty. The 3 o'clock chute launches marbles ahead of the beat.
- *   Right: target catch compartments, one per held/sequenced note, positioned vertically by SPREAD & BIAS.
- *          Using 1-step lookahead, each marble arcs across and lands in its target cup right as the note plays,
- *          making the target recoil/vibrate and flash green. */
+ *   Right: compact vertical piano roll that scrolls and zooms to match the selected notes, BIAS, and SPREAD.
+ *          Unselected keys stay dimmed; selected target notes shine yellow; marbles arc straight into the key
+ *          being played and light it green (with a crisp white strike flash) on impact. */
 static void draw_marbles(void)
 {
-    static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    static const uint8_t IS_BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
     const float FLIGHT_LEAD = 0.72f;
     const int32_t wx = 60, wy = 88, R = 47, r_in = 13;
-    const int32_t tx = 194, ty_top = 30, ty_bot = 152;
+    const int32_t px_l = 204, px_r = 230, py_top = 26, py_bot = 156;
     const marbles_t *m = &arp.mb;
     uint8_t L = m->length ? m->length : 1u;
     uint32_t now_ms = plat_ms();
     int8_t sorted[ARP_MAX_HELD];
     int n_held = arp_held_sorted(&arp, sorted);
-    int n_cups = n_held > 0 ? n_held : 3;
-    int32_t cup_y[ARP_MAX_HELD];
+    uint32_t pool_bits[4] = {0u, 0u, 0u, 0u};
+    float eff_gates  = fm_clampf(m->gates  + mod_now(LFODEST_ARPK1), 0.0f, 1.0f);
+    float eff_bias   = fm_clampf(m->bias   + mod_now(LFODEST_ARPK3), 0.0f, 1.0f);
+    float eff_spread = fm_clampf(m->spread + mod_now(LFODEST_ARPK4), 0.0f, 1.0f);
+    float y_min = marbles_shape(0.0f, eff_spread, eff_bias);
+    float y_max = marbles_shape(1.0f, eff_spread, eff_bias);
+    int tgt_lo, tgt_hi, vis_lo, vis_hi, n_semi;
     float wheel_pos = m->started ? ((float)m->beat + arp.clock_phase + FLIGHT_LEAD) : 0.0f;
     float sector_a = FM_TWO_PI / (float)L;
     int any_flying = 0;
     int32_t i;
     uint8_t s;
 
-    /* 1. Compute right-side target compartment vertical positions shaped by SPREAD and BIAS */
-    if (n_cups > ARP_MAX_HELD) n_cups = ARP_MAX_HELD;
-    for (i = 0; i < n_cups; i++) {
-        float u_i = (n_cups == 1) ? 0.5f : (0.06f + 0.88f * (float)i / (float)(n_cups - 1));
-        float y_norm = marbles_shape(u_i, m->spread, m->bias);
-        cup_y[i] = ty_bot - (int32_t)(y_norm * (float)(ty_bot - ty_top) + 0.5f);
+    /* 1. Compute active target note span [tgt_lo..tgt_hi] and visible scrolling piano roll [vis_lo..vis_hi] */
+    if (n_held > 0) {
+        marbles_pool_bits(sorted, n_held, pool_bits);
+        tgt_lo = (int)marbles_pick_note(sorted, n_held, y_min);
+        tgt_hi = (int)marbles_pick_note(sorted, n_held, y_max);
+    } else {
+        /* Idle preview before any key is pressed: 4-octave window C2..C6 responds live to BIAS & SPREAD */
+        tgt_lo = 36 + (int)(y_min * 48.0f + 0.5f);
+        tgt_hi = 36 + (int)(y_max * 48.0f + 0.5f);
     }
-    /* Exact O(N) non-overlap sweep so compressed cups (low SPREAD or extreme BIAS) stack cleanly without overlap */
-    if (n_cups > 1) {
-        int32_t min_gap = (n_cups <= 6) ? 14 : (n_cups <= 9) ? 12 : 9;
-        for (i = n_cups - 2; i >= 0; i--)
-            if (cup_y[i] < cup_y[i + 1] + min_gap) cup_y[i] = cup_y[i + 1] + min_gap;
-        if (cup_y[0] > ty_bot) {
-            int32_t sh = cup_y[0] - ty_bot;
-            for (i = 0; i < n_cups; i++) cup_y[i] -= sh;
-            for (i = 1; i < n_cups; i++)
-                if (cup_y[i] > cup_y[i - 1] - min_gap) cup_y[i] = cup_y[i - 1] - min_gap;
-        }
-        if (cup_y[n_cups - 1] < ty_top) {
-            int32_t sh = ty_top - cup_y[n_cups - 1];
-            for (i = 0; i < n_cups; i++) cup_y[i] += sh;
-        }
-        for (i = 0; i < n_cups; i++) {
-            if (cup_y[i] < ty_top) cup_y[i] = ty_top;
-            if (cup_y[i] > ty_bot) cup_y[i] = ty_bot;
-        }
+    if (tgt_lo > tgt_hi) { int tmp = tgt_lo; tgt_lo = tgt_hi; tgt_hi = tmp; }
+    vis_lo = tgt_lo - 2;
+    vis_hi = tgt_hi + 2;
+    if (vis_hi - vis_lo < 15) {
+        int mid = (tgt_lo + tgt_hi) / 2;
+        vis_lo = mid - 7;
+        vis_hi = vis_lo + 15;
     }
+    if (vis_lo < 12) { vis_hi += (12 - vis_lo); vis_lo = 12; }
+    if (vis_hi > 115) { vis_lo -= (vis_hi - 115); vis_hi = 115; }
+    if (vis_lo < 12) vis_lo = 12;
+    n_semi = vis_hi - vis_lo + 1;
 
     /* 2. Spinning wheel rim (with 3 o'clock launch opening), inner hub, and LENGTH radial spokes */
     for (i = 0; i < 72; i++) {
@@ -1801,7 +1801,7 @@ static void draw_marbles(void)
     /* 3. Populated gate compartments on the wheel (empty compartments stay dark) */
     for (s = 0; s < L; s++) {
         float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
-        uint8_t subdiv = marbles_step_subdiv(g_s, s, m->gates);
+        uint8_t subdiv = marbles_step_subdiv(g_s, s, eff_gates);
         int32_t n_show = (int32_t)subdiv;
         float a_mid;
         if (subdiv == 0u) continue;
@@ -1837,7 +1837,7 @@ static void draw_marbles(void)
         }
     }
 
-    /* 4. Flying marbles launched from 3 o'clock with lookahead so impact coincides with note playback */
+    /* 4. Flying marbles launched from 3 o'clock straight to the target piano-roll key */
     if (m->started) {
         int32_t sx = wx + R + 2, sy = wy;
         uint8_t sub;
@@ -1846,31 +1846,37 @@ static void draw_marbles(void)
             float tl = (float)sub / (float)m->cur_subdiv - arp.clock_phase;
             if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
                 float t = 1.0f - tl / FLIGHT_LEAD;
-                float shaped = marbles_shape(m->cur_u[sub], m->spread, m->bias);
-                int cup = 0;
-                if (n_held > 0) cup = marbles_pick_cup(sorted, n_held, marbles_pick_note(sorted, n_held, shaped));
-                else cup = (int)(shaped * (float)(n_cups - 1) + 0.5f);
-                if (cup < 0) cup = 0;
-                if (cup >= n_cups) cup = n_cups - 1;
-                draw_marbles_flight(sx, sy, tx + 5, cup_y[cup], t);
+                float shaped = marbles_shape(m->cur_u[sub], eff_spread, eff_bias);
+                int tn = n_held > 0 ? (int)marbles_pick_note(sorted, n_held, shaped)
+                                    : (36 + (int)(shaped * 48.0f + 0.5f));
+                int32_t yb, yt, ymid;
+                if (tn < vis_lo) tn = vis_lo;
+                if (tn > vis_hi) tn = vis_hi;
+                yb = py_bot - ((tn - vis_lo) * (py_bot - py_top)) / n_semi;
+                yt = py_bot - ((tn + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
+                ymid = (yt + yb) / 2;
+                draw_marbles_flight(sx, sy, px_l - 1, ymid, t);
                 any_flying = 1;
             }
         }
         /* Upcoming beat's lookahead sub-pulses */
         if (m->next_ready) {
-            uint8_t nsd = marbles_step_subdiv(m->next_g, m->next_beat, m->gates);
+            uint8_t nsd = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
             for (sub = 0; sub < nsd && sub < 4u; sub++) {
                 float tl = (1.0f - arp.clock_phase) + (float)sub / (float)nsd;
                 if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
                     float t = 1.0f - tl / FLIGHT_LEAD;
                     float u_n = (sub < m->next_u_n) ? m->next_u[sub] : 0.5f;
-                    float shaped = marbles_shape(u_n, m->spread, m->bias);
-                    int cup = 0;
-                    if (n_held > 0) cup = marbles_pick_cup(sorted, n_held, marbles_pick_note(sorted, n_held, shaped));
-                    else cup = (int)(shaped * (float)(n_cups - 1) + 0.5f);
-                    if (cup < 0) cup = 0;
-                    if (cup >= n_cups) cup = n_cups - 1;
-                    draw_marbles_flight(sx, sy, tx + 5, cup_y[cup], t);
+                    float shaped = marbles_shape(u_n, eff_spread, eff_bias);
+                    int tn = n_held > 0 ? (int)marbles_pick_note(sorted, n_held, shaped)
+                                        : (36 + (int)(shaped * 48.0f + 0.5f));
+                    int32_t yb, yt, ymid;
+                    if (tn < vis_lo) tn = vis_lo;
+                    if (tn > vis_hi) tn = vis_hi;
+                    yb = py_bot - ((tn - vis_lo) * (py_bot - py_top)) / n_semi;
+                    yt = py_bot - ((tn + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
+                    ymid = (yt + yb) / 2;
+                    draw_marbles_flight(sx, sy, px_l - 1, ymid, t);
                     any_flying = 1;
                 }
             }
@@ -1884,31 +1890,88 @@ static void draw_marbles(void)
         cv_line(wx + R - 1, wy + 6, wx + R + 4, wy + 4, lc);
     }
 
-    /* 5. Right-side target catch compartments (recoil vibrate + green flash on impact) */
-    for (i = 0; i < n_cups; i++) {
-        uint32_t dt = (n_held > 0 && m->hit_ms[i] != 0u) ? (now_ms - m->hit_ms[i]) : 9999u;
-        int hit = (n_held > 0 && dt < 160u);
-        int32_t vx = hit ? (dt < 45u ? 3 : (dt < 95u ? -2 : (dt < 135u ? 1 : 0))) : 0;
-        int32_t vy = (hit && dt < 65u) ? ((i & 1) ? 1 : -1) : 0;
-        int32_t cx = tx + vx, cy = cup_y[i] + vy;
-        uint16_t col = hit ? CR_GREEN : (n_held > 0 ? CR_YELLOW_DIM : C_DIM);
+    /* 5. Right-side scrolling vertical piano roll (dimmed keys, brighter yellow for selected notes,
+     *    bright green + white strike sparkle on marble impact, and left bracket for BIAS/SPREAD span) */
+    outline(px_l, py_top, px_r - px_l + 1, py_bot - py_top + 1, C_DIM);
+    for (i = vis_lo; i <= vis_hi; i++) {
+        int pc = i % 12;
+        int black = IS_BLACK[pc];
+        int in_pool = (n_held > 0) && ((pool_bits[i >> 5] & (1u << (i & 31))) != 0u);
+        int in_tgt = (i >= tgt_lo && i <= tgt_hi);
+        int32_t yb = py_bot - ((i - vis_lo) * (py_bot - py_top)) / n_semi;
+        int32_t yt = py_bot - ((i + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
+        int32_t kh = yb - yt;
+        uint32_t best_dt = 9999u;
+        uint8_t h;
+        int sounding, hit_fresh, hit_hot, hit_glow;
 
-        /* Open-left catch compartment ( ] shape ) */
-        cv_line(cx, cy - 5, cx + 12, cy - 5, col);
-        cv_line(cx, cy + 5, cx + 12, cy + 5, col);
-        cv_line(cx + 12, cy - 5, cx + 12, cy + 5, col);
-        if (hit) {
-            cv_line(cx + 13, cy - 4, cx + 13, cy + 4, CR_GREEN);
-            draw_marble_dot(cx + 6, cy, CR_GREEN, CR_GREEN_DIM);
-            if (dt < 55u) {
-                cv_pset(cx + 11, cy - 2, CR_WHITE);
-                cv_pset(cx + 11, cy + 2, CR_WHITE);
+        if (kh < 1) kh = 1;
+        if (n_held > 0) {
+            for (h = 0; h < MARBLES_HIT_HIST; h++) {
+                if (m->hit_notes[h] == (int8_t)i && m->hit_times[h] != 0u) {
+                    uint32_t dt = now_ms - m->hit_times[h];
+                    if (dt < best_dt) best_dt = dt;
+                }
             }
         }
-        if (n_held > 0) {
-            const char *nm = NN[((int)sorted[i] % 12 + 12) % 12];
-            cv_text(cx + 16, cy - 4, &FONT_XS, nm, hit ? CR_GREEN : CR_WHITE);
+        sounding = (n_held > 0 && arp.gate_open && arp.sounding_note == (int8_t)i);
+        hit_fresh = (best_dt < 60u);
+        hit_hot = sounding || (best_dt < 220u);
+        hit_glow = (best_dt < 380u);
+
+        if (!black) {
+            int32_t fh = kh >= 3 ? kh - 1 : kh;
+            uint16_t col = hit_hot ? CR_GREEN
+                         : hit_glow ? CR_GREEN_DIM
+                         : (in_pool && in_tgt) ? CR_YELLOW
+                         : in_pool ? CR_YELLOW_DIM
+                         : C_LINE;
+            cv_rect(px_l + 1, yt, (px_r - px_l) - 1, fh, col);
+            if (hit_fresh) cv_rect(px_l + 1, yt, 3, fh, CR_WHITE);
+        } else {
+            int32_t bk_x = px_l + 10, bk_w = px_r - bk_x;
+            int32_t fh = kh >= 3 ? kh - 1 : kh;
+            uint16_t col = hit_hot ? CR_GREEN
+                         : hit_glow ? CR_GREEN_DIM
+                         : (in_pool && in_tgt) ? CR_YELLOW
+                         : in_pool ? CR_YELLOW_DIM
+                         : C_BLACK;
+            /* Dimmed white-key front apron on the left so the 2-3 black-key piano silhouette pops clearly */
+            cv_rect(px_l + 1, yt, bk_x - (px_l + 1), kh, C_LINE);
+            if (kh >= 3) cv_line(px_l + 1, yt + kh / 2, bk_x - 1, yt + kh / 2, C_BLACK);
+            /* Recessed black key on the right */
+            if (col != C_BLACK) {
+                cv_rect(bk_x, yt, bk_w, fh, col);
+            } else {
+                cv_rect(bk_x, yt, bk_w, kh, C_BLACK);
+                cv_rect(px_r - 1, yt, 1, fh, C_DIM);
+            }
+            if (hit_hot) {
+                /* Strike bridge connects the left edge straight to the lit black key on impact */
+                cv_rect(px_l + 1, yt, bk_x - (px_l + 1), fh, hit_fresh ? CR_WHITE : CR_GREEN);
+            } else if (in_pool && in_tgt) {
+                cv_rect(px_l + 1, yt, 3, fh, CR_YELLOW);
+            }
         }
+
+        /* Subtle octave-C tick on the right edge so scrolling octaves stay intuitive */
+        if (pc == 0) {
+            int32_t yc = yt + kh / 2;
+            cv_line(px_r + 2, yc, px_r + 3, yc, C_GRAY);
+        }
+    }
+
+    /* Active BIAS/SPREAD target-span bracket just left of the piano roll */
+    {
+        int32_t by0 = py_bot - ((tgt_hi + 1 - vis_lo) * (py_bot - py_top)) / n_semi;
+        int32_t by1 = py_bot - ((tgt_lo - vis_lo) * (py_bot - py_top)) / n_semi;
+        uint16_t bc = any_flying ? CR_YELLOW : CR_YELLOW_DIM;
+        if (by0 < py_top) by0 = py_top;
+        if (by1 > py_bot) by1 = py_bot;
+        if (by1 < by0) by1 = by0;
+        cv_line(px_l - 3, by0, px_l - 3, by1, bc);
+        cv_line(px_l - 3, by0, px_l - 1, by0, bc);
+        cv_line(px_l - 3, by1, px_l - 1, by1, bc);
     }
 }
 
