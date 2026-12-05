@@ -2020,12 +2020,27 @@ def build_rfm1():
             *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))), *["-DFM1B_WIFI=1"] * WIFI,
             *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION)]
     o2_objs = o2_objects("emcc", [*feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-w", *defs, *inc], out / "o2")
+    cxx_inc = [f"-I{d}" for d in (ROOT / "third_party" / "vendor" / "mutable-instruments",
+                                   SRC / "include", SRC / "lib", APP, GEN)]
+    cxx_objs = cxx_objects("em++",
+                           [*feats, "-O2", "-std=c++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-w",
+                            "-DTEST", "-DPLAT_HOST", "-DPLAT_WEB", "-DPLAT_RFM1"], out / "cxx", cxx_inc)
     wasm = out / "app.wasm"
-    cmd = ["emcc", *feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function",
-           "-Wno-unused-parameter", "-Wno-unused-variable", *defs, *inc,
-           "--no-entry", "-sSTANDALONE_WASM", "-sFILESYSTEM=0", "-sSTACK_SIZE=1048576",
-           f"-sINITIAL_MEMORY={mem << 20}", "-sALLOW_MEMORY_GROWTH=0",
-           "-o", str(wasm), str(SRC / "host" / "rfm1.c"), *o2_objs]
+    link_flags = [*feats, "-O2", "--no-entry", "-sSTANDALONE_WASM", "-sFILESYSTEM=0", "-sSTACK_SIZE=1048576",
+                  f"-sINITIAL_MEMORY={mem << 20}", "-sALLOW_MEMORY_GROWTH=0", "-o", str(wasm)]
+    if cxx_objs:
+        rfm1_o = out / "rfm1.o"
+        r = subprocess.run(["emcc", *feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function",
+                            "-Wno-unused-parameter", "-Wno-unused-variable", *defs, *inc,
+                            "-c", str(SRC / "host" / "rfm1.c"), "-o", str(rfm1_o)], capture_output=True, text=True)
+        sys.stderr.write(r.stderr)
+        if r.returncode:
+            raise SystemExit("build: the .rfm1 did not compile (emcc: Emscripten; rfm1_memory_mib if the data does not fit)")
+        cmd = ["em++", *link_flags, str(rfm1_o), *o2_objs, *cxx_objs]
+    else:
+        cmd = ["emcc", *feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function",
+               "-Wno-unused-parameter", "-Wno-unused-variable", *defs, *inc,
+               *link_flags, str(SRC / "host" / "rfm1.c"), *o2_objs]
     r = subprocess.run(cmd, capture_output=True, text=True)
     sys.stderr.write(r.stderr)
     if r.returncode:
