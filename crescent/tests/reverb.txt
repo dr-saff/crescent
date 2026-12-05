@@ -48,7 +48,7 @@ wavstop
 # Dual generic FX2 on HOME: PRESET switches FX2 to Ping Pong (6), Distort (0), Cloudy Loop (3),
 # and skips Cloudy Spectral (4) when FX1 holds Spectral.
 expect fx2_algo 7
-turn PRESET -2
+turn PRESET -3
 wait 30
 expect fx2_algo 6
 shot home_fx2_pingpong.png
@@ -87,12 +87,12 @@ expect fx2_algo 3
 # Dual FX series audio (FX1 Spectral + FX2 Cloudy Loop) produces real finite non-clipping audio
 peakreset
 tapkey 7
-wait 800
+wait 1200
 expect peak_db_max -0.3
 expect peak_db_min -40
 # Put FX1 on Reverb (7) and FX2 on Distort (0) — reversed classic chain!
 tap FX
-turn PRESET 4
+turn PRESET 5
 wait 30
 expect fx_algo 7
 tap HOME

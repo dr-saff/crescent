@@ -21,6 +21,12 @@ float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, 
 extern const char *const FX_PP_TIME_NAMES[FX_PP_N_TIMES];
 int fx_pp_time_idx(float k1);
 float fx_pp_time_s(float k1, float bpm);
+/* FX_TAPE_DELAY's TIME: FREE (30 ms .. 1000 ms) or SYNC (1/32 .. 1/1, up to 1.0 s) */
+#define FX_TD_N_TIMES 12
+extern const char *const FX_TD_TIME_NAMES[FX_TD_N_TIMES];
+int fx_td_time_idx(float k1);
+float fx_td_free_time_s(float k1);
+float fx_td_time_s(uint8_t sync_mode, float k1, float bpm);
 /* FX_DISTORT helpers shared by fx.c DSP and app.c's live transfer-curve / knob-unit display */
 float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2);
 int   fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2);

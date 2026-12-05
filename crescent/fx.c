@@ -16,6 +16,13 @@ static void fx_slot_init(fx_slot_t *s)
     s->pp_back = 11025.0f;
     s->pp_write = 0;
     s->pp_lp[0] = s->pp_lp[1] = 0.0f;
+    s->td_back = 11025.0f;
+    s->td_wow_ph = 0.0f;
+    s->td_flut_ph = 0.0f;
+    s->td_lp = 0.0f;
+    s->td_hp = 0.0f;
+    s->td_hiss_lp = 0.0f;
+    s->td_drop_env = 1.0f;
     s->rv_lc[0] = s->rv_lc[1] = 0.0f;
     s->last_algo = 0xFFu; /* force fx_slot_ensure_mode() on first block */
     s->grain_gain = 1.0f;
@@ -282,6 +289,92 @@ static void fx_grain_write(fx_slot_t *s, float in)
     if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
 }
 
+/* ---------------------------------------------------------------------------- gritty tape delay --- */
+/* Single 1.088 s 16-bit tape loop (reusing grain_buf, 0 B extra SRAM) with dual staggered stereo heads,
+ * smoothly slewed delay time (tape pitch warble on turns), wow & flutter modulation, asymmetric magnetic
+ * saturation (musical self-oscillation up to 110% feedback), loop HF/LF erosion, and oxide hiss/dropouts.
+ * K1 TIME (FREE 30..1000 ms or SYNC 1/32..1/1 via ALGO), K2 FEEDBACK (0..110%), K3 WEAR, K4 TONE, SELECT MIX. */
+const char *const FX_TD_TIME_NAMES[FX_TD_N_TIMES] = {
+    "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D", "1/4", "1/4D", "1/2", "1/1"
+};
+static const float FX_TD_QN[FX_TD_N_TIMES] = {
+    0.125f, 0.16667f, 0.25f, 0.33333f, 0.375f, 0.5f, 0.66667f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f
+};
+int fx_td_time_idx(float k1)
+{
+    int i = (int)(fm_clampf(k1, 0.0f, 1.0f) * (float)(FX_TD_N_TIMES - 1) + 0.5f);
+    return i < 0 ? 0 : (i >= FX_TD_N_TIMES ? FX_TD_N_TIMES - 1 : i);
+}
+float fx_td_free_time_s(float k1)
+{
+    return 0.030f * fm_exp2f(fm_clampf(k1, 0.0f, 1.0f) * 5.0588937f); /* 30 ms .. 1000 ms */
+}
+float fx_td_time_s(uint8_t sync_mode, float k1, float bpm)
+{
+    if (sync_mode == TAPE_SYNC) {
+        float t = FX_TD_QN[fx_td_time_idx(k1)] * 60.0f / (bpm > 20.0f ? bpm : 20.0f);
+        return fm_clampf(t, 0.015f, 1.000f);
+    }
+    return fx_td_free_time_s(k1);
+}
+static inline float fx_fast_sin01(float ph)
+{
+    float t = ph * 2.0f - 1.0f;
+    return -4.0f * t * (1.0f - fm_fabsf(t));
+}
+static inline float fx_tape_sat(float x)
+{
+    float b = fm_clampf(x + 0.06f * x * x, -3.0f, 3.0f);
+    return b * (27.0f + b * b) / (27.0f + 9.0f * b * b);
+}
+static void fx_tape_delay(fx_slot_t *s, float target, float fb_gain, float wear, float c_lp, float c_hp,
+                          float mix, float dry_l, float dry_r, float in_m,
+                          float *l_out, float *r_out, float *wet_aud)
+{
+    float mod, back_l, back_r, tl, tr, hiss = 0.0f, fb_in, fb_filt, rec, wl, wr;
+    s->td_back += (target - s->td_back) * 0.00035f;
+    s->td_wow_ph += 1.2471655e-5f; /* ~0.55 Hz wow */
+    if (s->td_wow_ph >= 1.0f) s->td_wow_ph -= 1.0f;
+    s->td_flut_ph += 1.3151927e-4f; /* ~5.8 Hz flutter */
+    if (s->td_flut_ph >= 1.0f) s->td_flut_ph -= 1.0f;
+
+    if (wear > 0.005f) {
+        float wow_d = wear * fm_clampf(s->td_back * 0.009f, 4.0f, 220.0f);
+        float flut_d = wear * wear * 22.0f;
+        float n = fx_randf(s) * 2.0f - 1.0f;
+        mod = fx_fast_sin01(s->td_wow_ph) * wow_d + fx_fast_sin01(s->td_flut_ph) * flut_d;
+        s->td_hiss_lp += 0.22f * (n - s->td_hiss_lp);
+        hiss = s->td_hiss_lp * (wear * wear * 0.010f)
+             * fm_clampf((s->env_in + s->env_wet) * 4.0f + 0.04f, 0.0f, 1.0f);
+        if (wear > 0.20f && (s->grain_rng & 0x7FFFu) < (uint32_t)(wear * wear * 16.0f))
+            s->td_drop_env *= (1.0f - 0.42f * wear);
+        s->td_drop_env += (1.0f - s->td_drop_env) * 0.0007f;
+    } else {
+        mod = 0.0f;
+        s->td_drop_env = 1.0f;
+    }
+
+    back_l = fm_clampf(s->td_back + mod, 32.0f, (float)(FX_GRAIN_BUF_LEN - 8));
+    back_r = fm_clampf(s->td_back * 0.965f - mod * 0.6f, 32.0f, (float)(FX_GRAIN_BUF_LEN - 8));
+    tl = fx_grain_read(s, back_l);
+    tr = fx_grain_read(s, back_r);
+
+    fb_in = tl * s->td_drop_env;
+    s->td_lp += c_lp * (fb_in - s->td_lp);
+    s->td_hp += c_hp * (s->td_lp - s->td_hp);
+    fb_filt = s->td_lp - s->td_hp;
+
+    rec = fx_tape_sat(in_m + fb_gain * fb_filt + hiss);
+    s->mem.grain_buf[s->grain_write] = (int16_t)(rec * 32767.0f);
+    if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
+
+    wl = tl * s->td_drop_env + hiss * 0.5f;
+    wr = tr * s->td_drop_env - hiss * 0.5f;
+    *wet_aud = 0.5f * (fm_fabsf(wl) + fm_fabsf(wr));
+    *l_out = dry_l + (wl - dry_l) * mix;
+    *r_out = dry_r + (wr - dry_r) * mix;
+}
+
 /* The grain engine shared by Cloudy Granular (FX_GRAIN_CLOUD) and Beady (FX_GRAIN_BEADS): writes `in` into the
  * capture ring (unless frozen), spawns a new grain at `rate_hz` into whichever pool slot just finished, each one
  * centered `center_back` samples into the past with randomized jitter, and overlap-adds through a Hann window. */
@@ -421,7 +514,7 @@ static inline void fx_env_step(float *env, float mag, float atk, float rel)
     *env = e;
 }
 
-static void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, float k0, float bpm)
+static void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, float k0, float bpm)
 {
     if (algo == s->last_algo) return;
     if (algo == FX_REVERB) {
@@ -455,6 +548,13 @@ static void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, float k0, float bpm)
         s->pp_back = fx_pp_time_s(k0, bpm) * 44100.0f;
         s->pp_write = 0;
         s->pp_lp[0] = s->pp_lp[1] = 0.0f;
+        s->td_back = fx_td_time_s(sub_mode == TAPE_SYNC ? TAPE_SYNC : TAPE_FREE, k0, bpm) * 44100.0f;
+        s->td_wow_ph = 0.0f;
+        s->td_flut_ph = 0.0f;
+        s->td_lp = 0.0f;
+        s->td_hp = 0.0f;
+        s->td_hiss_lp = 0.0f;
+        s->td_drop_env = 1.0f;
     }
     s->env_in = 0.0f;
     s->env_wet = 0.0f;
@@ -521,7 +621,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         return;
     }
 
-    fx_slot_ensure_mode(s, fx_algo, base_k[0], tempo_bpm);
+    fx_slot_ensure_mode(s, fx_algo, base_dist, base_k[0], tempo_bpm);
 
     if (fx_algo == FX_REVERB) {
         float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
@@ -613,6 +713,8 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         int has_mod = (sl >= 0 || sd >= 0);
         float c_size = 0.0f, c_rate = 0.0f, c_back = 0.0f, c_pitch = 1.0f;
         float pp_target = 0.0f, pp_fb = 0.0f, pp_c = 0.5f, pp_w = 0.5f;
+        float td_target = 11025.0f, td_fb = 0.0f, td_wear = 0.0f, td_clp = 0.5f, td_chp = 0.015f;
+        uint8_t td_sync = (base_dist == TAPE_SYNC) ? TAPE_SYNC : TAPE_FREE;
         int d_hp = 0;
         float d_tone_a = 0.0f, d_drive = 1.0f, d_cstep = 1.0f, d_clevels = 0.0f, d_cgain = 1.0f;
         if (fx_algo == FX_DISTORT && !has_mod && base_mix <= 0.001f) {
@@ -639,6 +741,16 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             pp_fb = 0.95f * fm_clampf(base_k[1], 0.0f, 1.0f);
             pp_c = 0.06f + 0.94f * tone * tone;
             pp_w = fm_clampf(base_k[3], 0.0f, 1.0f);
+        } else if (fx_algo == FX_TAPE_DELAY) {
+            float fbk = fm_clampf(base_k[1], 0.0f, 1.0f);
+            float wear = fm_clampf(base_k[2], 0.0f, 1.0f);
+            float tone = fm_clampf(base_k[3], 0.0f, 1.0f);
+            float eff_tone = tone * (1.0f - 0.35f * wear);
+            td_target = fx_td_time_s(td_sync, base_k[0], tempo_bpm) * 44100.0f;
+            td_fb = fbk * (1.05f + 0.45f * fbk * fbk);
+            td_wear = wear;
+            td_clp = 0.10f + 0.85f * eff_tone * eff_tone;
+            td_chp = 0.008f + 0.008f * wear;
         } else {
             fx_dist_prep(cur_dist, base_k[0], base_k[2], base_k[3],
                          &d_hp, &d_tone_a, &d_drive, &d_cstep, &d_clevels, &d_cgain);
@@ -688,6 +800,16 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                         pp_fb = 0.95f * fm_clampf(cur_k[1], 0.0f, 1.0f);
                         pp_c = 0.06f + 0.94f * tone * tone;
                         pp_w = fm_clampf(cur_k[3], 0.0f, 1.0f);
+                    } else if (fx_algo == FX_TAPE_DELAY) {
+                        float fbk = fm_clampf(cur_k[1], 0.0f, 1.0f);
+                        float wear = fm_clampf(cur_k[2], 0.0f, 1.0f);
+                        float tone = fm_clampf(cur_k[3], 0.0f, 1.0f);
+                        float eff_tone = tone * (1.0f - 0.35f * wear);
+                        td_target = fx_td_time_s(td_sync, cur_k[0], tempo_bpm) * 44100.0f;
+                        td_fb = fbk * (1.05f + 0.45f * fbk * fbk);
+                        td_wear = wear;
+                        td_clp = 0.10f + 0.85f * eff_tone * eff_tone;
+                        td_chp = 0.008f + 0.008f * wear;
                     }
                 }
             }
@@ -720,6 +842,13 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             }
             case FX_PINGPONG:
                 fx_pingpong(s, pp_target, pp_fb, pp_c, pp_w, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
+                if ((i & 7u) == 0u) {
+                    fx_env_step(&s->env_in, fm_fabsf(in_m), 0.11f, 0.00176f);
+                    fx_env_step(&s->env_wet, wet_aud, 0.105f, 0.00096f);
+                }
+                break;
+            case FX_TAPE_DELAY:
+                fx_tape_delay(s, td_target, td_fb, td_wear, td_clp, td_chp, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
                 if ((i & 7u) == 0u) {
                     fx_env_step(&s->env_in, fm_fabsf(in_m), 0.11f, 0.00176f);
                     fx_env_step(&s->env_wet, wet_aud, 0.105f, 0.00096f);

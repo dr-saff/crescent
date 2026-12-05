@@ -69,11 +69,13 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_SEQ_LEN, LFODEST_SEQ_RATE, LFODEST_FX2_KA,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
-       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
-    both able to run all 8 effects or bypass (FX_NONE); Cloudy Spectral restricted to at most one slot. */
+       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
+    both able to run all effects or bypass (FX_NONE); Cloudy Spectral restricted to at most one slot. */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
 enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
+/* FX_TAPE_DELAY modes, picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type byte). */
+enum { TAPE_FREE, TAPE_SYNC, N_TAPE_MODE };
 /* EXTERNAL: MIDI clock (not followed yet); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a
  * quarter note (a pulse a 1/4, a 1/8 as Pocket Operators and Volcas, a 1/16, DIN sync's 24) */
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, CLOCK_SYNC24, N_CLOCKSRC };
@@ -264,6 +266,8 @@ typedef struct {
     float rv_lc[2];                    /* FX_REVERB's LO DAMP: the tail's one-pole low-pass, L and R (subtracted) */
     float pp_back, pp_lp[2];           /* FX_PINGPONG: the slewed delay time (samples), the loop's TONE, L and R */
     uint32_t pp_write;                 /* FX_PINGPONG: the write index into each half of grain_buf (L, then R) */
+    float td_back, td_wow_ph, td_flut_ph; /* FX_TAPE_DELAY: slewed time (samples), wow/flutter LFO phases (0..1) */
+    float td_lp, td_hp, td_hiss_lp, td_drop_env; /* FX_TAPE_DELAY: loop LPF/HPF, tape hiss LPF, dropout envelope */
     uint8_t last_algo;                 /* the algorithm last run: a change re-initializes mem */
 } fx_slot_t;
 

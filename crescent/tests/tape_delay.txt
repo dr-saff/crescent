@@ -1,0 +1,77 @@
+# Gritty Tape Delay FX (FX_TAPE_DELAY = 9): FREE/SYNC time modes, wow/flutter/wear,
+# bounded self-oscillation at 110% feedback, dual-slot support, and SAVE+reboot persistence.
+wait 2200
+
+# Turn off default TURING arp so manual notes cleanly excite the tape loop
+tap ARP
+turn PRESET -3
+wait 30
+expect arp_mode 0
+
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and scroll to FX_TAPE_DELAY (pos 8 -> +7 clicks incl peek)
+tap FX
+turn PRESET 7
+wait 30
+expect fx_algo 9
+shot fx_tape_delay_menu.png
+wait 1100
+
+# Set MIX 70% (from default 40%), TIME ~40%, FEEDBACK ~60%, WEAR ~55%, TONE ~60%
+turn SELECT 15
+turn K1 -10
+turn K2 10
+turn K3 -15
+wait 1100
+peakreset
+key 7 down
+wait 250
+key 7 up
+wait 1200
+shot fx_tape_delay.png
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Switch to SYNC mode via ALGORITHM encoder and verify audio
+turn ALGO 1
+wait 30
+turn K1 20
+wait 1100
+peakreset
+tapkey 12
+wait 900
+shot fx_tape_delay_sync.png
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Push FEEDBACK to max (110%) + high WEAR (90%) and confirm bounded, finite self-oscillation
+turn K2 100
+turn K3 60
+wait 30
+tapkey 7
+wait 2000
+peakreset
+wait 1500
+expect peak_db_max -0.3
+expect peak_db_min -45
+
+# Also verify FX_TAPE_DELAY works in FX2 (HOME): REVERB (pos 9) -> -2 clicks -> TAPE DELAY (pos 8)
+tap HOME
+turn PRESET -2
+wait 30
+expect fx2_algo 9
+turn SELECT 20
+wait 1100
+peakreset
+tapkey 7
+wait 800
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# SAVE + reboot preserves FX_TAPE_DELAY on both slots
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 50
+expect fx_algo 9
+expect fx2_algo 9
