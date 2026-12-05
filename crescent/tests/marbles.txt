@@ -2,7 +2,7 @@
 # silence below 30% GATES).
 wait 2500
 tap ARP
-turn PRESET 2
+turn PRESET 3
 wait 1200
 expect arp_mode 4
 expect arp_held_n 0
@@ -60,12 +60,12 @@ expect mb_started 0
 shot marbles_stopped.png
 
 # The arp off: nothing latched, nothing lit.
-turn PRESET -4
+turn PRESET -5
 wait 1200
 expect latched_keys 0
 
 # RAINTREE latches too: released keys stay lit and it keeps raining.
-turn PRESET 3
+turn PRESET 4
 wait 1200
 expect arp_mode 3
 key 0 down
@@ -91,12 +91,12 @@ expect rt_note_hi >64
 
 # A switch between active Arp algorithms keeps the currently held/latched notes; turning ARP off clears them.
 expect arp_held_n 2
-turn PRESET 1
+turn PRESET 2
 wait 1600
 expect arp_mode 4
 expect arp_held_n 2
 # Back to RAINTREE, then PLAY/STOP calms branch excitation immediately.
-turn PRESET -1
+turn PRESET -2
 wait 600
 tap PLAY
 wait 100

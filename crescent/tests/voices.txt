@@ -1,10 +1,10 @@
 # GLO VOICES: POLY x3 / MONO / UNISON x2 / UNISON x3. Keys with the arp off.
 wait 2500
 tap ARP
-turn PRESET -2
+turn PRESET -3
 wait 30
 tap SEL
-turn PRESET 14
+turn PRESET 15
 wait 30
 tap GLO
 turn PRESET 1
@@ -72,7 +72,7 @@ expect voice_mode 0
 
 # Heavy engine (Modal) caps gracefully at 3 voices to protect Core 1 headroom.
 tap SEL
-turn PRESET -14
+turn PRESET -15
 wait 100
 key 0 down
 key 4 down

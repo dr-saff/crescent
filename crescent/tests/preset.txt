@@ -5,6 +5,10 @@ wait 30
 turn ALGO 2
 wait 300
 expect arp_mode 2
+# First click on closed PRESET opens menu without changing selection; next clicks while open step it
+turn PRESET 1
+wait 100
+expect arp_mode 2
 turn PRESET 2
 wait 300
 expect arp_mode 4
@@ -12,6 +16,9 @@ shot preset_arp.png
 tap SEQ
 turn ALGO 1
 wait 30
+expect seq_mode 1
+turn PRESET 1
+wait 100
 expect seq_mode 1
 turn PRESET 1
 wait 30
@@ -38,7 +45,7 @@ expect osc_k3_pct 60
 expect osc_k4_pct 40
 expect osc_aux_mix_pct 40
 # Step to SAMPLER (MODAL is pos 7 in OSC_ORDER, SAMPLER is pos 24 -> -8 wraps to 24)
-turn PRESET -8
+turn PRESET -9
 wait 30
 expect osc_algo 24
 expect osc_k1_pct 70
@@ -50,7 +57,7 @@ expect osc_aux_mix_pct 40
 turn K4 15
 wait 30
 expect osc_k4_pct 55
-turn PRESET 1
+turn PRESET 2
 wait 30
 expect osc_algo 8
 expect osc_k1_pct 70
@@ -75,7 +82,7 @@ expect fx_k3_pct 50
 expect fx_k4_pct 75
 expect fx_mix_pct 60
 expect fx_pitch 5
-turn PRESET -1
+turn PRESET -2
 wait 30
 expect fx_algo 0
 expect fx_k1_pct 50
@@ -107,7 +114,7 @@ expect filter_reso_pct 50
 expect filter_drive_pct 50
 expect filter_keytrack_pct 40
 expect filter_env_amt_pct 50
-turn PRESET 1
+turn PRESET 2
 wait 30
 expect filter_type 1
 expect filter_cutoff_hz 18000

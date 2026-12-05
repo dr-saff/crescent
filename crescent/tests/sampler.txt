@@ -4,7 +4,7 @@ wait 2100
 
 # Disable default TURING arp and set ADSR sustain high so notes sustain smoothly across multiple loop wraps
 tap ARP
-turn PRESET -2
+turn PRESET -3
 wait 30
 tap ENV
 wait 30
@@ -14,7 +14,7 @@ wait 30
 # Select SAMPLER on SEL (from default MODAL=7 -> turn PRESET -8 wraps to 24)
 tap SEL
 wait 30
-turn PRESET -8
+turn PRESET -9
 wait 1550
 expect osc_algo 24
 expect sampler_inst 0
@@ -53,7 +53,7 @@ expect peak_db_min -40
 wait 400
 
 # Switch through instruments with SELECT (0->1 ORGAN, 2 FLUTE, 3 CHOIR, 4 STRINGS, 5 KALIMBA)
-turn SELECT 3
+turn SELECT 4
 wait 1550
 expect sampler_inst 3
 peakreset

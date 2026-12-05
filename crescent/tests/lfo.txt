@@ -2,15 +2,15 @@
 wait 2500
 tap LFO
 wait 30
-turn PRESET 2
+turn PRESET 3
 wait 1200
 expect lfo_shape 2
 
 # TURING: SELECT DEST -> CUTOFF; K2 PROB 0% (locked); K1 RATE 1/4 -> 1/16; LENGTH 8: the loop is 8 x 125 ms = 1 s.
-turn SELECT 1
+turn SELECT 2
 turn K2 -20
 turn K1 -2
-wait 1500
+wait 1540
 expect lfo_out_pct >-31
 expect lfo_out_pct <31
 expect lfo_mark 0
@@ -21,7 +21,7 @@ expect lfo_diff_pmil <20
 shot lfo_turing.png
 
 # MARBLES: DEPTH 0% holds still (it is its SPREAD too).
-turn PRESET 1
+turn PRESET 2
 wait 1200
 expect lfo_shape 3
 wait 1000
@@ -32,7 +32,7 @@ expect lfo_out_pct 0
 turn K4 15
 
 # ASR: ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at the top from 0.1 s to 2.1 s.
-turn PRESET 1
+turn PRESET 2
 wait 1200
 expect lfo_shape 4
 turn K2 180
@@ -47,10 +47,10 @@ shot lfo_asr.png
 
 # Expanded LFO destinations: Filter (14..17), Env (18..22), Reverb (23..27), Arp (28..32), Seq (33..34)
 # Currently on CUTOFF (1), ASR shape, DEPTH 30%. Switch to TRI (0) and sweep across all new groups.
-turn PRESET -4
+turn PRESET -5
 wait 50
 turn K4 10
-turn SELECT 13
+turn SELECT 14
 wait 50
 expect lfo_dest 14
 peakreset

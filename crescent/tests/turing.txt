@@ -148,11 +148,11 @@ expect tm_pos_moved 0
 
 # SEQ KEYS chord hold (ARP DISABLED): fresh press from idle releases old chord first; re-tapping during initial hold deselects
 tap ARP
-turn PRESET -2
+turn PRESET -3
 wait 30
 expect arp_mode 0
 tap SEQ
-turn PRESET -1
+turn PRESET -2
 wait 30
 turn K4 1
 wait 30

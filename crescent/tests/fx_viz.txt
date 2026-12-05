@@ -2,10 +2,10 @@
 # (K1-K4 step by 1% per turn; SELECT MIX steps by 2% per turn.)
 wait 2100
 tap ARP
-turn PRESET -2
+turn PRESET -3
 wait 30
 tap FX
-turn PRESET -1
+turn PRESET -2
 wait 1600
 
 # --- 1. CLIP ---
@@ -69,7 +69,7 @@ turn SELECT -60
 # --- 3. CLOUDS ---
 tap FX
 wait 30
-turn PRESET 1
+turn PRESET 2
 expect fx_algo 1
 # Crisp granular puffs (REG, low texture): MIX 80%, POS 25%, SIZE 32%, DENSITY 22% REG, TEXTURE 12%
 turn SELECT -60
@@ -104,7 +104,7 @@ shot fx_viz_clouds_diff.png
 key 12 up
 
 # --- 4. BEADY ---
-turn PRESET 4
+turn PRESET 5
 expect fx_algo 5
 # Low feedback: gently waving wire with 3D beads (REG): TIME 38%, SIZE 55%, DENSITY 20% REG, FEEDBACK 8%
 turn SELECT -60

@@ -1,18 +1,18 @@
 # SEL's preview of the noise-like engines: an envelope over ~22 ms, not a flat line
 wait 2500
 tap SEL
-turn PRESET 1
+turn PRESET 2
 wait 1600
 shot prev_noise.png
-turn PRESET 1
+turn PRESET 2
 wait 1600
 shot prev_particle.png
-turn PRESET -8
+turn PRESET -9
 wait 1600
 shot prev_bassdrum.png
-turn PRESET 13
+turn PRESET 14
 wait 1600
 shot prev_snare.png
-turn PRESET -8
+turn PRESET -9
 wait 1600
 shot prev_hihat.png

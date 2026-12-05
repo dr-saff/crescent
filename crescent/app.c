@@ -132,7 +132,7 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
  * full-name popup already uses -- see touch_list below). Once that window elapses, or any other control is
  * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
  * visualizations). */
-enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_FILTER, LIST_LFOSHAPE, LIST_FX,
+enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_SAMPLE, LIST_FILTER, LIST_LFOSHAPE, LIST_FX,
        LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
@@ -426,6 +426,19 @@ static void touch_list(const char *name, uint8_t list_id)
     touch_param(name);
     touch_is_list = 1;
     hot_list = list_id;
+}
+
+/* First click on a closed menu opens its fullscreen list without changing the selected item;
+ * subsequent clicks while the list is open (within PARAM_POPUP_MS) step through the list normally. */
+static int32_t list_step_delta(const char *name, uint8_t list_id, int32_t e)
+{
+    uint32_t now = plat_ms();
+    int was_open = touch_is_list && hot_list == list_id && last_param_at && (now - last_param_at < PARAM_POPUP_MS);
+    touch_list(name, list_id);
+    if (was_open) return e;
+    if (e > 1) return e - 1;
+    if (e < -1) return e + 1;
+    return 0;
 }
 
 /* ------------------------------------------------------------------ voices --- */
@@ -775,8 +788,8 @@ static int input_seq(uint32_t k, int32_t e)
 {
     if (!e) return 0;
     if (k == EN_PRESET) {
-        seq_set_mode(&seq, (uint8_t)step_enum(seq.mode, e, N_SEQMODE));
-        touch_list("SEQUENCER", LIST_SEQMODE);
+        int32_t d = list_step_delta("SEQUENCER", LIST_SEQMODE, e);
+        if (d) seq_set_mode(&seq, (uint8_t)step_enum(seq.mode, d, N_SEQMODE));
     } else if (seq.mode == SEQ_STEP) {
         if (k == EN_SELECT) { seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS)); touch_param("LENGTH"); }
         else if (k == EN_K1) { seq_set_edit_step(&seq, (int)e); touch_param("STEP"); }
@@ -797,10 +810,12 @@ static int input_seq(uint32_t k, int32_t e)
 static int input_arp(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
-        uint32_t f = plat_lock();
-        arp_set_mode(&arp, voices, (uint8_t)step_enum(arp.mode, e, N_ARPMODE));
-        plat_unlock(f);
-        touch_list("ARP MODE", LIST_ARPMODE);
+        int32_t d = list_step_delta("ARP MODE", LIST_ARPMODE, e);
+        if (d) {
+            uint32_t f = plat_lock();
+            arp_set_mode(&arp, voices, (uint8_t)step_enum(arp.mode, d, N_ARPMODE));
+            plat_unlock(f);
+        }
         return 0;
     }
     if (k == EN_SELECT && e) {
@@ -816,10 +831,12 @@ static int input_arp(uint32_t k, int32_t e)
             plat_unlock(f);
             touch_param("LENGTH");
         } else if (arp.mode == ARP_RAINTREE) {
-            int topo = step_enum(arp.rt_topology, e, N_RT_TOPOLOGY);
-            arp_raintree_grow(&arp, topo); /* a new tree from a fresh seed, every pick */
-            rt_grow_t0 = 0;
-            touch_param("TREE");
+            int32_t d = list_step_delta("TREE", LIST_RTTOPO, e);
+            if (d) {
+                int topo = step_enum(arp.rt_topology, d, N_RT_TOPOLOGY);
+                arp_raintree_grow(&arp, topo); /* a new tree from a fresh seed, every pick */
+                rt_grow_t0 = 0;
+            }
         } else if (arp.mode == ARP_MARBLES) {
             uint32_t f = plat_lock();
             marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)arp.mb.length + e, 1, MARBLES_MAX_LEN));
@@ -855,11 +872,13 @@ static int input_arp(uint32_t k, int32_t e)
         if (k == EN_K1 && e) { arp.dr_div = (uint8_t)clampi(arp.dr_div + e, 0, N_LFODIV - 1); touch_param("RATE"); }
         else if (k == EN_K2) { arp.dr_dejavu = step01(arp.dr_dejavu, e, 0.02f); touch_param("DEJA VU"); }
         else if (k == EN_K3 && e) {
-            uint32_t f = plat_lock();
-            arp.dr_dest = (uint8_t)step_enum(arp.dr_dest, e, N_LFODEST);
-            voice_apply_osc_k(voices, &patch);
-            plat_unlock(f);
-            touch_list("DESTINATION", LIST_DRDEST);
+            int32_t d = list_step_delta("DESTINATION", LIST_DRDEST, e);
+            if (d) {
+                uint32_t f = plat_lock();
+                arp.dr_dest = (uint8_t)step_enum(arp.dr_dest, d, N_LFODEST);
+                voice_apply_osc_k(voices, &patch);
+                plat_unlock(f);
+            }
         }
         else if (k == EN_K4) { arp.dr_depth = step01(arp.dr_depth, e, 0.02f); touch_param("DEPTH"); }
     }
@@ -899,30 +918,34 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
 static int input_sel(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
-        uint8_t prev = patch.osc_algo;
-        patch.osc_algo = OSC_ORDER[step_enum(osc_order_pos(patch.osc_algo), e, N_OSC)];
-        if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
-            voice_set_sampler_bank(voices, sampler_active_bank());
-            patch.osc_k[3] = patch.osc_aux_mix;
-        } else if (prev == OSC_SAMPLER && patch.osc_algo != OSC_SAMPLER) {
-            patch.osc_aux_mix = patch.osc_k[3];
+        int32_t d = list_step_delta("ALGORITHM", LIST_OSC, e);
+        if (!d) return 0;
+        {
+            uint8_t prev = patch.osc_algo;
+            patch.osc_algo = OSC_ORDER[step_enum(osc_order_pos(patch.osc_algo), d, N_OSC)];
+            if (patch.osc_algo == OSC_SAMPLER && prev != OSC_SAMPLER) {
+                voice_set_sampler_bank(voices, sampler_active_bank());
+                patch.osc_k[3] = patch.osc_aux_mix;
+            } else if (prev == OSC_SAMPLER && patch.osc_algo != OSC_SAMPLER) {
+                patch.osc_aux_mix = patch.osc_k[3];
+            }
+            voice_set_algo(voices, patch.osc_algo);
+            voice_apply_osc_k(voices, &patch);
+            sel_preview_dirty = 1;
+            return 1;
         }
-        voice_set_algo(voices, patch.osc_algo);
-        voice_apply_osc_k(voices, &patch);
-        touch_list("ALGORITHM", LIST_OSC);
-        sel_preview_dirty = 1;
-        return 1;
     }
     if (k == EN_SELECT && e && patch.osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
         int32_t n_inst = (int32_t)sampler_bank_n_inst(bank);
         if (n_inst > 0) {
-            patch.sampler_inst = (uint8_t)step_enum(patch.sampler_inst, e, n_inst);
+            int32_t d = list_step_delta("SAMPLE", LIST_SAMPLE, e);
+            if (!d) return 0;
+            patch.sampler_inst = (uint8_t)step_enum(patch.sampler_inst, d, n_inst);
             voice_set_sampler_bank(voices, bank);
             sampler_load_inst_defaults(patch.sampler_inst);
             patch.osc_aux_mix = patch.osc_k[3];
             voice_apply_osc_k(voices, &patch);
-            touch_param("SAMPLE");
             sel_preview_dirty = 1;
             return 1;
         }
@@ -978,12 +1001,15 @@ static int input_env(uint32_t k, int32_t e)
 static int input_edit(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
-        uint32_t f = plat_lock();
-        patch.filter_type = (uint8_t)step_enum(patch.filter_type, e, N_FILTER);
-        voice_set_filter_type(voices, patch.filter_type);
-        plat_unlock(f);
-        touch_list("FILTER", LIST_FILTER);
-        return 1;
+        int32_t d = list_step_delta("FILTER", LIST_FILTER, e);
+        if (!d) return 0;
+        {
+            uint32_t f = plat_lock();
+            patch.filter_type = (uint8_t)step_enum(patch.filter_type, d, N_FILTER);
+            voice_set_filter_type(voices, patch.filter_type);
+            plat_unlock(f);
+            return 1;
+        }
     }
     if (k == EN_SELECT && e) { patch.filter_env_amt = step01(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
     if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 20.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
@@ -1006,14 +1032,22 @@ static int input_lfo(uint32_t k, int32_t e)
 {
     /* Every shape alike (the user's layout): SELECT the destination, K4 the depth, K1-K3 the shape's own */
     uint8_t sh = patch.lfo_shape;
-    if (k == EN_PRESET && e) { patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, e, N_LFOSHAPE); touch_list("LFO SHAPE", LIST_LFOSHAPE); return 1; }
-    if (k == EN_SELECT && e) {
-        uint32_t f = plat_lock();
-        patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, e, N_LFODEST);
-        voice_apply_osc_k(voices, &patch); /* the knobs' own values back, wherever the LFO pointed before */
-        plat_unlock(f);
-        touch_list("DESTINATION", LIST_LFODEST);
+    if (k == EN_PRESET && e) {
+        int32_t d = list_step_delta("LFO SHAPE", LIST_LFOSHAPE, e);
+        if (!d) return 0;
+        patch.lfo_shape = (uint8_t)step_enum(patch.lfo_shape, d, N_LFOSHAPE);
         return 1;
+    }
+    if (k == EN_SELECT && e) {
+        int32_t d = list_step_delta("DESTINATION", LIST_LFODEST, e);
+        if (!d) return 0;
+        {
+            uint32_t f = plat_lock();
+            patch.lfo_dest = (uint8_t)step_enum(patch.lfo_dest, d, N_LFODEST);
+            voice_apply_osc_k(voices, &patch); /* the knobs' own values back, wherever the LFO pointed before */
+            plat_unlock(f);
+            return 1;
+        }
     }
     if (k == EN_K4) { patch.lfo_depth = step01(patch.lfo_depth, e, 0.02f); touch_param("DEPTH"); return 1; }
     /* the stepped ones alike (and as DRONE): K1 RATE, K2 the randomness (or STEPS' value), K3 LENGTH, K4 DEPTH */
@@ -1090,9 +1124,10 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
 
     if (!e) return 0;
     if (k == EN_PRESET) {
-        *algo = fx_step_algo(*algo, e, other);
+        int32_t d = list_step_delta(slot ? "FX2 ALGORITHM" : "FX1 ALGORITHM", slot ? LIST_FX2 : LIST_FX, e);
+        if (!d) return 0;
+        *algo = fx_step_algo(*algo, d, other);
         *freeze = 0; /* switching FX clears freeze so a fresh mode doesn't lock an empty buffer */
-        touch_list(slot ? "FX2 ALGORITHM" : "FX1 ALGORITHM", slot ? LIST_FX2 : LIST_FX);
         return 1;
     }
     if (*algo == FX_NONE) return 0;
@@ -1879,6 +1914,19 @@ static void draw_hot_list(void)
         int32_t i;
         for (i = 0; i < N_OSC; i++) osc_menu[i] = OSC_NAMES[OSC_ORDER[i]];
         list_options(8, 224, 36, osc_menu, N_OSC, osc_order_pos(patch.osc_algo));
+        break;
+    }
+    case LIST_SAMPLE: {
+        const uint8_t *bank = sampler_active_bank();
+        int n_inst = (int)sampler_bank_n_inst(bank);
+        const char *names[32];
+        int i;
+        if (n_inst > 32) n_inst = 32;
+        for (i = 0; i < n_inst; i++) {
+            const sampler_inst_t *inst = sampler_bank_inst(bank, (uint8_t)i);
+            names[i] = inst ? inst->name : "";
+        }
+        if (n_inst > 0) list_options(8, 224, 36, names, n_inst, patch.sampler_inst);
         break;
     }
     case LIST_FILTER: list_options(8, 224, 36, FILTER_NAMES, N_FILTER, patch.filter_type); break;

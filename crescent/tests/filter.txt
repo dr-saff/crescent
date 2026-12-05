@@ -6,11 +6,11 @@ wait 2100
 # Disable default TURING arp, pick SWARM (rich harmonic content), and raise sustain so held notes ring cleanly
 tap ARP
 wait 30
-turn PRESET -2
+turn PRESET -3
 wait 30
 tap SEL
 wait 30
-turn PRESET 6
+turn PRESET 7
 wait 1100
 tap ENV
 wait 30
@@ -37,7 +37,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # LP 24 (1) -- also screenshot the fullscreen filter menu while PRESET is hot
-turn PRESET 1
+turn PRESET 2
 wait 100
 expect filter_type 1
 shot filter_menu.png
@@ -55,7 +55,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # BP 12 (2) with drive + resonance (width)
-turn PRESET 1
+turn PRESET 2
 wait 1050
 expect filter_type 2
 turn K3 25
@@ -77,7 +77,7 @@ turn K2 -15
 wait 30
 
 # HP 12 (3)
-turn PRESET 1
+turn PRESET 2
 wait 1050
 expect filter_type 3
 shot filter_hp12.png
@@ -93,7 +93,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # NOTCH (4)
-turn PRESET 1
+turn PRESET 2
 wait 1050
 expect filter_type 4
 shot filter_notch.png
@@ -109,7 +109,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # COMB (5) -- tune cutoff down into audible comb range (~300 Hz) with resonant feedback
-turn PRESET 1
+turn PRESET 2
 wait 1050
 expect filter_type 5
 turn K1 -45

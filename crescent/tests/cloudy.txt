@@ -37,10 +37,10 @@ expect fx_freeze 0
 
 # Disable default TURING arp and use sustained VA so FX buffers fill cleanly
 tap ARP
-turn PRESET -2
+turn PRESET -3
 wait 30
 tap SEL
-turn PRESET 14
+turn PRESET 15
 wait 30
 tap ENV
 wait 30
@@ -85,7 +85,7 @@ wait 30
 expect fx_pitch 0
 
 # --- 3. CLOUDY STRETCH (fx_algo 2): live WSOLA pitch shift + frozen scrub ---
-turn PRESET 1
+turn PRESET 2
 wait 1100
 expect fx_algo 2
 expect fx_freeze 0
@@ -137,7 +137,7 @@ wait 30
 expect fx_pitch 0
 
 # --- 4. CLOUDY LOOPING DELAY (fx_algo 3): live pitched delay + frozen micro-looper ---
-turn PRESET 1
+turn PRESET 2
 wait 1100
 expect fx_algo 3
 expect fx_freeze 0
@@ -184,7 +184,7 @@ expect peak_db_max -0.2
 expect peak_db_min -45
 
 # --- 5. CLOUDY SPECTRAL (fx_algo 4): 22.05 kHz 1024-pt pipelined STFT + spectral freeze ---
-turn PRESET 1
+turn PRESET 2
 wait 1100
 expect fx_algo 4
 expect fx_freeze 0
@@ -233,7 +233,7 @@ expect peak_db_max -0.2
 expect peak_db_min -45
 
 # --- 6. BEADY (fx_algo 5): reachable right after Cloudy Spectral ---
-turn PRESET 1
+turn PRESET 2
 wait 1100
 expect fx_algo 5
 expect fx_freeze 0
