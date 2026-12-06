@@ -21,7 +21,7 @@
 #define NSTEPS 64
 
 /* ------------------------------------------------------------------- screens --- */
-enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, N_SCREEN };
+enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, SCR_PRESET, N_SCREEN };
 
 enum { SEQ_KEYS, SEQ_STEP, N_SEQMODE };
 enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, N_ARPMODE };

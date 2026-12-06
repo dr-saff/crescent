@@ -32,6 +32,10 @@ void app_frame(void);
 void app_input_only(void);
 void app_say(const char *a, const char *b);
 
+/* live WebMIDI preset manager SysEx transport (crescent/preset.h) */
+#define APP_SYSEX
+int app_sysex(const uint8_t *p, uint32_t n);
+
 /* the host simulator's checks (host/plat_host.c "expect") */
 #define APP_HOST_EXPECT
 int app_expect(const char *what, int *got);

@@ -18,7 +18,9 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** on the active FX slot (`FX` or `HOME`) without changing octave (lights both OCT LEDs while frozen) |
 | **`PLAY`** | Stops the arpeggiator and releases all held/latched notes & voices (toggles transport in `STEP` mode) |
 | **`REC`** | Toggle step recording in `STEP` mode (LED off when off, full red when recording) |
-| **`SAVE`** | Save patch + ARP settings to flash (pulses slowly whenever the patch has unsaved edits) |
+| **`SAVE`** (short tap) | Glitch-free **Quick-Save** Working Patch + globals to flash (pulses slowly whenever the patch has unsaved edits) |
+| **`HOME` + `SAVE`** | **Quick-Restore** from last Quick-Save / loaded preset without leaving your current screen; a **2nd `HOME` + `SAVE`** toggles **Undo Reload** |
+| **`SAVE`** (hold `≥ 450 ms`) | Open the **`PRESETS`** screen (64 OTA-safe user slots + `00 INIT PATCH`) |
 
 ---
 
@@ -97,6 +99,19 @@ Both `FX` (FX1) and `HOME` (FX2) share the same 12-algorithm stereo FX library (
 
 ### GLO — Global Settings & Performance Monitor
 `PRESET` moves the cursor (remembered across screen switches); `SELECT` or `K4` edits `TEMPO`, `VOICES` (`POLY x4`, `MONO`, `UNISON x2`, `UNISON x3`), `CLOCK`, `MIDI CH`, `PANIC` (silences all voices & clears latched notes), `PERF` (live dual-core CPU, Peak, Late blocks, Voices/FX split, build hash — turn `SELECT`/`K4` to reset Peak), and `ABOUT`.
+
+### PRESETS — 64-Slot Preset Bank, Quick-Save / Restore & Web Manager
+Hold **`SAVE`** (`≥ 450 ms`) from any screen to open the **`PRESETS`** browser (`00 INIT PATCH` + 64 OTA-safe user slots stored in flash outside the firmware update region, using a forward-compatible TLV format that survives firmware updates):
+- **What presets store:** All synth parameters (`SEL`, `ENV`/`GATE`, `EDIT`, `LFO`, `FX1`, `FX2`, `VOICES`) and `ARP` settings. **`TEMPO`, `CLOCK`, `MIDI CH`, and the `SEQ` pattern stay untouched** when loading a preset.
+- **Direct knob controls:**
+  - `PRESET` or `K1` (`SLOT`): scroll `00 INIT PATCH` and `01..64`.
+  - `ALGORITHM`: jump in banks of 8 (`01, 09, 17…`).
+  - `K2` (`LOAD`): turn **right** to load the highlighted slot live (keyboard stays active for auditioning); turn **left** to revert to the patch you had before opening `PRESETS`.
+  - `SAVE` tap: store the current Working Patch to the highlighted slot (stores immediately to an empty slot as `PRESET NN`, or prompts `OVERWRITE NN? SAVE` for 3 s if occupied, keeping the existing custom name).
+  - `K3` (`RENAME`): inline 14-character renamer (`K1` cursor `1..14`, `K2` character `A–Z 0–9 - + / space`, `K3` backspace, `K4` trim to end, `SAVE` commits, any page button cancels).
+  - `K4` (`CLEAR`): arms `CLEAR NN? SAVE` to erase the highlighted slot.
+- **Quick-Save & Quick-Restore (Elektron-style):** Short-tap `SAVE` on any other screen for a glitch-free Working Patch save (0 sector erases); press **`HOME` + `SAVE`** to reload from the last Quick-Save or loaded preset without leaving your current screen, and press **`HOME` + `SAVE`** a second time to **Undo Reload**.
+- **Web Preset Manager & `CR1:` Share Strings:** Open the **[Web Preset Manager](https://dr-saff.github.io/crescent/presets/)** in Chrome or Edge to browse, rename, drag-to-swap, audition live, export/import `.crescent.json` presets & full 64-slot `.crescentbank.json` backups over live USB-MIDI, and copy/paste compact **`CR1:`** clipboard strings (name-free, CRC-16 verified) for sharing on forums and chat.
 
 ---
 

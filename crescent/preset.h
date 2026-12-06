@@ -1,0 +1,1256 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 the Crescent project */
+/* Unified TLV preset serializer, 64-slot OTA-safe Flash Preset Bank (PLAT_XDATA1 0xE5000..0xFBFFF),
+ * power-loss-safe sector journal, glitch-free CRL2 TLV working-patch save log (with CRL1 upgrade),
+ * Elektron-style Quick-Restore + Undo, and WebMIDI APP_SYSEX transport.
+ *
+ * Included from crescent/app.c after patch_defaults(), arp_pack(), arp_apply_loaded(),
+ * patch_apply_loaded(), and app_say() are defined. */
+#pragma once
+
+/* ----------------------------------------------------------- Permanent TLV Tag Registry --- */
+/* Wire rule (NEVER renumber existing tags; unknown tags from newer firmware are skipped safely):
+ *   0x01..0x3F : 1-byte scalar (u8 / i8)                 -> 2 bytes on wire [tag][b0]
+ *   0x40..0xBF : 4-byte little-endian IEEE-754 float     -> 5 bytes on wire [tag][f0..f3]
+ *   0xC0..0xFE : variable-length blob                    -> 2 + len bytes   [tag][len][bytes...]
+ *   0x00, 0xFF : end-of-stream sentinel */
+enum {
+    /* u8 / i8 preset parameters (0x01..0x37) */
+    PTAG_OSC_ALGO       = 0x01,
+    PTAG_SAMPLER_INST   = 0x02,
+    PTAG_RINGS_MODEL    = 0x03,
+    PTAG_VOICE_MODE     = 0x04,
+    PTAG_ENV_MODE       = 0x05,
+    PTAG_FILTER_TYPE    = 0x06,
+    PTAG_LFO_SHAPE      = 0x07,
+    PTAG_LFO_DEST       = 0x08,
+    PTAG_LFO_DIV        = 0x09,
+    PTAG_LFO_TM_LEN     = 0x0A,
+    PTAG_LFO_MB_LEN     = 0x0B,
+    PTAG_LFO_ST_LEN     = 0x0C,
+    PTAG_FX_ALGO        = 0x0D,
+    PTAG_FX_DIST_TYPE   = 0x0E,
+    PTAG_FX_PITCH       = 0x0F,
+    PTAG_FX2_ALGO       = 0x10,
+    PTAG_FX2_DIST_TYPE  = 0x11,
+    PTAG_FX2_PITCH      = 0x12,
+    PTAG_ARP_MODE       = 0x13,
+    PTAG_ARP_DIR        = 0x14,
+    PTAG_ARP_SUBDIV     = 0x15,
+    PTAG_ARP_OCTAVES    = 0x16,
+    PTAG_ARP_HOLD       = 0x17,
+    PTAG_ARP_TM_LEN     = 0x18,
+    PTAG_ARP_TM_RANGE   = 0x19,
+    PTAG_ARP_MB_LEN     = 0x1A,
+    PTAG_ARP_RT_TOPO    = 0x1B,
+    PTAG_ARP_DR_DIV     = 0x1C,
+    PTAG_ARP_DR_LEN     = 0x1D,
+    PTAG_ARP_DR_DEST    = 0x1E,
+    /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
+    PTAG_CLOCK_SRC      = 0x38,
+    PTAG_MIDI_CH        = 0x39,
+    PTAG_ACTIVE_SLOT    = 0x3A,
+
+    /* f32 preset parameters (0x40..0xB7) */
+    PTAG_OSC_K0         = 0x40,
+    PTAG_OSC_K1         = 0x41,
+    PTAG_OSC_K2         = 0x42,
+    PTAG_OSC_K3         = 0x43,
+    PTAG_OSC_AUX_MIX    = 0x44,
+    PTAG_ENV_A          = 0x45,
+    PTAG_ENV_D          = 0x46,
+    PTAG_ENV_S          = 0x47,
+    PTAG_ENV_R          = 0x48,
+    PTAG_ENV_SHAPE      = 0x49,
+    PTAG_PORTAMENTO     = 0x4A,
+    PTAG_GATE_RISE      = 0x4B,
+    PTAG_GATE_FALL      = 0x4C,
+    PTAG_GATE_HOLD      = 0x4D,
+    PTAG_GATE_RING      = 0x4E,
+    PTAG_FLT_CUTOFF     = 0x4F,
+    PTAG_FLT_RESO       = 0x50,
+    PTAG_FLT_ENV_AMT    = 0x51,
+    PTAG_FLT_KEYTRACK   = 0x52,
+    PTAG_FLT_DRIVE      = 0x53,
+    PTAG_LFO_RATE       = 0x54,
+    PTAG_LFO_DEPTH      = 0x55,
+    PTAG_LFO_ASR_A      = 0x56,
+    PTAG_LFO_ASR_S      = 0x57,
+    PTAG_LFO_ASR_R      = 0x58,
+    PTAG_LFO_ASR_SLOPE  = 0x59,
+    PTAG_LFO_TM_PROB    = 0x5A,
+    PTAG_LFO_MB_DJV     = 0x5B,
+    PTAG_FX_K0          = 0x5C,
+    PTAG_FX_K1          = 0x5D,
+    PTAG_FX_K2          = 0x5E,
+    PTAG_FX_K3          = 0x5F,
+    PTAG_FX_MIX         = 0x60,
+    PTAG_FX2_K0         = 0x61,
+    PTAG_FX2_K1         = 0x62,
+    PTAG_FX2_K2         = 0x63,
+    PTAG_FX2_K3         = 0x64,
+    PTAG_FX2_MIX        = 0x65,
+    PTAG_ARP_GATE       = 0x66,
+    PTAG_ARP_TM_ACCENT  = 0x67,
+    PTAG_ARP_TM_LEGATO  = 0x68,
+    PTAG_ARP_TM_PROB    = 0x69,
+    PTAG_ARP_MB_GATES   = 0x6A,
+    PTAG_ARP_MB_DJV     = 0x6B,
+    PTAG_ARP_MB_SPREAD  = 0x6C,
+    PTAG_ARP_MB_BIAS    = 0x6D,
+    PTAG_ARP_RT_SPEED   = 0x6E,
+    PTAG_ARP_RT_CENTRE  = 0x6F,
+    PTAG_ARP_RT_SPREAD  = 0x70,
+    PTAG_ARP_RT_BEND    = 0x71,
+    PTAG_ARP_DR_DJV     = 0x72,
+    PTAG_ARP_DR_DEPTH   = 0x73,
+    /* Global-only f32 tags (0xB8..0xBF: Working Patch save_log only) */
+    PTAG_TEMPO_BPM      = 0xB8,
+
+    /* Blob tags (0xC0..0xFE) */
+    PTAG_LFO_ST_VALS    = 0xC0, /* 16 bytes int8_t */
+    PTAG_ARP_TM_REG64   = 0xC1, /* 8 bytes LE uint64_t */
+    PTAG_ACTIVE_NAME    = 0xF8  /* up to 15 bytes ASCII (global, save_log only) */
+};
+
+/* ----------------------------------------------------- 64-Slot Flash Preset Bank Layout --- */
+/* PLAT_XDATA1 (0xE5000..0xFBFFF, 92 KiB): 100% outside app slot (<0x93000) & OTA staging (0xE0000..0xE4FFF).
+ * 22 sectors (0xE5000..0xFAFFF) x 3 slots/sector (1024 B each) = 66 slots -> 64 user slots (0..63).
+ * Bytes 0xC00..0xFFF of every preset sector remain permanently 0xFF (immune to loader's 0xF06 "AT" scan).
+ * Sector 0xFB000 (4 KiB) is the power-loss-safe sector-rewrite backup journal (trailer at +0xC00). */
+#define PRESET_COUNT        64u
+#define PRESET_SLOT_SZ      1024u
+#define PRESET_PER_SEC      3u
+#define PRESET_BASE         0xE5000u
+#define PRESET_JOURNAL_SEC  0xFB000u
+#define PRESET_MAGIC        0x31505243u /* "CRP1" */
+#define PRESET_VER          1u
+#define PRESET_NAME_MAX     14u         /* 14 visible ASCII chars + NUL in 16-byte field */
+#define PRESET_JRN_MAGIC    0x314A5250u /* "PRJ1" */
+#define PRESET_JRN_OFF      0xC00u      /* 3072: well below 0xF00 loader scan zone */
+
+typedef struct {
+    uint32_t magic;
+    uint8_t ver;
+    uint8_t flags;
+    uint16_t payload_len;
+    uint32_t crc;       /* CRC-32 over bytes [12 .. 32 + payload_len) */
+    char name[16];      /* null-terminated uppercase ASCII, max 14 chars */
+    uint8_t rsv[4];
+} preset_hdr_t;
+
+typedef struct {
+    uint32_t magic;     /* PRESET_JRN_MAGIC */
+    uint32_t target_sec;/* 4 KiB-aligned sector address in 0xE5000..0xFA000 */
+    uint32_t crc;       /* CRC-32 over 0x000..0xBFF of PRESET_JOURNAL_SEC */
+    uint32_t inv_target;/* ~target_sec sanity check */
+} preset_jrn_t;
+
+typedef char preset_hdr_chk_t[sizeof(preset_hdr_t) == 32u ? 1 : -1];
+typedef char preset_jrn_chk_t[sizeof(preset_jrn_t) == 16u ? 1 : -1];
+
+/* Shared 1 KiB serialization & SysEx staging buffer (also reused by save_log so SRAM cost is tiny). */
+static uint8_t preset_buf[PRESET_SLOT_SZ];
+
+/* Active preset tracking (1..64 when loaded/stored from a slot, 0 = unnamed/working). */
+static uint8_t active_preset_slot;
+static char active_preset_name[16];
+
+/* Quick-Restore (Elektron Temp-Save / Reload) + 1-slot Undo snapshot in RAM. */
+static patch_t qr_patch;
+static arp_saved_t qr_arp;
+static uint8_t qr_slot;
+static char qr_name[16];
+static uint8_t qr_valid;
+static uint8_t qr_in_undo; /* 1 right after HOME+SAVE reload; a 2nd HOME+SAVE swaps back! */
+static patch_t qr_undo_patch;
+static arp_saved_t qr_undo_arp;
+static uint8_t qr_undo_slot;
+static char qr_undo_name[16];
+
+/* Pre-browse snapshot captured on entering SCR_PRESET (for K2 counter-clockwise Revert). */
+static patch_t pb_patch;
+static arp_saved_t pb_arp;
+static uint8_t pb_slot;
+static char pb_name[16];
+static uint8_t pb_valid;
+
+/* ----------------------------------------------------------- CRC-32 & Helper Primitives --- */
+static uint32_t save_crc32(const void *p, uint32_t n)
+{
+    static const uint32_t T[16] = {
+        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
+    const uint8_t *b = (const uint8_t *)p;
+    uint32_t c = 0xFFFFFFFFu;
+    while (n--) {
+        c ^= *b++;
+        c = (c >> 4) ^ T[c & 15u];
+        c = (c >> 4) ^ T[c & 15u];
+    }
+    return ~c;
+}
+
+static void preset_copy_name(char dst[16], const char *src)
+{
+    uint32_t i = 0u;
+    if (src) {
+        while (i < PRESET_NAME_MAX && src[i]) {
+            char c = src[i];
+            if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+            if (c < 0x20 || c > 0x7E) c = ' ';
+            dst[i++] = c;
+        }
+    }
+    while (i > 0u && dst[i - 1u] == ' ') i--;
+    while (i < 16u) dst[i++] = 0;
+}
+
+static void preset_default_name(char dst[16], uint8_t idx0)
+{
+    uint32_t n = (uint32_t)idx0 + 1u;
+    dst[0] = 'P'; dst[1] = 'R'; dst[2] = 'E'; dst[3] = 'S'; dst[4] = 'E'; dst[5] = 'T'; dst[6] = ' ';
+    dst[7] = (char)('0' + (n / 10u));
+    dst[8] = (char)('0' + (n % 10u));
+    for (n = 9u; n < 16u; n++) dst[n] = 0;
+}
+
+static uint32_t preset_slot_addr(uint8_t idx)
+{
+    uint32_t sec = (uint32_t)idx / PRESET_PER_SEC;
+    uint32_t sub = (uint32_t)idx % PRESET_PER_SEC;
+    return PRESET_BASE + sec * 0x1000u + sub * PRESET_SLOT_SZ;
+}
+
+static int save_log_range_erased(uint32_t off, uint32_t len)
+{
+    const uint8_t *p = plat_data(off);
+    uint32_t i;
+    if (!p) return 0;
+    for (i = 0; i < len; i++)
+        if (p[i] != 0xFFu) return 0;
+    return 1;
+}
+
+static void arp_saved_defaults(arp_saved_t *s)
+{
+    unsigned i;
+    uint32_t rng = 1u;
+    for (i = 0; i < sizeof *s; i++) ((uint8_t *)s)[i] = 0;
+    s->magic = ARP_SAVED_MAGIC;
+    s->mode = ARP_TURING;
+    s->direction = ARPDIR_UP;
+    s->subdiv = 2u;
+    s->octaves = 1u;
+    s->hold = 1u;
+    s->gate_len = 0.6f;
+    s->tm_length = 8u;
+    s->tm_range = 2u;
+    s->tm_reg64 = tm__rand64(&rng);
+    s->tm_reg = (uint16_t)(s->tm_reg64 & 0xFFFFu);
+    s->tm_accent = 0.5f;
+    s->tm_legato = 0.0f;
+    s->tm_prob = 0.5f;
+    s->mb_length = 8u;
+    s->mb_gates = 0.50f;
+    s->mb_deja_vu = 0.50f;
+    s->mb_spread = 0.50f;
+    s->mb_bias = 0.50f;
+    s->rt_topology = RT_BROAD_OAK;
+    s->rt_speed = 0.3f;
+    s->rt_centre = 0.5f;
+    s->rt_spread = 0.3f;
+    s->rt_bend = 0.2f;
+    s->dr_div = LFODIV_1BAR;
+    s->dr_length = 8u;
+    s->dr_dest = LFODEST_CUTOFF;
+    s->dr_dejavu = 0.5f;
+    s->dr_depth = 0.3f;
+}
+
+/* ----------------------------------------------------------- TLV Pack & Unpack Engine --- */
+#define PDESC_PATCH 0u
+#define PDESC_ARP   1u
+#define PDESC_GLOB  2u /* Global-only: included in save_log, excluded from preset slots & clipboard */
+
+typedef struct {
+    uint8_t tag;
+    uint8_t flags;   /* bit0: 0=patch_t, 1=arp_saved_t; bit1: PDESC_GLOB */
+    uint16_t off;    /* byte offset inside patch_t or arp_saved_t */
+} pdesc_t;
+
+#define PD_P(t, fld)    { (t), PDESC_PATCH,              (uint16_t)__builtin_offsetof(patch_t, fld) }
+#define PD_PG(t, fld)   { (t), PDESC_PATCH | PDESC_GLOB, (uint16_t)__builtin_offsetof(patch_t, fld) }
+#define PD_A(t, fld)    { (t), PDESC_ARP,                (uint16_t)__builtin_offsetof(arp_saved_t, fld) }
+
+static const pdesc_t PDESC_TABLE[] = {
+    /* u8 / i8 params (0x01..0x3F) */
+    PD_P(PTAG_OSC_ALGO,      osc_algo),
+    PD_P(PTAG_SAMPLER_INST,  sampler_inst),
+    PD_P(PTAG_RINGS_MODEL,   rings_model),
+    PD_P(PTAG_VOICE_MODE,    voice_mode),
+    PD_P(PTAG_ENV_MODE,      env_mode),
+    PD_P(PTAG_FILTER_TYPE,   filter_type),
+    PD_P(PTAG_LFO_SHAPE,     lfo_shape),
+    PD_P(PTAG_LFO_DEST,      lfo_dest),
+    PD_P(PTAG_LFO_DIV,       lfo_div),
+    PD_P(PTAG_LFO_TM_LEN,    lfo_tm_length),
+    PD_P(PTAG_LFO_MB_LEN,    lfo_mb_length),
+    PD_P(PTAG_LFO_ST_LEN,    lfo_st_length),
+    PD_P(PTAG_FX_ALGO,       fx_algo),
+    PD_P(PTAG_FX_DIST_TYPE,  fx_dist_type),
+    PD_P(PTAG_FX_PITCH,      fx_pitch),
+    PD_P(PTAG_FX2_ALGO,      fx2_algo),
+    PD_P(PTAG_FX2_DIST_TYPE, fx2_dist_type),
+    PD_P(PTAG_FX2_PITCH,     fx2_pitch),
+    PD_A(PTAG_ARP_MODE,      mode),
+    PD_A(PTAG_ARP_DIR,       direction),
+    PD_A(PTAG_ARP_SUBDIV,    subdiv),
+    PD_A(PTAG_ARP_OCTAVES,   octaves),
+    PD_A(PTAG_ARP_HOLD,      hold),
+    PD_A(PTAG_ARP_TM_LEN,    tm_length),
+    PD_A(PTAG_ARP_TM_RANGE,  tm_range),
+    PD_A(PTAG_ARP_MB_LEN,    mb_length),
+    PD_A(PTAG_ARP_RT_TOPO,   rt_topology),
+    PD_A(PTAG_ARP_DR_DIV,    dr_div),
+    PD_A(PTAG_ARP_DR_LEN,    dr_length),
+    PD_A(PTAG_ARP_DR_DEST,   dr_dest),
+    PD_PG(PTAG_CLOCK_SRC,    clock_source),
+    PD_PG(PTAG_MIDI_CH,      midi_channel),
+
+    /* f32 params (0x40..0xBF) */
+    PD_P(PTAG_OSC_K0,        osc_k[0]),
+    PD_P(PTAG_OSC_K1,        osc_k[1]),
+    PD_P(PTAG_OSC_K2,        osc_k[2]),
+    PD_P(PTAG_OSC_K3,        osc_k[3]),
+    PD_P(PTAG_OSC_AUX_MIX,   osc_aux_mix),
+    PD_P(PTAG_ENV_A,         env_a),
+    PD_P(PTAG_ENV_D,         env_d),
+    PD_P(PTAG_ENV_S,         env_s),
+    PD_P(PTAG_ENV_R,         env_r),
+    PD_P(PTAG_ENV_SHAPE,     env_shape),
+    PD_P(PTAG_PORTAMENTO,    portamento),
+    PD_P(PTAG_GATE_RISE,     gate_rise),
+    PD_P(PTAG_GATE_FALL,     gate_fall),
+    PD_P(PTAG_GATE_HOLD,     gate_hold),
+    PD_P(PTAG_GATE_RING,     gate_ring),
+    PD_P(PTAG_FLT_CUTOFF,    filter_cutoff_hz),
+    PD_P(PTAG_FLT_RESO,      filter_reso),
+    PD_P(PTAG_FLT_ENV_AMT,   filter_env_amt),
+    PD_P(PTAG_FLT_KEYTRACK,  filter_keytrack),
+    PD_P(PTAG_FLT_DRIVE,     filter_drive),
+    PD_P(PTAG_LFO_RATE,      lfo_rate_hz),
+    PD_P(PTAG_LFO_DEPTH,     lfo_depth),
+    PD_P(PTAG_LFO_ASR_A,     lfo_asr_attack),
+    PD_P(PTAG_LFO_ASR_S,     lfo_asr_sustain),
+    PD_P(PTAG_LFO_ASR_R,     lfo_asr_release),
+    PD_P(PTAG_LFO_ASR_SLOPE, lfo_asr_slope),
+    PD_P(PTAG_LFO_TM_PROB,   lfo_tm_prob),
+    PD_P(PTAG_LFO_MB_DJV,    lfo_mb_dejavu),
+    PD_P(PTAG_FX_K0,         fx_k[0]),
+    PD_P(PTAG_FX_K1,         fx_k[1]),
+    PD_P(PTAG_FX_K2,         fx_k[2]),
+    PD_P(PTAG_FX_K3,         fx_k[3]),
+    PD_P(PTAG_FX_MIX,        fx_mix),
+    PD_P(PTAG_FX2_K0,        rev_decay),
+    PD_P(PTAG_FX2_K1,        rev_lo_damp),
+    PD_P(PTAG_FX2_K2,        rev_hi_damp),
+    PD_P(PTAG_FX2_K3,        rev_width),
+    PD_P(PTAG_FX2_MIX,       reverb_send),
+    PD_A(PTAG_ARP_GATE,      gate_len),
+    PD_A(PTAG_ARP_TM_ACCENT, tm_accent),
+    PD_A(PTAG_ARP_TM_LEGATO, tm_legato),
+    PD_A(PTAG_ARP_TM_PROB,   tm_prob),
+    PD_A(PTAG_ARP_MB_GATES,  mb_gates),
+    PD_A(PTAG_ARP_MB_DJV,    mb_deja_vu),
+    PD_A(PTAG_ARP_MB_SPREAD, mb_spread),
+    PD_A(PTAG_ARP_MB_BIAS,   mb_bias),
+    PD_A(PTAG_ARP_RT_SPEED,  rt_speed),
+    PD_A(PTAG_ARP_RT_CENTRE, rt_centre),
+    PD_A(PTAG_ARP_RT_SPREAD, rt_spread),
+    PD_A(PTAG_ARP_RT_BEND,   rt_bend),
+    PD_A(PTAG_ARP_DR_DJV,    dr_dejavu),
+    PD_A(PTAG_ARP_DR_DEPTH,  dr_depth),
+    PD_PG(PTAG_TEMPO_BPM,    tempo_bpm),
+};
+#define PDESC_N (sizeof(PDESC_TABLE) / sizeof(PDESC_TABLE[0]))
+
+static uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, const arp_saved_t *as,
+                                int include_globals, int delta_only,
+                                uint8_t act_slot, const char *act_name)
+{
+    static patch_t dp;
+    static arp_saved_t da;
+    uint32_t pos = 0u, i;
+    patch_defaults(&dp);
+    arp_saved_defaults(&da);
+
+    for (i = 0; i < PDESC_N; i++) {
+        uint8_t tag = PDESC_TABLE[i].tag;
+        uint8_t fl = PDESC_TABLE[i].flags;
+        uint16_t off = PDESC_TABLE[i].off;
+        const uint8_t *src, *def;
+        uint32_t sz = (tag < 0x40u) ? 1u : 4u;
+        if ((fl & PDESC_GLOB) && !include_globals) continue;
+        src = ((fl & 1u) ? (const uint8_t *)as : (const uint8_t *)p) + off;
+        def = ((fl & 1u) ? (const uint8_t *)&da : (const uint8_t *)&dp) + off;
+        if (delta_only) {
+            uint32_t k, same = 1u;
+            for (k = 0; k < sz; k++) if (src[k] != def[k]) { same = 0u; break; }
+            if (same) continue;
+        }
+        if (pos + 1u + sz > cap) break;
+        out[pos++] = tag;
+        {
+            uint32_t k;
+            for (k = 0; k < sz; k++) out[pos++] = src[k];
+        }
+    }
+
+    /* Blob 0xC0: lfo_st_val[16] */
+    {
+        int diff = !delta_only;
+        for (i = 0; i < LFO_STEPS_MAX && !diff; i++)
+            if (p->lfo_st_val[i] != dp.lfo_st_val[i]) diff = 1;
+        if (diff && pos + 2u + LFO_STEPS_MAX <= cap) {
+            out[pos++] = PTAG_LFO_ST_VALS;
+            out[pos++] = LFO_STEPS_MAX;
+            for (i = 0; i < LFO_STEPS_MAX; i++) out[pos++] = (uint8_t)p->lfo_st_val[i];
+        }
+    }
+
+    /* Blob 0xC1: arp.tm_reg64 (8 bytes LE) */
+    if ((!delta_only || as->tm_reg64 != da.tm_reg64) && pos + 10u <= cap) {
+        uint64_t r = as->tm_reg64;
+        out[pos++] = PTAG_ARP_TM_REG64;
+        out[pos++] = 8u;
+        for (i = 0; i < 8u; i++) { out[pos++] = (uint8_t)(r & 0xFFu); r >>= 8; }
+    }
+
+    /* Global working-patch metadata (save_log only) */
+    if (include_globals) {
+        if (act_slot > 0u && pos + 2u <= cap) {
+            out[pos++] = PTAG_ACTIVE_SLOT;
+            out[pos++] = act_slot;
+        }
+        if (act_name && act_name[0]) {
+            uint32_t nl = 0u;
+            while (nl < PRESET_NAME_MAX && act_name[nl]) nl++;
+            if (nl > 0u && pos + 2u + nl <= cap) {
+                out[pos++] = PTAG_ACTIVE_NAME;
+                out[pos++] = (uint8_t)nl;
+                for (i = 0; i < nl; i++) out[pos++] = (uint8_t)act_name[i];
+            }
+        }
+    }
+    return pos;
+}
+
+static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as,
+                              int accept_globals, uint8_t *act_slot_out, char *act_name_out)
+{
+    float saved_tempo = p->tempo_bpm;
+    uint8_t saved_clock = p->clock_source;
+    uint8_t saved_midi = p->midi_channel;
+    uint32_t pos = 0u, i;
+
+    patch_defaults(p);
+    arp_saved_defaults(as);
+    if (!accept_globals) {
+        p->tempo_bpm = saved_tempo;
+        p->clock_source = saved_clock;
+        p->midi_channel = saved_midi;
+    }
+    if (act_slot_out) *act_slot_out = 0u;
+    if (act_name_out) act_name_out[0] = 0;
+
+    while (pos < len) {
+        uint8_t tag = in[pos++];
+        if (tag == 0x00u || tag == 0xFFu) break;
+        if (tag < 0x40u) {
+            if (pos + 1u > len) break;
+            if (tag == PTAG_ACTIVE_SLOT) {
+                if (accept_globals && act_slot_out) *act_slot_out = in[pos];
+            } else {
+                for (i = 0; i < PDESC_N; i++) {
+                    if (PDESC_TABLE[i].tag == tag) {
+                        if (!(PDESC_TABLE[i].flags & PDESC_GLOB) || accept_globals) {
+                            uint8_t *dst = ((PDESC_TABLE[i].flags & 1u) ? (uint8_t *)as : (uint8_t *)p) + PDESC_TABLE[i].off;
+                            dst[0] = in[pos];
+                        }
+                        break;
+                    }
+                }
+            }
+            pos += 1u;
+        } else if (tag < 0xC0u) {
+            if (pos + 4u > len) break;
+            for (i = 0; i < PDESC_N; i++) {
+                if (PDESC_TABLE[i].tag == tag) {
+                    if (!(PDESC_TABLE[i].flags & PDESC_GLOB) || accept_globals) {
+                        uint8_t *dst = ((PDESC_TABLE[i].flags & 1u) ? (uint8_t *)as : (uint8_t *)p) + PDESC_TABLE[i].off;
+                        dst[0] = in[pos]; dst[1] = in[pos + 1u]; dst[2] = in[pos + 2u]; dst[3] = in[pos + 3u];
+                    }
+                    break;
+                }
+            }
+            pos += 4u;
+        } else {
+            uint8_t blen;
+            if (pos + 1u > len) break;
+            blen = in[pos++];
+            if (pos + (uint32_t)blen > len) break;
+            if (tag == PTAG_LFO_ST_VALS && blen == LFO_STEPS_MAX) {
+                for (i = 0; i < LFO_STEPS_MAX; i++) p->lfo_st_val[i] = (int8_t)in[pos + i];
+            } else if (tag == PTAG_ARP_TM_REG64 && blen == 8u) {
+                uint64_t r = 0u;
+                for (i = 0; i < 8u; i++) r |= ((uint64_t)in[pos + i]) << (i * 8u);
+                as->tm_reg64 = r;
+                as->tm_reg = (uint16_t)(r & 0xFFFFu);
+            } else if (tag == PTAG_ACTIVE_NAME && accept_globals && act_name_out) {
+                char tmp[16];
+                uint32_t c = blen < PRESET_NAME_MAX ? blen : PRESET_NAME_MAX;
+                for (i = 0; i < c; i++) tmp[i] = (char)in[pos + i];
+                tmp[c] = 0;
+                preset_copy_name(act_name_out, tmp);
+            }
+            pos += (uint32_t)blen;
+        }
+    }
+    p->magic = PATCH_MAGIC;
+    as->magic = ARP_SAVED_MAGIC;
+}
+
+/* ------------------------------------------- Power-Safe 64-Slot Flash Bank Operations --- */
+static int preset_copy_flash_range(uint32_t dst_sec, uint32_t src_sec, uint32_t len)
+{
+    static uint8_t pg[256];
+    uint32_t off;
+    for (off = 0u; off < len; off += 256u) {
+        const uint8_t *sp = plat_data(src_sec + off);
+        uint32_t n = (len - off > 256u) ? 256u : (len - off);
+        uint32_t i, all_ff = 1u;
+        if (!sp) return -1;
+        for (i = 0; i < n; i++) { pg[i] = sp[i]; if (pg[i] != 0xFFu) all_ff = 0u; }
+        if (!all_ff && plat_data_write(dst_sec + off, pg, n) != 0) return -1;
+    }
+    return 0;
+}
+
+static int preset_verify_flash_range(uint32_t a, uint32_t b, uint32_t len)
+{
+    const uint8_t *pa = plat_data(a), *pb = plat_data(b);
+    uint32_t i;
+    if (!pa || !pb) return -1;
+    for (i = 0; i < len; i++) if (pa[i] != pb[i]) return -1;
+    return 0;
+}
+
+/* On boot: if a previous sector rewrite was interrupted by power loss, replay from 0xFB000. */
+static void preset_boot_recover(void)
+{
+    const uint8_t *jp = plat_data(PRESET_JOURNAL_SEC + PRESET_JRN_OFF);
+    const uint8_t *jd = plat_data(PRESET_JOURNAL_SEC);
+    preset_jrn_t j;
+    uint32_t i;
+    if (!jp || !jd) return;
+    for (i = 0; i < sizeof j; i++) ((uint8_t *)&j)[i] = jp[i];
+    if (j.magic == PRESET_JRN_MAGIC && j.inv_target == ~j.target_sec &&
+        j.target_sec >= PRESET_BASE && j.target_sec < PRESET_JOURNAL_SEC &&
+        (j.target_sec & 0xFFFu) == 0u &&
+        save_crc32(jd, PRESET_JRN_OFF) == j.crc) {
+        if (plat_data_erase(j.target_sec) == 0 &&
+            preset_copy_flash_range(j.target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) == 0 &&
+            preset_verify_flash_range(j.target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) == 0) {
+            plat_data_erase(PRESET_JOURNAL_SEC);
+        }
+    } else if (!save_log_range_erased(PRESET_JOURNAL_SEC, 4096u)) {
+        plat_data_erase(PRESET_JOURNAL_SEC);
+    }
+}
+
+/* Rewrites one 1024-byte slot (`new_slot` == NULL clears it to 0xFF) via power-safe journal 0xFB000. */
+static int preset_write_slot_raw(uint8_t idx, const uint8_t *new_slot)
+{
+    uint32_t sec_idx, sub, target_sec, k;
+    preset_jrn_t j;
+    const uint8_t *jd;
+    if (idx >= PRESET_COUNT) return -1;
+    sec_idx = (uint32_t)idx / PRESET_PER_SEC;
+    sub = (uint32_t)idx % PRESET_PER_SEC;
+    target_sec = PRESET_BASE + sec_idx * 0x1000u;
+
+    /* 1. Stage updated 3-slot sector (0x000..0xBFF) into journal 0xFB000 */
+    if (plat_data_erase(PRESET_JOURNAL_SEC) != 0) return -1;
+    for (k = 0u; k < PRESET_PER_SEC; k++) {
+        uint32_t off = k * PRESET_SLOT_SZ;
+        if (k == sub) {
+            if (new_slot) {
+                uint32_t p;
+                for (p = 0u; p < PRESET_SLOT_SZ; p += 256u)
+                    if (plat_data_write(PRESET_JOURNAL_SEC + off + p, new_slot + p, 256u) != 0) return -1;
+            }
+        } else {
+            if (preset_copy_flash_range(PRESET_JOURNAL_SEC + off, target_sec + off, PRESET_SLOT_SZ) != 0)
+                return -1;
+        }
+    }
+    jd = plat_data(PRESET_JOURNAL_SEC);
+    if (!jd) return -1;
+    j.magic = PRESET_JRN_MAGIC;
+    j.target_sec = target_sec;
+    j.crc = save_crc32(jd, PRESET_JRN_OFF);
+    j.inv_target = ~target_sec;
+    if (plat_data_write(PRESET_JOURNAL_SEC + PRESET_JRN_OFF, &j, sizeof j) != 0) return -1;
+
+    /* 2. Erase target sector, copy from journal, verify, then clear journal */
+    if (plat_data_erase(target_sec) != 0) return -1;
+    if (preset_copy_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) return -1;
+    if (preset_verify_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) return -1;
+    plat_data_erase(PRESET_JOURNAL_SEC);
+    return 0;
+}
+
+static int preset_slot_read_hdr(uint8_t idx, preset_hdr_t *h)
+{
+    const uint8_t *raw;
+    uint32_t i;
+    if (idx >= PRESET_COUNT) return 0;
+    raw = plat_data(preset_slot_addr(idx));
+    if (!raw) return 0;
+    for (i = 0; i < sizeof *h; i++) ((uint8_t *)h)[i] = raw[i];
+    if (h->magic != PRESET_MAGIC || h->ver != PRESET_VER) return 0;
+    if (h->payload_len > PRESET_SLOT_SZ - sizeof(preset_hdr_t)) return 0;
+    if (save_crc32(raw + 12u, (sizeof(preset_hdr_t) - 12u) + (uint32_t)h->payload_len) != h->crc) return 0;
+    h->name[15] = 0;
+    return 1;
+}
+
+static int preset_slot_store_tlv(uint8_t idx, const char *name, const uint8_t *tlv, uint32_t tlv_len)
+{
+    preset_hdr_t h;
+    uint32_t i;
+    if (idx >= PRESET_COUNT || tlv_len > PRESET_SLOT_SZ - sizeof(preset_hdr_t)) return -1;
+    for (i = 0; i < sizeof h; i++) ((uint8_t *)&h)[i] = 0;
+    h.magic = PRESET_MAGIC;
+    h.ver = PRESET_VER;
+    h.flags = 0u;
+    h.payload_len = (uint16_t)tlv_len;
+    if (name && name[0]) preset_copy_name(h.name, name);
+    else preset_default_name(h.name, idx);
+    for (i = 0; i < PRESET_SLOT_SZ; i++) preset_buf[i] = 0xFFu;
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    for (i = 0; i < tlv_len; i++) preset_buf[sizeof h + i] = tlv[i];
+    h.crc = save_crc32(preset_buf + 12u, (sizeof h - 12u) + tlv_len);
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    return preset_write_slot_raw(idx, preset_buf);
+}
+
+static void qr_capture_cur(void);
+
+static int preset_slot_store_cur(uint8_t idx, const char *name)
+{
+    preset_hdr_t h;
+    arp_saved_t as;
+    uint32_t i, len;
+    if (idx >= PRESET_COUNT) return -1;
+    arp_pack(&as);
+    for (i = 0; i < PRESET_SLOT_SZ; i++) preset_buf[i] = 0xFFu;
+    len = preset_tlv_pack(preset_buf + sizeof(h), PRESET_SLOT_SZ - sizeof(h), &patch, &as, 0, 1, 0u, 0);
+    for (i = 0; i < sizeof h; i++) ((uint8_t *)&h)[i] = 0;
+    h.magic = PRESET_MAGIC;
+    h.ver = PRESET_VER;
+    h.flags = 0u;
+    h.payload_len = (uint16_t)len;
+    if (name && name[0]) preset_copy_name(h.name, name);
+    else preset_default_name(h.name, idx);
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    h.crc = save_crc32(preset_buf + 12u, (sizeof h - 12u) + len);
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    if (preset_write_slot_raw(idx, preset_buf) != 0) return -1;
+    active_preset_slot = (uint8_t)(idx + 1u);
+    preset_copy_name(active_preset_name, h.name);
+    qr_capture_cur();
+    return 0;
+}
+
+static int preset_slot_rename(uint8_t idx, const char *new_name)
+{
+    preset_hdr_t h;
+    const uint8_t *raw;
+    uint32_t i;
+    if (!preset_slot_read_hdr(idx, &h)) return -1;
+    raw = plat_data(preset_slot_addr(idx));
+    if (!raw) return -1;
+    for (i = 0; i < PRESET_SLOT_SZ; i++) preset_buf[i] = raw[i];
+    preset_copy_name(h.name, new_name);
+    if (!h.name[0]) preset_default_name(h.name, idx);
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    h.crc = save_crc32(preset_buf + 12u, (sizeof h - 12u) + (uint32_t)h.payload_len);
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    if (preset_write_slot_raw(idx, preset_buf) != 0) return -1;
+    if (active_preset_slot == (uint8_t)(idx + 1u))
+        preset_copy_name(active_preset_name, h.name);
+    return 0;
+}
+
+static int preset_slot_clear(uint8_t idx)
+{
+    if (idx >= PRESET_COUNT) return -1;
+    if (preset_write_slot_raw(idx, 0) != 0) return -1;
+    if (active_preset_slot == (uint8_t)(idx + 1u)) {
+        active_preset_slot = 0u;
+        active_preset_name[0] = 0;
+    }
+    return 0;
+}
+
+/* ------------------------------------------- Quick-Restore Snapshot & Live Apply Helpers --- */
+static void qr_capture_cur(void)
+{
+    qr_patch = patch;
+    arp_pack(&qr_arp);
+    qr_slot = active_preset_slot;
+    preset_copy_name(qr_name, active_preset_name);
+    qr_valid = 1u;
+    qr_in_undo = 0u;
+}
+
+static void preset_apply_state(const patch_t *np, const arp_saved_t *na, uint8_t slot_id, const char *name)
+{
+    uint32_t f = plat_lock();
+    patch = *np;
+    patch_apply_loaded((int)sizeof patch);
+    arp_apply_loaded(na, (int)sizeof *na);
+    active_preset_slot = slot_id;
+    preset_copy_name(active_preset_name, name);
+    sel_preview_dirty = 1;
+    plat_unlock(f);
+}
+
+static int preset_slot_load_live(uint8_t idx)
+{
+    preset_hdr_t h;
+    const uint8_t *raw;
+    patch_t np = patch;
+    arp_saved_t na;
+    if (!preset_slot_read_hdr(idx, &h)) return -1;
+    raw = plat_data(preset_slot_addr(idx));
+    if (!raw) return -1;
+    preset_tlv_unpack(raw + sizeof(preset_hdr_t), h.payload_len, &np, &na, 0, 0, 0);
+    preset_apply_state(&np, &na, (uint8_t)(idx + 1u), h.name);
+    qr_capture_cur();
+    patch_dirty = 1u; /* Working patch changed until Quick-Saved */
+    return 0;
+}
+
+static void preset_load_init_live(void)
+{
+    patch_t np = patch;
+    arp_saved_t na;
+    float t = patch.tempo_bpm;
+    uint8_t cl = patch.clock_source, mc = patch.midi_channel;
+    patch_defaults(&np);
+    arp_saved_defaults(&na);
+    np.tempo_bpm = t;
+    np.clock_source = cl;
+    np.midi_channel = mc;
+    preset_apply_state(&np, &na, 0u, "");
+    qr_capture_cur();
+    patch_dirty = 1u;
+}
+
+static void qr_toggle_restore(void)
+{
+    if (!qr_valid) { app_say("NO SAVE", ""); return; }
+    if (!qr_in_undo) {
+        /* Stash current state into 1-slot RAM undo buffer, then restore Quick-Restore snapshot */
+        qr_undo_patch = patch;
+        arp_pack(&qr_undo_arp);
+        qr_undo_slot = active_preset_slot;
+        preset_copy_name(qr_undo_name, active_preset_name);
+        /* Keep current globals (tempo/clock/midi_ch) untouched on reload */
+        {
+            patch_t np = qr_patch;
+            np.tempo_bpm = patch.tempo_bpm;
+            np.clock_source = patch.clock_source;
+            np.midi_channel = patch.midi_channel;
+            preset_apply_state(&np, &qr_arp, qr_slot, qr_name);
+        }
+        qr_in_undo = 1u;
+        patch_dirty = 0u;
+        app_say("RELOADED", "");
+    } else {
+        /* Second HOME+SAVE swaps back (Undo Reload) */
+        patch_t np = qr_undo_patch;
+        np.tempo_bpm = patch.tempo_bpm;
+        np.clock_source = patch.clock_source;
+        np.midi_channel = patch.midi_channel;
+        preset_apply_state(&np, &qr_undo_arp, qr_undo_slot, qr_undo_name);
+        qr_in_undo = 0u;
+        patch_dirty = 1u;
+        app_say("UNDO", "RELOAD");
+    }
+}
+
+/* ------------------------------------------- Glitch-Free Working-Patch Save Log (CRL2) --- */
+/* Append-only NOR save log across Crescent's 4 existing save sectors (0x97000/0x98000/0x9B000/0x9C000).
+ * Writes CRL2 TLV records (same forward/backward-compatible format as preset slots, including globals +
+ * active preset name) while transparently reading legacy CRL1 struct records on firmware upgrade. */
+#define SAVE_LOG_MAGIC_V1 0x314C5243u /* "CRL1" legacy struct format */
+#define SAVE_LOG_MAGIC    0x324C5243u /* "CRL2" TLV format */
+#define SAVE_LOG_NSEC     4u
+#define SAVE_LOG_SLOT_SZ  512u
+#define SAVE_LOG_SLOTS    (4096u / SAVE_LOG_SLOT_SZ) /* 8 slots/sector -> 32 slots total */
+static const uint32_t SAVE_LOG_SECS[SAVE_LOG_NSEC] = {0x97000u, 0x98000u, 0x9B000u, 0x9C000u};
+
+typedef struct {
+    uint32_t magic;
+    uint32_t crc;       /* CRC-32 over bytes [8 .. 16 + patch_len + arp_len) */
+    uint32_t seq;       /* monotonic >= 1 */
+    uint16_t patch_len; /* CRL2: TLV byte length; CRL1: sizeof(patch_t) */
+    uint16_t arp_len;   /* CRL2: 0;               CRL1: sizeof(arp_saved_t) */
+} save_log_hdr_t;
+
+typedef char save_log_hdr_chk_t[sizeof(save_log_hdr_t) == 16u ? 1 : -1];
+
+static uint32_t save_log_sec, save_log_slot, save_log_seq;
+#ifdef PLAT_HOST
+static uint32_t dbg_save_erases, dbg_save_writes;
+#endif
+
+static int save_log_parse_slot(const uint8_t *raw, save_log_hdr_t *h)
+{
+    uint32_t i, total;
+    if (!raw) return 0;
+    for (i = 0; i < sizeof *h; i++) ((uint8_t *)h)[i] = raw[i];
+    if ((h->magic != SAVE_LOG_MAGIC && h->magic != SAVE_LOG_MAGIC_V1) || h->seq == 0u) return 0;
+    if (h->magic == SAVE_LOG_MAGIC) {
+        if (h->arp_len != 0u || h->patch_len > SAVE_LOG_SLOT_SZ - sizeof(*h)) return 0;
+        total = (uint32_t)sizeof(*h) + (uint32_t)h->patch_len;
+    } else {
+        if (h->patch_len > sizeof(patch_t) || h->arp_len > sizeof(arp_saved_t)) return 0;
+        total = (uint32_t)sizeof(*h) + (uint32_t)h->patch_len + (uint32_t)h->arp_len;
+    }
+    if (total > SAVE_LOG_SLOT_SZ) return 0;
+    return save_crc32(raw + 8u, total - 8u) == h->crc;
+}
+
+static uint32_t save_log_pack_cur(uint32_t seq)
+{
+    save_log_hdr_t h;
+    arp_saved_t as;
+    uint32_t i, tlv_len, total;
+    arp_pack(&as);
+    for (i = 0; i < SAVE_LOG_SLOT_SZ; i++) preset_buf[i] = 0xFFu;
+    tlv_len = preset_tlv_pack(preset_buf + sizeof(h), SAVE_LOG_SLOT_SZ - sizeof(h),
+                              &patch, &as, 1, 1, active_preset_slot, active_preset_name);
+    total = (uint32_t)sizeof(h) + tlv_len;
+    h.magic = SAVE_LOG_MAGIC;
+    h.crc = 0u;
+    h.seq = seq;
+    h.patch_len = (uint16_t)tlv_len;
+    h.arp_len = 0u;
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    h.crc = save_crc32(preset_buf + 8u, total - 8u);
+    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
+    return total;
+}
+
+static int save_log_write_slot(uint32_t off, uint32_t total)
+{
+    const uint8_t *rd;
+    uint32_t i;
+    if (total > 256u) {
+        if (plat_data_write(off + 256u, preset_buf + 256u, total - 256u) != 0) return -1;
+        if (plat_data_write(off, preset_buf, 256u) != 0) return -1;
+    } else {
+        if (plat_data_write(off, preset_buf, total) != 0) return -1;
+    }
+    rd = plat_data(off);
+    if (!rd) return -1;
+    for (i = 0; i < total; i++)
+        if (rd[i] != preset_buf[i]) return -1;
+    return 0;
+}
+
+static void save_log_boot_load(void)
+{
+    uint32_t sec, slot, best_sec = 0u, best_slot = 0u, best_seq = 0u;
+    save_log_hdr_t best_h = {0};
+    save_log_sec = 0u;
+    save_log_slot = 0u;
+    save_log_seq = 0u;
+    active_preset_slot = 0u;
+    active_preset_name[0] = 0;
+    qr_valid = 0u;
+    qr_in_undo = 0u;
+#ifdef PLAT_HOST
+    dbg_save_erases = 0u;
+    dbg_save_writes = 0u;
+#endif
+    preset_boot_recover();
+
+    for (sec = 0; sec < SAVE_LOG_NSEC; sec++) {
+        for (slot = 0; slot < SAVE_LOG_SLOTS; slot++) {
+            save_log_hdr_t h;
+            const uint8_t *raw = plat_data(SAVE_LOG_SECS[sec] + slot * SAVE_LOG_SLOT_SZ);
+            if (save_log_parse_slot(raw, &h) && h.seq >= best_seq) {
+                best_seq = h.seq;
+                best_sec = sec;
+                best_slot = slot;
+                best_h = h;
+            }
+        }
+    }
+    if (best_seq > 0u) {
+        const uint8_t *raw = plat_data(SAVE_LOG_SECS[best_sec] + best_slot * SAVE_LOG_SLOT_SZ);
+        arp_saved_t as;
+        uint32_t i;
+        if (best_h.magic == SAVE_LOG_MAGIC) {
+            preset_tlv_unpack(raw + sizeof(save_log_hdr_t), best_h.patch_len,
+                              &patch, &as, 1, &active_preset_slot, active_preset_name);
+            patch_apply_loaded((int)sizeof patch);
+            arp_apply_loaded(&as, (int)sizeof as);
+        } else {
+            /* Legacy CRL1 struct record upgrade */
+            for (i = 0; i < sizeof patch; i++) ((uint8_t *)&patch)[i] = 0;
+            for (i = 0; i < best_h.patch_len; i++) ((uint8_t *)&patch)[i] = raw[sizeof(save_log_hdr_t) + i];
+            for (i = 0; i < sizeof as; i++) ((uint8_t *)&as)[i] = 0;
+            for (i = 0; i < best_h.arp_len; i++) ((uint8_t *)&as)[i] = raw[sizeof(save_log_hdr_t) + best_h.patch_len + i];
+            patch_apply_loaded((int)best_h.patch_len);
+            arp_apply_loaded(&as, (int)best_h.arp_len);
+        }
+        save_log_sec = best_sec;
+        save_log_slot = best_slot;
+        save_log_seq = best_seq;
+        qr_capture_cur();
+        for (sec = 0; sec < SAVE_LOG_NSEC; sec++) {
+            if (sec == best_sec) continue;
+            if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
+                plat_data_erase(SAVE_LOG_SECS[sec]);
+        }
+        return;
+    }
+
+    /* No save log yet: check legacy plat_store OBJ_PATCH / OBJ_ARP (v0.8.0 upgrade path). */
+    {
+        arp_saved_t as;
+        int pn = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
+        int an = plat_store_load(OBJ_ARP, &as, sizeof as);
+        int had_legacy = (pn > 0 && patch.magic == PATCH_MAGIC) || (an > 0 && as.magic == ARP_SAVED_MAGIC);
+        patch_apply_loaded(pn);
+        arp_apply_loaded(&as, an);
+        qr_capture_cur();
+        if (had_legacy) {
+            uint32_t total = save_log_pack_cur(1u);
+            if (plat_data_erase(SAVE_LOG_SECS[0]) == 0 && save_log_write_slot(SAVE_LOG_SECS[0], total) == 0) {
+                save_log_sec = 0u;
+                save_log_slot = 0u;
+                save_log_seq = 1u;
+                for (sec = 1u; sec < SAVE_LOG_NSEC; sec++)
+                    if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
+                        plat_data_erase(SAVE_LOG_SECS[sec]);
+            }
+        } else {
+            for (sec = 0; sec < SAVE_LOG_NSEC; sec++)
+                if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
+                    plat_data_erase(SAVE_LOG_SECS[sec]);
+        }
+    }
+}
+
+static int save_log_save(void)
+{
+    uint32_t next_seq = save_log_seq + 1u;
+    uint32_t total = save_log_pack_cur(next_seq);
+    uint32_t payload_len = total - (uint32_t)sizeof(save_log_hdr_t);
+    uint32_t start_idx, k, target_sec = 0u, target_slot = 0u;
+    int found = 0;
+
+    qr_capture_cur();
+
+    /* Skip flash write completely if the exact TLV payload is already the latest saved CRL2 record. */
+    if (save_log_seq > 0u) {
+        const uint8_t *cur = plat_data(SAVE_LOG_SECS[save_log_sec] + save_log_slot * SAVE_LOG_SLOT_SZ);
+        save_log_hdr_t h;
+        if (save_log_parse_slot(cur, &h) && h.magic == SAVE_LOG_MAGIC && h.patch_len == payload_len) {
+            uint32_t i;
+            int same = 1;
+            for (i = 0; i < payload_len; i++) {
+                if (cur[sizeof(save_log_hdr_t) + i] != preset_buf[sizeof(save_log_hdr_t) + i]) {
+                    same = 0;
+                    break;
+                }
+            }
+            if (same) return 0;
+        }
+    }
+
+    start_idx = (save_log_seq > 0u) ? ((save_log_sec * SAVE_LOG_SLOTS + save_log_slot + 1u) % (SAVE_LOG_NSEC * SAVE_LOG_SLOTS)) : 0u;
+    for (k = 0; k < SAVE_LOG_NSEC * SAVE_LOG_SLOTS; k++) {
+        uint32_t idx = (start_idx + k) % (SAVE_LOG_NSEC * SAVE_LOG_SLOTS);
+        uint32_t sec = idx / SAVE_LOG_SLOTS;
+        uint32_t slot = idx % SAVE_LOG_SLOTS;
+        if (save_log_range_erased(SAVE_LOG_SECS[sec] + slot * SAVE_LOG_SLOT_SZ, SAVE_LOG_SLOT_SZ)) {
+            target_sec = sec;
+            target_slot = slot;
+            found = 1;
+            break;
+        }
+    }
+    if (!found) {
+        target_sec = (save_log_sec + 1u) % SAVE_LOG_NSEC;
+        target_slot = 0u;
+        if (plat_data_erase(SAVE_LOG_SECS[target_sec]) != 0) return -1;
+#ifdef PLAT_HOST
+        dbg_save_erases++;
+#endif
+    }
+    if (save_log_write_slot(SAVE_LOG_SECS[target_sec] + target_slot * SAVE_LOG_SLOT_SZ, total) != 0)
+        return -1;
+    save_log_sec = target_sec;
+    save_log_slot = target_slot;
+    save_log_seq = next_seq;
+#ifdef PLAT_HOST
+    dbg_save_writes++;
+#endif
+    return 0;
+}
+
+/* ------------------------------------------- WebMIDI Live Preset SysEx Protocol (APP_SYSEX) --- */
+/* Frame: F0 7D 43 52 <cmd> <seq> <pack7(body)> F7
+ * Replies use <cmd | 0x40> with identical <seq>:
+ *   0x01 INFO            -> { ver=1, count=64, active_slot, dirty, active_name[16] }
+ *   0x02 LIST(start,cnt) -> { start, count, [occupied(1) + name(15)] x count } (max 16/frame)
+ *   0x03 GET(idx,chunk)  -> { idx, chunk, total_len(u16), [name(16) on chunk 0], bytes(<=180) }
+ *                           (idx == 0xFF reads live Working Patch!)
+ *   0x04 PUT_BEGIN(idx, total_len(u16), name[16]) -> { status(0=ok) }
+ *   0x05 PUT_CHUNK(off(u16), bytes...)            -> { status(0=ok) }
+ *   0x06 PUT_COMMIT(crc32(u32))                   -> { status(0=ok), idx }
+ *                           (idx == 0xFF applies live into RAM for instant auditioning!)
+ *   0x07 LOAD(idx)       -> { status(0=ok), idx } (idx == 0xFE loads INIT PATCH)
+ *   0x08 RENAME(idx, name[16]) -> { status(0=ok), idx }
+ *   0x09 CLEAR(idx)      -> { status(0=ok), idx } */
+static uint32_t sx_pack7(uint8_t *dst, uint32_t dcap, const uint8_t *src, uint32_t slen)
+{
+    uint32_t si = 0u, di = 0u;
+    while (si < slen) {
+        uint32_t n = (slen - si > 7u) ? 7u : (slen - si);
+        uint8_t hi = 0u;
+        uint32_t k;
+        if (di + 1u + n > dcap) break;
+        for (k = 0; k < n; k++) {
+            uint8_t b = src[si + k];
+            if (b & 0x80u) hi |= (uint8_t)(1u << k);
+            dst[di + 1u + k] = b & 0x7Fu;
+        }
+        dst[di] = hi;
+        di += 1u + n;
+        si += n;
+    }
+    return di;
+}
+
+static uint32_t sx_unpack7(uint8_t *dst, uint32_t dcap, const uint8_t *src, uint32_t slen)
+{
+    uint32_t si = 0u, di = 0u;
+    while (si < slen) {
+        uint8_t hi = src[si++];
+        uint32_t n = (slen - si > 7u) ? 7u : (slen - si);
+        uint32_t k;
+        for (k = 0; k < n && di < dcap; k++) {
+            uint8_t b = src[si + k] & 0x7Fu;
+            if (hi & (1u << k)) b |= 0x80u;
+            dst[di++] = b;
+        }
+        si += n;
+    }
+    return di;
+}
+
+static uint8_t sx_tx_buf[320];
+static uint8_t sx_put_idx = 0xFEu;
+static uint16_t sx_put_len;
+static char sx_put_name[16];
+static uint8_t sx_put_tlv[PRESET_SLOT_SZ - sizeof(preset_hdr_t)];
+
+static void sx_reply(uint8_t cmd, uint8_t seq, const uint8_t *body, uint32_t blen)
+{
+    uint32_t pos = 0u;
+    sx_tx_buf[pos++] = 0xF0u;
+    sx_tx_buf[pos++] = 0x7Du;
+    sx_tx_buf[pos++] = 0x43u; /* 'C' */
+    sx_tx_buf[pos++] = 0x52u; /* 'R' */
+    sx_tx_buf[pos++] = (uint8_t)((cmd | 0x40u) & 0x7Fu);
+    sx_tx_buf[pos++] = seq & 0x7Fu;
+    pos += sx_pack7(sx_tx_buf + pos, sizeof(sx_tx_buf) - pos - 1u, body, blen);
+    sx_tx_buf[pos++] = 0xF7u;
+    plat_sysex_send(sx_tx_buf, pos);
+}
+
+int app_sysex(const uint8_t *p, uint32_t n)
+{
+    static uint8_t req[256], rep[280];
+    uint8_t cmd, seq;
+    uint32_t rlen;
+    if (n < 5u || p[0] != 0x7Du || p[1] != 0x43u || p[2] != 0x52u) return 0;
+    cmd = p[3];
+    seq = p[4];
+    rlen = sx_unpack7(req, sizeof req, p + 5u, n - 5u);
+
+    if (cmd == 0x01u) { /* INFO */
+        uint32_t i;
+        rep[0] = PRESET_VER;
+        rep[1] = PRESET_COUNT;
+        rep[2] = active_preset_slot;
+        rep[3] = patch_dirty;
+        for (i = 0; i < 16u; i++) rep[4u + i] = (uint8_t)active_preset_name[i];
+        sx_reply(cmd, seq, rep, 20u);
+        return 1;
+    }
+    if (cmd == 0x02u && rlen >= 2u) { /* LIST(start, count <= 16) */
+        uint8_t start = req[0], cnt = req[1], k;
+        uint32_t pos = 2u;
+        if (cnt > 16u) cnt = 16u;
+        if (start >= PRESET_COUNT) cnt = 0u;
+        else if ((uint32_t)start + (uint32_t)cnt > PRESET_COUNT) cnt = (uint8_t)(PRESET_COUNT - start);
+        rep[0] = start;
+        rep[1] = cnt;
+        for (k = 0; k < cnt; k++) {
+            preset_hdr_t h;
+            uint32_t j;
+            if (preset_slot_read_hdr((uint8_t)(start + k), &h)) {
+                rep[pos++] = 1u;
+                for (j = 0; j < 15u; j++) rep[pos++] = (uint8_t)h.name[j];
+            } else {
+                rep[pos++] = 0u;
+                for (j = 0; j < 15u; j++) rep[pos++] = 0u;
+            }
+        }
+        sx_reply(cmd, seq, rep, pos);
+        return 1;
+    }
+    if (cmd == 0x03u && rlen >= 2u) { /* GET_SLOT(idx, chunk) */
+        uint8_t idx = req[0], chunk = req[1];
+        const uint8_t *src = 0;
+        uint32_t total = 0u, off, take, pos = 0u, i;
+        char nm[16];
+        for (i = 0; i < 16u; i++) nm[i] = 0;
+        if (idx == 0xFFu) {
+            arp_saved_t as;
+            arp_pack(&as);
+            total = preset_tlv_pack(preset_buf, PRESET_SLOT_SZ, &patch, &as, 0, 1, 0u, 0);
+            src = preset_buf;
+            preset_copy_name(nm, active_preset_name);
+        } else if (idx < PRESET_COUNT) {
+            preset_hdr_t h;
+            if (preset_slot_read_hdr(idx, &h)) {
+                src = plat_data(preset_slot_addr(idx)) + sizeof(preset_hdr_t);
+                total = h.payload_len;
+                preset_copy_name(nm, h.name);
+            }
+        }
+        rep[pos++] = idx;
+        rep[pos++] = chunk;
+        rep[pos++] = (uint8_t)(total & 0xFFu);
+        rep[pos++] = (uint8_t)((total >> 8) & 0xFFu);
+        if (chunk == 0u) {
+            for (i = 0; i < 16u; i++) rep[pos++] = (uint8_t)nm[i];
+        }
+        off = (uint32_t)chunk * 180u;
+        if (src && off < total) {
+            take = total - off;
+            if (take > 180u) take = 180u;
+            for (i = 0; i < take; i++) rep[pos++] = src[off + i];
+        }
+        sx_reply(cmd, seq, rep, pos);
+        return 1;
+    }
+    if (cmd == 0x04u && rlen >= 19u) { /* PUT_BEGIN(idx, total_len_lo, total_len_hi, name[16]) */
+        uint8_t idx = req[0];
+        uint16_t tlen = (uint16_t)req[1] | ((uint16_t)req[2] << 8);
+        uint32_t i;
+        uint8_t st = 1u;
+        if ((idx < PRESET_COUNT || idx == 0xFFu) && tlen <= sizeof(sx_put_tlv)) {
+            char tmp[17];
+            sx_put_idx = idx;
+            sx_put_len = tlen;
+            for (i = 0; i < 16u; i++) tmp[i] = (char)req[3u + i];
+            tmp[16] = 0;
+            preset_copy_name(sx_put_name, tmp);
+            for (i = 0; i < tlen; i++) sx_put_tlv[i] = 0u;
+            st = 0u;
+        }
+        rep[0] = st;
+        sx_reply(cmd, seq, rep, 1u);
+        return 1;
+    }
+    if (cmd == 0x05u && rlen >= 2u) { /* PUT_CHUNK(off_lo, off_hi, bytes...) */
+        uint16_t off = (uint16_t)req[0] | ((uint16_t)req[1] << 8);
+        uint32_t dlen = rlen - 2u, i;
+        uint8_t st = 1u;
+        if (sx_put_idx != 0xFEu && (uint32_t)off + dlen <= (uint32_t)sx_put_len) {
+            for (i = 0; i < dlen; i++) sx_put_tlv[off + i] = req[2u + i];
+            st = 0u;
+        }
+        rep[0] = st;
+        sx_reply(cmd, seq, rep, 1u);
+        return 1;
+    }
+    if (cmd == 0x06u && rlen >= 4u) { /* PUT_COMMIT(crc32) */
+        uint32_t expect_crc = (uint32_t)req[0] | ((uint32_t)req[1] << 8) |
+                              ((uint32_t)req[2] << 16) | ((uint32_t)req[3] << 24);
+        uint8_t st = 1u, idx = sx_put_idx;
+        if (idx != 0xFEu && save_crc32(sx_put_tlv, sx_put_len) == expect_crc) {
+            if (idx == 0xFFu) {
+                /* Live audition straight into RAM (no flash write, preserves globals!) */
+                patch_t np = patch;
+                arp_saved_t na;
+                preset_tlv_unpack(sx_put_tlv, sx_put_len, &np, &na, 0, 0, 0);
+                preset_apply_state(&np, &na, 0u, sx_put_name);
+                qr_capture_cur();
+                patch_dirty = 1u;
+                app_say("AUDITION", sx_put_name[0] ? sx_put_name : "WEB");
+                ui_redraw = 1;
+                st = 0u;
+            } else if (preset_slot_store_tlv(idx, sx_put_name, sx_put_tlv, sx_put_len) == 0) {
+                ui_redraw = 1;
+                st = 0u;
+            }
+        }
+        sx_put_idx = 0xFEu;
+        rep[0] = st;
+        rep[1] = idx;
+        sx_reply(cmd, seq, rep, 2u);
+        return 1;
+    }
+    if (cmd == 0x07u && rlen >= 1u) { /* LOAD(idx) */
+        uint8_t idx = req[0], st = 1u;
+        if (idx == 0xFEu) { preset_load_init_live(); app_say("LOADED", "INIT"); ui_redraw = 1; st = 0u; }
+        else if (preset_slot_load_live(idx) == 0) { app_say("LOADED", active_preset_name); ui_redraw = 1; st = 0u; }
+        rep[0] = st; rep[1] = idx;
+        sx_reply(cmd, seq, rep, 2u);
+        return 1;
+    }
+    if (cmd == 0x08u && rlen >= 17u) { /* RENAME(idx, name[16]) */
+        char tmp[17];
+        uint32_t i;
+        uint8_t st;
+        for (i = 0; i < 16u; i++) tmp[i] = (char)req[1u + i];
+        tmp[16] = 0;
+        st = (preset_slot_rename(req[0], tmp) == 0) ? 0u : 1u;
+        if (st == 0u) ui_redraw = 1;
+        rep[0] = st; rep[1] = req[0];
+        sx_reply(cmd, seq, rep, 2u);
+        return 1;
+    }
+    if (cmd == 0x09u && rlen >= 1u) { /* CLEAR(idx) */
+        uint8_t st = (preset_slot_clear(req[0]) == 0) ? 0u : 1u;
+        if (st == 0u) ui_redraw = 1;
+        rep[0] = st; rep[1] = req[0];
+        sx_reply(cmd, seq, rep, 2u);
+        return 1;
+    }
+    return 1;
+}

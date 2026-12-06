@@ -157,7 +157,7 @@ static volatile int8_t midi_pending_osc = -1;     /* deferred from audio ISR to 
 static volatile int8_t midi_pending_sampler = -1; /* deferred from audio ISR to app_frame(): sampler instrument */
 static volatile int8_t midi_pending_rt_topo = -1; /* deferred from audio ISR to app_frame(): Raintree regrow */
 
-static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "ENV", "EDIT", "LFO", "FX", "GLO"};
+static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "ENV", "EDIT", "LFO", "FX", "GLO", "PRESET"};
 static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY VIRT AN", "PLAITY WAVSHP", "PLAITY FM", "PLAITY GRAIN", "PLAITY WAVTBL",
     "PLAITY STRING", "PLAITY SWARM", "PLAITY MODAL", "PLAITY ADDITIVE", "PLAITY CHORD",
@@ -471,243 +471,174 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
     arp_set_mode(&arp, voices, (uint8_t)(s->mode < N_ARPMODE ? s->mode : ARP_DISABLED));
 }
 
-/* Glitch-free append-only NOR save log across Crescent's 4 existing save sectors (OBJ_PATCH 0x97000/0x98000 and
- * OBJ_ARP 0x9B000/0x9C000; OBJ_PANEL 0x99000..0x9AFFF and user sample bank 0x9D000..0xDFFFF are untouched).
- * A 4 KiB sector erase on the FM-1's XIP SPI NOR holds IRQs off for tens of ms (causing an audio dropout/click and
- * freezing the multiplexed LED scan). Instead, each SAVE appends one combined patch+arp record (~288 B, 2 page
- * programs of ~0.6 ms each, NO erase and NO audio_silence) into the next pre-erased 512-byte slot (32 slots across
- * 4 sectors). Standby sectors are pre-erased at boot in app_init() before audio starts, and existing v0.8.0
- * plat_store saves are migrated transparently on first boot. */
-#define SAVE_LOG_MAGIC   0x314C5243u /* "CRL1" */
-#define SAVE_LOG_NSEC    4u
-#define SAVE_LOG_SLOT_SZ 512u
-#define SAVE_LOG_SLOTS   (4096u / SAVE_LOG_SLOT_SZ) /* 8 slots/sector -> 32 slots total */
-static const uint32_t SAVE_LOG_SECS[SAVE_LOG_NSEC] = {0x97000u, 0x98000u, 0x9B000u, 0x9C000u};
+#include "preset.h"
 
-typedef struct {
-    uint32_t magic;
-    uint32_t crc;       /* CRC-32 over bytes [8 .. 16 + patch_len + arp_len) */
-    uint32_t seq;       /* monotonic >= 1 */
-    uint16_t patch_len;
-    uint16_t arp_len;
-} save_log_hdr_t;
+/* ----------------------------------------------------- PRESET Screen State & Controls --- */
+#define SAVE_HOLD_MS      450u
+#define PRESET_CONFIRM_MS 3000u
+static uint8_t home_prev_screen = SCR_HOME;
+static uint32_t save_down_at;
+static uint8_t save_held_acted;
 
-typedef char save_log_hdr_chk_t[sizeof(save_log_hdr_t) == 16u ? 1 : -1];
-typedef char save_log_fits_chk_t[(sizeof(save_log_hdr_t) + sizeof(patch_t) + sizeof(arp_saved_t) <= SAVE_LOG_SLOT_SZ) ? 1 : -1];
+static uint8_t preset_cursor = 1u; /* 0 = 00 INIT PATCH, 1..64 = user slots 0..63 */
+static uint8_t preset_confirm;     /* 0 = none, 1 = overwrite armed, 2 = clear armed */
+static uint32_t preset_confirm_at;
+static uint8_t preset_renaming;
+static uint8_t preset_ren_pos;     /* 0..13 */
+static char preset_ren_buf[16];
 
-static uint8_t save_log_buf[SAVE_LOG_SLOT_SZ];
-static uint32_t save_log_sec, save_log_slot, save_log_seq;
-#ifdef PLAT_HOST
-static uint32_t dbg_save_erases, dbg_save_writes;
-#endif
+static const char PRESET_ALPHA[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+/";
+#define PRESET_ALPHA_N ((int)(sizeof(PRESET_ALPHA) - 1u))
 
-static uint32_t save_crc32(const void *p, uint32_t n)
+static int preset_alpha_idx(char c)
 {
-    static const uint32_t T[16] = {
-        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
-    const uint8_t *b = (const uint8_t *)p;
-    uint32_t c = 0xFFFFFFFFu;
-    while (n--) {
-        c ^= *b++;
-        c = (c >> 4) ^ T[c & 15u];
-        c = (c >> 4) ^ T[c & 15u];
-    }
-    return ~c;
-}
-
-static int save_log_range_erased(uint32_t off, uint32_t len)
-{
-    const uint8_t *p = plat_data(off);
-    uint32_t i;
-    if (!p) return 0;
-    for (i = 0; i < len; i++)
-        if (p[i] != 0xFFu) return 0;
-    return 1;
-}
-
-static int save_log_parse_slot(const uint8_t *raw, save_log_hdr_t *h)
-{
-    uint32_t i, total;
-    if (!raw) return 0;
-    for (i = 0; i < sizeof *h; i++) ((uint8_t *)h)[i] = raw[i];
-    if (h->magic != SAVE_LOG_MAGIC || h->seq == 0u) return 0;
-    if (h->patch_len > sizeof(patch_t) || h->arp_len > sizeof(arp_saved_t)) return 0;
-    total = (uint32_t)sizeof(*h) + (uint32_t)h->patch_len + (uint32_t)h->arp_len;
-    if (total > SAVE_LOG_SLOT_SZ) return 0;
-    return save_crc32(raw + 8u, total - 8u) == h->crc;
-}
-
-static uint32_t save_log_pack_cur(uint32_t seq)
-{
-    save_log_hdr_t h;
-    arp_saved_t as;
-    uint32_t i, off = 0u, total = (uint32_t)sizeof(h) + (uint32_t)sizeof(patch) + (uint32_t)sizeof(as);
-    arp_pack(&as);
-    for (i = 0; i < SAVE_LOG_SLOT_SZ; i++) save_log_buf[i] = 0xFFu;
-    h.magic = SAVE_LOG_MAGIC;
-    h.crc = 0u;
-    h.seq = seq;
-    h.patch_len = (uint16_t)sizeof(patch);
-    h.arp_len = (uint16_t)sizeof(as);
-    for (i = 0; i < sizeof h; i++) save_log_buf[off++] = ((const uint8_t *)&h)[i];
-    for (i = 0; i < sizeof patch; i++) save_log_buf[off++] = ((const uint8_t *)&patch)[i];
-    for (i = 0; i < sizeof as; i++) save_log_buf[off++] = ((const uint8_t *)&as)[i];
-    h.crc = save_crc32(save_log_buf + 8u, total - 8u);
-    for (i = 0; i < sizeof h; i++) save_log_buf[i] = ((const uint8_t *)&h)[i];
-    return total;
-}
-
-/* Commit-last write: program the tail page (> 256 B) first, then page 0 (header + CRC) last so a power loss
- * mid-write never looks valid. Each 256-byte page program takes ~0.6 ms with IRQs restored between pages. */
-static int save_log_write_slot(uint32_t off, uint32_t total)
-{
-    const uint8_t *rd;
-    uint32_t i;
-    if (total > 256u) {
-        if (plat_data_write(off + 256u, save_log_buf + 256u, total - 256u) != 0)
-            return -1;
-        if (plat_data_write(off, save_log_buf, 256u) != 0)
-            return -1;
-    } else {
-        if (plat_data_write(off, save_log_buf, total) != 0)
-            return -1;
-    }
-    rd = plat_data(off);
-    if (!rd) return -1;
-    for (i = 0; i < total; i++)
-        if (rd[i] != save_log_buf[i]) return -1;
+    int i;
+    for (i = 0; i < PRESET_ALPHA_N; i++)
+        if (PRESET_ALPHA[i] == c) return i;
     return 0;
 }
 
-static void save_log_boot_load(void)
+static void preset_fmt_num(char out[4], uint8_t n)
 {
-    uint32_t sec, slot, best_sec = 0u, best_slot = 0u, best_seq = 0u;
-    save_log_hdr_t best_h = {0};
-    save_log_sec = 0u;
-    save_log_slot = 0u;
-    save_log_seq = 0u;
-#ifdef PLAT_HOST
-    dbg_save_erases = 0u;
-    dbg_save_writes = 0u;
-#endif
-    for (sec = 0; sec < SAVE_LOG_NSEC; sec++) {
-        for (slot = 0; slot < SAVE_LOG_SLOTS; slot++) {
-            save_log_hdr_t h;
-            const uint8_t *raw = plat_data(SAVE_LOG_SECS[sec] + slot * SAVE_LOG_SLOT_SZ);
-            if (save_log_parse_slot(raw, &h) && h.seq >= best_seq) {
-                best_seq = h.seq;
-                best_sec = sec;
-                best_slot = slot;
-                best_h = h;
+    out[0] = (char)('0' + (n / 10u));
+    out[1] = (char)('0' + (n % 10u));
+    out[2] = 0;
+}
+
+static void preset_enter_rename(uint8_t idx0)
+{
+    preset_hdr_t h;
+    uint32_t i, n = 0u;
+    if (!preset_slot_read_hdr(idx0, &h)) { app_say("EMPTY", "SLOT"); return; }
+    while (n < PRESET_NAME_MAX && h.name[n]) { preset_ren_buf[n] = h.name[n]; n++; }
+    for (i = n; i < PRESET_NAME_MAX; i++) preset_ren_buf[i] = ' ';
+    preset_ren_buf[PRESET_NAME_MAX] = 0;
+    preset_ren_pos = 0u;
+    preset_renaming = 1u;
+    preset_confirm = 0u;
+}
+
+static void preset_screen_save_btn(uint32_t now)
+{
+    char nbuf[4];
+    if (preset_renaming) {
+        if (preset_cursor >= 1u && preset_cursor <= PRESET_COUNT) {
+            uint8_t idx0 = (uint8_t)(preset_cursor - 1u);
+            if (preset_slot_rename(idx0, preset_ren_buf) == 0) {
+                preset_hdr_t h;
+                if (active_preset_slot == preset_cursor) save_log_save();
+                if (preset_slot_read_hdr(idx0, &h)) app_say("RENAMED", h.name);
+                else app_say("RENAMED", "");
+            } else {
+                app_say("RENAME", "FAILED");
             }
         }
-    }
-    if (best_seq > 0u) {
-        const uint8_t *raw = plat_data(SAVE_LOG_SECS[best_sec] + best_slot * SAVE_LOG_SLOT_SZ);
-        arp_saved_t as;
-        uint32_t i;
-        for (i = 0; i < sizeof patch; i++) ((uint8_t *)&patch)[i] = 0;
-        for (i = 0; i < best_h.patch_len; i++) ((uint8_t *)&patch)[i] = raw[sizeof(save_log_hdr_t) + i];
-        for (i = 0; i < sizeof as; i++) ((uint8_t *)&as)[i] = 0;
-        for (i = 0; i < best_h.arp_len; i++) ((uint8_t *)&as)[i] = raw[sizeof(save_log_hdr_t) + best_h.patch_len + i];
-        patch_apply_loaded((int)best_h.patch_len);
-        arp_apply_loaded(&as, (int)best_h.arp_len);
-        save_log_sec = best_sec;
-        save_log_slot = best_slot;
-        save_log_seq = best_seq;
-        /* Pre-erase standby sectors here in app_init() (before audio DMA starts) so runtime SAVEs never erase. */
-        for (sec = 0; sec < SAVE_LOG_NSEC; sec++) {
-            if (sec == best_sec) continue;
-            if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
-                plat_data_erase(SAVE_LOG_SECS[sec]);
-        }
+        preset_renaming = 0u;
         return;
     }
-
-    /* No CRL1 log yet: check legacy plat_store OBJ_PATCH / OBJ_ARP (v0.8.0 upgrade path). */
+    if (preset_cursor == 0u) {
+        preset_confirm = 0u;
+        app_say("CANNOT", "SAVE INIT");
+        return;
+    }
     {
-        arp_saved_t as;
-        int pn = plat_store_load(OBJ_PATCH, &patch, sizeof patch);
-        int an = plat_store_load(OBJ_ARP, &as, sizeof as);
-        int had_legacy = (pn > 0 && patch.magic == PATCH_MAGIC) || (an > 0 && as.magic == ARP_SAVED_MAGIC);
-        patch_apply_loaded(pn);
-        arp_apply_loaded(&as, an);
-        if (had_legacy) {
-            uint32_t total = save_log_pack_cur(1u);
-            if (plat_data_erase(SAVE_LOG_SECS[0]) == 0 && save_log_write_slot(SAVE_LOG_SECS[0], total) == 0) {
-                save_log_sec = 0u;
-                save_log_slot = 0u;
-                save_log_seq = 1u;
-                for (sec = 1u; sec < SAVE_LOG_NSEC; sec++)
-                    if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
-                        plat_data_erase(SAVE_LOG_SECS[sec]);
-            }
-        } else {
-            for (sec = 0; sec < SAVE_LOG_NSEC; sec++)
-                if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
-                    plat_data_erase(SAVE_LOG_SECS[sec]);
+        uint8_t idx0 = (uint8_t)(preset_cursor - 1u);
+        preset_hdr_t h;
+        int occ = preset_slot_read_hdr(idx0, &h);
+        preset_fmt_num(nbuf, preset_cursor);
+        if (preset_confirm == 2u) {
+            preset_confirm = 0u;
+            if (preset_slot_clear(idx0) == 0) app_say("CLEARED", nbuf);
+            else app_say("CLEAR", "FAILED");
+            return;
         }
+        if (preset_confirm == 1u || !occ) {
+            const char *keep_name = (occ && h.name[0]) ? h.name : 0;
+            preset_confirm = 0u;
+            if (preset_slot_store_cur(idx0, keep_name) == 0) {
+                save_log_save();
+                patch_dirty = 0u;
+                app_say("STORED", active_preset_name);
+            } else {
+                app_say("STORE", "FAILED");
+            }
+            return;
+        }
+        /* Occupied slot: require confirmation press */
+        preset_confirm = 1u;
+        preset_confirm_at = now;
     }
 }
 
-static int save_log_save(void)
+static int input_preset(uint32_t k, int32_t e)
 {
-    uint32_t next_seq = save_log_seq + 1u;
-    uint32_t total = save_log_pack_cur(next_seq);
-    uint32_t payload_len = total - (uint32_t)sizeof(save_log_hdr_t);
-    uint32_t start_idx, k, target_sec = 0u, target_slot = 0u;
-    int found = 0;
-
-    /* Skip flash write completely if the exact patch + arp state is already the latest saved record. */
-    if (save_log_seq > 0u) {
-        const uint8_t *cur = plat_data(SAVE_LOG_SECS[save_log_sec] + save_log_slot * SAVE_LOG_SLOT_SZ);
-        save_log_hdr_t h;
-        if (save_log_parse_slot(cur, &h) && h.patch_len == sizeof(patch) && h.arp_len == sizeof(arp_saved_t)) {
+    uint32_t now = plat_ms();
+    if (!e) return 0;
+    if (preset_renaming) {
+        if (k == EN_K1) {
+            preset_ren_pos = (uint8_t)clampi((int32_t)preset_ren_pos + e, 0, (int32_t)PRESET_NAME_MAX - 1);
+        } else if (k == EN_K2 || k == EN_PRESET) {
+            int cur = preset_alpha_idx(preset_ren_buf[preset_ren_pos]);
+            int next = (cur + (int)e) % PRESET_ALPHA_N;
+            if (next < 0) next += PRESET_ALPHA_N;
+            preset_ren_buf[preset_ren_pos] = PRESET_ALPHA[next];
+        } else if (k == EN_K3) {
+            preset_ren_buf[preset_ren_pos] = ' ';
+            if (e < 0 && preset_ren_pos > 0u) preset_ren_pos--;
+        } else if (k == EN_K4) {
             uint32_t i;
-            int same = 1;
-            for (i = 0; i < payload_len; i++) {
-                if (cur[sizeof(save_log_hdr_t) + i] != save_log_buf[sizeof(save_log_hdr_t) + i]) {
-                    same = 0;
-                    break;
-                }
+            for (i = preset_ren_pos; i < PRESET_NAME_MAX; i++) preset_ren_buf[i] = ' ';
+        }
+        return 0;
+    }
+    if (k == EN_PRESET || k == EN_K1) {
+        preset_cursor = (uint8_t)clampi((int32_t)preset_cursor + e, 0, (int32_t)PRESET_COUNT);
+        preset_confirm = 0u;
+    } else if (k == EN_ALGO) {
+        /* Jump by banks of 8 slots: 0 -> 1 -> 9 -> 17 -> ... -> 57 */
+        int32_t cur = (int32_t)preset_cursor;
+        int32_t bank = cur == 0 ? (e > 0 ? 0 : -1) : ((cur - 1) / 8 + (e > 0 ? 1 : -1));
+        if (bank < 0) preset_cursor = 0u;
+        else if (bank > 7) preset_cursor = 57u;
+        else preset_cursor = (uint8_t)(bank * 8 + 1);
+        preset_confirm = 0u;
+    } else if (k == EN_K2) {
+        preset_confirm = 0u;
+        if (e > 0) {
+            if (preset_cursor == 0u) {
+                preset_load_init_live();
+                app_say("LOADED", "INIT PATCH");
+            } else if (preset_slot_load_live((uint8_t)(preset_cursor - 1u)) == 0) {
+                app_say("LOADED", active_preset_name);
+            } else {
+                app_say("EMPTY", "SLOT");
             }
-            if (same) return 0;
+        } else if (pb_valid) {
+            patch_t np = pb_patch;
+            np.tempo_bpm = patch.tempo_bpm;
+            np.clock_source = patch.clock_source;
+            np.midi_channel = patch.midi_channel;
+            preset_apply_state(&np, &pb_arp, pb_slot, pb_name);
+            qr_capture_cur();
+            app_say("REVERTED", "");
+        }
+    } else if (k == EN_K3) {
+        if (preset_cursor == 0u) app_say("CANNOT", "RENAME INIT");
+        else preset_enter_rename((uint8_t)(preset_cursor - 1u));
+    } else if (k == EN_K4) {
+        if (preset_cursor >= 1u && preset_cursor <= PRESET_COUNT) {
+            preset_hdr_t h;
+            if (preset_slot_read_hdr((uint8_t)(preset_cursor - 1u), &h)) {
+                preset_confirm = 2u;
+                preset_confirm_at = now;
+            } else {
+                app_say("EMPTY", "SLOT");
+            }
         }
     }
-
-    start_idx = (save_log_seq > 0u) ? ((save_log_sec * SAVE_LOG_SLOTS + save_log_slot + 1u) % (SAVE_LOG_NSEC * SAVE_LOG_SLOTS)) : 0u;
-    for (k = 0; k < SAVE_LOG_NSEC * SAVE_LOG_SLOTS; k++) {
-        uint32_t idx = (start_idx + k) % (SAVE_LOG_NSEC * SAVE_LOG_SLOTS);
-        uint32_t sec = idx / SAVE_LOG_SLOTS;
-        uint32_t slot = idx % SAVE_LOG_SLOTS;
-        if (save_log_range_erased(SAVE_LOG_SECS[sec] + slot * SAVE_LOG_SLOT_SZ, SAVE_LOG_SLOT_SZ)) {
-            target_sec = sec;
-            target_slot = slot;
-            found = 1;
-            break;
-        }
-    }
-    if (!found) {
-        /* All 32 slots filled in one continuous session: recycle the oldest non-active sector. */
-        target_sec = (save_log_sec + 1u) % SAVE_LOG_NSEC;
-        target_slot = 0u;
-        if (plat_data_erase(SAVE_LOG_SECS[target_sec]) != 0)
-            return -1;
-#ifdef PLAT_HOST
-        dbg_save_erases++;
-#endif
-    }
-    if (save_log_write_slot(SAVE_LOG_SECS[target_sec] + target_slot * SAVE_LOG_SLOT_SZ, total) != 0)
-        return -1;
-    save_log_sec = target_sec;
-    save_log_slot = target_slot;
-    save_log_seq = next_seq;
-#ifdef PLAT_HOST
-    dbg_save_writes++;
-#endif
     return 0;
 }
+
 
 
 static float step01(float cur, int32_t delta, float step)
@@ -1851,7 +1782,7 @@ static void input(void)
     }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
-        if (k == B_OCTDN || k == B_OCTUP) continue; /* handled above (single release = octave, chord = freeze) */
+        if (k == B_OCTDN || k == B_OCTUP || k == B_SAVE) continue; /* handled separately (chords / long-press) */
         if (!(btn & bit) || (ui_btn & bit)) continue;
         if (k == B_PLAY) {
             /* PLAY/STOP stops the arp and releases all held/latched notes and voices. In STEP mode it toggles
@@ -1876,25 +1807,66 @@ static void input(void)
                 app_say("REC", seq.recording ? "ON" : "OFF");
             }
         }
-        else if (k == B_SAVE) {
-            if (save_log_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
-            else app_say("SAVE", "FAILED");
-        }
         else if (k == B_FX || k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT ||
                  k == B_GLO || k == B_HOME || k == B_ARP || k == B_SEQ) {
-            if (k == B_FX) screen = SCR_FX;
+            if (k == B_HOME) { home_prev_screen = screen; screen = SCR_HOME; }
+            else if (k == B_FX) screen = SCR_FX;
             else if (k == B_SEL) screen = SCR_SEL;
             else if (k == B_ENV) screen = SCR_ENV;
             else if (k == B_LFO) screen = SCR_LFO;
             else if (k == B_EDIT) screen = SCR_EDIT;
             else if (k == B_GLO) screen = SCR_GLO; /* remembers the last GLO item (e.g. PERF) across screen switches */
-            else if (k == B_HOME) screen = SCR_HOME;
             else if (k == B_ARP) screen = SCR_ARP;
             else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP */
+            preset_renaming = 0u;
+            preset_confirm = 0u;
             touch_is_list = 0;
             last_param_at = 0;
         }
         ui_redraw = 1;
+    }
+    {   /* SAVE gestures:
+         *   HOME + SAVE        : Quick-Restore from last Quick-Save/Preset (2nd press = Undo Reload), stays on current screen
+         *   Long press SAVE    : Open PRESET browser screen (450 ms)
+         *   Short tap SAVE     : Glitch-free Quick-Save Working Patch (save_log); on SCR_PRESET, Store / Confirm / Commit Rename */
+        uint32_t save_bit = 1u << B_SAVE;
+        uint32_t home_bit = 1u << B_HOME;
+        if ((btn & save_bit) && !(ui_btn & save_bit)) {
+            if (btn & home_bit) {
+                screen = home_prev_screen;
+                preset_renaming = 0u;
+                preset_confirm = 0u;
+                qr_toggle_restore();
+                save_held_acted = 1u;
+                ui_redraw = 1;
+            } else if (screen == SCR_PRESET) {
+                preset_screen_save_btn(now);
+                save_held_acted = 1u;
+                ui_redraw = 1;
+            } else {
+                save_down_at = now;
+                save_held_acted = 0u;
+            }
+        } else if ((btn & save_bit) && !save_held_acted && now - save_down_at >= SAVE_HOLD_MS) {
+            pb_patch = patch;
+            arp_pack(&pb_arp);
+            pb_slot = active_preset_slot;
+            preset_copy_name(pb_name, active_preset_name);
+            pb_valid = 1u;
+            if (active_preset_slot >= 1u && active_preset_slot <= PRESET_COUNT)
+                preset_cursor = active_preset_slot;
+            screen = SCR_PRESET;
+            preset_confirm = 0u;
+            preset_renaming = 0u;
+            touch_is_list = 0;
+            last_param_at = 0;
+            save_held_acted = 1u;
+            ui_redraw = 1;
+        } else if (!(btn & save_bit) && (ui_btn & save_bit) && !save_held_acted) {
+            if (save_log_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
+            else app_say("SAVE", "FAILED");
+            ui_redraw = 1;
+        }
     }
     for (k = 0; k < NE; k++) {
         if ((e = plat_enc((int)k)) == 0) continue;
@@ -1913,6 +1885,7 @@ static void input(void)
         case SCR_FX: patch_dirty |= (uint8_t)input_fx(k, e); break;
         case SCR_GLO: patch_dirty |= (uint8_t)input_glo(k, e); break;
         case SCR_HOME: patch_dirty |= (uint8_t)input_home(k, e); break;
+        case SCR_PRESET: patch_dirty |= (uint8_t)input_preset(k, e); break;
         default: break;
         }
     }
@@ -1922,7 +1895,7 @@ static void input(void)
     plat_glow(1);
     {
         static const uint8_t SCR_BTN[N_SCREEN] = {
-            B_HOME, B_SEQ, B_ARP, B_SEL, B_ENV, B_EDIT, B_LFO, B_FX, B_GLO
+            B_HOME, B_SEQ, B_ARP, B_SEL, B_ENV, B_EDIT, B_LFO, B_FX, B_GLO, B_SAVE
         };
         static uint32_t arp_led_prev, arp_key_t0[NKEYS];
         uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
@@ -1930,7 +1903,7 @@ static void input(void)
         int fx2_frz = patch.fx2_freeze && fx_has_pitch_freeze(patch.fx2_algo);
         uint32_t freeze_leds = ((screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) ? fx2_frz : (fx1_frz || fx2_frz))
                              ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
-        uint32_t save_mid = (patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
+        uint32_t save_mid = (screen != SCR_PRESET && patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
         int rec_active = (seq.mode == SEQ_STEP && seq.recording);
         int editing_other_step = rec_active && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
         int hold_leds = rec_active || arp_is_holding(&arp)
@@ -6197,6 +6170,116 @@ static void draw_home_screen(void)
     draw_fx_screen(1);
 }
 
+/* PRESETS: 00 INIT PATCH + 64 user slots, direct knob control (K1 SLOT, K2 LOAD/REV, K3 RENAME, K4 CLEAR,
+ * SAVE to Store/Confirm/Commit Rename). */
+static void draw_preset_screen(void)
+{
+    char nbuf[4], hdr_r[12];
+    preset_hdr_t cur_h;
+    int cur_occ = (preset_cursor >= 1u) && preset_slot_read_hdr((uint8_t)(preset_cursor - 1u), &cur_h);
+    if (preset_cursor == 0u) {
+        str_set(hdr_r, "INIT");
+    } else {
+        preset_fmt_num(nbuf, preset_cursor);
+        str_set(hdr_r, nbuf);
+        str_append(hdr_r, "/64");
+    }
+    title(hdr_r);
+    if (preset_renaming) {
+        int32_t i;
+        char cstr[4], pstr[6];
+        preset_fmt_num(nbuf, preset_cursor);
+        cv_text(8, 6, &FONT_B, "RENAME", CR_WHITE);
+        cv_text(8, 34, &FONT_XS, "SLOT", C_GRAY);
+        cv_text(42, 34, &FONT_XS, nbuf, CR_YELLOW);
+        cv_text(74, 34, &FONT_XS, "SAVE = COMMIT", C_GRAY);
+        for (i = 0; i < (int32_t)PRESET_NAME_MAX; i++) {
+            int32_t cx = 11 + i * 16, cy = 62;
+            int on = (i == (int32_t)preset_ren_pos);
+            char ch[2];
+            ch[0] = preset_ren_buf[i];
+            ch[1] = 0;
+            if (on) cv_rect(cx, cy, 14, 24, CR_YELLOW);
+            else outline(cx, cy, 14, 24, C_LINE);
+            cv_text(cx + 3, cy + 5, &FONT_S, ch, on ? C_BLACK : CR_WHITE);
+            if (on) cv_rect(cx + 2, cy + 27, 10, 2, CR_YELLOW);
+        }
+        /* Neighboring alphabet strip around active character */
+        {
+            int ai = preset_alpha_idx(preset_ren_buf[preset_ren_pos]);
+            int32_t d;
+            for (d = -4; d <= 4; d++) {
+                int idx = (ai + d + PRESET_ALPHA_N) % PRESET_ALPHA_N;
+                char ch[2];
+                int32_t tx = 116 + d * 22;
+                ch[0] = PRESET_ALPHA[idx] == ' ' ? '_' : PRESET_ALPHA[idx];
+                ch[1] = 0;
+                cv_text(tx, 108, &FONT_S, ch, d == 0 ? CR_YELLOW : C_GRAY);
+            }
+        }
+        itoa_dec((int32_t)preset_ren_pos + 1, pstr);
+        knob(0, "POS", (float)preset_ren_pos / (float)(PRESET_NAME_MAX - 1u), pstr);
+        if (preset_ren_buf[preset_ren_pos] == ' ') str_set(cstr, "SPC");
+        else { cstr[0] = preset_ren_buf[preset_ren_pos]; cstr[1] = 0; }
+        knob(1, "CHAR", (float)preset_alpha_idx(preset_ren_buf[preset_ren_pos]) / (float)(PRESET_ALPHA_N - 1), cstr);
+        knob(2, "DEL", 0.0f, "BKSP");
+        knob(3, "END", 0.0f, "TRIM");
+        return;
+    }
+    cv_text(8, 6, &FONT_B, "PRESETS", CR_WHITE);
+    {
+        const int32_t VIS = 7, ROW_H = 18, Y0 = 28;
+        int32_t total = (int32_t)PRESET_COUNT + 1;
+        int32_t top = (int32_t)preset_cursor - VIS / 2, i;
+        if (top > total - VIS) top = total - VIS;
+        if (top < 0) top = 0;
+        for (i = 0; i < VIS; i++) {
+            int32_t row = top + i;
+            int32_t ry = Y0 + i * ROW_H;
+            int on = (row == (int32_t)preset_cursor);
+            char line[24];
+            uint16_t fg;
+            preset_fmt_num(nbuf, (uint8_t)row);
+            str_set(line, nbuf);
+            str_append(line, " ");
+            if (row == 0) {
+                str_append(line, "INIT PATCH");
+                fg = on ? C_BLACK : CR_GREEN;
+            } else {
+                preset_hdr_t h;
+                if (preset_slot_read_hdr((uint8_t)(row - 1), &h)) {
+                    str_append(line, h.name);
+                    fg = on ? C_BLACK : ((row == (int32_t)active_preset_slot) ? CR_YELLOW : CR_WHITE);
+                } else {
+                    str_append(line, "---");
+                    fg = on ? C_BLACK : C_DIM;
+                }
+            }
+            if (on) cv_rect(6, ry, 228, ROW_H - 2, CR_YELLOW);
+            cv_text(10, ry + 2, &FONT_S, line, fg);
+            if (row > 0 && row == (int32_t)active_preset_slot)
+                cv_text(222, ry + 2, &FONT_S, "*", on ? C_BLACK : CR_GREEN);
+        }
+    }
+    if (preset_confirm != 0u) {
+        char pmsg[28];
+        uint16_t bc = (preset_confirm == 2u) ? CR_RED : CR_YELLOW;
+        preset_fmt_num(nbuf, preset_cursor);
+        str_set(pmsg, preset_confirm == 2u ? "CLEAR " : "OVERWRITE ");
+        str_append(pmsg, nbuf);
+        str_append(pmsg, "? SAVE");
+        cv_rect(6, 132, 228, 22, C_BLACK);
+        outline(6, 132, 228, 22, bc);
+        cv_text((240 - text_w(&FONT_S, pmsg)) / 2, 137, &FONT_S, pmsg, bc);
+    }
+    if (preset_cursor == 0u) str_set(nbuf, "00");
+    else preset_fmt_num(nbuf, preset_cursor);
+    knob(0, "SLOT", (float)preset_cursor / (float)PRESET_COUNT, nbuf);
+    knob_at_ex(knob_col_cx(1), KNOB_CY, KNOB_R, "LOAD", 0.0f, pb_valid ? "REV/LD" : "TURN>", 1);
+    knob(2, "RENAME", cur_occ ? 1.0f : 0.0f, cur_occ ? "EDIT" : "---");
+    knob(3, "CLEAR", preset_confirm == 2u ? 1.0f : 0.0f, cur_occ ? "DEL" : "---");
+}
+
 /* The host simulator has no device/main_fm1.c (APP_SPLASH's app_splash() is device-only, never called here),
  * so this is its own thing, not that hook: a boot splash entirely inside app.c's own state, shown identically
  * on host, web and device for BOOT_SPLASH_MS before the normal HOME screen takes over. */
@@ -6256,6 +6339,7 @@ static void draw(void)
             case SCR_LFO: draw_lfo_screen(); break;
             case SCR_FX: draw_fx_screen(0); break;
             case SCR_GLO: draw_glo_screen(); break;
+            case SCR_PRESET: draw_preset_screen(); break;
             default: draw_home_screen(); break;
             }
             draw_ctl_popup(now);
@@ -6458,6 +6542,10 @@ void app_frame(void)
         if (live_was_active && !live) ui_redraw = 1;
         live_was_active = live;
     }
+    if (preset_confirm && now - preset_confirm_at >= PRESET_CONFIRM_MS) {
+        preset_confirm = 0u;
+        ui_redraw = 1;
+    }
     {
         static uint32_t last_anim_ms;
         int immediate = ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done;
@@ -6641,6 +6729,20 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "save_erases")) *got = (int)dbg_save_erases;
     else if (!strcmp(what, "save_writes")) *got = (int)dbg_save_writes;
     else if (!strcmp(what, "save_seq")) *got = (int)save_log_seq;
+    else if (!strcmp(what, "preset_cursor")) *got = (int)preset_cursor;
+    else if (!strcmp(what, "active_preset_slot")) *got = (int)active_preset_slot;
+    else if (!strcmp(what, "preset_confirm")) *got = (int)preset_confirm;
+    else if (!strcmp(what, "preset_renaming")) *got = (int)preset_renaming;
+    else if (!strcmp(what, "qr_in_undo")) *got = (int)qr_in_undo;
+    else if (!strncmp(what, "preset_occ_", 11)) {
+        preset_hdr_t h;
+        int idx = atoi(what + 11);
+        *got = (idx >= 0 && idx < (int)PRESET_COUNT && preset_slot_read_hdr((uint8_t)idx, &h)) ? 1 : 0;
+    }
+    else if (!strcmp(what, "preset_name0_ch0")) {
+        preset_hdr_t h;
+        *got = preset_slot_read_hdr(0u, &h) ? (int)(uint8_t)h.name[0] : 0;
+    }
     else if (!strcmp(what, "any_voice_active")) *got = voice_any_active(voices);
     else if (!strcmp(what, "rt_excited")) {
         int i; *got = 0;

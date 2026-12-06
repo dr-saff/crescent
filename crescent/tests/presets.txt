@@ -1,0 +1,249 @@
+# Preset System: Quick-Save (tap SAVE), Quick-Restore + Undo (HOME+SAVE staying on screen),
+# Long-press SAVE -> PRESETS screen, 64-slot OTA-safe Flash Bank (0xE5000..0xFBFFF),
+# globals/SEQ preservation on load, 00 INIT PATCH, K2 Load/Revert, Overwrite & Clear confirm,
+# Inline Rename, reboot persistence, and live WebMIDI APP_SYSEX transport.
+#   crescent/build/host/crescent_host crescent/tests/presets.txt OUTDIR
+wait 2200
+
+# Verify all 64 slots start empty
+expect preset_occ_0 0
+expect preset_occ_1 0
+expect active_preset_slot 0
+
+# --- 1. Build Patch A: SEL osc, EDIT reso=40%, ENV GATE, ARP TURING range=3 ---
+tap EDIT
+wait 30
+expect screen 5
+turn K2 20
+wait 30
+expect filter_reso_pct 40
+tap ARP
+wait 30
+turn K4 1
+wait 30
+expect tm_range 3
+
+# Short tap SAVE -> glitch-free Quick-Save
+tap EDIT
+wait 30
+tap SAVE
+wait 30
+expect dirty 0
+expect save_seq 1
+expect save_erases 0
+
+# --- 2. Quick-Restore + Undo Reload (HOME + SAVE stays on EDIT!) ---
+turn K2 15
+wait 30
+expect filter_reso_pct 70
+expect dirty 1
+
+# Hold HOME, tap SAVE -> restores 40% reso AND stays on EDIT (screen 5)!
+press HOME
+wait 30
+tap SAVE
+wait 30
+release HOME
+wait 30
+expect screen 5
+expect filter_reso_pct 40
+expect qr_in_undo 1
+expect dirty 0
+
+# 2nd HOME + SAVE -> Undo Reload back to 70% reso, still on EDIT!
+press HOME
+wait 30
+tap SAVE
+wait 30
+release HOME
+wait 30
+expect screen 5
+expect filter_reso_pct 70
+expect qr_in_undo 0
+expect dirty 1
+
+# Reload back to clean 40% before storing Patch A
+press HOME
+wait 30
+tap SAVE
+wait 30
+release HOME
+wait 30
+expect filter_reso_pct 40
+
+# --- 3. Long-press SAVE (>= 450 ms) opens PRESETS screen (screen 9) ---
+press SAVE
+wait 500
+release SAVE
+wait 30
+expect screen 9
+expect preset_cursor 1
+
+# Store Patch A into empty slot 01 (immediate store, default name "PRESET 01")
+tap SAVE
+wait 30
+expect preset_occ_0 1
+expect active_preset_slot 1
+expect dirty 0
+
+# --- 4. Set globals (TEMPO=140, MIDI CH=4) & a SEQ STEP pattern (excluded from presets) ---
+tap GLO
+wait 30
+# Default glo_item is GLO_TEMPO (5): +20 clicks -> 140 BPM
+turn K4 20
+wait 30
+expect tempo 140
+# Scroll PRESET to GLO_MIDICH (2): from 5 -> 2 is -3
+turn PRESET -3
+wait 30
+expect glo_item 2
+turn K4 3
+wait 30
+expect midi_channel 3
+
+# Program a 4-step SEQ pattern with a note on step 0 (SEQ defaults to STEP mode = 1)
+tap SEQ
+wait 30
+expect seq_mode 1
+turn SELECT -4
+wait 30
+expect seq_length 4
+tap REC
+wait 30
+tapkey 0
+wait 30
+tap REC
+wait 30
+expect seq_cursor_note 53
+
+# --- 5. Build Patch B (EDIT reso=80%, ARP tm_range=4) and store to slot 02 ---
+tap EDIT
+wait 30
+turn K2 20
+wait 30
+expect filter_reso_pct 80
+tap ARP
+wait 30
+turn K4 1
+wait 30
+expect tm_range 4
+
+press SAVE
+wait 500
+release SAVE
+wait 30
+expect screen 9
+# Move cursor from slot 01 -> slot 02 and store Patch B
+turn K1 1
+wait 30
+expect preset_cursor 2
+tap SAVE
+wait 30
+expect preset_occ_1 1
+expect active_preset_slot 2
+wait 1000
+shot preset_list.ppm
+
+# --- 6. Load slot 01 (Patch A) with K2 +1: Synth+Arp restored, globals & SEQ UNTOUCHED! ---
+turn K1 -1
+wait 30
+expect preset_cursor 1
+turn K2 1
+wait 30
+expect filter_reso_pct 40
+expect tm_range 3
+expect active_preset_slot 1
+# Verify globals & SEQ stayed completely untouched
+expect tempo 140
+expect midi_channel 3
+expect seq_mode 1
+expect seq_length 4
+expect seq_cursor_note 53
+
+# --- 7. Revert with K2 -1 back to pre-browse Patch B ---
+turn K2 -1
+wait 30
+expect filter_reso_pct 80
+expect tm_range 4
+expect tempo 140
+
+# --- 8. Load 00 INIT PATCH: resets Synth+Arp to defaults, keeps globals & SEQ! ---
+turn K1 -1
+wait 30
+expect preset_cursor 0
+turn K2 1
+wait 30
+expect filter_reso_pct 0
+expect tm_range 2
+expect active_preset_slot 0
+expect tempo 140
+expect midi_channel 3
+expect seq_cursor_note 53
+
+# --- 9. Overwrite confirmation on occupied slot 01 ---
+turn K1 1
+wait 30
+expect preset_cursor 1
+tap SAVE
+wait 30
+expect preset_confirm 1
+wait 1000
+shot preset_overwrite.ppm
+tap SAVE
+wait 30
+expect preset_confirm 0
+expect active_preset_slot 1
+
+# --- 10. Inline Rename slot 01: change first char 'P' (idx 16) -> 'Q' (idx 17, ASCII 81) ---
+turn K3 1
+wait 30
+expect preset_renaming 1
+turn K2 1
+wait 30
+wait 1000
+shot preset_rename.ppm
+tap SAVE
+wait 30
+expect preset_renaming 0
+expect preset_name0_ch0 81
+
+# --- 11. Clear confirmation on slot 02 ---
+turn K1 1
+wait 30
+expect preset_cursor 2
+turn K4 1
+wait 30
+expect preset_confirm 2
+wait 1000
+shot preset_clear.ppm
+tap SAVE
+wait 30
+expect preset_confirm 0
+expect preset_occ_1 0
+
+# --- 12. Reboot persistence: slot 01 (renamed), slot 02 (cleared), and globals survive! ---
+reboot
+wait 2200
+expect preset_occ_0 1
+expect preset_occ_1 0
+expect preset_name0_ch0 81
+expect active_preset_slot 1
+expect tempo 140
+expect midi_channel 3
+
+# --- 13. Live APP_SYSEX protocol check (INFO, LOAD INIT, CLEAR slot 0) ---
+sysex_out
+# CMD 0x01 INFO, seq 0x01
+sysex F0 7D 43 52 01 01 F7
+# Expect reply cmd 0x41, seq 0x01 (header checked via sysex_out + CLEAR verifies mutation)
+sysex_out
+# CMD 0x07 LOAD(0xFE = INIT), seq 0x02 -> pack7([0xFE]) = 01 7E
+sysex F0 7D 43 52 07 02 01 7E F7
+wait 30
+expect active_preset_slot 0
+# CMD 0x09 CLEAR(0x00), seq 0x03 -> pack7([0x00]) = 00 00
+sysex F0 7D 43 52 09 03 00 00 F7
+wait 30
+expect preset_occ_0 0
+# Reply for CLEAR(0) ok: cmd=0x49, seq=0x03, body=[0x00, 0x00] -> pack7=[0x00, 0x00, 0x00]
+expect_sysex F0 7D 43 52 49 03 00 00 00 F7

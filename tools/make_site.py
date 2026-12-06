@@ -299,9 +299,13 @@ def main(app, pkg, version, out, prev_dir=None):
     sampler_src = SRC / "web" / "sampler"
     if sampler_src.is_dir():
         shutil.copytree(sampler_src, out / "sampler")
-    # Cookie-free GoatCounter analytics across landing, manual, emulator, and sample manager (installer already includes it)
+    presets_src = SRC / "web" / "presets"
+    if presets_src.is_dir():
+        shutil.copytree(presets_src, out / "presets")
+    # Cookie-free GoatCounter analytics across landing, manual, emulator, sample manager, and preset manager (installer already includes it)
     gc_tag = '<script data-goatcounter="https://dr-saff.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>\n</body>'
-    for hp in (out / "index.html", out / "manual" / "index.html", out / "emu" / "index.html", out / "sampler" / "index.html"):
+    for hp in (out / "index.html", out / "manual" / "index.html", out / "emu" / "index.html",
+               out / "sampler" / "index.html", out / "presets" / "index.html"):
         if hp.exists():
             txt = hp.read_text(encoding="utf-8")
             if "goatcounter" not in txt and "</body>" in txt:
@@ -315,7 +319,7 @@ def main(app, pkg, version, out, prev_dir=None):
     (out / ".nojekyll").write_text("")
     prev_msg = f" (+{len(releases) - 1} prev)" if len(releases) > 1 else ""
     print(f"site: {out}: index.html, install/ ({product}), {'manual/, ' if manual.exists() else ''}emu/, "
-          f"{'sampler/, ' if sampler_src.is_dir() else ''}words/, "
+          f"{'sampler/, ' if sampler_src.is_dir() else ''}{'presets/, ' if presets_src.is_dir() else ''}words/, "
           f"{''.join(d + '/, ' for d in dict.fromkeys(p.split('/')[0] for p in tools if '/' in p))}firmware/{name} ({len(raw)} B){prev_msg}"
           f"{f', firmware/{res_name}' if res_src.exists() else ''}")
 
