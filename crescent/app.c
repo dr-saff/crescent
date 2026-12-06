@@ -5045,42 +5045,52 @@ static void draw_fx_pingpong(int slot)
     }
 }
 
-/* TAPE DELAY: minimalistic dual reel-to-reel transport with spinning spools (speed tracks delay time),
- * bottom tape ribbon across a central playback head, flutter deflection & oxide grit scaling with WEAR,
- * and electric green/yellow glow on feedback and live echoes. */
+/* TAPE DELAY: closed endless tape loop wrapping around two counter-rotating reels with separate Write (left)
+ * and Read (right) magnetic heads that slide closer together as TIME shortens, return-loop brightness scaling
+ * with FEEDBACK, and WEAR-driven ribbon flutter/oxide grit. */
 static void draw_fx_tape_delay(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     uint8_t tm = (fx_slot_dist(slot) == TAPE_SYNC) ? TAPE_SYNC : TAPE_FREE;
-    float time_s = fx_td_time_s(tm, fx_slot_k_eff(slot, 0), patch.tempo_bpm);
+    float time01 = fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f);
+    float time_s = fx_td_time_s(tm, time01, patch.tempo_bpm);
     float fb = fm_clampf(fx_slot_k_eff(slot, 1), 0.0f, 1.0f);
     float wear = fm_clampf(fx_slot_k_eff(slot, 2), 0.0f, 1.0f);
     float tone = fm_clampf(fx_slot_k_eff(slot, 3), 0.0f, 1.0f);
     int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
+    int live_in = fs->env_in > 0.004f;
+    int live_wet = fs->env_wet > 0.004f;
     float env = fm_sqrtf(fm_clampf((fs->env_wet + fs->env_in) * 6.0f, 0.0f, 1.0f));
-    const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 - 8;
-    const int32_t lx = 72, rx = 168, R = 25, r_hub = 7;
-    const int32_t head_y = FX_VIZ_Y1 - 11;
-    const int32_t pack_r = r_hub + 5 + (int32_t)(fb * 11.0f);
+    const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 - 4;
+    const int32_t lx = 68, rx = 172, R = 24, r_hub = 7;
+    const int32_t head_y = FX_VIZ_Y1 - 12;
+    const int32_t top_y = cy - R;
+    const int32_t pack_r = r_hub + 5 + (int32_t)(fb * 9.0f);
+    /* Head separation scales smoothly with TIME: close together when short, wide apart when long */
+    const int32_t half_sep = 8 + (int32_t)fm_floorf(time01 * 32.0f + 0.5f);
+    const int32_t wx = 120 - half_sep; /* Write head center (left) */
+    const int32_t rxh = 120 + half_sep; /* Read head center (right) */
     float speed = 0.75f / (0.12f + time_s);
-    float ang = fx_wet_phase[slot] * speed;
+    float ang = -fx_wet_phase[slot] * speed; /* CCW rotation: top runs R->L, bottom runs L->R */
     int32_t s_idx, i, x;
     uint16_t tape_col = (fb > 0.85f && live) ? CR_GREEN
                       : (live ? CR_YELLOW : (tone > 0.45f ? CR_YELLOW_DIM : C_DIM));
-    uint16_t reel_col = live ? CR_YELLOW : CR_YELLOW_DIM;
+    uint16_t loop_col = (fb > 0.85f && live) ? CR_GREEN_DIM
+                      : (fb > 0.30f ? (live ? CR_YELLOW_DIM : C_GRAY) : C_DIM);
+    uint16_t reel_col = live ? CR_YELLOW_DIM : C_GRAY;
 
-    /* Draw left & right reels (outer flange, inner tape pack ring, center hub, 3 rotating spokes) */
+    /* 1. Draw left & right reels (outer flange, inner tape pack ring, hub, 3 rotating spokes) */
     for (s_idx = 0; s_idx < 2; s_idx++) {
         int32_t cx = s_idx == 0 ? lx : rx;
         float a0 = ang + (s_idx ? 0.55f : 0.0f);
-        for (i = 0; i < 120; i++) {
-            float a = FM_TWO_PI * (float)i / 120.0f;
+        for (i = 0; i < 96; i++) {
+            float a = FM_TWO_PI * (float)i / 96.0f;
             float ca = fm_cosf(a), sa = fm_sinf(a);
-            fx_pset(cx + (int32_t)fm_floorf((float)R * ca + 0.5f),
-                    cy + (int32_t)fm_floorf((float)R * sa + 0.5f), reel_col);
+            fx_pset(cx + (int32_t)fm_floorf((float)(R - 1) * ca + 0.5f),
+                    cy + (int32_t)fm_floorf((float)(R - 1) * sa + 0.5f), reel_col);
             if ((i % 3) == 0) {
                 fx_pset(cx + (int32_t)fm_floorf((float)pack_r * ca + 0.5f),
-                        cy + (int32_t)fm_floorf((float)pack_r * sa + 0.5f), tape_col);
+                        cy + (int32_t)fm_floorf((float)pack_r * sa + 0.5f), loop_col);
             }
             if ((i & 3) == 0) {
                 fx_pset(cx + (int32_t)fm_floorf((float)r_hub * ca + 0.5f),
@@ -5092,37 +5102,91 @@ static void draw_fx_tape_delay(int slot)
             float ca = fm_cosf(a), sa = fm_sinf(a);
             cv_line(cx + (int32_t)fm_floorf((float)(r_hub + 2) * ca + 0.5f),
                     cy + (int32_t)fm_floorf((float)(r_hub + 2) * sa + 0.5f),
-                    cx + (int32_t)fm_floorf((float)(R - 3) * ca + 0.5f),
-                    cy + (int32_t)fm_floorf((float)(R - 3) * sa + 0.5f),
+                    cx + (int32_t)fm_floorf((float)(R - 4) * ca + 0.5f),
+                    cy + (int32_t)fm_floorf((float)(R - 4) * sa + 0.5f),
                     live ? CR_WHITE : C_GRAY);
         }
     }
 
-    /* Guide rollers & tape path from reels down across central playback head */
-    cv_line(lx - 15, cy + 20, lx - 6, head_y, tape_col);
-    cv_line(rx + 15, cy + 20, rx + 6, head_y, tape_col);
+    /* 2. Continuous closed tape loop wrapping AROUND both reels (top return + outer arcs + lower guides) */
+    /* Top return span (right -> left across the top of both reels, pinned cleanly at tangents) */
+    for (x = lx; x <= rx; x++) {
+        float u = (float)(x - lx) / (float)(rx - lx);
+        float win = fm_sinf(u * 3.14159265f);
+        float jit = wear * 1.6f * win * fm_sinf(u * 11.0f - fx_wet_phase[slot] * 8.0f);
+        int32_t ty = top_y + (int32_t)fm_floorf(jit + 0.5f);
+        /* Moving directional tick along the top return span (flows R -> L) */
+        int32_t phase_px = (int32_t)fm_floorf(fx_wet_phase[slot] * speed * 14.0f);
+        int32_t m = (x + phase_px) & 15;
+        uint16_t pc = (m == 0 && (live || fb > 0.25f)) ? (fb > 0.85f ? CR_GREEN : CR_YELLOW) : loop_col;
+        fx_pset(x, ty, pc);
+    }
+    /* Outer wrap arc on Left reel: top (-90 deg) -> far-left (180 deg) -> lower-left tangent (130 deg) */
+    {
+        int32_t prev_x = lx, prev_y = top_y;
+        for (i = 1; i <= 28; i++) {
+            /* Angle in screen coords (0=right, +90=down, 180=left, 270=up): sweep 270 -> 130 (CCW!) */
+            float a = (270.0f - 140.0f * ((float)i / 28.0f)) * (3.14159265f / 180.0f);
+            int32_t px = lx + (int32_t)fm_floorf((float)R * fm_cosf(a) + 0.5f);
+            int32_t py = cy + (int32_t)fm_floorf((float)R * fm_sinf(a) + 0.5f);
+            cv_line(prev_x, prev_y, px, py, loop_col);
+            prev_x = px; prev_y = py;
+        }
+        /* Lower-left diagonal drop to left guide roller */
+        cv_line(prev_x, prev_y, lx - 6, head_y, loop_col);
+    }
+    /* Outer wrap arc on Right reel: lower-right tangent (50 deg) -> far-right (0 deg) -> top (-90 deg) */
+    {
+        float a0 = 50.0f * (3.14159265f / 180.0f);
+        int32_t prev_x = rx + (int32_t)fm_floorf((float)R * fm_cosf(a0) + 0.5f);
+        int32_t prev_y = cy + (int32_t)fm_floorf((float)R * fm_sinf(a0) + 0.5f);
+        /* Lower-right diagonal rise from right guide roller */
+        cv_line(rx + 6, head_y, prev_x, prev_y, loop_col);
+        for (i = 1; i <= 28; i++) {
+            float a = (50.0f - 140.0f * ((float)i / 28.0f)) * (3.14159265f / 180.0f);
+            int32_t px = rx + (int32_t)fm_floorf((float)R * fm_cosf(a) + 0.5f);
+            int32_t py = cy + (int32_t)fm_floorf((float)R * fm_sinf(a) + 0.5f);
+            cv_line(prev_x, prev_y, px, py, loop_col);
+            prev_x = px; prev_y = py;
+        }
+    }
+    /* Guide rollers */
     cv_rect(lx - 8, head_y - 2, 4, 4, C_GRAY);
     cv_rect(rx + 4, head_y - 2, 4, 4, C_GRAY);
 
-    /* Horizontal tape ribbon with WEAR-scaled flutter wobble & oxide grit specks */
+    /* 3. Bottom active tape span across Write -> Read heads (flows L -> R, pinned at guide rollers) */
     for (x = lx - 4; x <= rx + 4; x++) {
-        float u = (float)(x - lx) / (float)(rx - lx);
-        float jit = wear * 3.5f * fm_sinf(u * 14.0f + fx_wet_phase[slot] * 9.0f)
-                  + wear * wear * 2.0f * fm_sinf(u * 37.0f - fx_wet_phase[slot] * 17.0f);
+        float u = (float)(x - (lx - 4)) / (float)((rx + 4) - (lx - 4));
+        float win = fm_sinf(u * 3.14159265f);
+        float jit = win * (wear * 3.2f * fm_sinf(u * 14.0f + fx_wet_phase[slot] * 9.0f)
+                         + wear * wear * 1.8f * fm_sinf(u * 37.0f - fx_wet_phase[slot] * 17.0f));
         int32_t ty = head_y + (int32_t)fm_floorf(jit + 0.5f);
-        uint16_t pc = tape_col;
+        int between_heads = (x >= wx && x <= rxh);
+        uint16_t pc = between_heads ? tape_col : loop_col;
+        /* Moving signal pips traveling left -> right between Write and Read heads */
+        if (between_heads && live) {
+            int32_t phase_px = (int32_t)fm_floorf(fx_wet_phase[slot] * speed * 14.0f);
+            if (((x - phase_px) & 11) == 0) pc = CR_WHITE;
+        }
         if (wear > 0.15f && ((((uint32_t)x * 2654435761u) ^ (uint32_t)(fx_wet_phase[slot] * 31.0f)) & 31u)
             < (uint32_t)(wear * 9.0f))
             pc = live ? CR_WHITE : C_GRAY;
         fx_pset(x, ty, pc);
-        if (env > 0.25f) fx_pset(x, ty - 1, fb > 0.85f ? CR_GREEN_DIM : CR_YELLOW_DIM);
+        if (between_heads && env > 0.25f)
+            fx_pset(x, ty - 1, fb > 0.85f ? CR_GREEN_DIM : CR_YELLOW_DIM);
     }
 
-    /* Central magnetic record/playback head */
-    cv_rect(112, head_y - 5, 17, 10, C_BLACK);
-    outline(112, head_y - 5, 17, 10, live ? CR_WHITE : C_GRAY);
-    cv_line(120, head_y - 4, 120, head_y + 3,
-            (live || fb > 0.90f) ? CR_GREEN : (fb > 0.45f ? CR_YELLOW : C_DIM));
+    /* 4. Dual magnetic heads: Write head (left, yellow/white gap) & Read head (right, green gap) */
+    /* Write head (left) */
+    cv_rect(wx - 6, head_y - 5, 13, 10, C_BLACK);
+    outline(wx - 6, head_y - 5, 13, 10, live_in ? CR_WHITE : C_GRAY);
+    cv_line(wx, head_y - 4, wx, head_y + 3,
+            live_in ? CR_WHITE : (live ? CR_YELLOW : CR_YELLOW_DIM));
+    /* Read head (right) */
+    cv_rect(rxh - 6, head_y - 5, 13, 10, C_BLACK);
+    outline(rxh - 6, head_y - 5, 13, 10, live_wet ? CR_WHITE : C_GRAY);
+    cv_line(rxh, head_y - 4, rxh, head_y + 3,
+            (live_wet || fb > 0.90f) ? CR_GREEN : CR_GREEN_DIM);
 }
 
 static void draw_tape_delay_knobs(int slot)
