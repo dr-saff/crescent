@@ -8,7 +8,7 @@ words = "words.tsv"
 tagline = "an OP-1-style modal synth for the FM-1 with Plaity, Ringy, Cloudy, Marbly, Raintree, and a flash sampler"
 licence = "MPL-2.0"
 author = "Dr. Saff"
-description = "Crescent turns the M-VAVE FM-1 into an OP-1-style modal polyphonic synth with live visuals and 44.1 kHz stereo USB audio. It pairs 24 Plaity (Plaits) engines, Ringy (Mutable Instruments Rings), and a flash multi-sampler with a 6-mode self-oscillating filter (bipolar env & COMB/NOTCH res, overdrive), continuous ADSR with portamento, 6-shape LFO, and 64-step poly sequencer & generative arps (Arp, Turing, Raintree, Marbly, Drone). Two Core-2 stereo FX slots run Distort, Cloudy (Reverb/Granular/Stretch/Loop/Spectral), Beady, Ping Pong, Tape Delay, Ring Mod, Ringy, and None."
+description = "Crescent turns the M-VAVE FM-1 into an OP-1-style modal polyphonic synth with live visuals and 44.1 kHz stereo USB audio. It pairs 24 Plaity (Plaits) engines, Ringy (Mutable Instruments Rings), and a flash multi-sampler with a 6-mode self-oscillating filter (bipolar env & COMB/NOTCH res, overdrive), continuous ADSR & vactrol Gate with portamento, 6-shape LFO, and 64-step poly sequencer & generative arps (Arp, Turing, Raintree, Marbly, Drone). Two Core-2 stereo FX slots run Distort, Cloudy (Reverb/Granular/Stretch/Loop/Spectral), Beady, Ping Pong, Tape Delay, Ring Mod, Ringy, and None."
 tags = ["synth", "sequencer", "sampler", "ambient", "generative", "fm"]
 install = "https://dr-saff.github.io/crescent/install/"
 site = "https://dr-saff.github.io/crescent/"
@@ -19,6 +19,7 @@ credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / H
 # The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2
 # mechanism), not folded into app.c's unity build like the template does, since there are several of them.
 o2 = ["voice.c", "seq.c", "arp.c", "fx.c"]
+unity_opt = "z"                # compile UI/control unity build at -Oz for Flash headroom (all o2 + cxx DSP stays -O2)
 
 # One SRAM budget instead of fixed 32/96/336 KiB regions -- see docs/HARDWARE_BRINGUP.md Phase 2: needed to
 # fit the vendored Plaits engines' voice arenas and the FX grain buffer in POOL on real hardware.
