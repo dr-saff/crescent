@@ -71,7 +71,7 @@ static void patch_defaults(patch_t *p)
     p->lfo_rate_hz = 2.0f; p->lfo_depth = 0.3f;
     p->lfo_asr_attack = 0.1f; p->lfo_asr_sustain = 0.2f; p->lfo_asr_release = 0.3f; p->lfo_asr_slope = 0.5f;
     p->lfo_div = LFODIV_4TH; p->lfo_tm_length = 8; p->lfo_mb_length = 8;
-    p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->reverb_send = 0.3f;
+    p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->lfo_mb_bias = 0.5f; p->reverb_send = 0.3f;
     p->fx_algo = FX_GRAIN_CLOUD;
     p->fx_dist_type = DIST_SCURVE;
     p->fx_pitch = 0;
@@ -129,8 +129,10 @@ enum { GLO_ABOUT, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VOI
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
 static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
 
-static char msg[2][24];
+static char msg[2][40];
 static uint32_t msg_until;
+static char msg_next[2][40];
+static uint32_t msg_next_dur;
 static char last_param_name[20];     /* the full name of whichever knob was last turned */
 static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
 #define PARAM_POPUP_MS 950u            /* how long the full name (and a hot list) shows before the screen title
@@ -188,7 +190,7 @@ static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING"
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
-static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "TURING", "MARBLY", "ASR", "STEPS"};
+static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "TURING", "WARBLY", "ASR", "STEPS"};
 static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
 static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
 static const float LFODIV_INV_S[N_LFODIV] = {
@@ -254,6 +256,8 @@ static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "MIDI CH", "P
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY x4", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
+static void app_say_dur(const char *a, const char *b, uint32_t dur_ms);
+static void app_say_next(const char *a, const char *b, uint32_t dur_ms);
 
 /* Active CRSB sample bank: prefer a valid user-uploaded bank in PLAT_DATA (0x9D000..0xDFFFF, 268 KiB),
  * falling back to the built-in factory bank in Flash .rodata (0 B SRAM). */
@@ -307,7 +311,7 @@ static void patch_apply_loaded(int n)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     plaits_k_stashed = 0;
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V6 && n != (int)PATCH_SIZE_V5 &&
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V7 && n != (int)PATCH_SIZE_V6 && n != (int)PATCH_SIZE_V5 &&
          n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 && n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) ||
         patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
@@ -320,8 +324,11 @@ static void patch_apply_loaded(int n)
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 ||
             n == (int)PATCH_SIZE_V4 || n == (int)PATCH_SIZE_V5)
             patch.rings_model = RINGS_MODEL_MODAL; /* saved before OSC_RINGS */
-        if (n != (int)sizeof patch)
+        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 ||
+            n == (int)PATCH_SIZE_V4 || n == (int)PATCH_SIZE_V5 || n == (int)PATCH_SIZE_V6)
             gate_defaults(&patch); /* saved before ENV GATE */
+        if (n != (int)sizeof patch)
+            patch.lfo_mb_bias = 0.5f; /* saved before WARBLY LFO BIAS */
     }
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     if (patch.rings_model >= N_RINGS_MODEL) patch.rings_model = RINGS_MODEL_MODAL;
@@ -353,6 +360,7 @@ static void patch_apply_loaded(int n)
         patch.gate_fall = fm_clampf(patch.gate_fall, 0.015f, 4.0f);
         patch.gate_hold = fm_clampf(patch.gate_hold, 0.0f, 1.0f);
         patch.gate_ring = fm_clampf(patch.gate_ring, 0.0f, 1.0f);
+        patch.lfo_mb_bias = fm_clampf(patch.lfo_mb_bias, 0.0f, 1.0f);
         patch.filter_env_amt = fm_clampf(patch.filter_env_amt, -1.0f, 1.0f);
         patch.filter_reso = (patch.filter_type == FILTER_COMB || patch.filter_type == FILTER_NOTCH)
             ? fm_clampf(patch.filter_reso, -1.0f, 1.0f)
@@ -1484,8 +1492,12 @@ static int input_lfo(uint32_t k, int32_t e)
             return 1;
         }
     }
-    if (k == EN_K4) { patch.lfo_depth = step_fine_low(patch.lfo_depth, e); touch_param("DEPTH"); return 1; }
-    /* the stepped ones alike (and as DRONE): K1 RATE, K2 the randomness (or STEPS' value), K3 LENGTH, K4 DEPTH */
+    if (k == EN_K4) {
+        patch.lfo_depth = step_fine_low(patch.lfo_depth, e);
+        touch_param(sh == LFO_MARBLES ? "SPREAD" : "DEPTH");
+        return 1;
+    }
+    /* the stepped ones alike (and as DRONE): K1 RATE, K2 randomness/value, K3 LENGTH/STEP/BIAS, K4 DEPTH/SPREAD */
     if (sh == LFO_TURING) { /* DEPTH is the module's SCALE */
         if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
         if (k == EN_K2) { patch.lfo_tm_prob = step_tm_prob(patch.lfo_tm_prob, e); touch_param("PROBABILITY"); return 1; }
@@ -1513,11 +1525,11 @@ static int input_lfo(uint32_t k, int32_t e)
         }
         return 0;
     }
-    if (sh == LFO_MARBLES) { /* as the MARBLES arp: K1 RATE (its GATES), K2 DEJA VU, K3 LENGTH; DEPTH is its SPREAD
-                              * (0 % holds still, as on the module) */
+    if (sh == LFO_MARBLES) { /* WARBLY: KA = LENGTH (1..64), K1 = RATE, K2 = DEJA VU, K3 = BIAS, K4 = SPREAD */
+        if (k == EN_ALGO && e) { patch.lfo_mb_length = (uint8_t)clampi(patch.lfo_mb_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); return 1; }
         if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
         if (k == EN_K2) { patch.lfo_mb_dejavu = step_dejavu(patch.lfo_mb_dejavu, e); touch_param("DEJA VU"); return 1; }
-        if (k == EN_K3) { patch.lfo_mb_length = (uint8_t)clampi(patch.lfo_mb_length + e, 1, MARBLES_MAX_LEN); touch_param("LENGTH"); return 1; }
+        if (k == EN_K3) { patch.lfo_mb_bias = step01(patch.lfo_mb_bias, e, 0.02f); touch_param("BIAS"); return 1; }
         return 0;
     }
     if (sh == LFO_ASR) { /* ATK, SUS (the hold at the top, a time), REL; straight ramps */
@@ -1863,8 +1875,13 @@ static void input(void)
             save_held_acted = 1u;
             ui_redraw = 1;
         } else if (!(btn & save_bit) && (ui_btn & save_bit) && !save_held_acted) {
-            if (save_log_save() == 0) { patch_dirty = 0; app_say("SAVED", ""); }
-            else app_say("SAVE", "FAILED");
+            if (save_log_save() == 0) {
+                patch_dirty = 0;
+                app_say_dur("SAVED", "(HOME+SAVE to restore)", 1000u);
+                app_say_next("long press SAVE", "to manage presets", 1600u);
+            } else {
+                app_say("SAVE", "FAILED");
+            }
             ui_redraw = 1;
         }
     }
@@ -1993,7 +2010,7 @@ static void lfo_step(void)
         marbles_rseq_set_length(&lfo_mb_seq, patch.lfo_mb_length);
         u = marbles_rseq_next(&lfo_mb_seq, patch.lfo_mb_dejavu, &lfo_mb_rng);
         lfo_mb_beat = (uint8_t)((lfo_mb_beat + 1u) % lfo_mb_seq.length);
-        lfo_step_target = marbles_shape(u, patch.lfo_depth, 0.5f) * 2.0f - 1.0f; /* DEPTH is its SPREAD */
+        lfo_step_target = marbles_shape(u, patch.lfo_depth, patch.lfo_mb_bias) * 2.0f - 1.0f; /* SPREAD + BIAS */
     }
 }
 
@@ -2952,14 +2969,47 @@ static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, 
     else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
 }
 
+/* Evaluates a point and outward unit normal on the unified Marbly track:
+ *   S == 0 (L <= 16): pure circle centered at (cx_r, wy) of radius R.
+ *   S > 0  (L > 16):  single continuous stadium/conveyor belt with right semicircle at (cx_r, wy),
+ *                     left semicircle at (cx_r - S, wy) (extending smoothly off-screen left for long
+ *                     sequences), and top/bottom straight conveyor rails of length S.
+ * Distance d is in [0, P) clockwise starting from 3 o'clock (d = 0) on the right semicircle. */
+static void mb_track_pt(float d, float R, float S, float cx_r, float wy,
+                        float *bx, float *by, float *nx, float *ny, int *on_right_cap)
+{
+    const float HALF_PI = 0.5f * FM_PI;
+    const float Q = HALF_PI * R;
+    const float P = FM_TWO_PI * R + 2.0f * S;
+    float dd = d - fm_floorf(d / P) * P;
+    *on_right_cap = 0;
+    if (dd < Q) {
+        float a = dd / R;
+        *bx = cx_r; *by = wy; *nx = fm_cosf(a); *ny = fm_sinf(a);
+        *on_right_cap = 1;
+    } else if (dd < Q + S) {
+        float t = dd - Q;
+        *bx = cx_r - t; *by = wy; *nx = 0.0f; *ny = 1.0f;
+    } else if (dd < 3.0f * Q + S) {
+        float a = HALF_PI + (dd - (Q + S)) / R;
+        *bx = cx_r - S; *by = wy; *nx = fm_cosf(a); *ny = fm_sinf(a);
+    } else if (dd < 3.0f * Q + 2.0f * S) {
+        float t = dd - (3.0f * Q + S);
+        *bx = cx_r - S + t; *by = wy; *nx = 0.0f; *ny = -1.0f;
+    } else {
+        float a = 1.5f * FM_PI + (dd - (3.0f * Q + 2.0f * S)) / R;
+        *bx = cx_r; *by = wy; *nx = fm_cosf(a); *ny = fm_sinf(a);
+        *on_right_cap = 1;
+    }
+}
+
 /* MARBLY visualization:
- *   Left:  spinning wheel with LENGTH compartments rotating in rhythm with tempo; populated gate compartments
- *          hold yellow marbles while rests stay empty. Fired marbles leave an empty socket from 3 o'clock to
- *          6 o'clock, where a fresh marble drops from the center hub into the socket (and likewise when
- *          randomness or GATES adds/removes slots).
+ *   Left:  single continuous rotating track holding all LENGTH compartments — a classic circle for LENGTH <= 16,
+ *          morphing seamlessly into a horizontal stadium/conveyor belt for LENGTH 17..64 (extending off-screen
+ *          left for very long sequences) while keeping the center feeder hub and 3 o'clock launch chute anchored
+ *          inside the right semicircle.
  *   Right: compact vertical chromatic column (uniform-width white/black tiles, high notes at top, low at bottom)
- *          that scrolls and zooms to match the selected notes, BIAS, and SPREAD. Held-pool notes get left-facing
- *          intake mouths; marbles arc into the target tile and flash it green on impact. */
+ *          that scrolls and zooms to match the selected notes, BIAS, and SPREAD. */
 static void draw_marbles(void)
 {
     static const uint8_t IS_BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
@@ -2969,9 +3019,7 @@ static void draw_marbles(void)
     static uint8_t mb_viz_inited, mb_viz_last_len;
     const float FLIGHT_LEAD = 0.72f;
     const float HALF_PI = 0.5f * FM_PI;
-    const float RELOAD_START = HALF_PI - 0.30f;
-    const float RELOAD_END   = HALF_PI + 0.30f;
-    const int32_t wx = 60, wy = 88, R = 47, r_in = 13;
+    const int32_t wy = 88, r_in = 13;
     const int32_t px_l = 214, px_r = 228, py_top = 26, py_bot = 156;
     const int32_t iy0 = py_top + 1, iy1 = py_bot, ih = iy1 - iy0;
     const int32_t tile_x = px_l + 1, tile_w = (px_r - px_l) - 1;
@@ -2989,18 +3037,37 @@ static void draw_marbles(void)
     float y_max = marbles_shape(1.0f, eff_spread, eff_bias);
     int tgt_lo, tgt_hi, vis_lo, vis_hi, n_semi;
     uint8_t cur_beat = m->started ? (uint8_t)(m->beat % L) : 0u;
-    uint8_t n_pages = (uint8_t)((L + 15u) / 16u);
-    uint8_t page = (uint8_t)(cur_beat / 16u);
-    uint8_t p_start = (uint8_t)(page * 16u);
-    uint8_t p_len = (uint8_t)(L - p_start);
-    float wheel_pos, sector_a;
+    float R_f = (L <= 16u) ? 47.0f : 45.0f;
+    int32_t R = (int32_t)R_f;
+    float S = 0.0f;
+    float cx_r_f = 60.0f;
+    int32_t wx, cx_l;
+    float P, step_arc, wheel_pos;
+    float reload_d0, reload_d1;
     int any_flying = 0;
     int32_t i;
-    uint8_t s, s_loc;
-    if (p_len > 16u) p_len = 16u;
-    if (p_len < 1u) p_len = 1u;
-    wheel_pos = m->started ? ((float)(cur_beat - p_start) + arp.clock_phase + FLIGHT_LEAD) : 0.0f;
-    sector_a = FM_TWO_PI / (float)p_len;
+    uint8_t s;
+
+    if (L > 16u) {
+        /* Keep comfortable ~16.5 px compartment spacing as the circle stretches into a conveyor belt */
+        float want_P = (float)L * 16.5f;
+        float min_P = FM_TWO_PI * R_f;
+        S = want_P > min_P ? (want_P - min_P) * 0.5f : 0.0f;
+        cx_r_f = 60.0f + fm_clampf(S * 0.55f, 0.0f, 54.0f);
+    }
+    wx = (int32_t)fm_floorf(cx_r_f + 0.5f);
+    cx_l = (int32_t)fm_floorf(cx_r_f - S + 0.5f);
+    P = FM_TWO_PI * R_f + 2.0f * S;
+    step_arc = P / (float)L;
+    wheel_pos = m->started ? ((float)cur_beat + arp.clock_phase + FLIGHT_LEAD) : 0.0f;
+    if (S <= 0.5f) {
+        reload_d0 = (HALF_PI - 0.30f) * R_f;
+        reload_d1 = (HALF_PI + 0.30f) * R_f;
+    } else {
+        /* Drop fresh marbles cleanly along the right semicircle right into 6 o'clock before entering the bottom rail */
+        reload_d0 = (HALF_PI - 0.44f) * R_f;
+        reload_d1 = HALF_PI * R_f;
+    }
 
     /* 1. Compute active target note span [tgt_lo..tgt_hi] and visible scrolling note window [vis_lo..vis_hi] */
     if (n_held > 0) {
@@ -3008,7 +3075,6 @@ static void draw_marbles(void)
         tgt_lo = (int)marbles_pick_note(sorted, n_held, y_min);
         tgt_hi = (int)marbles_pick_note(sorted, n_held, y_max);
     } else {
-        /* Idle preview before any key is pressed: 4-octave window C2..C6 responds live to BIAS & SPREAD */
         tgt_lo = 36 + (int)(y_min * 48.0f + 0.5f);
         tgt_hi = 36 + (int)(y_max * 48.0f + 0.5f);
     }
@@ -3025,48 +3091,75 @@ static void draw_marbles(void)
     if (vis_lo < 12) vis_lo = 12;
     n_semi = vis_hi - vis_lo + 1;
 
-    /* 2. Spinning wheel rim (with 3 o'clock launch opening), inner hub (6 o'clock reload opening), and radial spokes */
-    for (i = 0; i < 72; i++) {
-        float a = FM_TWO_PI * (float)i / 72.0f;
-        if (a < 0.14f || a > FM_TWO_PI - 0.14f) continue; /* 3 o'clock launch slot */
-        cv_pset(wx + (int32_t)fm_floorf((float)R * fm_cosf(a) + 0.5f),
-                wy + (int32_t)fm_floorf((float)R * fm_sinf(a) + 0.5f), C_DIM);
+    /* 2. Conveyor belt outer rim (with 3 o'clock launch opening), center feeder hub (6 o'clock reload opening),
+     *    inner guide rails, and moving compartment dividers across all L steps. */
+    if (S <= 0.5f) {
+        for (i = 0; i < 72; i++) {
+            float a = FM_TWO_PI * (float)i / 72.0f;
+            if (a < 0.14f || a > FM_TWO_PI - 0.14f) continue; /* 3 o'clock launch slot */
+            cv_pset(wx + (int32_t)fm_floorf(R_f * fm_cosf(a) + 0.5f),
+                    wy + (int32_t)fm_floorf(R_f * fm_sinf(a) + 0.5f), C_DIM);
+        }
+    } else {
+        int32_t rx0 = cx_l < 0 ? 0 : cx_l;
+        /* Right semicircle outer rim (-PI/2 .. +PI/2) skipping 3 o'clock launch slot */
+        for (i = 0; i <= 40; i++) {
+            float a = -HALF_PI + FM_PI * (float)i / 40.0f;
+            if (fm_fabsf(a) < 0.14f) continue;
+            cv_pset(wx + (int32_t)fm_floorf(R_f * fm_cosf(a) + 0.5f),
+                    wy + (int32_t)fm_floorf(R_f * fm_sinf(a) + 0.5f), C_DIM);
+        }
+        /* Top & bottom straight outer conveyor walls + inner guide rails */
+        if (rx0 <= wx) {
+            cv_line(rx0, wy - R, wx, wy - R, C_DIM);
+            cv_line(rx0, wy + R, wx, wy + R, C_DIM);
+            cv_line(rx0, wy - r_in, wx, wy - r_in, C_DIM);
+            cv_line(rx0, wy + r_in, wx, wy + r_in, C_DIM);
+        }
+        /* Left semicircle outer & inner rims when visible on screen */
+        if (cx_l + R >= 0) {
+            for (i = 0; i <= 40; i++) {
+                float a = HALF_PI + FM_PI * (float)i / 40.0f;
+                int32_t ox = cx_l + (int32_t)fm_floorf(R_f * fm_cosf(a) + 0.5f);
+                int32_t oy = wy + (int32_t)fm_floorf(R_f * fm_sinf(a) + 0.5f);
+                if (ox >= 0) cv_pset(ox, oy, C_DIM);
+            }
+            for (i = 0; i <= 20; i++) {
+                float a = HALF_PI + FM_PI * (float)i / 20.0f;
+                int32_t ix = cx_l + (int32_t)fm_floorf((float)r_in * fm_cosf(a) + 0.5f);
+                int32_t iy = wy + (int32_t)fm_floorf((float)r_in * fm_sinf(a) + 0.5f);
+                if (ix >= 0) cv_pset(ix, iy, C_DIM);
+            }
+        }
     }
+    /* Center marble feeder hub at (wx, wy) with 6 o'clock reload opening */
     for (i = 0; i < 32; i++) {
         float a = FM_TWO_PI * (float)i / 32.0f;
-        if (a > HALF_PI - 0.24f && a < HALF_PI + 0.24f) continue; /* 6 o'clock center reload opening */
+        if (a > HALF_PI - 0.24f && a < HALF_PI + 0.24f) continue;
         cv_pset(wx + (int32_t)fm_floorf((float)r_in * fm_cosf(a) + 0.5f),
                 wy + (int32_t)fm_floorf((float)r_in * fm_sinf(a) + 0.5f), C_DIM);
     }
-    if (p_len > 1u) {
-        for (s_loc = 0; s_loc < p_len; s_loc++) {
-            float a = (wheel_pos - ((float)s_loc - 0.5f)) * sector_a;
-            float ca = fm_cosf(a), sa = fm_sinf(a);
-            int32_t x0 = wx + (int32_t)fm_floorf((float)r_in * ca + 0.5f);
-            int32_t y0 = wy + (int32_t)fm_floorf((float)r_in * sa + 0.5f);
-            int32_t x1 = wx + (int32_t)fm_floorf((float)(R - 1) * ca + 0.5f);
-            int32_t y1 = wy + (int32_t)fm_floorf((float)(R - 1) * sa + 0.5f);
-            cv_line(x0, y0, x1, y1, s_loc == 0u ? C_GRAY : C_LINE);
+    if (L > 1u) {
+        for (s = 0; s < L; s++) {
+            float d_bar = (wheel_pos - ((float)s - 0.5f)) * step_arc;
+            float bx, by, nx, ny;
+            int on_r;
+            int32_t x0, y0, x1, y1;
+            mb_track_pt(d_bar, R_f, S, cx_r_f, (float)wy, &bx, &by, &nx, &ny, &on_r);
+            x0 = (int32_t)fm_floorf(bx + (float)r_in * nx + 0.5f);
+            y0 = (int32_t)fm_floorf(by + (float)r_in * ny + 0.5f);
+            x1 = (int32_t)fm_floorf(bx + (R_f - 1.0f) * nx + 0.5f);
+            y1 = (int32_t)fm_floorf(by + (R_f - 1.0f) * ny + 0.5f);
+            if ((x0 < -4 && x1 < -4) || (x0 > 243 && x1 > 243)) continue;
+            cv_line(x0, y0, x1, y1, s == 0u ? C_GRAY : C_LINE);
         }
     } else {
-        /* LENGTH == 1 (or single-step final page): single rotating tempo hand so wheel motion stays visible */
         float a = wheel_pos * FM_TWO_PI;
         cv_line(wx + (int32_t)((float)r_in * fm_cosf(a)), wy + (int32_t)((float)r_in * fm_sinf(a)),
                 wx + (int32_t)((float)(R - 2) * fm_cosf(a)), wy + (int32_t)((float)(R - 2) * fm_sinf(a)), C_LINE);
     }
-    if (n_pages > 1u) {
-        int32_t pw = (int32_t)n_pages * 5 + (int32_t)(n_pages - 1u) * 4;
-        int32_t px0 = wx - pw / 2, py0 = wy + R + 10;
-        uint8_t pg;
-        for (pg = 0; pg < n_pages; pg++) {
-            int32_t dx = px0 + (int32_t)pg * 9;
-            if (pg == page) cv_rect(dx, py0, 5, 5, (m->started && n_held > 0) ? CR_GREEN : CR_YELLOW);
-            else outline(dx, py0, 5, 5, CR_YELLOW_DIM);
-        }
-    }
 
-    /* 3. Populated gate compartments: seated marbles, empty sockets after 3 o'clock launch, and center-to-socket
-     *    marble drops at 6 o'clock (and whenever randomness / GATES adds new slots). */
+    /* 3. Populated gate compartments along all L steps of the single conveyor track */
     {
         const uint32_t DROP_MS = 220u;
         int can_launch = (m->started && n_held > 0);
@@ -3075,15 +3168,15 @@ static void draw_marbles(void)
             mb_viz_inited = 0;
             for (s = 0; s < MARBLES_MAX_LEN; s++) mb_viz_chg_ms[s] = 0u;
         }
-        for (s_loc = 0; s_loc < p_len; s_loc++) {
-            s = (uint8_t)(p_start + s_loc);
+        for (s = 0; s < L; s++) {
             float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
             uint8_t subdiv = marbles_step_subdiv(g_s, s, eff_gates);
-            float raw_steps = wheel_pos - (float)s_loc;
-            float step_mod = raw_steps - fm_floorf(raw_steps / (float)p_len) * (float)p_len;
-            float a_norm = step_mod * sector_a; /* [0, 2*PI): 0 = 3 o'clock, PI/2 = 6 o'clock */
-            float ca = fm_cosf(a_norm), sa = fm_sinf(a_norm);
-            int small = (p_len >= 11u && subdiv >= 2u) || (subdiv >= 3u);
+            float raw_steps = wheel_pos - (float)s;
+            float step_mod = raw_steps - fm_floorf(raw_steps / (float)L) * (float)L;
+            float d_norm = step_mod * step_arc; /* [0, P): 0 = 3 o'clock launch, HALF_PI*R = 6 o'clock reload */
+            float bx, by, nx, ny;
+            int on_r;
+            int small = (L >= 11u && subdiv >= 2u) || (subdiv >= 3u);
 
             if (!mb_viz_inited) {
                 mb_viz_sub[s] = subdiv;
@@ -3102,12 +3195,16 @@ static void draw_marbles(void)
             }
             if (subdiv == 0u) continue;
 
+            mb_track_pt(d_norm, R_f, S, cx_r_f, (float)wy, &bx, &by, &nx, &ny, &on_r);
+            /* Cull compartments that are currently off-screen on the left conveyor run */
+            if (bx + R_f * nx < -6.0f && bx + (float)r_in * nx < -6.0f) continue;
+
             for (i = 0; i < (int32_t)subdiv; i++) {
-                float rad = (subdiv == 1u) ? 31.0f
-                          : (subdiv == 2u) ? (24.0f + (float)i * 14.0f)
-                          : (21.0f + (float)i * (20.0f / (float)(subdiv - 1u)));
-                int32_t sx_p = wx + (int32_t)fm_floorf(rad * ca + 0.5f);
-                int32_t sy_p = wy + (int32_t)fm_floorf(rad * sa + 0.5f);
+                float rad = (subdiv == 1u) ? 30.0f
+                          : (subdiv == 2u) ? (23.0f + (float)i * 14.0f)
+                          : (20.0f + (float)i * (19.0f / (float)(subdiv - 1u)));
+                int32_t sx_p = (int32_t)fm_floorf(bx + rad * nx + 0.5f);
+                int32_t sy_p = (int32_t)fm_floorf(by + rad * ny + 0.5f);
                 int waiting_launch = 0;
                 int just_launched = 0;
                 float drop_t = -1.0f;
@@ -3128,15 +3225,15 @@ static void draw_marbles(void)
                     else just_launched = 1;
                 }
 
-                if (!waiting_launch && (a_norm < RELOAD_START || (just_launched && a_norm > FM_PI))) {
+                if (!waiting_launch && (d_norm < reload_d0 || (just_launched && d_norm > P * 0.5f))) {
                     mb_viz_chg_ms[s] = 0u;
                     if (small) draw_marble_socket_small(sx_p, sy_p);
                     else draw_marble_socket(sx_p, sy_p);
                     continue;
                 }
 
-                if (!waiting_launch && a_norm >= RELOAD_START && a_norm <= RELOAD_END) {
-                    float p = (a_norm - RELOAD_START) / (RELOAD_END - RELOAD_START);
+                if (!waiting_launch && d_norm >= reload_d0 && d_norm <= reload_d1) {
+                    float p = (d_norm - reload_d0) / (reload_d1 - reload_d0);
                     if (subdiv == 1u) {
                         drop_t = p;
                     } else {
@@ -3157,12 +3254,14 @@ static void draw_marbles(void)
                 }
 
                 if (drop_t >= 0.0f && drop_t < 1.0f) {
+                    float ease = drop_t * drop_t;
+                    float dx_f = (float)wx + ((float)sx_p - (float)wx) * ease;
+                    float dy_f = (float)wy + ((float)sy_p - (float)wy) * ease;
                     if (small) draw_marble_socket_small(sx_p, sy_p);
                     else draw_marble_socket(sx_p, sy_p);
                     if (drop_t > 0.01f) {
-                        float r_cur = 3.0f + (rad - 3.0f) * (drop_t * drop_t);
-                        int32_t dx_p = wx + (int32_t)fm_floorf(r_cur * ca + 0.5f);
-                        int32_t dy_p = wy + (int32_t)fm_floorf(r_cur * sa + 0.5f);
+                        int32_t dx_p = (int32_t)fm_floorf(dx_f + 0.5f);
+                        int32_t dy_p = (int32_t)fm_floorf(dy_f + 0.5f);
                         if (small) draw_marble_small(dx_p, dy_p, CR_YELLOW, CR_YELLOW_DIM);
                         else draw_marble_dot(dx_p, dy_p, CR_YELLOW, CR_YELLOW_DIM);
                     }
@@ -3178,7 +3277,6 @@ static void draw_marbles(void)
         if (can_launch) {
             int32_t sx = wx + R + 2, sy = wy;
             uint8_t sub;
-            /* Remaining sub-pulses of the current beat */
             for (sub = m->cur_sub_idx; sub < m->cur_subdiv && sub < 4u; sub++) {
                 float tl = (float)sub / (float)m->cur_subdiv - arp.clock_phase;
                 if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
@@ -3195,7 +3293,6 @@ static void draw_marbles(void)
                     any_flying = 1;
                 }
             }
-            /* Upcoming beat's lookahead sub-pulses */
             if (m->next_ready) {
                 uint8_t nsd = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
                 for (sub = 0; sub < nsd && sub < 4u; sub++) {
@@ -4327,18 +4424,20 @@ static float lfo_shape_value(float frac)
     return 4.0f * fm_fabsf(frac - 0.5f) - 1.0f; /* triangle */
 }
 
-/* TURING / MARBLES: the loop as a row of stepped levels that stay put, a green read head moving through them (as
- * the TURING arp's grid). TURING: cell j holds the register's level when the head is there, from the register
- * now (rotated); a flipped bit changes cells in place. MARBLES: the level each cell last played. */
+/* TURING / WARBLY / STEPS: the loop as a row of stepped levels that stay put, a green read head moving through them.
+ * WARBLY (LFO_MARBLES) adds a damped sinusoidal warble ripple to the active step and immediate neighbors as the
+ * playhead passes through each step. */
 static void draw_lfo_steps(void)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
     int turing = patch.lfo_shape == LFO_TURING, steps = patch.lfo_shape == LFO_STEPS;
-    /* MARBLES past LOCK (DEJA VU shuffles): the loop's values stay in their order, the read head jumps among them */
+    int warbly = patch.lfo_shape == LFO_MARBLES;
     uint8_t L = turing ? patch.lfo_tm_length : (steps ? patch.lfo_st_length : patch.lfo_mb_length), j;
     uint8_t head;
     int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0;
     float amp = (float)(y1 - y0) / 2.0f;
+    float w_phase = lfo_step_phase;
+    float w_amp = 3.5f + 5.0f * patch.lfo_depth;
     if (L < 1) L = 1;
     head = turing ? (uint8_t)(lfo_tm_pos % L) : (steps ? (uint8_t)(lfo_st_pos % L) : (uint8_t)(marbles_rseq_cell(&lfo_mb_seq, lfo_mb_seq.step) % L));
     cw = (x1 - x0) / L; if (cw > 28) cw = 28; if (cw < 2) cw = 2; /* across the width, centred */
@@ -4349,12 +4448,27 @@ static void draw_lfo_steps(void)
         int32_t x = xs + j * cw, y;
         if (turing) lv = (lfo_tm_level(lfo_tm.shift_register, L, (uint8_t)((j + L - head) % L)) * 2.0f - 1.0f) * patch.lfo_depth;
         else if (steps) lv = (float)patch.lfo_st_val[j] * 0.01f; /* the values as set: DEPTH scales them after */
-        else { /* MARBLES: every value in its own cell, whatever DEJA VU does (marbles_rseq_cell) */
+        else { /* WARBLY: every value in its own cell, whatever DEJA VU does (marbles_rseq_cell) */
             uint8_t sl = 0, q;
             for (q = 0; q < L; q++) if (marbles_rseq_cell(&lfo_mb_seq, q) == j) { sl = q; break; }
-            lv = marbles_shape(marbles_rseq_slot(&lfo_mb_seq, sl), patch.lfo_depth, 0.5f) * 2.0f - 1.0f;
+            lv = marbles_shape(marbles_rseq_slot(&lfo_mb_seq, sl), patch.lfo_depth, patch.lfo_mb_bias) * 2.0f - 1.0f;
         }
         y = cy - (int32_t)(lv * amp);
+        if (warbly) {
+            /* Circular step distance from playhead: active cell wobbles most, neighbors catch a soft decaying ripple */
+            int32_t d = (int32_t)j - (int32_t)head;
+            int32_t ad;
+            if (d > (int32_t)L / 2) d -= (int32_t)L;
+            if (d < -(int32_t)L / 2) d += (int32_t)L;
+            ad = d < 0 ? -d : d;
+            if (ad <= 2) {
+                float env = (1.0f - w_phase * 0.85f) * (ad == 0 ? 1.0f : (ad == 1 ? 0.52f : 0.24f));
+                float wob = fm_sinf(w_phase * 15.708f - (float)ad * 1.45f) * w_amp * env;
+                y += (int32_t)fm_floorf(wob + 0.5f);
+                if (y < y0 + 2) y = y0 + 2;
+                if (y > y1 - 2) y = y1 - 2;
+            }
+        }
         if (steps) { /* bars from the centre line, as a step sequencer's; K3's edit step marked on the centre line */
             int32_t top = y < cy ? y : cy, h = (y < cy ? cy - y : y - cy) + 1;
             if (j == head) cv_rect(x + 1, top, cw - 2, h, CR_GREEN);
@@ -4363,7 +4477,20 @@ static void draw_lfo_steps(void)
             continue;
         }
         if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
-        cv_rect(x, y - 1, cw, 3, j == head ? CR_GREEN : CR_YELLOW);
+        if (warbly && j == head && cw >= 6) {
+            /* Render the active WARBLY step bar as a gently rippling green wave across its cell */
+            int32_t k, lx = x, ly = y;
+            for (k = 1; k <= cw; k++) {
+                float f = (float)k / (float)cw;
+                int32_t wy_k = y + (int32_t)fm_floorf(fm_sinf(f * FM_TWO_PI + w_phase * 12.566f) * 2.2f * (1.0f - w_phase * 0.65f) + 0.5f);
+                cv_line(lx, ly - 1, x + k, wy_k - 1, CR_GREEN);
+                cv_line(lx, ly, x + k, wy_k, CR_GREEN);
+                cv_line(lx, ly + 1, x + k, wy_k + 1, CR_GREEN);
+                lx = x + k; ly = wy_k;
+            }
+        } else {
+            cv_rect(x, y - 1, cw, 3, j == head ? CR_GREEN : CR_YELLOW);
+        }
         prev_y = y;
     }
 }
@@ -4417,7 +4544,9 @@ static void draw_lfo_screen(void)
         knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
         if (marbles_is_locked(patch.lfo_mb_dejavu)) knob(1, "DEJA VU", patch.lfo_mb_dejavu, "LOCK");
         else knob_pct(1, "DEJA VU", patch.lfo_mb_dejavu);
-        knob_num(2, "LENGTH", (float)(patch.lfo_mb_length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
+        knob_pct(2, "BIAS", patch.lfo_mb_bias);
+        itoa_dec(patch.lfo_mb_length, t);
+        algo_knob("LENGTH", (float)(patch.lfo_mb_length - 1) / (float)(MARBLES_MAX_LEN - 1), t);
     } else {
         draw_lfo_waveform();
         if (sh == LFO_ASR) {
@@ -4431,7 +4560,7 @@ static void draw_lfo_screen(void)
             knob(0, "RATE", rate01, t);
         }
     }
-    knob_pct(3, "DEPTH", patch.lfo_depth);
+    knob_pct(3, sh == LFO_MARBLES ? "SPREAD" : "DEPTH", patch.lfo_depth);
 }
 
 /* a time in ms, or in s with one decimal past a second: "350ms", "1.4s" */
@@ -4828,51 +4957,65 @@ static void draw_fx_reverb(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
-    const float max_rx = 104.0f, max_ry = 34.0f * FX_VS;
+    const float base_rx = 104.0f, base_ry = 34.0f * FX_VS;
     float decay = fx_slot_k_eff(slot, 0);
     float damp = fx_slot_k_eff(slot, 2);
     float mix = fx_slot_mix_eff(slot);
     float env_in = fm_clampf(fs->env_in * 2.2f, 0.0f, 1.0f);
     float env_wet = fm_clampf(fs->env_wet * 2.4f, 0.0f, 1.0f);
     float t = (float)(plat_ms() % 60000u) * 0.001f;
-    float reach = 0.44f + 0.56f * decay;
+    /* At high decay, reach expands past the 240x240 screen limits (~200 px horizontally, ~160 px vertically),
+     * dissolving into very faint ambient stardust behind the knobs and off all four edges. */
+    float reach = 0.38f + 0.62f * decay + 0.92f * decay * decay * decay;
     float speed = 0.22f - 0.09f * decay + 0.14f * env_wet;
-    int32_t n_rings = 3 + (int32_t)fm_floorf(decay * 5.0f + 0.5f);
+    int32_t n_rings = 3 + (int32_t)fm_floorf(decay * 7.0f + 0.5f);
     int32_t k, i;
 
     for (k = 0; k < n_rings; k++) {
         float u = (float)k / (float)n_rings + t * speed;
-        float rad, rx, ry, fade;
+        float rad, rx, ry, fade, dust_jitter;
         int32_t steps;
         uint16_t col;
         u -= fm_floorf(u);
-        rad = (0.14f + 0.86f * fm_sqrtf(u)) * reach;
-        rx = rad * max_rx;
-        ry = rad * max_ry;
-        fade = (1.0f - u * (0.45f + 0.52f * damp)) * (0.28f + 0.72f * mix + 0.30f * env_wet);
-        if (fade < 0.09f) continue;
+        rad = (0.12f + 0.88f * fm_sqrtf(u)) * reach;
+        rx = rad * base_rx;
+        ry = rad * base_ry;
+        fade = (1.0f - u * (0.48f + 0.48f * damp)) * (0.28f + 0.72f * mix + 0.30f * env_wet);
+        if (rad > 1.0f) {
+            /* Outer rings extending toward/past screen edges dissolve smoothly into faint dust */
+            float over = fm_clampf((rad - 1.0f) * 1.15f, 0.0f, 1.0f);
+            fade *= (1.0f - 0.72f * over);
+        }
+        if (fade < 0.035f) continue;
 
         if (fade > 0.54f) col = CR_YELLOW;
-        else if (fade > 0.24f) col = CR_YELLOW_DIM;
-        else col = C_DIM;
+        else if (fade > 0.25f) col = CR_YELLOW_DIM;
+        else if (fade > 0.12f) col = C_DIM;
+        else if (fade > 0.065f) col = RGB(48, 38, 16); /* very faint warm dust */
+        else col = RGB(28, 25, 18);                    /* ultra-faint edge dust */
 
-        steps = (int32_t)(26.0f + rad * (68.0f - 34.0f * damp));
-        if (steps < 20) steps = 20;
+        steps = (int32_t)(24.0f + fm_clampf(rad, 0.2f, 1.8f) * (66.0f - 32.0f * damp));
+        if (rad > 1.05f) steps = (steps * 3) / 4; /* sparser dust motes far from center */
+        if (steps < 18) steps = 18;
+        dust_jitter = rad > 0.95f ? (rad - 0.95f) * 6.0f : 0.0f;
         for (i = 0; i < steps; i++) {
             float a = FM_TWO_PI * (float)i / (float)steps + (float)k * 0.21f;
-            int32_t px = cx + (int32_t)fm_floorf(rx * fm_cosf(a) + 0.5f);
-            int32_t py = cy + (int32_t)fm_floorf(ry * fm_sinf(a) + 0.5f);
-            fx_pset(px, py, col);
+            float jr = dust_jitter > 0.0f ? (fx_hashf((uint32_t)(k * 131 + i * 17 + 3)) - 0.5f) * dust_jitter : 0.0f;
+            int32_t px = cx + (int32_t)fm_floorf((rx + jr) * fm_cosf(a) + 0.5f);
+            int32_t py = cy + (int32_t)fm_floorf((ry + jr) * fm_sinf(a) + 0.5f);
+            if (px >= 0 && px < 240 && py >= 0 && py < 240)
+                cv_pset(px, py, col);
         }
 
         /* High-frequency air glints along inner/mid rings when damping is low (bright room) */
-        if (damp < 0.80f && u < 0.82f && mix > 0.08f) {
+        if (damp < 0.80f && u < 0.84f && mix > 0.08f) {
             int32_t n_glint = 1 + (int32_t)((1.0f - damp) * (4.0f + 4.0f * env_wet));
             for (i = 0; i < n_glint; i++) {
                 float a = fx_hashf((uint32_t)(k * 37 + i * 13 + 7)) * FM_TWO_PI + t * 0.35f;
                 int32_t gx = cx + (int32_t)fm_floorf((rx * 0.96f) * fm_cosf(a) + 0.5f);
                 int32_t gy = cy + (int32_t)fm_floorf((ry * 0.96f) * fm_sinf(a) + 0.5f);
-                fx_pset(gx, gy, (i < 2 && fade > 0.42f) ? CR_WHITE : CR_YELLOW);
+                if (gx >= 0 && gx < 240 && gy >= 0 && gy < 240)
+                    cv_pset(gx, gy, (i < 2 && fade > 0.42f) ? CR_WHITE : (fade > 0.14f ? CR_YELLOW : CR_YELLOW_DIM));
             }
         }
     }
@@ -4880,7 +5023,7 @@ static void draw_fx_reverb(int slot)
     /* Live expanding green acoustic wavefront(s) from the center source */
     {
         float pulse = 0.13f + 0.22f * env_wet + 0.03f * fm_sinf(t * 3.2f);
-        float rx = pulse * max_rx, ry = pulse * max_ry;
+        float rx = pulse * base_rx, ry = pulse * base_ry;
         uint16_t wc = (env_wet > 0.03f || env_in > 0.03f) ? CR_GREEN : CR_GREEN_DIM;
         int32_t steps = 36;
         for (i = 0; i < steps; i++) {
@@ -4890,7 +5033,7 @@ static void draw_fx_reverb(int slot)
         }
         if (env_wet > 0.06f) {
             float p2 = pulse * 1.75f;
-            float rx2 = p2 * max_rx, ry2 = p2 * max_ry;
+            float rx2 = p2 * base_rx, ry2 = p2 * base_ry;
             for (i = 0; i < 40; i++) {
                 float a = FM_TWO_PI * (float)i / 40.0f;
                 fx_pset(cx + (int32_t)fm_floorf(rx2 * fm_cosf(a) + 0.5f),
@@ -6190,31 +6333,33 @@ static void draw_preset_screen(void)
         char cstr[4], pstr[6];
         preset_fmt_num(nbuf, preset_cursor);
         cv_text(8, 6, &FONT_B, "RENAME", CR_WHITE);
-        cv_text(8, 34, &FONT_XS, "SLOT", C_GRAY);
-        cv_text(42, 34, &FONT_XS, nbuf, CR_YELLOW);
-        cv_text(74, 34, &FONT_XS, "SAVE = COMMIT", C_GRAY);
+        cv_text(8, 25, &FONT_XS, "SLOT", C_GRAY);
+        cv_text(40, 25, &FONT_XS, nbuf, CR_YELLOW);
+        cv_text(72, 25, &FONT_XS, "SAVE = COMMIT", C_GRAY);
         for (i = 0; i < (int32_t)PRESET_NAME_MAX; i++) {
-            int32_t cx = 11 + i * 16, cy = 62;
+            int32_t cx = 11 + i * 16, cy = 43;
             int on = (i == (int32_t)preset_ren_pos);
             char ch[2];
             ch[0] = preset_ren_buf[i];
             ch[1] = 0;
-            if (on) cv_rect(cx, cy, 14, 24, CR_YELLOW);
-            else outline(cx, cy, 14, 24, C_LINE);
-            cv_text(cx + 3, cy + 5, &FONT_S, ch, on ? C_BLACK : CR_WHITE);
-            if (on) cv_rect(cx + 2, cy + 27, 10, 2, CR_YELLOW);
+            if (on) cv_rect(cx, cy, 14, 22, CR_YELLOW);
+            else outline(cx, cy, 14, 22, C_LINE);
+            cv_text(cx + 3, cy + 4, &FONT_S, ch, on ? C_BLACK : CR_WHITE);
+            if (on) cv_rect(cx + 2, cy + 24, 10, 2, CR_YELLOW);
         }
-        /* Neighboring alphabet strip around active character */
+        /* Full 4x10 palette of all 40 available characters with the playhead cursor running among them */
         {
             int ai = preset_alpha_idx(preset_ren_buf[preset_ren_pos]);
-            int32_t d;
-            for (d = -4; d <= 4; d++) {
-                int idx = (ai + d + PRESET_ALPHA_N) % PRESET_ALPHA_N;
+            for (i = 0; i < PRESET_ALPHA_N; i++) {
+                int32_t col = i % 10, row = i / 10;
+                int32_t gx = 10 + col * 22, gy = 74 + row * 21;
+                int sel = (i == ai);
                 char ch[2];
-                int32_t tx = 116 + d * 22;
-                ch[0] = PRESET_ALPHA[idx] == ' ' ? '_' : PRESET_ALPHA[idx];
+                ch[0] = PRESET_ALPHA[i] == ' ' ? '_' : PRESET_ALPHA[i];
                 ch[1] = 0;
-                cv_text(tx, 108, &FONT_S, ch, d == 0 ? CR_YELLOW : C_GRAY);
+                if (sel) cv_rect(gx, gy, 20, 18, CR_YELLOW);
+                cv_text(gx + (20 - text_w(&FONT_S, ch)) / 2, gy + 1, &FONT_S, ch,
+                        sel ? C_BLACK : (PRESET_ALPHA[i] == ' ' ? C_DIM : C_GRAY));
             }
         }
         itoa_dec((int32_t)preset_ren_pos + 1, pstr);
@@ -6345,15 +6490,31 @@ static void draw(void)
             draw_ctl_popup(now);
         }
         if (msg_until && now < msg_until) {
-            int32_t w0 = text_w(&FONT_B, msg[0]);
-            int32_t w1 = msg[1][0] ? text_w(&FONT_B, msg[1]) : 0;
-            int32_t gap = w1 ? 6 : 0;
+            const felucca_font_t *mf = &FONT_B;
+            int32_t w0 = text_w(mf, msg[0]);
+            int32_t w1 = msg[1][0] ? text_w(mf, msg[1]) : 0;
+            int32_t gap = w1 ? 5 : 0;
             int32_t total = w0 + gap + w1;
-            int32_t x0 = 232 - total;
-            if (x0 < 8) x0 = 8;
+            int32_t x0, ty;
+            if (total > 224) {
+                mf = &FONT_S;
+                w0 = text_w(mf, msg[0]);
+                w1 = msg[1][0] ? text_w(mf, msg[1]) : 0;
+                total = w0 + gap + w1;
+            }
+            if (total > 224) {
+                mf = &FONT_XS;
+                gap = w1 ? 4 : 0;
+                w0 = text_w(mf, msg[0]);
+                w1 = msg[1][0] ? text_w(mf, msg[1]) : 0;
+                total = w0 + gap + w1;
+            }
+            x0 = total > 150 ? (240 - total) / 2 : (232 - total);
+            if (x0 < 4) x0 = 4;
+            ty = (mf == &FONT_XS) ? 7 : 6;
             cv_rect(x0 - 4, 2, total + 8, 20, C_BLACK);
-            cv_text(x0, 6, &FONT_B, msg[0], CR_WHITE);
-            if (w1) cv_text(x0 + w0 + gap, 6, &FONT_B, msg[1], CR_YELLOW);
+            cv_text(x0, ty, mf, msg[0], CR_WHITE);
+            if (w1) cv_text(x0 + w0 + gap, ty, mf, msg[1], CR_YELLOW);
         }
     }
     sel_pending.set = 0;
@@ -6502,12 +6663,10 @@ void app_frame(void)
                 if (lfo_tm_pos != last_lfo_step || lfo_tm.shift_register != last_lfo_reg) {
                     last_lfo_step = lfo_tm_pos; last_lfo_reg = lfo_tm.shift_register; event_anim = 1;
                 }
-            } else if (patch.lfo_shape == LFO_MARBLES) {
-                if (lfo_mb_beat != last_lfo_step) { last_lfo_step = lfo_mb_beat; event_anim = 1; }
             } else if (patch.lfo_shape == LFO_STEPS) {
                 if (lfo_st_pos != last_lfo_step) { last_lfo_step = lfo_st_pos; event_anim = 1; }
             } else {
-                lfo_anim = 1; /* TRIANGLE / SQUARE / ASR: continuous live sweep */
+                lfo_anim = 1; /* TRIANGLE / SQUARE / WARBLY / ASR: continuous live sweep & step warble */
             }
         }
         if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
@@ -6551,7 +6710,16 @@ void app_frame(void)
         int immediate = ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done;
         int anim_due = screen_animating && (now - last_anim_ms >= 33u);
         if (immediate || anim_due) {
-            if (now >= msg_until) msg_until = 0;
+            if (msg_until && now >= msg_until) {
+                if (msg_next_dur) {
+                    uint32_t j;
+                    for (j = 0; j < 40u; j++) { msg[0][j] = msg_next[0][j]; msg[1][j] = msg_next[1][j]; }
+                    msg_until = now + msg_next_dur;
+                    msg_next_dur = 0u;
+                } else {
+                    msg_until = 0u;
+                }
+            }
             if (param_popup_expired) { last_param_at = 0; touch_is_list = 0; } /* one redraw back to the screen
                 title/collapsed label, not one every frame after */
             if (splash_done) boot_splash_until = 0;      /* likewise: one redraw into HOME, not one every frame after */
@@ -6562,15 +6730,31 @@ void app_frame(void)
     }
 }
 
-void app_say(const char *a, const char *b)
+static void app_say_dur(const char *a, const char *b, uint32_t dur_ms)
 {
     uint32_t i;
-    for (i = 0; i < 23u && a && a[i]; i++) msg[0][i] = a[i];
+    for (i = 0; i < 39u && a && a[i]; i++) msg[0][i] = a[i];
     msg[0][i] = 0;
-    for (i = 0; i < 23u && b && b[i]; i++) msg[1][i] = b[i];
+    for (i = 0; i < 39u && b && b[i]; i++) msg[1][i] = b[i];
     msg[1][i] = 0;
-    msg_until = plat_ms() + 900u;
+    msg_until = plat_ms() + dur_ms;
+    msg_next_dur = 0u;
     ui_redraw = 1;
+}
+
+static void app_say_next(const char *a, const char *b, uint32_t dur_ms)
+{
+    uint32_t i;
+    for (i = 0; i < 39u && a && a[i]; i++) msg_next[0][i] = a[i];
+    msg_next[0][i] = 0;
+    for (i = 0; i < 39u && b && b[i]; i++) msg_next[1][i] = b[i];
+    msg_next[1][i] = 0;
+    msg_next_dur = dur_ms;
+}
+
+void app_say(const char *a, const char *b)
+{
+    app_say_dur(a, b, 900u);
 }
 
 void app_init(void)
@@ -6648,6 +6832,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "lfo_tm_prob_pmil")) *got = (int)(patch.lfo_tm_prob * 1000.0f + 0.5f);
     else if (!strcmp(what, "lfo_tm_length")) *got = patch.lfo_tm_length;
     else if (!strcmp(what, "lfo_mb_dejavu_pct")) *got = (int)(patch.lfo_mb_dejavu * 100.0f + 0.5f);
+    else if (!strcmp(what, "lfo_mb_bias_pct")) *got = (int)(patch.lfo_mb_bias * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_mb_length")) *got = patch.lfo_mb_length;
     else if (!strcmp(what, "lfo_st_length")) *got = patch.lfo_st_length;
     else if (!strcmp(what, "lfo_st_val0")) *got = patch.lfo_st_val[0];

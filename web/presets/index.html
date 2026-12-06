@@ -579,7 +579,7 @@ const RINGS_MODELS = ["MODAL","SYMPATH","STRING","FM VOICE"];
 const VOICE_MODES = ["POLY x4","MONO","UNISON x2","UNISON x3"];
 const ENV_MODES = ["ADSR","GATE"];
 const FILTER_TYPES = ["LP 12","LP 24","BP 12","HP 12","NOTCH","COMB"];
-const LFO_SHAPES = ["TRI","SQUARE","TURING","MARBLY","ASR","STEPS"];
+const LFO_SHAPES = ["TRI","SQUARE","TURING","WARBLY","ASR","STEPS"];
 const LFO_DIVS = ["1/16","1/8","1/4","1/2","1 BAR","2 BAR","4 BAR"];
 const LFO_DESTS = [
   "NONE","CUTOFF","OSC K1","OSC K2","OSC K3","OSC K4","OSC SEL","OSC ALG",
@@ -712,6 +712,7 @@ const SCHEMA = [
   { tag: 0x71, key: "arp_rt_bend",   type: "f32", def: 0.2 },
   { tag: 0x72, key: "arp_dr_djv",    type: "f32", def: 0.5 },
   { tag: 0x73, key: "arp_dr_depth",  type: "f32", def: 0.3 },
+  { tag: 0x74, key: "lfo_mb_bias",   type: "f32", def: 0.5 },
 ];
 const SCHEMA_BY_TAG = new Map(SCHEMA.map(s => [s.tag, s]));
 
@@ -1192,7 +1193,10 @@ function renderInspector(tlv, title) {
     ? row("Rate", p.lfo_rate.toFixed(2) + " Hz", "lfo_rate")
     : (p.lfo_shape === 4
       ? row("ASR A/S/R", `${fmtMs(p.lfo_asr_a)}/${fmtMs(p.lfo_asr_s)}/${fmtMs(p.lfo_asr_r)}`, ["lfo_asr_a","lfo_asr_s","lfo_asr_r"])
-      : row("Clock Div", LFO_DIVS[p.lfo_div] || p.lfo_div, "lfo_div"));
+      : (p.lfo_shape === 3
+        ? row("Rate / Len", `${LFO_DIVS[p.lfo_div] || p.lfo_div} / ${p.lfo_mb_length}`, ["lfo_div","lfo_mb_length"])
+          + row("DJV / Bias", `${fmtPct(p.lfo_mb_djv)} / ${fmtPct(p.lfo_mb_bias)}`, ["lfo_mb_djv","lfo_mb_bias"])
+        : row("Clock Div", LFO_DIVS[p.lfo_div] || p.lfo_div, "lfo_div")));
 
   let arpRows = row("Mode", ARP_MODES[p.arp_mode] || p.arp_mode, "arp_mode");
   if (p.arp_mode === 1) {

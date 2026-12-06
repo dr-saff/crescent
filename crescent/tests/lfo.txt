@@ -112,13 +112,17 @@ expect lfo_tm_prob_pmil 5
 wait 200
 shot lfo_turing_64.png
 
-# LFO MARBLES 64 steps
+# LFO WARBLY: KA = LENGTH (1..64), K1 = RATE, K2 = DEJA VU, K3 = BIAS, K4 = SPREAD
 turn PRESET 2
 wait 1200
 expect lfo_shape 3
-turn K3 56
+turn ALGO 56
 wait 30
 expect lfo_mb_length 64
+expect lfo_mb_bias_pct 50
+turn K3 15
+wait 30
+expect lfo_mb_bias_pct 80
 wait 200
 shot lfo_marbles_64.png
 

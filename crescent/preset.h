@@ -104,6 +104,7 @@ enum {
     PTAG_ARP_RT_BEND    = 0x71,
     PTAG_ARP_DR_DJV     = 0x72,
     PTAG_ARP_DR_DEPTH   = 0x73,
+    PTAG_LFO_MB_BIAS    = 0x74,
     /* Global-only f32 tags (0xB8..0xBF: Working Patch save_log only) */
     PTAG_TEMPO_BPM      = 0xB8,
 
@@ -371,6 +372,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_A(PTAG_ARP_RT_BEND,   rt_bend),
     PD_A(PTAG_ARP_DR_DJV,    dr_dejavu),
     PD_A(PTAG_ARP_DR_DEPTH,  dr_depth),
+    PD_P(PTAG_LFO_MB_BIAS,   lfo_mb_bias),
     PD_PG(PTAG_TEMPO_BPM,    tempo_bpm),
 };
 #define PDESC_N (sizeof(PDESC_TABLE) / sizeof(PDESC_TABLE[0]))

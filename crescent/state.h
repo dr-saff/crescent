@@ -352,6 +352,9 @@ typedef struct {
      * Patches saved before (PATCH_SIZE_V6 bytes) load as ENVMODE_ADSR (0) with default GATE params. */
     uint8_t env_mode;
     float gate_rise, gate_fall, gate_hold, gate_ring;
+    /* added 2026-12-06: LFO WARBLY (LFO_MARBLES) Beta-distribution BIAS (0..1, default 0.5).
+     * Patches saved before (PATCH_SIZE_V7 bytes) load with lfo_mb_bias = 0.5f. */
+    float lfo_mb_bias;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
@@ -359,5 +362,6 @@ typedef struct {
 #define PATCH_SIZE_V4 ((__builtin_offsetof(patch_t, fx2_freeze) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V5 ((__builtin_offsetof(patch_t, portamento) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V6 ((__builtin_offsetof(patch_t, rings_model) + 1u + 3u) & ~3u)
+#define PATCH_SIZE_V7 ((__builtin_offsetof(patch_t, gate_ring) + sizeof(float) + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */
