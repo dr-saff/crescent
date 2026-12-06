@@ -544,6 +544,31 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
     arp_set_mode(&arp, voices, (uint8_t)(s->mode < N_ARPMODE ? s->mode : ARP_DISABLED));
 }
 
+/* Live Performance Capture ISR-safe MIDI ring + forward hooks (implementation in perf_cap.h). */
+#define CAP_MIDI_Q 32u
+static volatile uint8_t perf_cap_active;
+static uint32_t cap_midi_pkt[CAP_MIDI_Q];
+static uint32_t cap_midi_ms[CAP_MIDI_Q];
+static uint8_t  cap_midi_port[CAP_MIDI_Q];
+static volatile uint8_t cap_midi_w, cap_midi_r;
+
+static inline __attribute__((always_inline)) void perf_cap_midi_isr(uint32_t pkt, uint8_t port, uint32_t now_ms)
+{
+    if (!perf_cap_active) return;
+    if ((uint8_t)(cap_midi_w - cap_midi_r) < CAP_MIDI_Q) {
+        uint8_t idx = (uint8_t)(cap_midi_w & (CAP_MIDI_Q - 1u));
+        cap_midi_pkt[idx] = pkt;
+        cap_midi_ms[idx] = now_ms;
+        cap_midi_port[idx] = port;
+        cap_midi_w++;
+    }
+}
+static void perf_cap_on_keys(uint32_t keys, uint32_t now_ms);
+static void perf_cap_on_btn(uint32_t btn, uint32_t now_ms);
+static void perf_cap_on_enc(uint32_t role, int32_t delta, uint32_t now_ms);
+static void perf_cap_flush(uint32_t now_ms);
+static int  perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32_t rlen);
+
 #include "preset.h"
 
 /* ----------------------------------------------------- PRESET Screen State & Controls --- */
@@ -1109,8 +1134,8 @@ static void midi_in(uint32_t now_ms)
     int port;
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu;
-        (void)port;
-        if (st == 0xF8u) continue; /* MIDI clock: 24 ppqn */
+        if (st == 0xF8u || st == 0xFEu) continue; /* skip 24 ppqn clock & active sensing */
+        perf_cap_midi_isr(pkt, (uint8_t)port, now_ms);
         if (st == 0xFAu) {         /* MIDI Start */
             if (seq.mode == SEQ_STEP) {
                 seq_chord_release(&seq, &arp, voices, now_ms);
@@ -1895,6 +1920,8 @@ static void input(void)
     uint32_t keys = plat_keys(), btn = plat_buttons(), live_keys = ui_keys, k;
     uint32_t now = plat_ms();
     int32_t e;
+    perf_cap_on_keys(keys, now);
+    perf_cap_on_btn(btn, now);
 
     /* Falling edges first, then rising edges, updating live_keys per edge so releasing the last key and
      * pressing a new key on the same frame still transitions through live_keys == 0 cleanly for smart hold. */
@@ -2029,6 +2056,7 @@ static void input(void)
     }
     for (k = 0; k < NE; k++) {
         if ((e = plat_enc((int)k)) == 0) continue;
+        perf_cap_on_enc(k, e, now);
         ui_turns[k] += e;
         ui_turned_at[k] = plat_ms();
         ui_redraw = 1;
@@ -2265,6 +2293,8 @@ static void fx_job(uint32_t which)
                            fx_dr0[cpu2_cur], fx_dr1[cpu2_cur], fx_dr_dest[cpu2_cur]);
     fx_job_ticks = plat_ticks24() - t0;
 }
+
+#include "perf_cap.h"
 
 /* Post-filter voice capture for EDIT's live log-frequency spectrum analyzer (1 KiB in POOL;
  * written only while screen == SCR_EDIT, zero cost on every other screen). */
@@ -6894,6 +6924,7 @@ void app_frame(void)
     }
     sync_poll();
     now = plat_ms();
+    perf_cap_flush(now);
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
     splash_done = boot_splash_until && now >= boot_splash_until;
     if (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER)

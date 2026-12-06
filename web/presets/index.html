@@ -457,6 +457,135 @@ aside {
   font-size: 11px;
 }
 
+/* Performance Capture */
+button.rec-btn {
+  border-color: rgba(255, 90, 70, 0.55);
+  color: var(--red);
+  background: var(--red-soft);
+}
+button.rec-btn:hover { background: rgba(255, 90, 70, 0.24); border-color: var(--red); }
+button.rec-btn.recording {
+  background: var(--red);
+  color: #09090b;
+  border-color: var(--red);
+}
+.rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+button.rec-btn.recording .rec-dot {
+  animation: recPulse 0.9s ease-in-out infinite;
+}
+@keyframes recPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.perf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.perf-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+.perf-select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-width: 240px;
+}
+.perf-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.perf-timer {
+  color: var(--yellow);
+  font-weight: 700;
+  min-width: 64px;
+}
+.perf-timer.recording { color: var(--red); }
+.vu-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+}
+.vu-bar {
+  width: 84px;
+  height: 7px;
+  background: var(--surface-3);
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.vu-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--green), var(--yellow) 75%, var(--red));
+  transition: width 0.06s linear;
+}
+.perf-log {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  max-height: 112px;
+  overflow-y: auto;
+  white-space: pre;
+}
+.perf-notes {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 7px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+  min-height: 40px;
+}
+.perf-notes:focus { outline: none; border-color: var(--yellow); }
+.perf-audio-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.perf-audio-wrap audio {
+  height: 32px;
+  flex: 1;
+  min-width: 220px;
+}
+
 .hidden-input { display: none; }
 </style>
 </head>
@@ -471,11 +600,13 @@ aside {
     <div class="header-actions">
       <button id="btnConnect" class="primary">Connect FM-1</button>
       <button id="btnRefresh" disabled>Refresh</button>
+      <button id="btnRecHeader" class="rec-btn" disabled><span class="rec-dot"></span><span>Rec Perf</span></button>
       <button id="btnExportBank">Backup Bank</button>
       <button id="btnImportBank">Restore Bank</button>
       <a class="btn" href="../">Crescent Home</a>
       <input id="fileImportBank" class="hidden-input" type="file" accept=".json,.crescentbank.json">
       <input id="fileImportOne" class="hidden-input" type="file" accept=".json,.crescent.json">
+      <input id="fileLoadPerf" class="hidden-input" type="file" accept=".json,.crescent-perf.json">
     </div>
   </header>
 
@@ -515,6 +646,44 @@ aside {
           <button id="btnExportOne" disabled>Export .json</button>
           <button id="btnImportOne">Import .json</button>
           <button id="btnClear" class="danger" disabled>Clear Slot</button>
+        </div>
+      </div>
+
+      <!-- Performance Capture (Video & Bug Repro) -->
+      <div class="card" id="perfCard">
+        <div class="card-head">
+          <span class="card-title">Performance Capture (Video &amp; Bug Repro)</span>
+          <span class="card-sub" id="perfSub">Full patch + notes + knobs + buttons + optional FM-1 USB audio</span>
+        </div>
+        <div class="cr1-grid">
+          <div class="perf-row">
+            <button id="btnCapToggle" class="rec-btn" disabled><span class="rec-dot"></span><span id="btnCapLabel">Record Performance</span></button>
+            <label class="perf-check" title="Also record 44.1 kHz stereo WAV from FM-1 USB Audio (or any selected input)">
+              <input id="chkCapAudio" type="checkbox">
+              <span>Also record USB Audio (.wav)</span>
+            </label>
+            <select id="selAudioDev" class="perf-select" style="display:none" title="Audio input device"></select>
+            <button id="btnLoadPerf" class="sm">Load .crescent-perf.json</button>
+          </div>
+          <div class="perf-stats">
+            <span><span id="perfTimer" class="perf-timer">00:00.0</span> &middot; <span id="perfCounts">Idle — connect FM-1 and click Record Performance</span></span>
+            <span class="vu-wrap" id="vuWrap" style="display:none"><span>AUDIO</span><span class="vu-bar"><span id="vuFill" class="vu-fill"></span></span></span>
+          </div>
+          <textarea id="perfNotes" class="perf-notes" rows="2" placeholder="Optional take title or bug description (saved inside .crescent-perf.json &amp; bug report summary)..."></textarea>
+          <div id="perfLog" class="perf-log">Live events will appear here while recording (keys, knobs, buttons, external MIDI)...</div>
+          <div id="perfAudioWrap" class="perf-audio-wrap" style="display:none">
+            <audio id="perfAudioPlayer" controls></audio>
+          </div>
+          <div class="action-bar">
+            <button id="btnDownloadPerf" class="primary" disabled>Download .crescent-perf.json</button>
+            <button id="btnDownloadWav" class="green" disabled>Download Audio (.wav)</button>
+            <button id="btnCopyBugRep" disabled>Copy Bug Report</button>
+            <button id="btnAuditionPerfPatch" disabled>Load Start Patch on FM-1</button>
+          </div>
+          <p class="hint">
+            <strong>Emulator replay &amp; bug reports:</strong> Attach the downloaded <code>.crescent-perf.json</code> (and optional <code>.wav</code>) when reporting a bug or sharing a demo take.
+            It captures the exact firmware build, starting patch + globals, step pattern, RNG seeds, and every millisecond-stamped gesture so we can recreate it frame-for-frame with <code>python3 tools/fm1_replay.py &lt;file&gt; --mp4 demo.mp4</code>.
+          </p>
         </div>
       </div>
 
@@ -958,6 +1127,7 @@ class CrescentMidi {
     this.portName = "";
     this.seq = 1;
     this.pending = new Map();
+    this.onPerfBatch = null;
     this._onMsg = this._onMsg.bind(this);
   }
   get connected() { return !!(this.input && this.output); }
@@ -968,6 +1138,11 @@ class CrescentMidi {
     if (d[1] !== 0x7D || d[2] !== 0x43 || d[3] !== 0x52) return;
     const cmd = d[4], seq = d[5];
     if ((cmd & 0x40) === 0) return; // ignore echoes
+    // Unsolicited batched live performance capture stream (cmd 0x5B, seq 0)
+    if (cmd === 0x5B && seq === 0) {
+      if (this.onPerfBatch) this.onPerfBatch(unpack7(d.slice(6, d.length - 1)));
+      return;
+    }
     const key = ((cmd & 0x3F) << 8) | seq;
     const p = this.pending.get(key);
     if (p) {
@@ -1097,8 +1272,8 @@ class CrescentMidi {
     return { idx, name, tlv };
   }
 
-  async putSlot(idx, name, tlv) {
-    const clean = stripGlobalTags(tlv);
+  async putSlot(idx, name, tlv, stripGlobals = true) {
+    const clean = stripGlobals ? stripGlobalTags(tlv) : tlv;
     const begin = new Uint8Array(19);
     begin[0] = idx & 0xFF;
     begin[1] = clean.length & 0xFF;
@@ -1137,6 +1312,87 @@ class CrescentMidi {
     const r = await this.sendCmd(0x09, Uint8Array.from([idx & 0xFF]), 4000);
     if (r[0] !== 0) throw new Error("Failed to clear slot");
   }
+
+  async capStart() {
+    const d = await this.sendCmd(0x0A, new Uint8Array(0), 2500);
+    if (d.length < 47) throw new Error("FM-1 firmware does not support Performance Capture yet — update firmware first.");
+    const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    const buildId = dv.getUint32(1, true);
+    const flags = d[8];
+    const seeds = [];
+    for (let i = 0; i < 6; i++) seeds.push(dv.getUint32(22 + i * 4, true));
+    const hn = d[46];
+    const heldNotes = [];
+    for (let i = 0; i < hn && 47 + i < d.length; i++) heldNotes.push(dv.getInt8(47 + i));
+    return {
+      ver: d[0],
+      build_id: buildId,
+      build_id_hex: buildId.toString(16).toUpperCase().padStart(8, "0"),
+      screen: d[5],
+      octave: dv.getInt8(6),
+      glo_item: d[7],
+      fx_freeze: !!(flags & 0x01),
+      fx2_freeze: !!(flags & 0x02),
+      seq_running: !!(flags & 0x04),
+      seq_recording: !!(flags & 0x08),
+      seq_chord_hold: !!(flags & 0x10),
+      seq_mode: d[9],
+      seq_length: d[10],
+      seq_rate: d[11],
+      seq_edit_step: d[12],
+      seq_playhead: d[13],
+      master: dv.getUint16(14, true),
+      keys_mask: dv.getUint32(16, true),
+      btn_mask: dv.getUint16(20, true),
+      rng_seeds: seeds,
+      held_notes: heldNotes,
+    };
+  }
+
+  async capStop() {
+    const d = await this.sendCmd(0x0B, new Uint8Array(0), 2500);
+    if (d.length < 17) return { duration_ms: 0, events_sent: 0, events_dropped: 0, build_id: 0, peak_cpu: 0 };
+    const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    return {
+      duration_ms: dv.getUint32(0, true),
+      events_sent: dv.getUint32(4, true),
+      events_dropped: dv.getUint32(8, true),
+      build_id: dv.getUint32(12, true),
+      peak_cpu: d[16],
+    };
+  }
+
+  async capGetSeq() {
+    let total = 0, chunks = [], chunk = 0;
+    while (true) {
+      const d = await this.sendCmd(0x0C, Uint8Array.from([chunk]));
+      total = d[1] | (d[2] << 8);
+      const part = d.slice(3);
+      chunks.push(part);
+      const got = chunks.reduce((a, b) => a + b.length, 0);
+      if (got >= total || part.length === 0) break;
+      chunk++;
+    }
+    const raw = new Uint8Array(total);
+    let pos = 0;
+    for (const c of chunks) {
+      const n = Math.min(c.length, total - pos);
+      raw.set(c.subarray(0, n), pos);
+      pos += n;
+    }
+    const steps = [];
+    let p = 0;
+    while (p + 2 <= raw.length) {
+      const step = raw[p++];
+      const cnt = raw[p++];
+      if (p + cnt > raw.length) break;
+      const notes = [];
+      for (let i = 0; i < cnt; i++) notes.push((raw[p + i] << 24) >> 24);
+      steps.push({ step, notes });
+      p += cnt;
+    }
+    return steps;
+  }
 }
 
 // =========================================================================
@@ -1151,6 +1407,24 @@ const state = {
   inspectTitle: "INIT PATCH",
   busy: false,
   dragIdx: null,
+};
+
+const perfCap = {
+  recording: false,
+  startedAtMs: 0,
+  accMs: 0,
+  timerId: null,
+  events: [],
+  counts: { keys: 0, btn: 0, enc: 0, master: 0, midi: 0 },
+  logLines: [],
+  initialTlv: null,
+  initialName: "",
+  initialCtx: null,
+  initialSeq: [],
+  lastCapture: null,
+  audioRec: null,
+  audioBlob: null,
+  audioUrl: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -1381,8 +1655,23 @@ function updateControls() {
     $("btnClear").disabled = !conn || !occ || busy;
   }
 
-  $("btnAuditionCr1").disabled = !conn || busy;
-  $("btnStoreCr1").disabled = !isSlot || busy;
+  $("btnAuditionCr1").disabled = !conn || busy || perfCap.recording;
+  $("btnStoreCr1").disabled = !isSlot || busy || perfCap.recording;
+
+  const rec = perfCap.recording;
+  const hasCap = !!perfCap.lastCapture;
+  $("btnRecHeader").disabled = (!conn && !rec) || busy;
+  $("btnRecHeader").classList.toggle("recording", rec);
+  $("btnRecHeader").lastElementChild.textContent = rec ? "Stop Rec" : "Rec Perf";
+  $("btnCapToggle").disabled = (!conn && !rec) || busy;
+  $("btnCapToggle").classList.toggle("recording", rec);
+  $("btnCapLabel").textContent = rec ? "Stop Capture" : "Record Performance";
+  $("chkCapAudio").disabled = rec;
+  $("selAudioDev").disabled = rec;
+  $("btnDownloadPerf").disabled = rec || !hasCap;
+  $("btnDownloadWav").disabled = rec || !perfCap.audioBlob;
+  $("btnCopyBugRep").disabled = rec || !hasCap;
+  $("btnAuditionPerfPatch").disabled = rec || !hasCap || !conn || busy;
 }
 
 function updateCr1Box(tlv) {
@@ -1791,11 +2080,499 @@ $("fileImportBank").onchange = async (ev) => {
   }
 };
 
+// =========================================================================
+// Performance Capture (Live SysEx Stream + Optional FM-1 USB Audio WAV)
+// =========================================================================
+const CAP_BTN_NAMES = ["FX","SEL","ENV","LFO","EDIT","GLO","HOME","SAVE","ARP","SEQ","PLAY","REC","OCT-","OCT+"];
+const CAP_ENC_NAMES = ["SELECT","ALGO","PRESET","K1","K2","K3","K4"];
+const CAP_SCREEN_NAMES = ["HOME","SEQ","ARP","SEL","ENV","EDIT","LFO","FX","GLO","PRESET"];
+const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+
+function toBase64Std(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+function fromBase64Std(str) {
+  const bin = atob(str);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function midiNoteName(n) {
+  return NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
+}
+function fmtClock(ms) {
+  const s = Math.max(0, ms) / 1000;
+  const m = Math.floor(s / 60);
+  const r = (s - m * 60).toFixed(1).padStart(4, "0");
+  return `${fmt2(m)}:${r}`;
+}
+function fmtKeyMask(mask, oct = 0) {
+  const out = [];
+  for (let k = 0; k < 27; k++) {
+    if ((mask >>> k) & 1) out.push(midiNoteName(53 + k + oct * 12));
+  }
+  return out.length ? out.join(" ") : "(release all)";
+}
+function fmtBtnMask(mask) {
+  const out = [];
+  for (let b = 0; b < CAP_BTN_NAMES.length; b++) {
+    if ((mask >>> b) & 1) out.push(CAP_BTN_NAMES[b]);
+  }
+  return out.length ? out.join("+") : "(release)";
+}
+function fmtPerfEvent(ev, oct = 0) {
+  const ts = ((ev.t || 0) / 1000).toFixed(2).padStart(6, " ") + "s";
+  if (ev.type === "keys") return `${ts}  KEYS   ${fmtKeyMask(ev.mask, oct)}`;
+  if (ev.type === "btn") return `${ts}  BTN    ${fmtBtnMask(ev.mask)}`;
+  if (ev.type === "enc") {
+    const nm = CAP_ENC_NAMES[ev.role] || ("E" + ev.role);
+    return `${ts}  ENC    ${nm} ${ev.delta > 0 ? "+" + ev.delta : ev.delta}`;
+  }
+  if (ev.type === "master") return `${ts}  MSTR   ${Math.round((ev.val / 4096) * 100)}%`;
+  if (ev.type === "midi") {
+    const hi = ev.st & 0xF0;
+    if (hi === 0x90 && ev.d2 > 0) return `${ts}  MIDI   NoteOn  ${midiNoteName(ev.d1)} vel=${ev.d2}`;
+    if (hi === 0x80 || (hi === 0x90 && ev.d2 === 0)) return `${ts}  MIDI   NoteOff ${midiNoteName(ev.d1)}`;
+    if (hi === 0xB0) return `${ts}  MIDI   CC${ev.d1} = ${ev.d2}`;
+    if (hi === 0xC0) return `${ts}  MIDI   ProgChg ${ev.d1}`;
+    if (ev.st === 0xFA) return `${ts}  MIDI   START`;
+    if (ev.st === 0xFC) return `${ts}  MIDI   STOP`;
+    return `${ts}  MIDI   ${ev.st.toString(16).toUpperCase()} ${ev.d1} ${ev.d2}`;
+  }
+  return `${ts}  ${ev.type}`;
+}
+
+function encodeStereoWav(leftChunks, rightChunks, sampleRate) {
+  const total = leftChunks.reduce((a, b) => a + b.length, 0);
+  const buf = new ArrayBuffer(44 + total * 4);
+  const dv = new DataView(buf);
+  const ws = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+  ws(0, "RIFF");
+  dv.setUint32(4, 36 + total * 4, true);
+  ws(8, "WAVE");
+  ws(12, "fmt ");
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true); // PCM
+  dv.setUint16(22, 2, true); // stereo
+  dv.setUint32(24, sampleRate, true);
+  dv.setUint32(28, sampleRate * 4, true);
+  dv.setUint16(32, 4, true);
+  dv.setUint16(34, 16, true);
+  ws(36, "data");
+  dv.setUint32(40, total * 4, true);
+  let off = 44;
+  for (let c = 0; c < leftChunks.length; c++) {
+    const L = leftChunks[c], R = rightChunks[c];
+    for (let i = 0; i < L.length; i++) {
+      const sl = Math.max(-1, Math.min(1, L[i]));
+      const sr = Math.max(-1, Math.min(1, R[i]));
+      dv.setInt16(off, sl < 0 ? sl * 0x8000 : sl * 0x7FFF, true);
+      dv.setInt16(off + 2, sr < 0 ? sr * 0x8000 : sr * 0x7FFF, true);
+      off += 4;
+    }
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+class UsbAudioRecorder {
+  constructor(onLevel) {
+    this.onLevel = onLevel;
+    this.stream = null;
+    this.ctx = null;
+    this.src = null;
+    this.proc = null;
+    this.gain = null;
+    this.left = [];
+    this.right = [];
+    this.sampleRate = 44100;
+  }
+  async start(deviceId) {
+    const constraints = {
+      audio: {
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: 2,
+        sampleRate: 44100,
+      },
+    };
+    this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const AC = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AC({ sampleRate: 44100 });
+    this.sampleRate = this.ctx.sampleRate;
+    this.src = this.ctx.createMediaStreamSource(this.stream);
+    this.proc = this.ctx.createScriptProcessor(4096, 2, 2);
+    this.gain = this.ctx.createGain();
+    this.gain.gain.value = 0; // silent monitor so browser doesn't double-echo FM-1 audio
+    this.left = [];
+    this.right = [];
+    this.proc.onaudioprocess = (e) => {
+      const ch0 = e.inputBuffer.getChannelData(0);
+      const ch1 = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : ch0;
+      this.left.push(new Float32Array(ch0));
+      this.right.push(new Float32Array(ch1));
+      if (this.onLevel) {
+        let pk = 0;
+        for (let i = 0; i < ch0.length; i += 8) {
+          const v = Math.max(Math.abs(ch0[i]), Math.abs(ch1[i]));
+          if (v > pk) pk = v;
+        }
+        this.onLevel(pk);
+      }
+    };
+    this.src.connect(this.proc);
+    this.proc.connect(this.gain);
+    this.gain.connect(this.ctx.destination);
+  }
+  async stop() {
+    if (this.proc) { this.proc.onaudioprocess = null; this.proc.disconnect(); }
+    if (this.src) this.src.disconnect();
+    if (this.gain) this.gain.disconnect();
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+    if (this.ctx) { try { await this.ctx.close(); } catch (_) {} }
+    if (this.onLevel) this.onLevel(0);
+    return encodeStereoWav(this.left, this.right, this.sampleRate);
+  }
+}
+
+async function populateAudioDevices() {
+  const sel = $("selAudioDev");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  try {
+    // Request permission briefly if labels are hidden so CRESCENT FM-1 is discoverable
+    let devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+    if (devs.length && !devs.some(d => d.label)) {
+      const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+      tmp.getTracks().forEach(t => t.stop());
+      devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+    }
+    sel.innerHTML = "";
+    let pickId = "";
+    for (const d of devs) {
+      const opt = document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `Audio Input (${d.deviceId.slice(0, 6)})`;
+      if (/crescent|fm-1|fm1/i.test(opt.textContent)) pickId = d.deviceId;
+      sel.appendChild(opt);
+    }
+    if (pickId) sel.value = pickId;
+  } catch (e) {
+    setStatus("Audio input permission denied — MIDI performance capture still works without audio.", "err");
+    $("chkCapAudio").checked = false;
+    sel.style.display = "none";
+  }
+}
+
+$("chkCapAudio").onchange = async () => {
+  const on = $("chkCapAudio").checked;
+  $("selAudioDev").style.display = on ? "" : "none";
+  if (on) await populateAudioDevices();
+};
+
+function updatePerfStatsUI() {
+  const c = perfCap.counts;
+  const total = perfCap.events.length;
+  const dur = perfCap.recording ? (performance.now() - perfCap.startedAtMs) : (perfCap.lastCapture ? perfCap.lastCapture.duration_ms : 0);
+  $("perfTimer").textContent = fmtClock(dur);
+  $("perfTimer").classList.toggle("recording", perfCap.recording);
+  if (perfCap.recording) {
+    $("perfCounts").textContent = `REC · ${total} events (${c.keys} keys · ${c.enc} knobs · ${c.btn} btns · ${c.midi} MIDI)`;
+  } else if (perfCap.lastCapture) {
+    const cap = perfCap.lastCapture;
+    const dropStr = cap.events_dropped ? ` · ${cap.events_dropped} DROPPED` : "";
+    const cpuStr = cap.peak_cpu ? ` · peak CPU ${cap.peak_cpu}%` : "";
+    $("perfCounts").textContent = `Captured ${total} events (${c.keys} keys · ${c.enc} knobs · ${c.btn} btns · ${c.midi} MIDI)${dropStr}${cpuStr} · FW ${cap.build_id_hex}`;
+  } else {
+    $("perfCounts").textContent = "Idle — connect FM-1 and click Record Performance";
+  }
+}
+
+function appendPerfLog(line) {
+  perfCap.logLines.push(line);
+  if (perfCap.logLines.length > 120) perfCap.logLines.shift();
+  const el = $("perfLog");
+  el.textContent = perfCap.logLines.join("\n");
+  el.scrollTop = el.scrollHeight;
+}
+
+midi.onPerfBatch = (buf) => {
+  if (!perfCap.recording) return;
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let pos = 0;
+  const oct = perfCap.initialCtx ? perfCap.initialCtx.octave : 0;
+  while (pos + 3 <= buf.length) {
+    const dt = dv.getUint16(pos, true);
+    const type = buf[pos + 2];
+    pos += 3;
+    perfCap.accMs += dt;
+    if (type === 0x00) continue; // NOP time extension
+    let ev = null;
+    if (type === 0x01 && pos + 4 <= buf.length) {
+      ev = { t: perfCap.accMs, type: "keys", mask: dv.getUint32(pos, true) };
+      pos += 4;
+      perfCap.counts.keys++;
+    } else if (type === 0x02 && pos + 2 <= buf.length) {
+      ev = { t: perfCap.accMs, type: "btn", mask: dv.getUint16(pos, true) };
+      pos += 2;
+      perfCap.counts.btn++;
+    } else if (type === 0x03 && pos + 2 <= buf.length) {
+      ev = { t: perfCap.accMs, type: "enc", role: buf[pos], delta: dv.getInt8(pos + 1) };
+      pos += 2;
+      perfCap.counts.enc++;
+    } else if (type === 0x04 && pos + 2 <= buf.length) {
+      ev = { t: perfCap.accMs, type: "master", val: dv.getUint16(pos, true) };
+      pos += 2;
+      perfCap.counts.master++;
+    } else if (type === 0x05 && pos + 4 <= buf.length) {
+      ev = { t: perfCap.accMs, type: "midi", port: buf[pos], st: buf[pos + 1], d1: buf[pos + 2], d2: buf[pos + 3] };
+      pos += 4;
+      perfCap.counts.midi++;
+    } else {
+      break;
+    }
+    if (ev) {
+      perfCap.events.push(ev);
+      appendPerfLog(fmtPerfEvent(ev, oct));
+    }
+  }
+  updatePerfStatsUI();
+};
+
+async function startPerformanceCapture() {
+  if (!midi.connected || perfCap.recording) return;
+  try {
+    state.busy = true; updateControls();
+    setStatus("Snapshotting FM-1 full patch, globals & sequencer pattern...", "busy");
+
+    // Clean previous audio preview
+    if (perfCap.audioUrl) { URL.revokeObjectURL(perfCap.audioUrl); perfCap.audioUrl = null; }
+    perfCap.audioBlob = null;
+    $("perfAudioWrap").style.display = "none";
+
+    // 1. Read full live TLV WITH globals (0xFD) + sparse step sequencer pattern
+    const full = await midi.getSlot(0xFD);
+    const seqSteps = await midi.capGetSeq();
+
+    // 2. Optionally open USB Audio recorder BEFORE CAP_START so t=0 aligns cleanly
+    let audioRec = null;
+    if ($("chkCapAudio").checked) {
+      $("vuWrap").style.display = "inline-flex";
+      audioRec = new UsbAudioRecorder((pk) => {
+        $("vuFill").style.width = Math.min(100, Math.round(Math.pow(pk, 0.55) * 100)) + "%";
+      });
+      await audioRec.start($("selAudioDev").value || undefined);
+    } else {
+      $("vuWrap").style.display = "none";
+    }
+
+    // 3. Arm firmware capture stream & snapshot context (screen, octave, RNG seeds, held notes)
+    const ctx = await midi.capStart();
+
+    perfCap.recording = true;
+    perfCap.startedAtMs = performance.now();
+    perfCap.accMs = 0;
+    perfCap.events = [];
+    perfCap.counts = { keys: 0, btn: 0, enc: 0, master: 0, midi: 0 };
+    perfCap.logLines = [`  0.00s  START  FW ${ctx.build_id_hex} · ${CAP_SCREEN_NAMES[ctx.screen] || ctx.screen} · OCT ${ctx.octave >= 0 ? "+" + ctx.octave : ctx.octave} · "${full.name || "WORKING"}"`];
+    perfCap.initialTlv = full.tlv;
+    perfCap.initialName = full.name || "WORKING PATCH";
+    perfCap.initialCtx = ctx;
+    perfCap.initialSeq = seqSteps;
+    perfCap.audioRec = audioRec;
+    $("perfLog").textContent = perfCap.logLines[0];
+
+    renderInspector(full.tlv, `CAPTURE START — ${perfCap.initialName}`);
+    updateCr1Box(full.tlv);
+
+    perfCap.timerId = setInterval(updatePerfStatsUI, 100);
+    setStatus(`Recording performance from ${midi.portName}${audioRec ? " + USB Audio" : ""}... Play FM-1 and click Stop Capture when done.`, "busy");
+  } catch (e) {
+    if (perfCap.audioRec) { try { await perfCap.audioRec.stop(); } catch (_) {} perfCap.audioRec = null; }
+    $("vuWrap").style.display = "none";
+    setStatus("Capture start failed: " + e.message, "err");
+  } finally {
+    state.busy = false;
+    updatePerfStatsUI();
+    updateControls();
+  }
+}
+
+async function stopPerformanceCapture() {
+  if (!perfCap.recording) return;
+  try {
+    state.busy = true; updateControls();
+    clearInterval(perfCap.timerId);
+    perfCap.timerId = null;
+
+    const foot = midi.connected ? await midi.capStop() : { duration_ms: Math.round(performance.now() - perfCap.startedAtMs), events_sent: perfCap.events.length, events_dropped: 0, build_id: perfCap.initialCtx.build_id, peak_cpu: 0 };
+    perfCap.recording = false;
+
+    if (perfCap.audioRec) {
+      perfCap.audioBlob = await perfCap.audioRec.stop();
+      perfCap.audioRec = null;
+      perfCap.audioUrl = URL.createObjectURL(perfCap.audioBlob);
+      $("perfAudioPlayer").src = perfCap.audioUrl;
+      $("perfAudioWrap").style.display = "flex";
+    }
+    $("vuWrap").style.display = "none";
+
+    const durationMs = Math.max(foot.duration_ms || 0, perfCap.accMs);
+    const decoded = decodeTlv(perfCap.initialTlv);
+    perfCap.lastCapture = {
+      format: "crescent-perf-v1",
+      captured_at: new Date().toISOString(),
+      device_port: midi.portName,
+      build_id: perfCap.initialCtx.build_id,
+      build_id_hex: perfCap.initialCtx.build_id_hex,
+      patch_name: perfCap.initialName,
+      duration_ms: durationMs,
+      events_sent: foot.events_sent,
+      events_dropped: foot.events_dropped,
+      peak_cpu: foot.peak_cpu,
+      has_audio_wav: !!perfCap.audioBlob,
+      notes: $("perfNotes").value.trim(),
+      initial_cr1: encodeCr1String(perfCap.initialTlv),
+      initial_tlv_b64: toBase64Std(perfCap.initialTlv),
+      initial_params: decoded.params,
+      initial_ctx: perfCap.initialCtx,
+      initial_seq: perfCap.initialSeq,
+      events: perfCap.events,
+    };
+
+    appendPerfLog(`${(durationMs / 1000).toFixed(2).padStart(6, " ")}s  STOP   ${perfCap.events.length} events captured (${foot.events_dropped} dropped)`);
+    setStatus(`Captured ${(durationMs / 1000).toFixed(1)}s performance (${perfCap.events.length} events${perfCap.audioBlob ? " + stereo WAV" : ""}). Ready to download or copy bug report.`, "ok");
+  } catch (e) {
+    perfCap.recording = false;
+    setStatus("Capture stop error: " + e.message, "err");
+  } finally {
+    state.busy = false;
+    updatePerfStatsUI();
+    updateControls();
+  }
+}
+
+function togglePerfCapture() {
+  if (perfCap.recording) stopPerformanceCapture();
+  else startPerformanceCapture();
+}
+$("btnCapToggle").onclick = togglePerfCapture;
+$("btnRecHeader").onclick = () => {
+  $("perfCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  togglePerfCapture();
+};
+
+$("perfNotes").oninput = () => {
+  if (perfCap.lastCapture) perfCap.lastCapture.notes = $("perfNotes").value.trim();
+};
+
+function perfFileBase() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const slug = (perfCap.lastCapture?.patch_name || "take").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "take";
+  return `crescent-perf-${slug}-${stamp}`;
+}
+
+$("btnDownloadPerf").onclick = () => {
+  if (!perfCap.lastCapture) return;
+  perfCap.lastCapture.notes = $("perfNotes").value.trim();
+  const fname = `${perfFileBase()}.crescent-perf.json`;
+  downloadJson(fname, perfCap.lastCapture);
+  setStatus(`Downloaded ${fname} (${perfCap.lastCapture.events.length} events).`, "ok");
+};
+
+$("btnDownloadWav").onclick = () => {
+  if (!perfCap.audioBlob) return;
+  const fname = `${perfFileBase()}.wav`;
+  const a = document.createElement("a");
+  a.href = perfCap.audioUrl || URL.createObjectURL(perfCap.audioBlob);
+  a.download = fname;
+  a.click();
+  setStatus(`Downloaded ${fname}.`, "ok");
+};
+
+$("btnCopyBugRep").onclick = async () => {
+  const cap = perfCap.lastCapture;
+  if (!cap) return;
+  cap.notes = $("perfNotes").value.trim();
+  const osc = OSC_NAMES[cap.initial_params?.osc_algo] || ("#" + cap.initial_params?.osc_algo);
+  const fx1 = FX_NAMES[cap.initial_params?.fx_algo] || cap.initial_params?.fx_algo;
+  const fx2 = FX_NAMES[cap.initial_params?.fx2_algo] || cap.initial_params?.fx2_algo;
+  const scr = CAP_SCREEN_NAMES[cap.initial_ctx?.screen] || cap.initial_ctx?.screen;
+  const md = [
+    `### Crescent FM-1 Performance / Bug Capture`,
+    `- **Firmware build:** \`${cap.build_id_hex}\``,
+    `- **Duration:** ${(cap.duration_ms / 1000).toFixed(2)}s (${cap.events.length} events, ${cap.events_dropped || 0} dropped${cap.peak_cpu ? `, peak CPU ${cap.peak_cpu}%` : ""})`,
+    `- **Start screen / patch:** \`${scr}\` · \`${cap.patch_name}\` (${osc} → ${fx1} → ${fx2})`,
+    `- **Audio WAV attached:** ${cap.has_audio_wav ? "Yes (44.1 kHz stereo)" : "No"}`,
+    `- **Start patch CR1:** \`${cap.initial_cr1}\``,
+    cap.notes ? `- **Notes:** ${cap.notes}` : null,
+    `- **Emulator replay:** \`python3 tools/fm1_replay.py <attached.crescent-perf.json> --mp4 repro.mp4\``,
+  ].filter(Boolean).join("\n");
+  try {
+    await navigator.clipboard.writeText(md);
+    setStatus("Copied Markdown bug report summary to clipboard! Attach the .crescent-perf.json file to your issue.", "ok");
+  } catch (_) {
+    setStatus("Clipboard copy blocked — download the .crescent-perf.json file directly.", "err");
+  }
+};
+
+$("btnAuditionPerfPatch").onclick = async () => {
+  const cap = perfCap.lastCapture;
+  if (!cap || !midi.connected) return;
+  try {
+    state.busy = true; updateControls();
+    const tlv = fromBase64Std(cap.initial_tlv_b64);
+    await midi.putSlot(0xFD, cap.patch_name || "PERF START", tlv, false);
+    renderInspector(tlv, `LOADED PERF START — ${cap.patch_name}`);
+    setStatus(`Loaded start patch "${cap.patch_name}" (with globals) onto FM-1.`, "ok");
+  } catch (e) {
+    setStatus("Load start patch failed: " + e.message, "err");
+  } finally {
+    state.busy = false; updateControls();
+  }
+};
+
+$("btnLoadPerf").onclick = () => $("fileLoadPerf").click();
+$("fileLoadPerf").onchange = async (ev) => {
+  const f = ev.target.files[0];
+  ev.target.value = "";
+  if (!f) return;
+  try {
+    const cap = JSON.parse(await f.text());
+    if (cap.format !== "crescent-perf-v1") throw new Error("Not a crescent-perf-v1 capture file");
+    const tlv = cap.initial_tlv_b64 ? fromBase64Std(cap.initial_tlv_b64) : new Uint8Array(0);
+    perfCap.lastCapture = cap;
+    perfCap.events = cap.events || [];
+    perfCap.counts = { keys: 0, btn: 0, enc: 0, master: 0, midi: 0 };
+    const oct = cap.initial_ctx?.octave || 0;
+    const lines = [`  0.00s  LOADED ${f.name} · FW ${cap.build_id_hex || "????????"} · "${cap.patch_name || "WORKING"}"`];
+    for (const e of perfCap.events) {
+      if (perfCap.counts[e.type] !== undefined) perfCap.counts[e.type]++;
+      if (lines.length < 120) lines.push(fmtPerfEvent(e, oct));
+    }
+    perfCap.logLines = lines;
+    $("perfLog").textContent = lines.join("\n");
+    $("perfNotes").value = cap.notes || "";
+    perfCap.audioBlob = null;
+    $("perfAudioWrap").style.display = "none";
+    renderInspector(tlv, `CAPTURE — ${cap.patch_name || f.name}`);
+    updateCr1Box(tlv);
+    updatePerfStatsUI();
+    updateControls();
+    setStatus(`Loaded ${f.name} (${(cap.duration_ms / 1000).toFixed(1)}s, ${perfCap.events.length} events).`, "ok");
+  } catch (e) {
+    setStatus("Load performance failed: " + e.message, "err");
+  }
+};
+
 // Boot UI
 renderSidebar();
 selectSlot(0);
 renderInspector(new Uint8Array(0), "00 INIT PATCH");
 updateCr1Box(new Uint8Array(0));
+updateControls();
 </script>
 </body>
 </html>

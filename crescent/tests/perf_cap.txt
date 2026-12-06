@@ -1,0 +1,78 @@
+# Performance Capture & Deterministic Replay SysEx host test (crescent/perf_cap.h)
+wait 2200
+
+# 1. Change screen to FX, shift octave +1, change tempo to 140 BPM
+tap FX
+wait 40
+tap OCT+
+wait 40
+midi USB B0 6F 32
+wait 40
+expect tempo 140
+
+# 2. Clear pending sysex_out, read full live patch WITH globals (GET_SLOT idx=0xFD, chunk=0)
+#    pack7([0xFD, 0x00]) = 01 7D 00
+sysex_out
+sysex F0 7D 43 52 03 01 01 7D 00 F7
+wait 20
+sysex_out
+
+# 3. Start performance capture: CMD 0x0A CAP_START, seq 0x02
+sysex F0 7D 43 52 0A 02 F7
+wait 20
+sysex_out
+
+# 4. Perform live gestures: keys, encoder turn, button tap, external MIDI note
+key 0 down
+wait 50
+spin K1 4
+wait 50
+key 0 up
+wait 30
+tap EDIT
+wait 40
+midi USB 90 3C 64
+wait 40
+midi USB 80 3C 00
+wait 40
+
+# Drain unsolicited 0x5B event frames
+sysex_out
+
+# 5. Stop performance capture: CMD 0x0B CAP_STOP, seq 0x03
+sysex F0 7D 43 52 0B 03 F7
+wait 20
+sysex_out
+
+# 6. Reboot & verify CAP_RESTORE_CTX (0x0D) restores screen=SCR_EDIT(5), octave=+1, fx_freeze=1
+reboot
+wait 2200
+# CAP_RESTORE_CTX 47 bytes:
+#   [0]=1 (ver), [1..4]=0 (build), [5]=5 (SCR_EDIT), [6]=1 (octave=+1), [7]=0 (glo_item),
+#   [8]=1 (flags: fx_freeze=1), [9]=0 (seq_mode), [10]=16 (seq_len), [11]=0 (seq_rate),
+#   [12]=0 (edit_step), [13]=0 (playhead), [14..15]=0x1000 (master=4096),
+#   [16..19]=0 (keys), [20..21]=0 (btn), [22..45]=0 (rng seeds), [46]=0 (held_n)
+# pack7 of 47 bytes (all < 0x80 so every hi-byte is 00!):
+#   grp0(0..6):   00  01 00 00 00 00 05 01
+#   grp1(7..13):  00  00 01 00 10 00 00 00
+#   grp2(14..20): 00  00 10 00 00 00 00 00
+#   grp3(21..27): 00  00 00 00 00 00 00 00
+#   grp4(28..34): 00  00 00 00 00 00 00 00
+#   grp5(35..41): 00  00 00 00 00 00 00 00
+#   grp6(42..46): 00  00 00 00 00 00
+sysex F0 7D 43 52 0D 04 00 01 00 00 00 00 05 01 00 00 01 00 10 00 00 00 00 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7
+wait 30
+# Reply ok: cmd=0x4D, seq=0x04, body=[0x00] -> pack7=[0x00, 0x00]
+expect_sysex F0 7D 43 52 4D 04 00 00 F7
+
+# 7. Verify CAP_RESTORE_SEQ (0x0E) restores sparse step 0 with note 60 (0x3C)
+# body = [0x01 (clear), 0x00 (step 0), 0x01 (1 note), 0x3C (C4)] -> pack7 = 00 01 00 01 3C
+sysex F0 7D 43 52 0E 05 00 01 00 01 3C F7
+wait 20
+expect_sysex F0 7D 43 52 4E 05 00 00 F7
+
+# Verify CAP_GET_SEQ (0x0C, chunk=0) reads back [0x00, 0x01, 0x3C] (total=3)
+# Reply body: [chunk=0, total_lo=3, total_hi=0, step=0, cnt=1, note=0x3C] -> pack7 = 00 00 03 00 00 01 3C
+sysex F0 7D 43 52 0C 06 00 00 F7
+wait 20
+expect_sysex F0 7D 43 52 4C 06 00 00 03 00 00 01 3C F7

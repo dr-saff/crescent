@@ -1155,10 +1155,13 @@ int app_sysex(const uint8_t *p, uint32_t n)
         uint32_t total = 0u, off, take, pos = 0u, i;
         char nm[16];
         for (i = 0; i < 16u; i++) nm[i] = 0;
-        if (idx == 0xFFu) {
+        if (idx == 0xFFu || idx == 0xFDu) {
             arp_saved_t as;
             arp_pack(&as);
-            total = preset_tlv_pack(preset_buf, PRESET_SLOT_SZ, &patch, &as, 0, 1, 0u, 0);
+            total = preset_tlv_pack(preset_buf, PRESET_SLOT_SZ, &patch, &as,
+                                    (idx == 0xFDu) ? 1 : 0, 1,
+                                    (idx == 0xFDu) ? active_preset_slot : 0u,
+                                    (idx == 0xFDu) ? active_preset_name : 0);
             src = preset_buf;
             preset_copy_name(nm, active_preset_name);
         } else if (idx < PRESET_COUNT) {
@@ -1190,7 +1193,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
         uint16_t tlen = (uint16_t)req[1] | ((uint16_t)req[2] << 8);
         uint32_t i;
         uint8_t st = 1u;
-        if ((idx < PRESET_COUNT || idx == 0xFFu) && tlen <= sizeof(sx_put_tlv)) {
+        if ((idx < PRESET_COUNT || idx == 0xFFu || idx == 0xFDu) && tlen <= sizeof(sx_put_tlv)) {
             char tmp[17];
             sx_put_idx = idx;
             sx_put_len = tlen;
@@ -1232,6 +1235,19 @@ int app_sysex(const uint8_t *p, uint32_t n)
                 app_say("AUDITION", sx_put_name[0] ? sx_put_name : "WEB");
                 ui_redraw = 1;
                 st = 0u;
+            } else if (idx == 0xFDu) {
+                /* Full live state restore WITH globals (tempo, clock, MIDI ch) for performance replay. */
+                patch_t np = patch;
+                arp_saved_t na;
+                uint8_t act_slot = 0u;
+                char act_name[16];
+                act_name[0] = 0;
+                preset_tlv_unpack(sx_put_tlv, sx_put_len, &np, &na, 1, &act_slot, act_name);
+                preset_apply_state(&np, &na, act_slot, act_name[0] ? act_name : sx_put_name);
+                qr_capture_cur();
+                patch_dirty = 0u;
+                ui_redraw = 1;
+                st = 0u;
             } else if (preset_slot_store_tlv(idx, sx_put_name, sx_put_tlv, sx_put_len) == 0) {
                 ui_redraw = 1;
                 st = 0u;
@@ -1270,5 +1286,6 @@ int app_sysex(const uint8_t *p, uint32_t n)
         sx_reply(cmd, seq, rep, 2u);
         return 1;
     }
+    if (perf_cap_sysex(cmd, seq, req, rlen)) return 1;
     return 1;
 }
