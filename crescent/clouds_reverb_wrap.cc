@@ -15,10 +15,11 @@ static inline clouds::Reverb *rv(clouds_reverb_t *r) { return reinterpret_cast<c
 
 extern "C" void clouds_reverb_init(clouds_reverb_t *r)
 {
-    // zeroed first: Reverb::Init leaves its two in-loop low-pass states (lp_decay_1_/2_) to static zero-init on
-    // Clouds. Its LFO rates are per sample for 32 kHz: at 44.1 kHz the shimmer runs ~1.4x faster, left as is.
-    std::memset(r->obj.bytes, 0, sizeof r->obj.bytes);
+    // Reverb has no vtable, and Reverb::Init leaves lp_decay_1_/2_ uninitialized (relying on static
+    // zero-init on Clouds). Zero AFTER placement-new so GCC -O2 cannot dead-store-eliminate it and leave
+    // leftover grain_buf int16 bits interpreted as NaN/huge floats in lp_decay_1_/2_.
     clouds::Reverb *v = new (r->obj.bytes) clouds::Reverb();
+    std::memset(static_cast<void *>(v), 0, sizeof(clouds::Reverb));
     v->Init(r->buf);
     clouds_reverb_set(r, 0.0f, 0.5f, 0.7f, 0.7f, 0.2f);
 }
