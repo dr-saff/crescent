@@ -1,5 +1,5 @@
 {
-  "what": "OP-1 and Elektron-inspired poly synth: 24 Mutable Instruments Plaits engines plus a flash sampler, self-oscillating overdrive filter, dual stereo FX (Clouds, Beads, Ping Pong, Distort), 16-step chord sequencer, Turing, Marbles, Drone, and Raintree.",
+  "what": "OP-1 and Elektron-inspired poly synth with custom live visuals: 24 Plaity (Plaits) engines, Ringy (Rings), flash sampler, 64-slot preset bank, self-oscillating overdrive filter, ADSR & vactrol Gate, dual stereo FX (Cloudy, Beady, Ringy, Tape Delay, Ring Mod, Ping Pong, Distort), 64-step chord sequencer, Turing, Marbly, Drone, and Raintree.",
   "author": "Dr. Saff",
   "kinds": ["synth"],
   "play": "https://dr-saff.github.io/crescent/emu/",

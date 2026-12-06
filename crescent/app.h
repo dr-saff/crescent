@@ -12,6 +12,7 @@
 #define APP_SPLASH_RGB RGB(150, 100, 220)
 #define APP_SPLASH                       /* app_splash: the moon logo from the first frame, not fm1-base's
                                          * name on grey (device/main_fm1.c splash) */
+#define APP_BIG_FONT FONT_M              /* Crescent never uses FONT_L (reclaims ~20 KiB of Flash) */
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 /* device/gfx.c's off-screen canvas defaults to 240x144 (X0X's two-band layout); app.c draws the whole 240x240
  * screen in one cv_begin/cv_blit pass, so it needs the full area -- without this, anything below y=144 (found

@@ -1,0 +1,178 @@
+# All 24 Plaity live visuals + Ringy SEL visual + GLO VISUALS (LIVE/WAVE) toggle & persistence
+wait 2500
+expect sel_viz 0
+tap SEL
+wait 100
+turn K1 10
+turn K2 15
+turn K3 12
+turn K4 18
+midi B0 14 00
+wait 120
+key 7 down
+wait 120
+shot pv_00.png
+key 7 up
+midi B0 14 01
+wait 120
+key 7 down
+wait 120
+shot pv_01.png
+key 7 up
+midi B0 14 02
+wait 120
+key 7 down
+wait 120
+shot pv_02.png
+key 7 up
+midi B0 14 03
+wait 120
+key 7 down
+wait 120
+shot pv_03.png
+key 7 up
+midi B0 14 04
+wait 120
+key 7 down
+wait 120
+shot pv_04.png
+key 7 up
+midi B0 14 05
+wait 120
+key 7 down
+wait 120
+shot pv_05.png
+key 7 up
+midi B0 14 06
+wait 120
+key 7 down
+wait 120
+shot pv_06.png
+key 7 up
+midi B0 14 07
+wait 120
+key 7 down
+wait 120
+shot pv_07.png
+key 7 up
+midi B0 14 08
+wait 120
+key 7 down
+wait 120
+shot pv_08.png
+key 7 up
+midi B0 14 09
+wait 120
+key 7 down
+wait 120
+shot pv_09.png
+key 7 up
+midi B0 14 0A
+wait 120
+key 7 down
+wait 120
+shot pv_10.png
+key 7 up
+midi B0 14 0B
+wait 120
+key 7 down
+wait 120
+shot pv_11.png
+key 7 up
+midi B0 14 0C
+wait 120
+key 7 down
+wait 120
+shot pv_12.png
+key 7 up
+midi B0 14 0D
+wait 120
+key 7 down
+wait 120
+shot pv_13.png
+key 7 up
+midi B0 14 0E
+wait 120
+key 7 down
+wait 120
+shot pv_14.png
+key 7 up
+midi B0 14 0F
+wait 120
+key 7 down
+wait 120
+shot pv_15.png
+key 7 up
+midi B0 14 10
+wait 120
+key 7 down
+wait 120
+shot pv_16.png
+key 7 up
+midi B0 14 11
+wait 120
+key 7 down
+wait 120
+shot pv_17.png
+key 7 up
+midi B0 14 12
+wait 120
+key 7 down
+wait 120
+shot pv_18.png
+key 7 up
+midi B0 14 13
+wait 120
+key 7 down
+wait 120
+shot pv_19.png
+key 7 up
+midi B0 14 14
+wait 120
+key 7 down
+wait 120
+shot pv_20.png
+key 7 up
+midi B0 14 15
+wait 120
+key 7 down
+wait 120
+shot pv_21.png
+key 7 up
+midi B0 14 16
+wait 120
+key 7 down
+wait 120
+shot pv_22.png
+key 7 up
+midi B0 14 17
+wait 120
+key 7 down
+wait 120
+shot pv_23.png
+key 7 up
+midi B0 14 19
+wait 120
+expect osc_algo 25
+key 7 down
+wait 120
+shot pv_rings.png
+key 7 up
+tap GLO
+wait 50
+turn PRESET 2
+wait 50
+expect glo_item 8
+turn SELECT 1
+wait 50
+expect sel_viz 1
+shot glo_visuals_wave.png
+tap SEL
+wait 120
+shot sel_wave_mode.png
+tap SAVE
+wait 100
+expect dirty 0
+reboot
+wait 2500
+expect sel_viz 1

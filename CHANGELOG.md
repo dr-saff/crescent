@@ -4,28 +4,33 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
-## Unreleased (Post-`v0.8.2`)
+## `v0.9.0`
 
+- **24 Custom Live Plaity Visuals + Ringy `SEL` Visual + `GLO → VISUALS` Toggle:**
+  - Every single one of the 24 Plaity engines now has its own bespoke, parameter-reactive 30 fps live animation on `SEL` in Crescent's warm cream, Digitakt yellow, and soft-mint highlight palette (twin saw-mill carriage, triode filament waveform, mirror-tunnel waveshaper, S-bend sliding dual prisms, concave twin FM dishes, 3-tower cathedral organ & console, turned-brass hourglass ripples, occluded isometric wavetable & mountain terrain, hyperboloid twisted tension string curtain, Bird↔Kite↔Fish swarm, polar aurora curtains, singing bowl, morphing 3/4 kick/snare/hand-hammered hi-hats, cyber vocal trachea & voice arcs, mini-piano + airy spectrum, Crescent-logo pixel moon over rolling ocean surf, misty sunbeam particles, transforming 8-bit invader, and coaxial/binary/trefoil 6-op orreries).
+  - **`RINGY` (`OSC_RINGS`)** now shares its live vibrating-strings / 3D planetary-rings visualizer directly on `SEL`.
+  - Added **`GLO → VISUALS`** (`LIVE` / `WAVE`, persisted across reboots) so you can toggle back to the classic oscilloscope waveform preview at any time.
+- **64-Slot OTA-Safe Preset Bank, Quick-Restore/Undo, Web Preset Manager & Live Performance Capture:**
+  - Added a 64-slot Flash preset bank (`PLAT_XDATA1`, 100% preserved across OTA updates) with `00 INIT PATCH`, on-device browse/load/save/rename/clear (`PRESET` screen), power-loss-safe sector journaling, and Elektron-style Quick-Restore + Undo.
+  - Added the browser **Web Preset Manager (`/presets/`)** over WebMIDI SysEx for inspecting, backing up, reordering, and exporting presets, plus **Performance Capture** (records full live state, panel gestures, MIDI, and optional lossless 44.1 kHz stereo USB audio into a `.crescent-perf.json` bundle) paired with **`tools/fm1_replay.py`** for deterministic emulator video/audio replay and bug reproduction.
+- **Buchla 292 Vactrol `ENV → GATE` Mode:**
+  - Added filter-agnostic `GATE` mode alongside `ADSR` (`PRESET` on `ENV`) with `RISE`, `FALL`, `HOLD`, `RING`, synced filter `AMT`, and a dual-curve luminescence visualizer.
+- **LFO Tempo Sync, `FREE`/`TRIG`, Bipolar `FADE`, `WARBLY` Bias & `MARBLY` Note Length:**
+  - Added tempo-synced divisions (`8 BAR` – `1/32`) on LFO `TRI` & `SQUARE`, `FREE`/`TRIG` phase reset, bipolar `-100%..+100%` `FADE` in/out, `WARBLY` Beta-distribution `BIAS` + live warble visualization, `MARBLY` `KA` note length, and unified `SEL` top-level instruments (`PLAITY` / `RINGY` / `SAMPLER`) on `PRESET` with sub-models on `ALGORITHM`.
+- **Dual-FX Routing (`GLO → FX ROUTE`) & Global Knob Consistency:**
+  - Added **`GLO → FX ROUTE`** (`SERIES`, `PARALLEL`, `FX2 WET`), per-slot `KA` `WIDTH`/`DIFFUSE` on Reverb & Ping Pong, and consistent musical units (`Hz`, `ms`, `st`, `dB`, `%`) across screens.
 - **Ringy (Mutable Instruments Rings) — Voice Engine (`OSC_RINGS`) & Stereo FX (`FX_RINGS`):**
   - Ported the vendored MIT-licensed `rings` DSP (`resonator`, `string`, `fm_voice`, `resources`), branded **`RINGY`** in the UI for consistency with `PLAITY`, `CLOUDY`, `BEADY`, and `MARBLY`, with zero extra SRAM overhead by reusing the per-voice Plaits arena (3-voice poly cap) and the shared `fx_slot_t` union (exclusive to one FX slot, completing the **Plaity → Ringy → Cloudy** chain on FM-1).
-  - Four selectable models via `SELECT`/`ALGORITHM` or MIDI CC 25 / CC 94 / CC 101: `MODAL`, `SYMPATH` (sympathetic strings / 6-string Bryan Noll chord bank in FX), `STRING` (dispersed curved-bridge string), and `FM VOICE`, with vibrating harmonic strings and a flat-perspective 3D tilted planetary-rings visualizer around a glowing central sun.
-- **Gritty Tape Delay FX (`FX_TAPE_DELAY`):**
-  - Dual-head stereo tape delay reusing the 96 KiB FX delay buffer (`0 B` extra SRAM) with smoothly slewed `TIME` (`FREE` `30–1000 ms` or tempo-`SYNC` `1/32–1/1` via `ALGORITHM`), soft-saturating `0–110%` self-oscillating `FEEDBACK`, combined wow/flutter/hiss/dropout/HF-erosion `WEAR`, `TONE`, `SELECT = MIX`, and an animated reel-to-reel visual.
-- **Stereo Ring Modulator FX (`FX_RING_MOD`):**
-  - Audio-rate stereo ring modulator & vintage diode-bridge waveshaper with `FREE` (`1 Hz – 4 kHz` log sweep) and MIDI note-`TRACK` (`0.25×–4.0×` ratio) modes on `ALGORITHM`, continuous sine → triangle → diode-ring `WAVE` morph, `0–180°` quadrature `SPREAD`, post-LPF `TONE`, and a dual polar sideband ring visualizer.
+  - Four selectable models via `SELECT`/`ALGORITHM` or MIDI CC 25 / CC 94 / CC 101: `MODAL`, `SYMPATH` (sympathetic strings / 6-string Bryan Noll chord bank in FX), `STRING` (dispersed curved-bridge string), and `FM VOICE`.
+- **Gritty Tape Delay FX (`FX_TAPE_DELAY`) & Stereo Ring Modulator FX (`FX_RING_MOD`):**
+  - Dual-head stereo tape delay reusing the 96 KiB FX buffer (`0 B` extra SRAM) with slewed `TIME` (`FREE`/`SYNC`), `0–110%` soft-saturating `FEEDBACK`, combined wow/flutter/hiss/dropout/HF-erosion `WEAR`, `TONE`, and a closed-loop reel-to-reel visual.
+  - Audio-rate stereo ring modulator & vintage diode-bridge waveshaper with `FREE` (`1 Hz – 4 kHz`) and MIDI note-`TRACK` (`0.25×–4.0×`) modes, sine → triangle → diode-ring `WAVE`, `0–180°` quadrature `SPREAD`, `TONE`, and a dual polar sideband ring visualizer.
 - **64-Step Sequencers & Generative Patterns (`STEP`, `TURING`, `MARBLY`, `DRONE`, `LFO`):**
-  - **`STEP` (`SEQ`):** Expanded from 16 to **64 steps** with stacked `1–4` rows of 16 cells, beat markers, pitch bars, green playhead, and independent white edit cursor.
-  - **`TURING` (`ARP` & `LFO`):** Expanded to a 64-bit shift register (`ARP_SAVED_V2` backward-compatible `SAVE`), adaptive padded `4×4` / `8×4` / `8×8` bit grid clearing the title and knobs, and a symmetric non-linear `PROB` taper with sub-1% steps (`0.1%`, `0.2%`, `0.3%`, `0.5%`, `0.7%`, …) near `LOCK` and `x2 LOCK`.
-  - **`MARBLY` & `DRONE` (`ARP` & `LFO`):** Expanded `MARBLES_MAX_LEN` from 16 to **64 steps** with auto-following 16-step pages and page indicator dots on the marble wheel.
-- **Bipolar Filter Envelope Amount & Negative `COMB`/`NOTCH` Resonance (`EDIT`):**
-  - `SELECT` (`filter_env_amt`, MIDI CC 77) is now bipolar `-100%..+100%` for inverted/ducking filter sweeps.
-  - `K2` (`filter_reso`, MIDI CC 71) is now bipolar `-100%..+100%` on `COMB` (hollow odd-harmonic comb feedback) and `NOTCH` (inverted resonant formant peak), with 12-o'clock bipolar dials and accurate live magnitude curves.
-- **Fine Low-End Knob Taper Audit:**
-  - Added perceptual fine low-end stepping (`0.5%` below `6%`, `1%` below `16%`, fractional `<10%` readout) on LFO/DRONE depth, Marbly `SPREAD`, FX1/FX2 `MIX`, and `DISTORT` `DRIVE`; fine `1%` stepping around `LOCK` on `DEJA VU`; and `1 ms` steps below `20 ms` on `ENV` Attack/Decay/Release, while keeping saved patch values 100% backward-compatible.
-- **Sampler Multi-Zone & Portamento Bugfixes:**
-  - Entering `OSC_SAMPLER` automatically loads the active instrument's loop defaults while stashing/restoring Plaity's `osc_k[0..3]`/`aux_mix` on return, and `osc_sampler_note_on_glide()` selects keyzones from the target note during portamento.
-- **Hosted Web Sample Bank Manager (`/sampler/`):**
-  - Bundled `web/sampler/` into `tools/make_site.py` (with GoatCounter analytics and landing-page link) so custom `CRSB` sample banks can be assembled and flashed directly from GitHub Pages.
+  - Expanded `STEP`, `TURING` (64-bit shift register + sub-1% low-`PROB` taper), `MARBLY`, and `DRONE` from 16 to **64 steps** with paged views and backward-compatible `SAVE`.
+- **Bipolar Filter Envelope Amount, Negative `COMB`/`NOTCH` Resonance & Fine Knob Tapers:**
+  - `EDIT` `SELECT` (`filter_env_amt`, CC 77) and `COMB`/`NOTCH` `K2` (`filter_reso`, CC 71) are now bipolar `-100%..+100%` with centered dials; perceptual fine low-end knob stepping added on depth, mix, drive, deja vu, spread, and short `ENV` times.
+- **Sampler Multi-Zone Fixes & Hosted Web Sample Bank Manager (`/sampler/`):**
+  - Automatic instrument loop defaults on `OSC_SAMPLER` entry (stashing/restoring Plaity knobs), target-note keyzone picking during portamento, and hosted `CRSB` sample bank flashing at `/sampler/`.
 
 ---
 

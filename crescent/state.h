@@ -373,6 +373,8 @@ typedef struct {
     uint8_t fx_route;
     float fx_width, fx2_width;
     uint8_t lfo_sync, lfo_sync_div;
+    /* added 2026-12-06: GLO VISUALS (0 = LIVE animated Plaity/Ringy visuals on SEL, 1 = WAVE oscilloscope). */
+    uint8_t sel_viz;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
@@ -383,5 +385,6 @@ typedef struct {
 #define PATCH_SIZE_V7 ((__builtin_offsetof(patch_t, gate_ring) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V8 ((__builtin_offsetof(patch_t, lfo_mb_bias) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V9 ((__builtin_offsetof(patch_t, lfo_fade) + sizeof(float) + 3u) & ~3u)
+#define PATCH_SIZE_V10 ((__builtin_offsetof(patch_t, lfo_sync_div) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

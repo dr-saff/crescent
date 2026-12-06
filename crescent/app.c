@@ -97,6 +97,7 @@ static void patch_defaults(patch_t *p)
     p->portamento = 0.0f;
     p->rings_model = RINGS_MODEL_MODAL;
     gate_defaults(p);
+    p->sel_viz = 0;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -132,7 +133,7 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
 #define BOOT_SPLASH_MS 2000u
 #define BOOT_SPLASH_OTA_MS 7000u         /* post-OTA hold: covers Stage 1 -> Stage 2 bootloader handoff without flashing HOME */
 #define BOOT_SPLASH_OTA_DISMISS_MS 2500u /* earliest time a key/button press can dismiss the post-OTA splash */
-enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VOICES, N_GLOITEM }; /* alphabetical */
+enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VOICES, GLO_VISUALS, N_GLOITEM };
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
 static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
 
@@ -288,7 +289,7 @@ static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
     if (fx_algo == FX_DISTORT && dist_type == DIST_CRUSH) return DIST_CRUSH_LABELS[idx];
     return FX_K_LABELS[fx_algo][idx];
 }
-static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "MIDI CH", "PANIC", "PERF", "TEMPO", "VOICES"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "MIDI CH", "PANIC", "PERF", "TEMPO", "VOICES", "VISUALS"};
 static const char *const FXROUTE_NAMES[N_FXROUTE] = {"SERIES", "PARALLEL", "FX2 WET"};
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY x4", "MONO", "UNISON x2", "UNISON x3"};
 
@@ -348,7 +349,7 @@ static void patch_apply_loaded(int n)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     plaits_k_stashed = 0;
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8 && n != (int)PATCH_SIZE_V7 &&
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V10 && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8 && n != (int)PATCH_SIZE_V7 &&
          n != (int)PATCH_SIZE_V6 && n != (int)PATCH_SIZE_V5 && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 &&
          n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) ||
         patch.magic != PATCH_MAGIC)
@@ -365,20 +366,22 @@ static void patch_apply_loaded(int n)
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 ||
             n == (int)PATCH_SIZE_V4 || n == (int)PATCH_SIZE_V5 || n == (int)PATCH_SIZE_V6)
             gate_defaults(&patch); /* saved before ENV GATE */
-        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8)
+        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V10 && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8)
             patch.lfo_mb_bias = 0.5f; /* saved before WARBLY LFO BIAS */
-        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V9) {
+        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V10 && n != (int)PATCH_SIZE_V9) {
             patch.lfo_trig = 0;
             patch.lfo_fade = 0.0f; /* saved before LFO FREE/TRIG & FADE */
         }
-        if (n != (int)sizeof patch) {
+        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V10) {
             patch.fx_route = FXROUTE_SERIES;
             patch.fx_width = 0.5f;
             patch.fx2_width = 0.5f;
             patch.lfo_sync = 0;
             patch.lfo_sync_div = LFOSYNC_4TH;
         }
+        if (n != (int)sizeof patch) patch.sel_viz = 0;
     }
+    if (patch.sel_viz > 1u) patch.sel_viz = 0;
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     if (osc_is_plaits(patch.osc_algo)) last_plaits_algo = patch.osc_algo;
     if (patch.rings_model >= N_RINGS_MODEL) patch.rings_model = RINGS_MODEL_MODAL;
@@ -1822,6 +1825,7 @@ static int input_glo(uint32_t k, int32_t e)
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
     case GLO_FXROUTE: patch.fx_route = (uint8_t)step_enum(patch.fx_route, e, N_FXROUTE); touch_param("FX ROUTE"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
+    case GLO_VISUALS: patch.sel_viz = (uint8_t)step_enum(patch.sel_viz, e, 2); sel_preview_dirty = 1; touch_param("VISUALS"); return 1;
     case GLO_PERF: perf_cmax = 0u; return 0; /* reset peak audio CPU readout */
     case GLO_PANIC: {
         uint32_t f = plat_lock();
@@ -4030,10 +4034,13 @@ static void draw_sel_sampler(void)
     cv_pset(x_sf - 1, y0 - 2, CR_WHITE); cv_pset(x_sf, y0 - 1, CR_WHITE); cv_pset(x_sf + 1, y0 - 2, CR_WHITE);
 }
 
+#include "plaity_viz.h"
+
+static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, float env, int live, float phase, int orb_slot);
+
 static void draw_sel_screen(void)
 {
     int32_t i;
-    title(OSC_NAMES[patch.osc_algo]);
     if (patch.osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
         uint32_t n_inst = sampler_bank_n_inst(bank);
@@ -4046,13 +4053,35 @@ static void draw_sel_screen(void)
         uint8_t rm = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
         const char *mname = RINGS_MODEL_NAMES[rm];
         float frac = (float)rm / (float)(N_RINGS_MODEL - 1);
-        cv_text(232 - text_w(&FONT_XS, mname), 22, &FONT_XS, mname, CR_WHITE);
         select_knob("MODEL", frac, mname);
         algo_knob("MODEL", frac, mname);
-        draw_sel_waveform();
+        if (patch.sel_viz == 0u) {
+            float k[4], env = 0.0f;
+            int live = voice_any_active(voices);
+            sel_osc_k_now(k);
+            for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
+            sel_preview_dirty = 0;
+            sel_prev_at = plat_ms();
+            for (i = 0; i < POLY; i++) {
+                if (voices[i].note != NOTE_NONE) {
+                    float e = (patch.env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
+                    if (e > env) env = e;
+                }
+            }
+            if (fx.slot[0].env_in > env) env = fm_sqrtf(fm_clampf(fx.slot[0].env_in * 6.5f, 0.0f, 1.0f));
+            draw_rings_viz(rm, k[0], k[1], k[2], k[3], env, live, pv_anim_t, 2);
+            pv_anim_t += 0.033f;
+            if (pv_anim_t > 3600.0f) pv_anim_t -= 3600.0f;
+        } else {
+            draw_sel_waveform();
+        }
+        cv_text(232 - text_w(&FONT_XS, mname), 22, &FONT_XS, mname, CR_WHITE);
+    } else if (patch.sel_viz == 0u && osc_is_plaits(patch.osc_algo)) {
+        draw_plaity_viz(patch.osc_algo);
     } else {
         draw_sel_waveform();
     }
+    title(OSC_NAMES[patch.osc_algo]);
     for (i = 0; i < 4; i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
             knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
@@ -4210,7 +4239,7 @@ static void draw_gate_shape(void)
             str_append(tag, num);
             str_append(tag, "%");
         }
-        cv_text(x1 - text_w(&FONT_T, tag), 26, &FONT_T, tag, C_GRAY);
+        cv_text(x1 - text_w(&FONT_XS, tag), 22, &FONT_XS, tag, C_GRAY);
     }
 
     /* Live vactrol activity dots on the left edge while notes strike and ring out */
@@ -5959,17 +5988,9 @@ static void draw_ring_mod_knobs(int slot)
 
 /* RINGS: in SYMPATH/STRING modes, 6 or 2 vibrating horizontal harmonic strings plucked by live audio;
  * in MODAL/FM modes, concentric acoustic resonance rings & stretched harmonic mode bars reacting to
- * STRUCTURE, BRIGHTNESS, DAMPING, and live audio excitation. */
-static void draw_fx_rings(int slot)
+ * STRUCTURE, BRIGHTNESS, DAMPING, and live audio excitation. Shared by FX_RINGS (orb_slot 0/1) & OSC_RINGS (2). */
+static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, float env, int live, float phase, int orb_slot)
 {
-    const fx_slot_t *fs = &fx.slot[slot];
-    uint8_t rm = fx_slot_dist(slot);
-    float st = fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f);
-    float br = fm_clampf(fx_slot_k_eff(slot, 1), 0.0f, 1.0f);
-    float dp = fm_clampf(fx_slot_k_eff(slot, 2), 0.0f, 1.0f);
-    float tn = fm_clampf(fx_slot_k_eff(slot, 3), 0.0f, 1.0f);
-    int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
-    float env = fm_sqrtf(fm_clampf((fs->env_wet + fs->env_in) * 6.5f, 0.0f, 1.0f));
     const int32_t x0 = FX_VIZ_X0 + 8, x1 = FX_VIZ_X1 - 8;
     const int32_t cx = 120, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     int32_t i, s;
@@ -6013,7 +6034,7 @@ static void draw_fx_rings(int slot)
                 ? (1.0f + (float)((s + (int)(st * 4.9f)) % 4))
                 : (1.0f + fm_floorf(st * 4.2f));
             float over_mix = 0.15f + 0.60f * st;
-            float ph1 = fx_wet_phase[slot] * (6.0f + 1.9f * (float)s) + (float)s * 1.15f;
+            float ph1 = phase * (6.0f + 1.9f * (float)s) + (float)s * 1.15f;
             float ph2 = ph1 * (1.5f + 0.5f * harm) + 0.7f;
             float c1 = fm_cosf(ph1), c2 = fm_cosf(ph2);
             uint16_t col = live
@@ -6092,8 +6113,8 @@ static void draw_fx_rings(int slot)
         static const float TILT_K[N_ORB]   = {0.04f, 0.85f, -0.98f, 0.08f, 0.72f, -0.58f};
         static const float BASE_YAW[N_ORB] = {0.00f, 0.42f, -0.58f, 0.14f, 0.92f, -0.82f};
         static const float ORB_SPD[N_ORB]  = {1.55f, -1.05f, 0.78f, -0.56f, 0.40f, -0.28f};
-        static float orb_ph[2];
-        static uint32_t orb_ms[2];
+        static float orb_ph[3];
+        static uint32_t orb_ms[3];
         const float cos_cam = 0.9553f; /* ~17.2 deg flat camera elevation -> wide sleek ovals */
         const float sin_cam = 0.2955f;
         const float persp_d = 290.0f;
@@ -6106,72 +6127,55 @@ static void draw_fx_rings(int slot)
         int16_t tx_pl[N_ORB], ty_pl[N_ORB], tz_pl[N_ORB];
         int pass;
         uint32_t now_ms = plat_ms();
-        float dt_s = orb_ms[slot] ? (float)(now_ms - orb_ms[slot]) * 0.001f : 0.0f;
+        float dt_s = orb_ms[orb_slot] ? (float)(now_ms - orb_ms[orb_slot]) * 0.001f : 0.0f;
         float t_yaw = (float)(now_ms % 120000u) * 0.001f;
-        orb_ms[slot] = now_ms;
+        orb_ms[orb_slot] = now_ms;
         if (dt_s > 0.1f) dt_s = 0.1f;
-        orb_ph[slot] += dt_s * (0.18f + 2.40f * dp * dp + (live ? 0.90f * env : 0.0f));
-        if (orb_ph[slot] > 600.0f) orb_ph[slot] -= 600.0f;
+        orb_ph[orb_slot] += dt_s * (0.18f + 2.40f * dp * dp + (live ? 0.90f * env : 0.0f));
+        if (orb_ph[orb_slot] > 600.0f) orb_ph[orb_slot] -= 600.0f;
 
         /* Precompute 3D orbital paths & planet (+ motion trail) positions for clean back -> sun -> front layering */
         {
             const int32_t ocy = cy + 4;
             for (s = 0; s < n_active; s++) {
                 float r = BASE_R[s] * r_scale * (1.0f + 0.05f * env);
-                float wobble = live ? (0.08f * env * (0.35f + 0.65f * dp) * fm_sinf(fx_wet_phase[slot] * (4.0f + (float)s * 1.1f))) : 0.0f;
+                float wobble = live ? (0.08f * env * (0.35f + 0.65f * dp) * pv_sin(phase * (4.0f + (float)s * 1.1f))) : 0.0f;
                 float inc = TILT_K[s] * tilt_amp + wobble;
                 float yaw = BASE_YAW[s] + ((TILT_K[s] > 0.25f || TILT_K[s] < -0.25f) ? t_yaw * (0.12f * ORB_SPD[s]) : 0.0f);
-                float ci = fm_cosf(inc), si = fm_sinf(inc);
-                float cyaw = fm_cosf(yaw), syaw = fm_sinf(yaw);
-                float pl_a = orb_ph[slot] * ORB_SPD[s] + (float)s * 1.37f;
+                float ci = pv_cos(inc), si = pv_sin(inc);
+                float cyaw = pv_cos(yaw), syaw = pv_sin(yaw);
+                float pl_a = orb_ph[orb_slot] * ORB_SPD[s] + (float)s * 1.37f;
                 float tr_a = pl_a - (ORB_SPD[s] >= 0.0f ? 1.0f : -1.0f) * (0.10f + 0.24f * dp);
-                for (i = 0; i <= ORB_SEGS; i++) {
-                    float a = FM_TWO_PI * (float)i / (float)ORB_SEGS;
-                    float rr = r * (1.0f + (live ? fm_ripple * fm_sinf(a * (float)(3 + s) + fx_wet_phase[slot] * 6.0f) : 0.0f));
-                    float x0 = rr * fm_cosf(a);
-                    float z0 = rr * fm_sinf(a);
-                    float y1 = -z0 * si;
-                    float z1 =  z0 * ci;
-                    float x2 =  x0 * cyaw + z1 * syaw;
-                    float z2 = -x0 * syaw + z1 * cyaw;
-                    float y3 =  y1 * cos_cam + z2 * sin_cam;
-                    float z3 = -y1 * sin_cam + z2 * cos_cam;
+                for (i = 0; i <= ORB_SEGS + 2; i++) {
+                    float a = (i <= ORB_SEGS) ? (FM_TWO_PI * (float)i / (float)ORB_SEGS)
+                                              : ((i == ORB_SEGS + 1) ? pl_a : tr_a);
+                    float rr = (i <= ORB_SEGS)
+                        ? (r * (1.0f + (live ? fm_ripple * pv_sin(a * (float)(3 + s) + phase * 6.0f) : 0.0f)))
+                        : r;
+                    float x0 = rr * pv_cos(a), z0 = rr * pv_sin(a);
+                    float y1 = -z0 * si, z1 = z0 * ci;
+                    float x2 = x0 * cyaw + z1 * syaw, z2 = -x0 * syaw + z1 * cyaw;
+                    float y3 = y1 * cos_cam + z2 * sin_cam, z3 = -y1 * sin_cam + z2 * cos_cam;
                     float p = persp_d / (persp_d - z3);
-                    sx[s][i] = (int16_t)clampi(cx + (int32_t)fm_floorf(x2 * p + 0.5f), FX_VIZ_X0, FX_VIZ_X1);
-                    sy[s][i] = (int16_t)clampi(ocy + (int32_t)fm_floorf(y3 * p + 0.5f), FX_VIZ_Y0, FX_VIZ_Y1);
-                    sz[s][i] = (int16_t)fm_floorf(z3 * 16.0f + 0.5f);
-                }
-                {
-                    int k;
-                    for (k = 0; k < 2; k++) {
-                        float aa = (k == 0) ? pl_a : tr_a;
-                        float x0 = r * fm_cosf(aa);
-                        float z0 = r * fm_sinf(aa);
-                        float y1 = -z0 * si;
-                        float z1 =  z0 * ci;
-                        float x2 =  x0 * cyaw + z1 * syaw;
-                        float z2 = -x0 * syaw + z1 * cyaw;
-                        float y3 =  y1 * cos_cam + z2 * sin_cam;
-                        float z3 = -y1 * sin_cam + z2 * cos_cam;
-                        float p = persp_d / (persp_d - z3);
-                        int16_t px = (int16_t)clampi(cx + (int32_t)fm_floorf(x2 * p + 0.5f), FX_VIZ_X0 + 1, FX_VIZ_X1 - 1);
-                        int16_t py = (int16_t)clampi(ocy + (int32_t)fm_floorf(y3 * p + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 1);
-                        int16_t pz = (int16_t)fm_floorf(z3 * 16.0f + 0.5f);
-                        if (k == 0) { px_pl[s] = px; py_pl[s] = py; pz_pl[s] = pz; }
-                        else        { tx_pl[s] = px; ty_pl[s] = py; tz_pl[s] = pz; }
-                    }
+                    int32_t pad = (i <= ORB_SEGS) ? 0 : 1;
+                    int16_t px = (int16_t)clampi(cx + pv_irnd(x2 * p), FX_VIZ_X0 + pad, FX_VIZ_X1 - pad);
+                    int16_t py = (int16_t)clampi(ocy + pv_irnd(y3 * p), FX_VIZ_Y0 + pad, FX_VIZ_Y1 - pad);
+                    int16_t pz = (int16_t)pv_irnd(z3 * 16.0f);
+                    if (i <= ORB_SEGS) { sx[s][i] = px; sy[s][i] = py; sz[s][i] = pz; }
+                    else if (i == ORB_SEGS + 1) { px_pl[s] = px; py_pl[s] = py; pz_pl[s] = pz; }
+                    else { tx_pl[s] = px; ty_pl[s] = py; tz_pl[s] = pz; }
                 }
             }
 
             /* Pass 0: back halves (z < 0, behind the sun). Pass 1: front halves (z >= 0, in front). */
             for (pass = 0; pass < 2; pass++) {
                 if (pass == 1) {
-                    int32_t halo_r = 6 + (int32_t)fm_floorf((0.3f * dp + 0.7f * env) * 4.5f + 0.5f);
+                    int32_t halo_r = 6 + pv_irnd((0.3f * dp + 0.7f * env) * 4.5f);
                     uint16_t halo_c = live ? CR_GREEN_DIM : (br > 0.35f ? CR_YELLOW_DIM : C_LINE);
                     for (i = 0; i < 24; i++) {
                         float a = FM_TWO_PI * (float)i / 24.0f;
-                        fx_pset(cx + (int32_t)fm_floorf((float)halo_r * fm_cosf(a) + 0.5f),
-                                ocy + (int32_t)fm_floorf((float)halo_r * fm_sinf(a) + 0.5f), halo_c);
+                        fx_pset(cx + pv_irnd((float)halo_r * pv_cos(a)),
+                                ocy + pv_irnd((float)halo_r * pv_sin(a)), halo_c);
                     }
                     cv_rect(cx - 3, ocy - 2, 7, 5, live ? CR_YELLOW : CR_YELLOW_DIM);
                     cv_rect(cx - 2, ocy - 3, 5, 7, live ? CR_YELLOW : CR_YELLOW_DIM);
@@ -6205,6 +6209,19 @@ static void draw_fx_rings(int slot)
             }
         }
     }
+}
+
+static void draw_fx_rings(int slot)
+{
+    const fx_slot_t *fs = &fx.slot[slot];
+    int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
+    float env = fm_sqrtf(fm_clampf((fs->env_wet + fs->env_in) * 6.5f, 0.0f, 1.0f));
+    draw_rings_viz(fx_slot_dist(slot),
+                   fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f),
+                   fm_clampf(fx_slot_k_eff(slot, 1), 0.0f, 1.0f),
+                   fm_clampf(fx_slot_k_eff(slot, 2), 0.0f, 1.0f),
+                   fm_clampf(fx_slot_k_eff(slot, 3), 0.0f, 1.0f),
+                   env, live, fx_wet_phase[slot], slot);
 }
 
 static void draw_rings_knobs(int slot)
@@ -6531,7 +6548,7 @@ static void draw_fx_screen(int slot)
 
 /* GLO: every setting in a list with its value at the right, always on screen; the cursor's row outlined, its
  * value on K4's dial (SELECT edits it too); ABOUT and PERF, under the cursor, take the full screen. */
-#define GLO_ROW_H 17
+#define GLO_ROW_H 16
 static float glo_value(int item, char *t)
 {
     t[0] = 0;
@@ -6540,6 +6557,8 @@ static float glo_value(int item, char *t)
         return (patch.tempo_bpm - 20.0f) / 280.0f;
     case GLO_VOICES: str_append(t, VMODE_NAMES[patch.voice_mode % N_VMODE]);
         return (float)(patch.voice_mode % N_VMODE) / (float)(N_VMODE - 1);
+    case GLO_VISUALS: str_append(t, patch.sel_viz ? "WAVE" : "LIVE");
+        return patch.sel_viz ? 1.0f : 0.0f;
     case GLO_CLOCK: str_append(t, CLOCKSRC_NAMES[patch.clock_source % N_CLOCKSRC]);
         return (float)(patch.clock_source % N_CLOCKSRC) / (float)(N_CLOCKSRC - 1);
     case GLO_FXROUTE: str_append(t, FXROUTE_NAMES[patch.fx_route % N_FXROUTE]);
@@ -7029,6 +7048,7 @@ void app_frame(void)
                 (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty))
                 ui_redraw = 1;
             screen_animating = arp_anim || lfo_anim || fx_anim || home_anim ||
+                (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && patch.sel_viz == 0u) ||
                 (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
                 (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (v_live || gate_vis_active)) ||
                 screen_has_mod(screen);
@@ -7218,6 +7238,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "tm_pos_moved")) *got = (arp.tm_pos != (uint8_t)lfo_mark) ? 1 : 0;
     else if (!strcmp(what, "tm_accent_pct")) *got = (int)(arp.tm_accent * 100.0f + 0.5f);
     else if (!strcmp(what, "tempo")) *got = (int)(patch.tempo_bpm + 0.5f);
+    else if (!strcmp(what, "sel_viz")) *got = patch.sel_viz;
     else if (!strcmp(what, "sel_prev_mod_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - patch.osc_k[0]) * 1000.0f + 0.5f);
     else if (!strcmp(what, "sel_prev_mark")) { lfo_mark = sel_prev_k[0]; *got = 0; }
     else if (!strcmp(what, "sel_prev_moved_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - lfo_mark) * 1000.0f + 0.5f);

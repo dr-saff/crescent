@@ -55,6 +55,7 @@ enum {
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
     PTAG_ACTIVE_SLOT    = 0x3A,
+    PTAG_SEL_VIZ        = 0x3B,
 
     /* f32 preset parameters (0x40..0xB7) */
     PTAG_OSC_K0         = 0x40,
@@ -331,6 +332,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_LFO_SYNC_DIV,  lfo_sync_div),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
+    PD_PG(PTAG_SEL_VIZ,      sel_viz),
 
     /* f32 params (0x40..0xBF) */
     PD_P(PTAG_OSC_K0,        osc_k[0]),
@@ -470,6 +472,7 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
     float saved_tempo = p->tempo_bpm;
     uint8_t saved_clock = p->clock_source;
     uint8_t saved_midi = p->midi_channel;
+    uint8_t saved_sel_viz = p->sel_viz;
     uint32_t pos = 0u, i;
 
     patch_defaults(p);
@@ -478,6 +481,7 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
         p->tempo_bpm = saved_tempo;
         p->clock_source = saved_clock;
         p->midi_channel = saved_midi;
+        p->sel_viz = saved_sel_viz;
     }
     if (act_slot_out) *act_slot_out = 0u;
     if (act_name_out) act_name_out[0] = 0;

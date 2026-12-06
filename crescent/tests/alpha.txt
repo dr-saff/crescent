@@ -320,6 +320,10 @@ wait 1550
 shot glo_voices.png
 turn PRESET 1
 wait 1550
+expect glo_item 8
+shot glo_visuals.png
+turn PRESET 1
+wait 1550
 shot glo_about.png
 turn PRESET 1
 wait 1550
