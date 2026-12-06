@@ -1561,8 +1561,13 @@ static int input_lfo(uint32_t k, int32_t e)
         if (k == EN_K3) { patch.lfo_tm_length = (uint8_t)clampi(patch.lfo_tm_length + e, 1, TM_MAX_LEN); touch_param("LENGTH"); return 1; }
         return 0;
     }
-    if (sh == LFO_STEPS) { /* a step sequence of levels: ALGORITHM picks the step, K2 sets its level */
-        if (k == EN_ALGO && e) { lfo_st_cursor = (uint8_t)clampi(lfo_st_cursor + e, 0, patch.lfo_st_length - 1); return 0; }
+    if (sh == LFO_STEPS) { /* a step sequence of levels: K3 picks the step, K2 sets its level, ALGORITHM sets LENGTH */
+        if (k == EN_ALGO && e) {
+            patch.lfo_st_length = (uint8_t)clampi(patch.lfo_st_length + e, 1, LFO_STEPS_MAX);
+            if (lfo_st_cursor >= patch.lfo_st_length) lfo_st_cursor = (uint8_t)(patch.lfo_st_length - 1);
+            touch_param("LENGTH");
+            return 1;
+        }
         if (k == EN_K1 && e) { patch.lfo_div = (uint8_t)clampi(patch.lfo_div + e, 0, N_LFODIV - 1); touch_param("RATE"); return 1; }
         if (k == EN_K2 && e) {
             int8_t *v = &patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX];
@@ -1571,10 +1576,9 @@ static int input_lfo(uint32_t k, int32_t e)
             return 1;
         }
         if (k == EN_K3 && e) {
-            patch.lfo_st_length = (uint8_t)clampi(patch.lfo_st_length + e, 1, LFO_STEPS_MAX);
-            if (lfo_st_cursor >= patch.lfo_st_length) lfo_st_cursor = (uint8_t)(patch.lfo_st_length - 1);
-            touch_param("LENGTH");
-            return 1;
+            lfo_st_cursor = (uint8_t)clampi(lfo_st_cursor + e, 0, patch.lfo_st_length - 1);
+            touch_param("STEP");
+            return 0;
         }
         return 0;
     }
@@ -4378,11 +4382,11 @@ static void draw_lfo_steps(void)
             lv = marbles_shape(marbles_rseq_slot(&lfo_mb_seq, sl), patch.lfo_depth, 0.5f) * 2.0f - 1.0f;
         }
         y = cy - (int32_t)(lv * amp);
-        if (steps) { /* bars from the centre line, as a step sequencer's; ALGORITHM's step marked under it */
+        if (steps) { /* bars from the centre line, as a step sequencer's; K3's edit step marked on the centre line */
             int32_t top = y < cy ? y : cy, h = (y < cy ? cy - y : y - cy) + 1;
             if (j == head) cv_rect(x + 1, top, cw - 2, h, CR_GREEN);
             else outline(x + 1, top, cw - 2, h, CR_YELLOW);
-            if (j == lfo_st_cursor) cv_rect(x + 1, y1 + 2, cw - 2, 2, CR_WHITE);
+            if (j == lfo_st_cursor) cv_rect(x + 1, cy - 1, cw - 2, 3, CR_WHITE);
             continue;
         }
         if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
@@ -4424,15 +4428,17 @@ static void draw_lfo_screen(void)
         knob_num(2, "LENGTH", (float)(patch.lfo_tm_length - 1) / (float)(TM_MAX_LEN - 1), 1, TM_MAX_LEN, "");
     } else if (sh == LFO_STEPS) {
         int8_t v = patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX];
+        float step01_v = patch.lfo_st_length > 1 ? (float)lfo_st_cursor / (float)(patch.lfo_st_length - 1) : 0.0f;
         draw_lfo_steps();
         knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
         t[0] = v > 0 ? '+' : (v < 0 ? '-' : ' ');
         itoa_dec(v < 0 ? -v : v, t + (v ? 1 : 0));
         str_append(t, "%");
         knob(1, "VALUE", (float)(v + 100) / 200.0f, t);
-        knob_num(2, "LENGTH", (float)(patch.lfo_st_length - 1) / 15.0f, 1, 16, "");
         itoa_dec(lfo_st_cursor + 1, t);
-        algo_knob("STEP", (float)lfo_st_cursor / 15.0f, t);
+        knob(2, "STEP", step01_v, t);
+        itoa_dec(patch.lfo_st_length, t);
+        algo_knob("LENGTH", (float)(patch.lfo_st_length - 1) / 15.0f, t);
     } else if (sh == LFO_MARBLES) {
         draw_lfo_steps();
         knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);

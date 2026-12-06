@@ -56,7 +56,7 @@
 - **Controls without shift layers:**
   - `PRESET` (and list-backed `SELECT` menus) open a full-height list on the **first click without changing the current selection**, then step on subsequent clicks; the active page button stays lit and `SAVE` pulses slowly whenever the patch has unsaved edits.
   - `K1`–`K4` are always-visible performance dials with fine perceptual low-end tapers on depth, mix, drive, `PROB`, `DEJA VU`, and short envelope times.
-  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (ENV Portamento, Ringy model, Distort curve, Tape Delay Free/Sync, Ring Mod Free/Track, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
+  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (ENV Portamento, Ringy model, Distort curve, Tape Delay Free/Sync, Ring Mod Free/Track, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps length).
   - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** (on the active FX slot when on `FX` or `HOME`) without shifting octave.
 - **USB MIDI & 44.1 kHz Stereo USB Audio Recording (`CRESCENT FM-1`):** Full MIDI CC/PC/Transport control, automatic speaker mute while recording over USB (headphones unaffected), 4-voice Poly (3-voice cap on heaviest engines) / Mono / Unison x2 / Unison x3, live performance monitor (`GLO → PERF`), and dual-core audio rendering (Voices 0–2 on Core 1; FX1 + FX2 + offloaded Voice 3 + 10 Hz DC blocker on Core 2).
 

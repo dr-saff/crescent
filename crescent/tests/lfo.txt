@@ -122,3 +122,14 @@ expect lfo_mb_length 64
 wait 200
 shot lfo_marbles_64.png
 
+# LFO STEPS: KA = LENGTH (1..16), K3 = STEP cursor (marked on horizontal center line)
+turn PRESET 3
+wait 1200
+expect lfo_shape 5
+expect lfo_st_length 8
+turn ALGO 4
+wait 30
+expect lfo_st_length 12
+turn K3 3
+wait 1100
+shot lfo_steps.png

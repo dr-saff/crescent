@@ -13,7 +13,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 | **`PRESET`** | Pick the active screen's mode or engine from a full-height menu (first click opens the menu without changing selection) |
 | **`K1`–`K4`** | Main performance knobs for the current screen |
 | **`SELECT`** | Hidden secondary dial (routing, mix, length, envelope shape, or list menu) — appears top-left while turning |
-| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Ringy Voice model, Distort mode, Tape Delay Free/Sync, Ring Mod Free/Track, Ringy FX model, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps cursor) — appears top-left while turning |
+| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Ringy Voice model, Distort mode, Tape Delay Free/Sync, Ring Mod Free/Track, Ringy FX model, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps length) — appears top-left while turning |
 | **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release; visual feedback on the keys) |
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** on the active FX slot (`FX` or `HOME`) without changing octave (lights both OCT LEDs while frozen) |
 | **`PLAY`** | Stops the arpeggiator and releases all held/latched notes & voices (toggles transport in `STEP` mode) |
@@ -57,7 +57,7 @@ screaming self-oscillation at high settings, lighting the filter curve electric 
 `SELECT` sets **bipolar Filter Envelope Amount (`-100%..+100%`)** for both upward and inverted/ducking filter sweeps.
 
 ### LFO — 6-Shape Modulator
-`PRESET` picks `TRI`, `SQUARE`, `TURING`, `MARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer); `K4` sets Depth (with fine 0.5% low-end stepping below 6%). `TURING` and `MARBLY` support **1–64 steps** (`TURING` `K2` `PROB` includes sub-1% steps down to `0.1%` for slowly drifting modulation). On `STEPS`, `ALGORITHM` picks the step and `K2` sets its level.
+`PRESET` picks `TRI`, `SQUARE`, `TURING`, `MARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer); `K4` sets Depth (with fine 0.5% low-end stepping below 6%). `TURING` and `MARBLY` support **1–64 steps** (`TURING` `K2` `PROB` includes sub-1% steps down to `0.1%` for slowly drifting modulation). On `STEPS`, `K3` picks the edit step, `K2` sets its level, and `ALGORITHM` sets length (`1–16`).
 
 ### ARP — Generative Arpeggiators & Drone
 ![Raintree arpeggiator](img/raintree.png)
