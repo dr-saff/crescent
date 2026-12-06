@@ -690,6 +690,8 @@ static void marbles_preroll_next(marbles_t *m, float eff_gates, float eff_dejavu
     m->next_g = marbles_rseq_next(&m->gate_seq, eff_dejavu, &m->rng);
     m->viz_g[m->next_beat] = m->next_g;
     m->next_u_n = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
+    if (m->note_len == 0u && m->next_beat == 0u)
+        m->note_seq.step = (uint8_t)(m->note_seq.length - 1u);
     for (k = 0; k < m->next_u_n && k < 4u; k++)
         m->next_u[k] = marbles_rseq_next(&m->note_seq, eff_dejavu, &m->rng);
     m->next_ready = 1;
@@ -787,12 +789,13 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
         float eff_dejavu = fm_clampf(m->deja_vu + (mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f), 0.0f, 1.0f);
         uint8_t eff_len  = (uint8_t)arp_mod_step((int)m->length, mod ? mod_at(mod, LFODEST_ARPKS) : 0.0f,
                                                  8.0f, 1, MARBLES_MAX_LEN);
+        uint8_t want_nlen = m->note_len ? m->note_len : eff_len;
         uint8_t step_pos, k;
         a->clock_phase -= 1.0f;
-        if (m->gate_seq.length != eff_len) {
+        if (m->gate_seq.length != eff_len)
             marbles_rseq_set_length(&m->gate_seq, eff_len);
-            marbles_rseq_set_length(&m->note_seq, eff_len);
-        }
+        if (m->note_seq.length != want_nlen)
+            marbles_rseq_set_length(&m->note_seq, want_nlen);
 
         if (m->next_ready) {
             g = m->next_g;
@@ -809,6 +812,8 @@ static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32
             step_pos = m->beat; /* the metric position, not gate_seq.step (lib/marbles_seq.h, marbles_t.beat) */
             m->viz_g[step_pos] = g;
             m->cur_subdiv = marbles_step_subdiv(g, step_pos, eff_gates);
+            if (m->note_len == 0u && step_pos == 0u)
+                m->note_seq.step = (uint8_t)(m->note_seq.length - 1u);
             for (k = 0; k < m->cur_subdiv && k < 4u; k++)
                 m->cur_u[k] = marbles_rseq_next(&m->note_seq, eff_dejavu, &m->rng);
         }

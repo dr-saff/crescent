@@ -29,20 +29,22 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 ### HOME — FX2 (Series Stereo FX Slot, Defaults to Cloudy Reverb)
 Full second stereo FX slot running in series after `FX` (FX1), defaulting to **Cloudy Reverb** (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width). Turn `PRESET` to pick any algorithm from the full 12-mode FX suite — including **`NONE`** for zero-CPU bypass, **Tape Delay**, **Ring Mod**, and **Ringy** — with `ALGORITHM` for sub-modes / Pitch (`-24..+24 st`) and `OCT-` + `OCT+` for Freeze. *(Cloudy Spectral and Ringy FX can run in either `FX` or `HOME`, one slot at a time — enabling classic **Plaity → Ringy → Cloudy** chains.)*
 
-### SEL — Oscillators (26 Engines)
+### SEL — Oscillators (3 Instruments, 26 Engines)
 ![Plaity Swarm oscillator](img/plaity.png)
 
-- **24 Plaity engines** (labeled `PLAITY` under the title): `VIRT AN`, `WAVSHP`, `FM`, `GRAIN`, `WAVTBL`, `STRING`,
-  `SWARM`, `MODAL`, `ADDITIVE`, `CHORD`, `NOISE`, `PARTICLE`, `BASS DR`, `SNARE`, `HI-HAT`, `SPEECH`, `VA VCF`,
-  `PH DIST`, `TERRAIN`, `STR MCH`, `CHIPTUNE`, `SIX-OP 1`, `SIX-OP 2`, `SIX-OP 3`. `K1`–`K3` control Timbre, Morph,
-  Harmonics; `K4` blends the engine's `AUX` output.
-- **`RINGY`:** Physical-modeling resonator synth powered by Mutable Instruments Rings (`SELECT` or `ALGORITHM` picks
+`PRESET` picks the top-level instrument (**`PLAITY`**, **`RINGY`**, or **`SAMPLER`**); `ALGORITHM` (`KA`) selects the model, engine, or sample inside each instrument (remembering your last Plaity engine when switching between instruments):
+
+- **`PLAITY` (24 engines via `ALGORITHM`):** `ADDITIVE`, `BASS DR`, `CHIPTUNE`, `CHORD`, `FM`, `GRAIN`, `HI-HAT`,
+  `MODAL`, `NOISE`, `PARTICLE`, `PH DIST`, `SIX-OP 1`, `SIX-OP 2`, `SIX-OP 3`, `SNARE`, `SPEECH`, `STR MCH`, `STRING`,
+  `SWARM`, `TERRAIN`, `VA VCF`, `VIRT AN`, `WAVSHP`, `WAVTBL`. `K1`–`K3` control Timbre, Morph, Harmonics; `K4` blends
+  the engine's `AUX` output.
+- **`RINGY`:** Physical-modeling resonator synth powered by Mutable Instruments Rings (`ALGORITHM` or `SELECT` picks
   `MODAL`, `SYMPATH`, `STRING`, or `FM VOICE`; `K1`–`K4` control Structure, Brightness, Damping, and Position;
   automatically capped to 3 voices to preserve DSP headroom).
-- **`SAMPLER`:** Flash-backed multi-sample oscillator (`SELECT` opens the fullscreen instrument list; `K1`–`K4` set
-  Start, Loop Start, Loop End, Crossfade). Switching into `SAMPLER` automatically loads the active instrument's loop
-  defaults while preserving your Plaity knob positions for when you switch back, and portamento selects keyzones from
-  the target note. Build and flash custom `CRSB` sample banks from your browser using the
+- **`SAMPLER`:** Flash-backed multi-sample oscillator (`ALGORITHM` or `SELECT` opens the fullscreen instrument list;
+  `K1`–`K4` set Start, Loop Start, Loop End, Crossfade). Switching into `SAMPLER` automatically loads the active
+  instrument's loop defaults while preserving your Plaity knob positions for when you switch back, and portamento
+  selects keyzones from the target note. Build and flash custom `CRSB` sample banks from your browser using the
   **[Web Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)**.
 
 ### ENV — Amplifier/Filter Envelope, Vactrol Gate & Portamento
@@ -58,8 +60,12 @@ screaming self-oscillation at high settings, lighting the filter curve electric 
 (split pre+post analogue overdrive so screaming resonance feeds directly into asymmetric grit), `K4` Key Tracking;
 `SELECT` sets **bipolar Filter Envelope Amount (`-100%..+100%`)** for both upward and inverted/ducking filter sweeps.
 
-### LFO — 6-Shape Modulator
-`PRESET` picks `TRI`, `SQUARE`, `TURING`, `WARBLY`, `ASR`, or `STEPS`. `SELECT` picks destination (35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer); `K4` sets Depth (or `SPREAD` on `WARBLY`, with fine 0.5% low-end stepping below 6%). `TURING` and `WARBLY` support **1–64 steps** (`TURING` `K2` `PROB` includes sub-1% steps down to `0.1%`). On `WARBLY`, `K1` sets Rate, `K2` sets Deja Vu, `K3` sets **Bias** and `K4` sets **Spread** (using the same Beta distribution curves as Marbly), and `ALGORITHM` sets Length (`1–64`). On `STEPS`, `K3` picks the edit step, `K2` sets its level, and `ALGORITHM` sets Length (`1–16`).
+### LFO — 5-Shape Modulator
+`PRESET` picks **`TRI`**, **`SQUARE`**, **`WARBLY`**, **`ASR`**, or **`STEPS`**. `SELECT` picks destination (35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer); `K4` sets Depth (or `SPREAD` on `WARBLY`, with fine 0.5% low-end stepping below 6%):
+- **`TRI` / `SQUARE`:** `K1` Rate (`0.02–20 Hz`), `K2` **`MODE`** (`FREE` continuous vs `TRIG` phase-reset on note attack), `K3` bipolar **`FADE`** (`OFF` at center, `+10 ms – +4.0 s` Fade In on note attack, `-10 ms – -4.0 s` Fade Out on note attack), `K4` Depth.
+- **`WARBLY`:** 1–64 step Deja Vu random/looping modulator (`K1` Rate, `K2` Deja Vu, `K3` **Bias**, `K4` **Spread** using Marbles' Beta distribution curves, `ALGORITHM` Length `1–64`).
+- **`ASR`:** Attack / Sustain / Release envelope modulator (`K1` Attack, `K2` Sustain, `K3` Release, `K4` Depth; `ALGORITHM` switches **`FREE`** bipolar loop vs **`TRIG`** unipolar one-shot envelope on note attack).
+- **`STEPS`:** 1–16 step bipolar sequence (`K1` Rate, `K2` Value, `K3` edit Step, `ALGORITHM` Length `1–16`).
 
 ### ARP — Generative Arpeggiators & Drone
 ![Raintree arpeggiator](img/raintree.png)
@@ -71,7 +77,7 @@ Switching between active Arp modes preserves your currently held/latched notes; 
 - **`ARP`:** Classic arpeggiator with auto-scaled pitch display (`K1` Subdiv, `K2` Octaves, `K3` Gate, `K4` Direction, `SELECT` Hold).
 - **`TURING`:** 64-step mutating shift-register sequencer with an adaptive `4×4` / `8×4` / `8×8` bit grid (`SELECT` Length `1–64`, `K1` Prob with sub-1% sensitivity down to `0.1%` near `LOCK` and `x2 LOCK`, `K2` Accent, `K3` Legato, `K4` Range).
 - **`RAINTREE`:** Space-colonization branching tree arpeggiator (`K1` Speed, `K2` Centre, `K3` Spread, `K4` Bend, `SELECT` Topology).
-- **`MARBLY`:** 64-step Deja Vu cluster gates + Beta pitch shaper with a single continuous marble wheel that stretches into a conveyor belt for lengths `17–64` & chromatic intake display (`SELECT` Length `1–64`, `K1` Gates, `K2` Deja Vu with fine 1% resolution around the `LOCK` notch, `K3` Bias, `K4` Spread with fine low-end taper).
+- **`MARBLY`:** 64-step Deja Vu cluster gates + Beta pitch shaper with a single continuous marble wheel that stretches into a conveyor belt for lengths `17–64` & chromatic intake display (`SELECT` Gate Length `1–64`, `ALGORITHM` Note Length — **`SYNC`** at `0` resets notes with gates every loop, or **`1–64`** for independent polyrhythmic note loops — `K1` Gates, `K2` Deja Vu with fine 1% resolution around the `LOCK` notch, `K3` Bias, `K4` Spread with fine low-end taper).
 - **`DRONE`:** Latches the latest held note/chord (up to 4 notes in Poly, 3 on capped engines) and runs a second 64-step Warbly/Marbly modulator (`SELECT` Length `1–64`, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth with fine low-end taper).
 
 ### SEQ — Step Sequencer & Keys

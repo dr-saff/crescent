@@ -105,26 +105,42 @@ midi B0 05 00
 wait 10
 expect portamento_pct 0
 
-# 6. LFO CCs: 1 Depth, 81 (0x51) Shape, 82 (0x52) Dest, 83 (0x53) Rate/Div, 84 (0x54) K2, 85 (0x55) K3, 86 (0x56) Cursor
+# 6. LFO CCs: 1 Depth, 81 (0x51) Shape, 82 (0x52) Dest, 83 (0x53) Rate/Div, 84 (0x54) K2, 85 (0x55) K3, 86 (0x56) Cursor/Trig
 midi B0 01 40
 midi B0 51 00
 midi B0 52 01
 midi B0 53 7F
+midi B0 54 7F
+midi B0 55 7F
 wait 10
 expect lfo_depth_pct 50
 expect lfo_shape 0
 expect lfo_dest 1
 expect lfo_rate_chz 2000
-# Stepped Turing LFO
+expect lfo_trig 1
+expect lfo_fade_pct 100
+midi B0 54 00
+midi B0 55 40
+wait 10
+expect lfo_trig 0
+expect lfo_fade_pct 0
+# Legacy LFO Turing CC (2) maps cleanly to WARBLY (3)
 midi B0 51 02
 midi B0 53 03
 midi B0 54 40
 midi B0 55 0C
 wait 10
-expect lfo_shape 2
+expect lfo_shape 3
 expect lfo_div 3
-expect lfo_tm_prob_pct 50
-expect lfo_tm_length 12
+expect lfo_mb_dejavu_pct 50
+expect lfo_mb_length 12
+# ASR TRIG via CC 86
+midi B0 51 04
+midi B0 56 7F
+wait 10
+expect lfo_shape 4
+expect lfo_trig 1
+midi B0 56 00
 # Steps LFO: set cursor 0 (CC 86) and step value +100 (CC 84 = 127)
 midi B0 51 05
 midi B0 55 0A

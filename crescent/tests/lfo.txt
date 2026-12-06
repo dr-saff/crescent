@@ -1,29 +1,67 @@
-# LFO TURING / MARBLES (stepped, tempo-locked) and ASR with SUS as a hold time. 120 BPM.
+# LFO 5 shapes (TRI, SQUARE, WARBLY, ASR, STEPS), FREE/TRIG sync, bipolar FADE In/Out, and 35 destinations. 120 BPM.
 wait 2500
+# Disable default TURING arp so manual key presses drive clean note-on triggers for TRIG/FADE tests
+tap ARP
+turn PRESET -3
+wait 30
+expect arp_mode 0
+
 tap LFO
 wait 30
+# Default TRI (0): K1 RATE, K2 MODE (FREE/TRIG), K3 FADE (bipolar), K4 DEPTH
+expect lfo_shape 0
+expect lfo_trig 0
+expect lfo_fade_pct 0
+
+# TRI TRIG mode: phase resets to 0 on note attack
+turn K2 1
+wait 30
+expect lfo_trig 1
+wait 320
+key 7 down
+wait 20
+expect lfo_phase_pct <15
+key 7 up
+wait 100
+
+# TRI FADE IN (+50% -> ~200ms): starts at 0% on note attack and ramps up toward 100%
+turn K3 25
+wait 30
+expect lfo_fade_pct 50
+key 7 down
+wait 20
+expect lfo_fade_env_pct <30
+shot lfo_fade_in.png
+wait 300
+expect lfo_fade_env_pct >90
+key 7 up
+wait 100
+
+# TRI FADE OUT (-50% -> ~200ms): starts at 100% on note attack and decays toward 0%
+turn K3 -50
+wait 30
+expect lfo_fade_pct -50
+key 7 down
+wait 20
+expect lfo_fade_env_pct >70
+shot lfo_fade_out.png
+wait 300
+expect lfo_fade_env_pct <10
+key 7 up
+wait 100
+
+# Reset FADE to OFF and MODE to FREE
+turn K3 25
+turn K2 -1
+wait 30
+expect lfo_fade_pct 0
+expect lfo_trig 0
+
+# WARBLY (menu pos 2, enum 3): DEPTH 0% holds still (it is its SPREAD too).
 turn PRESET 3
 wait 1200
-expect lfo_shape 2
-
-# TURING: SELECT DEST -> CUTOFF; K2 PROB 0% (locked); K1 RATE 1/4 -> 1/16; LENGTH 8: the loop is 8 x 125 ms = 1 s.
-turn SELECT 2
-turn K2 -20
-turn K1 -2
-wait 1540
-expect lfo_out_pct >-31
-expect lfo_out_pct <31
-expect lfo_mark 0
-wait 1000
-expect lfo_diff_pmil <20
-wait 2000
-expect lfo_diff_pmil <20
-shot lfo_turing.png
-
-# MARBLES: DEPTH 0% holds still (it is its SPREAD too).
-turn PRESET 2
-wait 1200
 expect lfo_shape 3
+turn SELECT 2
 wait 1000
 shot lfo_marbles.png
 turn K4 -35
@@ -31,7 +69,7 @@ wait 500
 expect lfo_out_pct 0
 turn K4 29
 
-# ASR: ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at the top from 0.1 s to 2.1 s.
+# ASR (menu pos 3, enum 4): FREE looping ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at top from 0.1 s to 2.1 s.
 turn PRESET 2
 wait 1200
 expect lfo_shape 4
@@ -45,10 +83,29 @@ wait 250
 expect lfo_out_pct <30
 shot lfo_asr.png
 
+# ASR TRIG one-shot mode via KA: fires on note attack, finishes and rests cleanly at 0% (no DC offset)
+turn K2 -180
+turn ALGO 1
+wait 30
+expect lfo_trig 1
+key 7 down
+wait 150
+expect lfo_asr_done 0
+expect lfo_out_pct >20
+shot lfo_asr_trig.png
+wait 600
+expect lfo_asr_done 1
+expect lfo_out_pct 0
+key 7 up
+turn ALGO -1
+wait 30
+expect lfo_trig 0
+
 # Expanded LFO destinations: Filter (14..17), Env (18..22), Reverb (23..27), Arp (28..32), Seq (33..34)
-# Currently on CUTOFF (1), ASR shape, DEPTH 30%. Switch to TRI (0) and sweep across all new groups.
-turn PRESET -5
+# Currently on CUTOFF (1), ASR shape (menu pos 3), DEPTH 30%. Switch to TRI (menu pos 0: -4 = open + -3 steps).
+turn PRESET -4
 wait 50
+expect lfo_shape 0
 turn K4 10
 turn SELECT 14
 wait 50
@@ -93,27 +150,8 @@ turn SELECT 1
 wait 50
 expect lfo_dest 0
 
-# LFO TURING 64 steps + sub-1% PROB taper (from TRI=0 -> +3 opens menu and steps +2 to TURING=2)
+# LFO WARBLY: KA = LENGTH (1..64), K1 = RATE, K2 = DEJA VU, K3 = BIAS, K4 = SPREAD (from TRI pos 0 -> +3 = WARBLY pos 2)
 turn PRESET 3
-wait 1200
-expect lfo_shape 2
-turn K3 56
-wait 30
-expect lfo_tm_length 64
-turn K2 -60
-wait 30
-expect lfo_tm_prob_pmil 0
-turn K2 1
-wait 30
-expect lfo_tm_prob_pmil 1
-turn K2 3
-wait 30
-expect lfo_tm_prob_pmil 5
-wait 200
-shot lfo_turing_64.png
-
-# LFO WARBLY: KA = LENGTH (1..64), K1 = RATE, K2 = DEJA VU, K3 = BIAS, K4 = SPREAD
-turn PRESET 2
 wait 1200
 expect lfo_shape 3
 turn ALGO 56
@@ -126,7 +164,7 @@ expect lfo_mb_bias_pct 80
 wait 200
 shot lfo_marbles_64.png
 
-# LFO STEPS: KA = LENGTH (1..16), K3 = STEP cursor (marked on horizontal center line)
+# LFO STEPS (menu pos 4, enum 5): KA = LENGTH (1..16), K3 = STEP cursor (from WARBLY pos 2 -> +3 = STEPS pos 4)
 turn PRESET 3
 wait 1200
 expect lfo_shape 5

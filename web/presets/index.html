@@ -579,7 +579,7 @@ const RINGS_MODELS = ["MODAL","SYMPATH","STRING","FM VOICE"];
 const VOICE_MODES = ["POLY x4","MONO","UNISON x2","UNISON x3"];
 const ENV_MODES = ["ADSR","GATE"];
 const FILTER_TYPES = ["LP 12","LP 24","BP 12","HP 12","NOTCH","COMB"];
-const LFO_SHAPES = ["TRI","SQUARE","TURING","WARBLY","ASR","STEPS"];
+const LFO_SHAPES = ["TRI","SQUARE","WARBLY","WARBLY","ASR","STEPS"];
 const LFO_DIVS = ["1/16","1/8","1/4","1/2","1 BAR","2 BAR","4 BAR"];
 const LFO_DESTS = [
   "NONE","CUTOFF","OSC K1","OSC K2","OSC K3","OSC K4","OSC SEL","OSC ALG",
@@ -658,8 +658,10 @@ const SCHEMA = [
   { tag: 0x1C, key: "arp_dr_div",    type: "u8", def: 4 },  // LFODIV_1BAR
   { tag: 0x1D, key: "arp_dr_length", type: "u8", def: 8 },
   { tag: 0x1E, key: "arp_dr_dest",   type: "u8", def: 1 },  // LFODEST_CUTOFF
+  { tag: 0x1F, key: "lfo_trig",      type: "u8", def: 0 },  // 0=FREE, 1=TRIG
+  { tag: 0x20, key: "arp_mb_nlen",   type: "u8", def: 0 },  // 0=SYNC, 1..64=NOTE LEN
 
-  // f32 preset tags (0x40..0x73)
+  // f32 preset tags (0x40..0x75)
   { tag: 0x40, key: "osc_k0",        type: "f32", def: 0.50 },
   { tag: 0x41, key: "osc_k1",        type: "f32", def: 0.55 },
   { tag: 0x42, key: "osc_k2",        type: "f32", def: 0.30 },
@@ -713,6 +715,7 @@ const SCHEMA = [
   { tag: 0x72, key: "arp_dr_djv",    type: "f32", def: 0.5 },
   { tag: 0x73, key: "arp_dr_depth",  type: "f32", def: 0.3 },
   { tag: 0x74, key: "lfo_mb_bias",   type: "f32", def: 0.5 },
+  { tag: 0x75, key: "lfo_fade",      type: "f32", def: 0.0 },
 ];
 const SCHEMA_BY_TAG = new Map(SCHEMA.map(s => [s.tag, s]));
 
@@ -1189,11 +1192,14 @@ function renderInspector(tlv, title) {
       + row("S / R", `${fmtPct(p.env_s)} / ${fmtMs(p.env_r)}`, ["env_s","env_r"])
       + row("Shape", fmtPct(p.env_shape), "env_shape");
 
+  const fmtFade = (v) => Math.abs(v) <= 0.005 ? "OFF" : (v > 0 ? "+" : "-") + fmtMs(0.01 * Math.pow(2, Math.abs(v) * 8.643856));
   const lfoExtra = p.lfo_shape <= 1
-    ? row("Rate", p.lfo_rate.toFixed(2) + " Hz", "lfo_rate")
+    ? row("Rate / Mode", `${p.lfo_rate.toFixed(2)} Hz / ${p.lfo_trig ? "TRIG" : "FREE"}`, ["lfo_rate","lfo_trig"])
+      + row("Fade", fmtFade(p.lfo_fade), "lfo_fade")
     : (p.lfo_shape === 4
       ? row("ASR A/S/R", `${fmtMs(p.lfo_asr_a)}/${fmtMs(p.lfo_asr_s)}/${fmtMs(p.lfo_asr_r)}`, ["lfo_asr_a","lfo_asr_s","lfo_asr_r"])
-      : (p.lfo_shape === 3
+        + row("Mode", p.lfo_trig ? "TRIG" : "FREE", "lfo_trig")
+      : ((p.lfo_shape === 3 || p.lfo_shape === 2)
         ? row("Rate / Len", `${LFO_DIVS[p.lfo_div] || p.lfo_div} / ${p.lfo_mb_length}`, ["lfo_div","lfo_mb_length"])
           + row("DJV / Bias", `${fmtPct(p.lfo_mb_djv)} / ${fmtPct(p.lfo_mb_bias)}`, ["lfo_mb_djv","lfo_mb_bias"])
         : row("Clock Div", LFO_DIVS[p.lfo_div] || p.lfo_div, "lfo_div")));
@@ -1212,8 +1218,8 @@ function renderInspector(tlv, title) {
             + row("Spd / Ctr", `${fmtPct(p.arp_rt_speed)} / ${fmtPct(p.arp_rt_centre)}`, ["arp_rt_speed","arp_rt_centre"])
             + row("Spr / Bnd", `${fmtPct(p.arp_rt_spread)} / ${fmtPct(p.arp_rt_bend)}`, ["arp_rt_spread","arp_rt_bend"]);
   } else if (p.arp_mode === 4) {
-    arpRows += row("Len / Gates", `${p.arp_mb_length} / ${fmtPct(p.arp_mb_gates)}`, ["arp_mb_length","arp_mb_gates"])
-            + row("Deja Vu", fmtPct(p.arp_mb_djv), "arp_mb_djv")
+    arpRows += row("Len / Notes", `${p.arp_mb_length} / ${p.arp_mb_nlen ? p.arp_mb_nlen : "SYNC"}`, ["arp_mb_length","arp_mb_nlen"])
+            + row("Gates / DJV", `${fmtPct(p.arp_mb_gates)} / ${fmtPct(p.arp_mb_djv)}`, ["arp_mb_gates","arp_mb_djv"])
             + row("Bias / Sprd", `${fmtPct(p.arp_mb_bias)} / ${fmtPct(p.arp_mb_spread)}`, ["arp_mb_bias","arp_mb_spread"]);
   } else if (p.arp_mode === 5) {
     arpRows += row("Rate / Len", `${LFO_DIVS[p.arp_dr_div]} / ${p.arp_dr_length}`, ["arp_dr_div","arp_dr_length"])

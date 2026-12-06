@@ -14,9 +14,9 @@ turn K4 15
 wait 30
 
 # --- 1. Rings Voice Mode (OSC_RINGS = 25) ---
-# From default MODAL (pos 7 in OSC_ORDER), wrap backward -9 (peek, 6..0, 25) -> OSC_RINGS (25)
+# From default PLAITY (fam 0), turn PRESET 2 (peek + step 1) -> RINGY (25)
 tap SEL
-turn PRESET -9
+turn PRESET 2
 wait 1100
 expect osc_algo 25
 expect rings_model 0
@@ -31,8 +31,8 @@ wait 350
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Model 1: SYMPATHETIC STRINGS
-turn SELECT 1
+# Model 1: SYMPATHETIC STRINGS (ALGO selects Rings model)
+turn ALGO 1
 wait 1100
 expect rings_model 1
 peakreset
@@ -44,7 +44,7 @@ wait 350
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Model 2: MODULATED STRING
+# Model 2: MODULATED STRING (SELECT also works as alias)
 turn SELECT 1
 wait 1100
 expect rings_model 2
@@ -57,7 +57,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # Model 3: FM VOICE
-turn SELECT 1
+turn ALGO 1
 wait 1100
 expect rings_model 3
 peakreset
@@ -68,8 +68,11 @@ wait 350
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Switch back to Plaits VA (pos 21) -> verify clean Plaits -> Rings (FX1) -> Clouds Reverb (FX2) chain!
-turn PRESET -5
+# Switch back to PLAITY via PRESET (-2 -> fam 0, restores MODAL pos 7), then ALGO to VA (pos 21 = 7 - 10 mod 24)
+turn PRESET -2
+wait 30
+expect osc_algo 7
+turn ALGO -11
 wait 1100
 expect osc_algo 0
 

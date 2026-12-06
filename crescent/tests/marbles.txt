@@ -126,8 +126,15 @@ shot marbles_16.png
 turn SELECT 48
 wait 1550
 expect mb_length 64
+expect mb_note_len 0
+# KA adjusts NOTE LEN: 0 = SYNC (notes reset with gates), 1..64 = independent polyrhythmic note loop
+turn ALGO 5
+wait 30
+expect mb_note_len 5
+shot marbles_ka.png
+wait 1100
 shot marbles_64_p1.png
-# Advance >16 eighth-note beats (~4.2s at 120 BPM) so auto-following wheel enters page 2
+# Advance >16 eighth-note beats (~4.2s at 120 BPM) so conveyor belt animates smoothly
 wait 4500
 shot marbles_64_p2.png
 tap SAVE
@@ -137,3 +144,4 @@ reboot
 wait 2200
 expect arp_mode 4
 expect mb_length 64
+expect mb_note_len 5

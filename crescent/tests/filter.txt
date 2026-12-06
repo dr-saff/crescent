@@ -10,7 +10,7 @@ turn PRESET -3
 wait 30
 tap SEL
 wait 30
-turn PRESET 7
+turn ALGO 12
 wait 1100
 tap ENV
 wait 30

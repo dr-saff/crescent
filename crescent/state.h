@@ -355,6 +355,10 @@ typedef struct {
     /* added 2026-12-06: LFO WARBLY (LFO_MARBLES) Beta-distribution BIAS (0..1, default 0.5).
      * Patches saved before (PATCH_SIZE_V7 bytes) load with lfo_mb_bias = 0.5f. */
     float lfo_mb_bias;
+    /* added 2026-12-06: LFO FREE/TRIG mode (0=FREE, 1=TRIG) and bipolar FADE (-1=fade out..0=off..+1=fade in).
+     * Patches saved before (PATCH_SIZE_V8 bytes) load with lfo_trig = 0, lfo_fade = 0.0f. */
+    uint8_t lfo_trig;
+    float lfo_fade;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
@@ -363,5 +367,6 @@ typedef struct {
 #define PATCH_SIZE_V5 ((__builtin_offsetof(patch_t, portamento) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V6 ((__builtin_offsetof(patch_t, rings_model) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V7 ((__builtin_offsetof(patch_t, gate_ring) + sizeof(float) + 3u) & ~3u)
+#define PATCH_SIZE_V8 ((__builtin_offsetof(patch_t, lfo_mb_bias) + sizeof(float) + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

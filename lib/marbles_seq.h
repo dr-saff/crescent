@@ -28,7 +28,8 @@ typedef struct {
 typedef struct {
     marbles_rseq_t gate_seq;     /* stepped once per base 1/8-note step */
     marbles_rseq_t note_seq;     /* stepped once per fired gate/sub-pulse (polymetric) */
-    uint8_t length;              /* SELECT: 1..16 */
+    uint8_t length;              /* SELECT: 1..64 gate loop length */
+    uint8_t note_len;            /* ALGORITHM (KA): 0 = SYNC (reset notes with gates at beat 0), 1..64 = independent note loop length */
     float gates;                 /* K1: 0..1 coarse/sparse -> fine/dense clusters */
     float deja_vu;               /* K2: 0..1 mutate <- 0.5 LOCK -> shuffle */
     float spread;                /* K3: 0..1 collapsed -> bell -> uniform -> bimodal */
@@ -297,6 +298,7 @@ static inline void marbles_init(marbles_t *m, uint32_t seed)
     int s, sub;
     m->rng = seed ? seed : 0x4D52424Cu;
     m->length = 8;
+    m->note_len = 0;    /* 0 = SYNC (notes reset with gates on beat 0); 1..64 = independent polyrhythmic note loop */
     m->gates = 0.50f;
     m->deja_vu = 0.50f; /* locked by default */
     m->spread = 0.50f;  /* medium spread (~+-1 octave) by default */
@@ -331,11 +333,19 @@ static inline void marbles_set_length(marbles_t *m, uint8_t length)
     if (length > MARBLES_MAX_LEN) length = MARBLES_MAX_LEN;
     m->length = length;
     marbles_rseq_set_length(&m->gate_seq, length);
-    marbles_rseq_set_length(&m->note_seq, length);
+    if (m->note_len == 0u)
+        marbles_rseq_set_length(&m->note_seq, length);
     if (m->beat >= length)
         m->beat = (uint8_t)(m->beat % length);
     if (m->next_ready)
         m->next_beat = (uint8_t)((m->beat + 1u) % length);
     if (m->last_fire_step != 0xFFu && m->last_fire_step >= length)
         m->last_fire_step = 0xFFu;
+}
+
+static inline void marbles_set_note_length(marbles_t *m, uint8_t note_len)
+{
+    if (note_len > MARBLES_MAX_LEN) note_len = MARBLES_MAX_LEN;
+    m->note_len = note_len;
+    marbles_rseq_set_length(&m->note_seq, note_len ? note_len : m->length);
 }

@@ -32,25 +32,25 @@ wait 30
 tap SEL
 wait 30
 expect osc_algo 7
-turn PRESET -13
+turn ALGO -11
 wait 1550
 shot sel.png
 expect osc_algo 0
 
-# SEL's SELECT is deliberately inert (AUX mix is K4, Plaits only) -- confirm it does nothing here
+# SEL's SELECT is deliberately inert on PLAITY (AUX mix is K4, Plaits only) -- confirm it does nothing here
 turn SELECT 10
 wait 30
 expect osc_aux_mix_pct 0
 
 # SEL's waveform preview renders real oscillator waveforms: VIRT AN's shape, then FM's (a
 # visibly different waveform), then its HARM knob turned (the same algorithm, a different waveform)
-turn PRESET 10
+turn ALGO 8
 wait 1550
 shot sel_wave_fm.png
 turn K3 30
 wait 30
 shot sel_wave_fm_mod.png
-turn PRESET -10
+turn ALGO -8
 wait 1550
 expect osc_algo 0
 
@@ -346,7 +346,7 @@ key 7 up
 wait 1000
 expect any_voice_active 0
 
-# cycle SEL's PRESET through all 24 Plaity engines (starts at 0 = VIRT AN)
+# cycle SEL's ALGORITHM through all 24 Plaity engines (starts at 0 = VIRT AN, pos 21)
 # on VIRT AN (osc_algo 0): K4 (AUX mix) is live here
 turn K4 15
 wait 1550
@@ -363,10 +363,10 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 2
+turn ALGO 2
 wait 30
 expect osc_algo 1
-turn PRESET 8
+turn ALGO 6
 wait 30
 expect osc_algo 2
 key 7 down
@@ -376,13 +376,13 @@ wait 250
 wavstop
 key 7 up
 wait 50
-turn PRESET 1
+turn ALGO 1
 wait 30
 expect osc_algo 3
-turn PRESET -8
+turn ALGO -6
 wait 30
 expect osc_algo 4
-turn PRESET -6
+turn ALGO -6
 wait 30
 expect osc_algo 5
 key 7 down
@@ -393,7 +393,7 @@ wavstop
 key 7 up
 wait 1000
 
-turn PRESET 2
+turn ALGO 2
 wait 1550
 expect osc_algo 6
 shot sel_wave_swarm.png
@@ -409,7 +409,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -12
+turn ALGO -12
 wait 1550
 expect osc_algo 7
 shot sel_wave_modal.png
@@ -425,7 +425,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -8
+turn ALGO -8
 wait 1550
 expect osc_algo 8
 peakreset
@@ -440,7 +440,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 4
+turn ALGO 4
 wait 1550
 expect osc_algo 9
 peakreset
@@ -455,7 +455,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 6
+turn ALGO 6
 wait 1550
 expect osc_algo 10
 peakreset
@@ -470,7 +470,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 2
+turn ALGO 2
 wait 1550
 expect osc_algo 11
 peakreset
@@ -485,7 +485,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -9
+turn ALGO -9
 wait 1550
 expect osc_algo 12
 peakreset
@@ -500,7 +500,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -14
+turn ALGO -12
 wait 1550
 expect osc_algo 13
 peakreset
@@ -515,7 +515,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -9
+turn ALGO -9
 wait 1550
 expect osc_algo 14
 peakreset
@@ -530,7 +530,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 10
+turn ALGO 10
 wait 1550
 expect osc_algo 15
 peakreset
@@ -545,7 +545,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 6
+turn ALGO 6
 wait 1550
 expect osc_algo 16
 peakreset
@@ -560,7 +560,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -11
+turn ALGO -11
 wait 1550
 expect osc_algo 17
 peakreset
@@ -575,7 +575,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 10
+turn ALGO 10
 wait 1550
 expect osc_algo 18
 peakreset
@@ -590,7 +590,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET -4
+turn ALGO -4
 wait 1550
 expect osc_algo 19
 peakreset
@@ -605,7 +605,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 13
+turn ALGO 11
 wait 1550
 expect osc_algo 20
 peakreset
@@ -620,7 +620,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 10
+turn ALGO 10
 wait 1550
 expect osc_algo 21
 peakreset
@@ -635,7 +635,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 2
+turn ALGO 2
 wait 1550
 expect osc_algo 22
 peakreset
@@ -650,7 +650,7 @@ wait 1000
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-turn PRESET 2
+turn ALGO 2
 wait 1550
 expect osc_algo 23
 peakreset
