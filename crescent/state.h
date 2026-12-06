@@ -57,6 +57,10 @@ static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRT
 enum { LFO_TRIANGLE, LFO_SQUARE, LFO_TURING, LFO_MARBLES, LFO_ASR, LFO_STEPS, N_LFOSHAPE };
 #define LFO_STEPS_MAX 16
 enum { LFODIV_16TH, LFODIV_8TH, LFODIV_4TH, LFODIV_HALF, LFODIV_1BAR, LFODIV_2BAR, LFODIV_4BAR, N_LFODIV };
+/* LFO TRI / SQUARE tempo-synced rate divisions (slow -> fast so K1 clockwise always speeds up, matching Hz). */
+enum { LFOSYNC_8BAR, LFOSYNC_4BAR, LFOSYNC_2BAR, LFOSYNC_1BAR, LFOSYNC_HALF_D, LFOSYNC_HALF,
+       LFOSYNC_4TH_D, LFOSYNC_4TH, LFOSYNC_8TH_D, LFOSYNC_4TH_T, LFOSYNC_8TH, LFOSYNC_16TH_D,
+       LFOSYNC_8TH_T, LFOSYNC_16TH, LFOSYNC_16TH_T, LFOSYNC_32ND, N_LFOSYNC };
 /* LFODEST_ALGO (the spec's "ALGORITHM" destination) is reinterpreted as filter cutoff: modulating which
  * oscillator algorithm is selected isn't a continuous, modulatable thing. LFODEST_SELECT (the spec's "SELECT")
  * is a genuine no-op, same as SEL's own SELECT this alpha. See docs/ALPHA.md. */
@@ -88,6 +92,8 @@ enum { VMODE_POLY, VMODE_MONO, VMODE_UNI2, VMODE_UNI3, N_VMODE };
 /* ENV modes (PRESET on ENV): ADSR (0 = default for older saved patches) or GATE (Buchla 292-style
  * filter-agnostic vactrol gate driving both VCA and whichever filter type is selected on EDIT). */
 enum { ENVMODE_ADSR, ENVMODE_GATE, N_ENVMODE };
+/* GLO FX ROUTE: SERIES (0 = FX1 -> FX2, default), PARALLEL (FX1 + FX2 from dry), FX2 WET (FX2 on FX1 wet only). */
+enum { FXROUTE_SERIES, FXROUTE_PARALLEL, FXROUTE_FX2_WET, N_FXROUTE };
 
 /* ---------------------------------------------------------------------- voice --- */
 typedef struct {
@@ -282,6 +288,8 @@ typedef struct {
 
 typedef struct {
     fx_slot_t slot[2];                 /* slot[0] = FX (FX1), slot[1] = HOME (FX2) */
+    float route_dry[256];              /* FXROUTE_PARALLEL / FX2_WET mono dry scratch (lives in PLAT_POOL) */
+    float route_l[256], route_r[256];  /* FXROUTE_PARALLEL FX2 stereo wet scratch (lives in PLAT_POOL) */
     float dc_x[2], dc_y[2];            /* 10 Hz stereo master DC blocker (runs on Core 2 after FX2) */
     float rm_track_hz;                 /* last played MIDI note frequency (Hz) for FX_RING_MOD TRACK mode */
     float rm_track_note;               /* last played MIDI note number (default 60.0f) for FX_RINGS tuning */
@@ -359,6 +367,12 @@ typedef struct {
      * Patches saved before (PATCH_SIZE_V8 bytes) load with lfo_trig = 0, lfo_fade = 0.0f. */
     uint8_t lfo_trig;
     float lfo_fade;
+    /* added 2026-12-06: GLO FX ROUTE (SERIES/PARALLEL/FX2 WET), per-slot KA WIDTH (0..1, Reverb & Ping Pong),
+     * and LFO TRI/SQUARE tempo-sync mode (lfo_sync 0=HZ/1=SYNC, lfo_sync_div LFOSYNC_*).
+     * Patches saved before (PATCH_SIZE_V9 bytes) load with SERIES, width 0.5f, lfo_sync 0, lfo_sync_div 1/4. */
+    uint8_t fx_route;
+    float fx_width, fx2_width;
+    uint8_t lfo_sync, lfo_sync_div;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
@@ -368,5 +382,6 @@ typedef struct {
 #define PATCH_SIZE_V6 ((__builtin_offsetof(patch_t, rings_model) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V7 ((__builtin_offsetof(patch_t, gate_ring) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V8 ((__builtin_offsetof(patch_t, lfo_mb_bias) + sizeof(float) + 3u) & ~3u)
+#define PATCH_SIZE_V9 ((__builtin_offsetof(patch_t, lfo_fade) + sizeof(float) + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

@@ -48,6 +48,9 @@ enum {
     PTAG_ARP_DR_DEST    = 0x1E,
     PTAG_LFO_TRIG       = 0x1F,
     PTAG_ARP_MB_NLEN    = 0x20,
+    PTAG_FX_ROUTE       = 0x21,
+    PTAG_LFO_SYNC       = 0x22,
+    PTAG_LFO_SYNC_DIV   = 0x23,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -108,6 +111,8 @@ enum {
     PTAG_ARP_DR_DEPTH   = 0x73,
     PTAG_LFO_MB_BIAS    = 0x74,
     PTAG_LFO_FADE       = 0x75,
+    PTAG_FX_WIDTH       = 0x76,
+    PTAG_FX2_WIDTH      = 0x77,
     /* Global-only f32 tags (0xB8..0xBF: Working Patch save_log only) */
     PTAG_TEMPO_BPM      = 0xB8,
 
@@ -321,6 +326,9 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_A(PTAG_ARP_DR_DEST,   dr_dest),
     PD_P(PTAG_LFO_TRIG,      lfo_trig),
     PD_A(PTAG_ARP_MB_NLEN,   mb_note_len),
+    PD_P(PTAG_FX_ROUTE,      fx_route),
+    PD_P(PTAG_LFO_SYNC,      lfo_sync),
+    PD_P(PTAG_LFO_SYNC_DIV,  lfo_sync_div),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
 
@@ -379,6 +387,8 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_A(PTAG_ARP_DR_DEPTH,  dr_depth),
     PD_P(PTAG_LFO_MB_BIAS,   lfo_mb_bias),
     PD_P(PTAG_LFO_FADE,      lfo_fade),
+    PD_P(PTAG_FX_WIDTH,      fx_width),
+    PD_P(PTAG_FX2_WIDTH,     fx2_width),
     PD_PG(PTAG_TEMPO_BPM,    tempo_bpm),
 };
 #define PDESC_N (sizeof(PDESC_TABLE) / sizeof(PDESC_TABLE[0]))

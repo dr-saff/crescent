@@ -31,15 +31,17 @@ wav send100.wav
 tapkey 7
 wait 4000
 wavstop
-# Full HOME reverb shaping: long decay, dark damping, wide stereo
+# Full HOME reverb shaping: long decay, dark damping, dense cloud diffusion (K4) + wide stereo (KA)
 turn K1 20
 turn K2 10
 turn K3 15
 turn K4 15
+turn ALGO 15
 expect rev_decay_pct 70
 expect rev_hi_damp_pct 50
 expect rev_lo_damp_pct 25
-expect rev_width_pct 65
+expect rev_width_pct 80
+expect fx2_width_pct 80
 wait 1000
 wav algo_reverb.wav
 tapkey 7
@@ -105,8 +107,35 @@ wait 600
 expect peak_db_max -0.3
 expect peak_db_min -40
 
+# GLO -> FX ROUTE: SERIES (0), PARALLEL (1), FX2 WET (2) all produce clean finite audio
+tap GLO
+turn PRESET -4
+wait 30
+expect glo_item 2
+expect fx_route 0
+turn K4 1
+wait 30
+expect fx_route 1
+peakreset
+tapkey 7
+wait 600
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn K4 1
+wait 30
+expect fx_route 2
+peakreset
+tapkey 7
+wait 600
+expect peak_db_max -0.3
+expect peak_db_min -40
+turn K4 1
+wait 30
+expect fx_route 0
+
 # Both FX2 (HOME) and FX1 (FX) can be disabled via PRESET -> NONE (8), passing clean dry audio through
-turn PRESET -1
+tap HOME
+turn PRESET -2
 wait 30
 expect fx2_algo 8
 shot home_fx2_menu.png

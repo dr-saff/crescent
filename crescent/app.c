@@ -36,7 +36,7 @@ static void reverb_defaults(patch_t *p)
     p->rev_decay = 0.5f;
     p->rev_hi_damp = 0.35f;
     p->rev_lo_damp = 0.15f;
-    p->rev_width = 0.5f;
+    p->rev_width = 0.65f; /* K4 DIFFUSE (~0.68 classic Clouds hall diffusion) */
 }
 static void fx2_defaults(patch_t *p)
 {
@@ -70,6 +70,7 @@ static void patch_defaults(patch_t *p)
     p->lfo_shape = LFO_TRIANGLE; p->lfo_dest = LFODEST_NONE;
     p->lfo_rate_hz = 2.0f; p->lfo_depth = 0.3f;
     p->lfo_trig = 0; p->lfo_fade = 0.0f;
+    p->lfo_sync = 0; p->lfo_sync_div = LFOSYNC_4TH; /* 1/4 = 1x tempo (2.00 Hz at 120 BPM) */
     p->lfo_asr_attack = 0.1f; p->lfo_asr_sustain = 0.2f; p->lfo_asr_release = 0.3f; p->lfo_asr_slope = 0.5f;
     p->lfo_div = LFODIV_4TH; p->lfo_tm_length = 8; p->lfo_mb_length = 8;
     p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->lfo_mb_bias = 0.5f; p->reverb_send = 0.3f;
@@ -82,6 +83,9 @@ static void patch_defaults(patch_t *p)
     p->fx_k[2] = 0.70f; /* DENSITY (random ~7 Hz shimmer) */
     p->fx_k[3] = 0.60f; /* TEXTURE (smooth Hann grains) */
     p->fx_mix = 0.40f;  /* audible Cloudy Granular wash out of the box */
+    p->fx_route = FXROUTE_SERIES;
+    p->fx_width = 0.5f;  /* KA WIDTH on Reverb/Ping Pong: 100% stereo */
+    p->fx2_width = 0.5f;
     p->tempo_bpm = 120.0f;
     p->clock_source = CLOCK_INTERNAL;
     p->midi_channel = 0;
@@ -128,7 +132,7 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
 #define BOOT_SPLASH_MS 2000u
 #define BOOT_SPLASH_OTA_MS 7000u         /* post-OTA hold: covers Stage 1 -> Stage 2 bootloader handoff without flashing HOME */
 #define BOOT_SPLASH_OTA_DISMISS_MS 2500u /* earliest time a key/button press can dismiss the post-OTA splash */
-enum { GLO_ABOUT, GLO_CLOCK, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VOICES, N_GLOITEM }; /* alphabetical */
+enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VOICES, N_GLOITEM }; /* alphabetical */
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
 static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
 
@@ -221,6 +225,15 @@ static const float LFODIV_INV_S[N_LFODIV] = {
     1.0f / (4.00f * 60.0f * 44100.0f), 1.0f / (8.00f * 60.0f * 44100.0f),
     1.0f / (16.0f * 60.0f * 44100.0f)
 };
+/* LFO TRI / SQUARE tempo-synced divisions (slow -> fast: 8 BAR .. 1/32, clockwise always faster). */
+static const char *const LFO_SYNC_NAMES[N_LFOSYNC] = {
+    "8 BAR", "4 BAR", "2 BAR", "1 BAR", "1/2D", "1/2", "1/4D", "1/4",
+    "1/8D", "1/4T", "1/8", "1/16D", "1/8T", "1/16", "1/16T", "1/32"
+};
+static const float LFO_SYNC_QN[N_LFOSYNC] = {
+    32.0f, 16.0f, 8.0f, 4.0f, 3.0f, 2.0f, 1.5f, 1.0f,
+    0.75f, 2.0f / 3.0f, 0.5f, 0.375f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f
+};
 static const char *const LFODEST_NAMES[N_LFODEST] = {
     "NONE", "CUTOFF",
     "OSC K1", "OSC K2", "OSC K3", "OSC K4", "OSC KS", "OSC KA",
@@ -253,16 +266,17 @@ static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK
 static const char *const TAPE_MODE_NAMES[N_TAPE_MODE] = {"FREE", "SYNC"};
 static const char *const RM_MODE_NAMES[N_RM_MODE] = {"FREE", "TRACK"};
 static const char *const RINGS_MODEL_NAMES[N_RINGS_MODEL] = {"MODAL", "SYMPATH", "STRING", "FM VOICE"};
-/* K4 is free on distortion curves; BITCRUSH uses all 4 knobs (RATE, LEVEL, BITS, TONE). */
+/* Consistent K4 TONE/TEXTURE across DISTORT, BITCRUSH, PING PONG, TAPE DELAY, RING MOD, and CLOUDY*;
+ * REVERB K4 = DIFFUSE and both REVERB & PING PONG put WIDTH on KA. */
 static const char *const FX_K_LABELS[N_FX][4] = {
-    {"DRIVE", "LEVEL", "TONE", ""},
+    {"DRIVE", "LEVEL", "", "TONE"},              /* DISTORT (K3 free; BITCRUSH uses K3 = BITS) */
     {"POSITION", "SIZE", "DENSITY", "TEXTURE"},  /* CLOUDY GRANULAR */
     {"POSITION", "SIZE", "FEEDBACK", "TEXTURE"}, /* CLOUDY STRETCH */
     {"TIME", "SIZE", "FEEDBACK", "TEXTURE"},     /* CLOUDY LOOPING DELAY */
     {"POSITION", "WARP", "DENSITY", "TEXTURE"},  /* CLOUDY SPECTRAL */
     {"TIME", "SIZE", "DENSITY", "FEEDBACK"},     /* BEADY (SIZE fully up = delay mode) */
-    {"TIME", "FEEDBACK", "TONE", "WIDTH"},       /* PING PONG */
-    {"DECAY", "LO DAMP", "HI DAMP", "WIDTH"},    /* REVERB */
+    {"TIME", "FEEDBACK", "", "TONE"},            /* PING PONG (KA = WIDTH) */
+    {"DECAY", "LO DAMP", "HI DAMP", "DIFFUSE"},  /* REVERB (KA = WIDTH) */
     {"", "", "", ""},                            /* NONE (bypass) */
     {"TIME", "FEEDBACK", "WEAR", "TONE"},        /* TAPE DELAY */
     {"FREQ", "WAVE", "SPREAD", "TONE"},          /* RING MOD */
@@ -274,7 +288,8 @@ static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
     if (fx_algo == FX_DISTORT && dist_type == DIST_CRUSH) return DIST_CRUSH_LABELS[idx];
     return FX_K_LABELS[fx_algo][idx];
 }
-static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "MIDI CH", "PANIC", "PERF", "TEMPO", "VOICES"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "MIDI CH", "PANIC", "PERF", "TEMPO", "VOICES"};
+static const char *const FXROUTE_NAMES[N_FXROUTE] = {"SERIES", "PARALLEL", "FX2 WET"};
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY x4", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
@@ -333,9 +348,9 @@ static void patch_apply_loaded(int n)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     plaits_k_stashed = 0;
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V8 && n != (int)PATCH_SIZE_V7 && n != (int)PATCH_SIZE_V6 &&
-         n != (int)PATCH_SIZE_V5 && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 && n != (int)PATCH_SIZE_V2 &&
-         n != (int)PATCH_SIZE_V1) ||
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8 && n != (int)PATCH_SIZE_V7 &&
+         n != (int)PATCH_SIZE_V6 && n != (int)PATCH_SIZE_V5 && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 &&
+         n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) ||
         patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
     else {
@@ -350,11 +365,18 @@ static void patch_apply_loaded(int n)
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 ||
             n == (int)PATCH_SIZE_V4 || n == (int)PATCH_SIZE_V5 || n == (int)PATCH_SIZE_V6)
             gate_defaults(&patch); /* saved before ENV GATE */
-        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V8)
+        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8)
             patch.lfo_mb_bias = 0.5f; /* saved before WARBLY LFO BIAS */
-        if (n != (int)sizeof patch) {
+        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V9) {
             patch.lfo_trig = 0;
             patch.lfo_fade = 0.0f; /* saved before LFO FREE/TRIG & FADE */
+        }
+        if (n != (int)sizeof patch) {
+            patch.fx_route = FXROUTE_SERIES;
+            patch.fx_width = 0.5f;
+            patch.fx2_width = 0.5f;
+            patch.lfo_sync = 0;
+            patch.lfo_sync_div = LFOSYNC_4TH;
         }
     }
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
@@ -366,6 +388,8 @@ static void patch_apply_loaded(int n)
     if (patch.lfo_shape >= N_LFOSHAPE) patch.lfo_shape = LFO_TRIANGLE;
     if (patch.lfo_dest >= N_LFODEST) patch.lfo_dest = LFODEST_NONE;
     patch.lfo_trig = patch.lfo_trig ? 1u : 0u;
+    patch.lfo_sync = patch.lfo_sync ? 1u : 0u;
+    if (patch.lfo_sync_div >= N_LFOSYNC) patch.lfo_sync_div = LFOSYNC_4TH;
     if (patch.voice_mode >= N_VMODE) patch.voice_mode = VMODE_POLY;
     if (patch.filter_type >= N_FILTER) patch.filter_type = FILTER_LP12;
     if (patch.fx_algo >= N_FX) patch.fx_algo = FX_DISTORT;
@@ -374,6 +398,7 @@ static void patch_apply_loaded(int n)
     if (patch.fx2_algo >= N_FX) patch.fx2_algo = FX_REVERB;
     if (patch.fx2_dist_type >= N_DIST) patch.fx2_dist_type = DIST_SCURVE;
     if (patch.fx2_pitch < -24 || patch.fx2_pitch > 24) patch.fx2_pitch = 0;
+    if (patch.fx_route >= N_FXROUTE) patch.fx_route = FXROUTE_SERIES;
     if (fx_is_exclusive(patch.fx_algo) && patch.fx2_algo == patch.fx_algo)
         patch.fx2_algo = FX_REVERB; /* One-slot exclusivity invariant */
     {
@@ -381,6 +406,8 @@ static void patch_apply_loaded(int n)
         for (fi = 0; fi < 4; fi++) patch.fx_k[fi] = fm_clampf(patch.fx_k[fi], 0.0f, 1.0f);
         patch.fx_mix = fm_clampf(patch.fx_mix, 0.0f, 1.0f);
         patch.reverb_send = fm_clampf(patch.reverb_send, 0.0f, 1.0f);
+        patch.fx_width = fm_clampf(patch.fx_width, 0.0f, 1.0f);
+        patch.fx2_width = fm_clampf(patch.fx2_width, 0.0f, 1.0f);
         patch.rev_decay = fm_clampf(patch.rev_decay, 0.0f, 1.0f);
         patch.rev_lo_damp = fm_clampf(patch.rev_lo_damp, 0.0f, 1.0f);
         patch.rev_hi_damp = fm_clampf(patch.rev_hi_damp, 0.0f, 1.0f);
@@ -867,9 +894,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         voice_apply_osc_k(voices, &patch);
         break;
     case 83:
-        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE)
-            patch.lfo_rate_hz = fm_clampf(0.02f * fm_exp2f(v01 * 9.965784f), 0.02f, 20.0f);
-        else if (patch.lfo_shape == LFO_ASR)
+        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE) {
+            if (patch.lfo_sync) patch.lfo_sync_div = (uint8_t)clampi((int32_t)val, 0, N_LFOSYNC - 1);
+            else patch.lfo_rate_hz = fm_clampf(0.02f * fm_exp2f(v01 * 9.965784f), 0.02f, 20.0f);
+        } else if (patch.lfo_shape == LFO_ASR)
             patch.lfo_asr_attack = midi_log_time(val);
         else
             patch.lfo_div = (uint8_t)clampi((int32_t)val, 0, N_LFODIV - 1);
@@ -898,6 +926,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             lfo_st_cursor = (uint8_t)clampi((int32_t)val, 0, (int32_t)patch.lfo_st_length - 1);
         else if (patch.lfo_shape == LFO_ASR)
             patch.lfo_trig = (uint8_t)(val >= 64u);
+        else if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE)
+            patch.lfo_sync = (uint8_t)(val >= 64u);
         break;
     /* Dual Master FX: FX1 (CC 87..90, 92..95) + FX2 / HOME (CC 91, 96..101, 113) */
     case 87: {
@@ -922,6 +952,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx_algo == FX_RINGS)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
+        else if (patch.fx_algo == FX_REVERB || patch.fx_algo == FX_PINGPONG)
+            patch.fx_width = v01;
         else
             patch.fx_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
         break;
@@ -946,6 +978,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx2_algo == FX_RINGS)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
+        else if (patch.fx2_algo == FX_REVERB || patch.fx2_algo == FX_PINGPONG)
+            patch.fx2_width = v01;
         else
             patch.fx2_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
         break;
@@ -1009,6 +1043,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         break;
     case 113: patch.fx2_freeze = (uint8_t)(val >= 64u); break;
     case 114: env_set_mode_raw((uint8_t)clampi((int32_t)val, 0, N_ENVMODE - 1)); break;
+    case 115: patch.fx_route = (uint8_t)clampi((int32_t)val, 0, N_FXROUTE - 1); break;
     /* Standard Panic: All Sound Off (120) and All Notes Off (123) */
     case 120:
     case 123:
@@ -1147,7 +1182,7 @@ static int input_seq(uint32_t k, int32_t e)
             seq.rate = (uint8_t)clampi(seq.rate + e, 0, N_SEQRATE - 1);
             touch_param("RATE");
         }
-    } else if (k == EN_K4) {
+    } else if (k == EN_K4 || k == EN_SELECT) {
         uint32_t f = plat_lock();
         seq.chord_hold = (uint8_t)!seq.chord_hold;
         if (!seq.chord_hold)
@@ -1250,7 +1285,7 @@ static float step_env_time(float cur, int32_t e)
 }
 
 /* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLY/DRONE; SELECT is consistently LENGTH on
- * TURING/MARBLY/DRONE (matching SEQ STEP), HOLD on ARPEGGIATE, and TREE topology on RAINTREE. */
+ * TURING/MARBLY/DRONE (matching SEQ STEP), HOLD on ARPEGGIATE, and TREE topology on RAINTREE (KA aliases TREE). */
 static int input_arp(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
@@ -1289,6 +1324,15 @@ static int input_arp(uint32_t k, int32_t e)
         } else if (arp.mode == ARP_DRONE) {
             arp.dr_length = (uint8_t)clampi(arp.dr_length + e, 1, MARBLES_MAX_LEN);
             touch_param("LENGTH");
+        }
+        return 0;
+    }
+    if (k == EN_ALGO && e && arp.mode == ARP_RAINTREE) {
+        int32_t d = list_step_delta("TREE", LIST_RTTOPO, e);
+        if (d) {
+            int topo = step_enum(arp.rt_topology, d, N_RT_TOPOLOGY);
+            arp_raintree_grow(&arp, topo);
+            rt_grow_t0 = 0;
         }
         return 0;
     }
@@ -1603,8 +1647,22 @@ static int input_lfo(uint32_t k, int32_t e)
         if (k == EN_K3) { patch.lfo_asr_release = lfo_time_step(patch.lfo_asr_release, e, 0.001f); touch_param("RELEASE"); return 1; }
         return 0;
     }
-    /* TRI / SQUARE: K1 = RATE, K2 = FREE/TRIG, K3 = FADE (bipolar in/out), K4 = DEPTH */
-    if (k == EN_K1) { patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f); touch_param("LFO RATE"); return 1; }
+    /* TRI / SQUARE: KA = CLOCK (HZ/SYNC), K1 = RATE (Hz or tempo division), K2 = FREE/TRIG, K3 = FADE, K4 = DEPTH */
+    if (k == EN_ALGO && e) {
+        patch.lfo_sync ^= 1u;
+        touch_param(patch.lfo_sync ? "TEMPO SYNC" : "FREE HZ");
+        return 1;
+    }
+    if (k == EN_K1 && e) {
+        if (patch.lfo_sync) {
+            patch.lfo_sync_div = (uint8_t)clampi((int32_t)patch.lfo_sync_div + e, 0, N_LFOSYNC - 1);
+            touch_param("LFO RATE");
+        } else {
+            patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f);
+            touch_param("LFO RATE");
+        }
+        return 1;
+    }
     if (k == EN_K2 && e) {
         patch.lfo_trig ^= 1u;
         touch_param(patch.lfo_trig ? "TRIGGERED" : "FREE RUN");
@@ -1634,8 +1692,8 @@ static uint8_t fx_step_algo(uint8_t cur, int32_t e, uint8_t other_algo)
 }
 
 /* PRESET picks FX family (skipping Cloudy Spectral/Rings if the other slot holds it); SELECT = MIX; ALGORITHM cycles
- * distortion/bitcrush curves on FX_DISTORT, modes on TAPE/RING/RINGS, or PITCH (-24..+24 st) on Cloudy/Beady FX;
- * K1-K4 per mode; OCT- + OCT+ chord toggles FREEZE. Works identically for slot 0 (FX1) and slot 1 (FX2/HOME). */
+ * distortion/bitcrush curves on FX_DISTORT, modes on TAPE/RING/RINGS, WIDTH on REVERB/PINGPONG, or PITCH (-24..+24 st)
+ * on Cloudy/Beady FX; K1-K4 per mode; OCT- + OCT+ chord toggles FREEZE. Works identically for FX1 and FX2/HOME. */
 static int input_fx_slot(int slot, uint32_t k, int32_t e)
 {
     uint8_t *algo = slot ? &patch.fx2_algo : &patch.fx_algo;
@@ -1644,6 +1702,7 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
     int8_t  *pitch = slot ? &patch.fx2_pitch : &patch.fx_pitch;
     uint8_t *freeze = slot ? &patch.fx2_freeze : &patch.fx_freeze;
     float   *mix = slot ? &patch.reverb_send : &patch.fx_mix;
+    float   *width = slot ? &patch.fx2_width : &patch.fx_width;
     float   *kp[4];
     kp[0] = slot ? &patch.rev_decay : &patch.fx_k[0];
     kp[1] = slot ? &patch.rev_lo_damp : &patch.fx_k[1];
@@ -1686,6 +1745,11 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
             uint8_t cur_rg = *dist < N_RINGS_MODEL ? *dist : RINGS_MODEL_MODAL;
             *dist = (uint8_t)step_enum(cur_rg, e, N_RINGS_MODEL);
             touch_param(RINGS_MODEL_NAMES[*dist]);
+            return 1;
+        }
+        if (*algo == FX_REVERB || *algo == FX_PINGPONG) {
+            *width = step01(*width, e, 0.02f);
+            touch_param("WIDTH");
             return 1;
         }
         if (fx_has_pitch_freeze(*algo)) {
@@ -1731,6 +1795,7 @@ static int input_glo(uint32_t k, int32_t e)
         return 1;
     }
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
+    case GLO_FXROUTE: patch.fx_route = (uint8_t)step_enum(patch.fx_route, e, N_FXROUTE); touch_param("FX ROUTE"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
     case GLO_PERF: perf_cmax = 0u; return 0; /* reset peak audio CPU readout */
     case GLO_PANIC: {
@@ -2220,7 +2285,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     lfo_check_trigger();
     lfo_inc = patch.tempo_bpm / (LFODIV_QN[patch.lfo_div % N_LFODIV] * 60.0f * 44100.0f);
     lfo_asr_per = patch.lfo_shape == LFO_ASR ? lfo_asr_period() : 1.0f;
-    lfo_rate_inc = patch.lfo_rate_hz * (1.0f / 44100.0f);
+    lfo_rate_inc = patch.lfo_sync
+        ? (patch.tempo_bpm / (LFO_SYNC_QN[patch.lfo_sync_div % N_LFOSYNC] * 60.0f * 44100.0f))
+        : (patch.lfo_rate_hz * (1.0f / 44100.0f));
     lfo_fade_inc = fm_fabsf(patch.lfo_fade) > 0.005f
         ? (patch.lfo_fade > 0.0f ? 1.0f : -1.0f) / (lfo_fade_time_s(patch.lfo_fade) * 44100.0f)
         : 0.0f;
@@ -2765,6 +2832,7 @@ static void draw_seq_screen(void)
     int32_t i;
     title(SEQMODE_NAMES[seq.mode]);
     if (seq.mode == SEQ_KEYS) {
+        select_knob("HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
         knob(3, "HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
         return;
     }
@@ -3578,6 +3646,7 @@ static void draw_arp_screen(void)
     } else if (arp.mode == ARP_RAINTREE) {
         draw_raintree(); /* first: the knobs and labels sit over the tree */
         select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
+        algo_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         knob_pct(0, "SPEED", arp.rt_speed);
         if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.rt_speed + mod_now(LFODEST_ARPK1));
         knob_pct(1, "CENTRE", arp.rt_centre);
@@ -4175,13 +4244,16 @@ static void draw_env_screen(void)
     env_shape_text(patch.env_shape, t);
     select_knob("SHAPE", patch.env_shape, t);
     draw_env_shape();
-    knob_num(0, "ATK", patch.env_a / 4.0f, 0, 4000, "ms");
+    fmt_time(t, patch.env_a);
+    knob(0, "ATK", patch.env_a / 4.0f, t);
     if (lfo_mods(LFODEST_ENV_ATK)) mod_dot(0, patch.env_a / 4.0f + mod_now(LFODEST_ENV_ATK) * 0.5f);
-    knob_num(1, "DCY", patch.env_d / 4.0f, 0, 4000, "ms");
+    fmt_time(t, patch.env_d);
+    knob(1, "DCY", patch.env_d / 4.0f, t);
     if (lfo_mods(LFODEST_ENV_DCY)) mod_dot(1, patch.env_d / 4.0f + mod_now(LFODEST_ENV_DCY) * 0.5f);
     knob_pct(2, "SUS", patch.env_s);
     if (lfo_mods(LFODEST_ENV_SUS)) mod_dot(2, patch.env_s + mod_now(LFODEST_ENV_SUS));
-    knob_num(3, "REL", patch.env_r / 4.0f, 0, 4000, "ms");
+    fmt_time(t, patch.env_r);
+    knob(3, "REL", patch.env_r / 4.0f, t);
     if (lfo_mods(LFODEST_ENV_REL)) mod_dot(3, patch.env_r / 4.0f + mod_now(LFODEST_ENV_REL) * 0.5f);
 }
 
@@ -4485,6 +4557,7 @@ static void draw_edit_spectrum(int live)
     edit_spec_active = (uint8_t)any;
 }
 
+static void fmt_hz_short(char *t, float hz);
 static void draw_edit_screen(void)
 {
     char t[16];
@@ -4497,8 +4570,7 @@ static void draw_edit_screen(void)
         draw_edit_spectrum(live);
         draw_edit_response(cut);
     }
-    itoa_dec((int32_t)patch.filter_cutoff_hz, t);
-    str_append(t, "Hz"); /* t is 16 bytes; filter_cutoff_hz is clamped under 18000, so this always fits */
+    fmt_hz_short(t, patch.filter_cutoff_hz);
     knob(0, "CUT", cutoff01, t);
     if (lfo_mods(LFODEST_CUTOFF)) { /* voice.c adds lfo x 6000 Hz to the cutoff */
         float c = fm_clampf(patch.filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 20.0f, 18000.0f);
@@ -4683,14 +4755,35 @@ static void draw_lfo_screen(void)
             const char *mode = patch.lfo_trig ? "TRIG" : "FREE";
             cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_YELLOW_DIM);
             algo_knob("MODE", patch.lfo_trig ? 1.0f : 0.0f, mode);
-            knob_num(0, "ATK", patch.lfo_asr_attack / 4.0f, 0, 4000, "ms");
-            knob_num(1, "SUS", patch.lfo_asr_sustain / 4.0f, 0, 4000, "ms");
-            knob_num(2, "REL", patch.lfo_asr_release / 4.0f, 0, 4000, "ms");
+            fmt_time(t, patch.lfo_asr_attack);
+            knob(0, "ATK", patch.lfo_asr_attack / 4.0f, t);
+            fmt_time(t, patch.lfo_asr_sustain);
+            knob(1, "SUS", patch.lfo_asr_sustain / 4.0f, t);
+            fmt_time(t, patch.lfo_asr_release);
+            knob(2, "REL", patch.lfo_asr_release / 4.0f, t);
         } else {
-            float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
-            itoa_dec((int32_t)(patch.lfo_rate_hz * 100.0f), t);
-            str_append(t, "cHz");
-            knob(0, "RATE", rate01, t);
+            const char *clk = patch.lfo_sync ? "SYNC" : "HZ";
+            cv_text(232 - text_w(&FONT_XS, clk), 22, &FONT_XS, clk, CR_YELLOW_DIM);
+            algo_knob("CLOCK", patch.lfo_sync ? 1.0f : 0.0f, clk);
+            if (patch.lfo_sync) {
+                uint8_t sd = patch.lfo_sync_div % N_LFOSYNC;
+                knob(0, "RATE", (float)sd / (float)(N_LFOSYNC - 1), LFO_SYNC_NAMES[sd]);
+            } else {
+                float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
+                if (patch.lfo_rate_hz < 9.995f) {
+                    int32_t c = (int32_t)(patch.lfo_rate_hz * 100.0f + 0.5f);
+                    char f[4];
+                    itoa_dec(c / 100, t); str_append(t, ".");
+                    f[0] = (char)('0' + (c / 10) % 10); f[1] = (char)('0' + c % 10); f[2] = 0;
+                    str_append(t, f); str_append(t, "Hz");
+                } else {
+                    int32_t d = (int32_t)(patch.lfo_rate_hz * 10.0f + 0.5f);
+                    char f[4];
+                    itoa_dec(d / 10, t); str_append(t, ".");
+                    itoa_dec(d % 10, f); str_append(t, f); str_append(t, "Hz");
+                }
+                knob(0, "RATE", rate01, t);
+            }
             knob(1, "MODE", patch.lfo_trig ? 1.0f : 0.0f, patch.lfo_trig ? "TRIG" : "FREE");
             if (fm_fabsf(patch.lfo_fade) <= 0.005f) {
                 knob_at_ex(knob_col_cx(2), KNOB_CY, KNOB_R, "FADE", 0.0f, "OFF", 1);
@@ -4721,6 +4814,7 @@ static uint8_t fx_slot_dist(int slot)   { return slot ? patch.fx2_dist_type : pa
 static int8_t  fx_slot_pitch(int slot)  { return slot ? patch.fx2_pitch : patch.fx_pitch; }
 static uint8_t fx_slot_freeze(int slot) { return slot ? patch.fx2_freeze : patch.fx_freeze; }
 static float   fx_slot_mix(int slot)    { return slot ? patch.reverb_send : patch.fx_mix; }
+static float   fx_slot_width(int slot)  { return slot ? patch.fx2_width : patch.fx_width; }
 static float   fx_slot_k(int slot, int i)
 {
     if (!slot) return patch.fx_k[i];
@@ -4738,6 +4832,10 @@ static float fx_slot_k_eff(int slot, int i)
 static float fx_slot_mix_eff(int slot)
 {
     return fm_clampf(fx_slot_mix(slot) + mod_now(slot ? LFODEST_REV_MIX : LFODEST_FXKS), 0.0f, 1.0f);
+}
+static float fx_slot_width_eff(int slot)
+{
+    return fm_clampf(fx_slot_width(slot) + mod_now(slot ? LFODEST_FX2_KA : LFODEST_FXKA), 0.0f, 1.0f);
 }
 
 /* K3 DENSITY, bipolar (BEADS, CLOUD): OFF at noon, a rate and RND (clockwise) or REG (counterclockwise) */
@@ -4772,7 +4870,7 @@ static void draw_beads_knobs(int slot)
     knob(1, "SIZE", k1, t);
     density_knob(slot);
 }
-/* CLOUDY GRANULAR's knobs in their units: POSITION, SIZE, DENSITY, TEXTURE (DIFF past 75 %: the diffuser) */
+/* CLOUDY GRANULAR's knobs in their units: POSITION, SIZE, DENSITY, TEXTURE (window shape + DIFF past 75%) */
 static void draw_cloud_knobs(int slot)
 {
     char t[16];
@@ -4782,8 +4880,18 @@ static void draw_cloud_knobs(int slot)
     fmt_time(t, fx_cloud_size_s(k1));
     knob(1, "SIZE", k1, t);
     density_knob(slot);
-    itoa_dec((int32_t)(k3 * 100.0f + 0.5f), t);
-    str_append(t, k3 > 0.75f ? "% DIFF" : "%");
+    if (k3 > 0.75f) {
+        itoa_dec((int32_t)((k3 - 0.75f) * 400.0f + 0.5f), t);
+        str_append(t, "% DIFF");
+    } else if (k3 < 0.18f) {
+        str_set(t, "RECT");
+    } else if (k3 < 0.46f) {
+        str_set(t, "TRAP");
+    } else if (k3 < 0.66f) {
+        str_set(t, "SOFT");
+    } else {
+        str_set(t, "HANN");
+    }
     knob(3, "TEXTURE", k3, t);
 }
 static void fmt_pitch_st(char *t, int8_t st)
@@ -4877,12 +4985,9 @@ static void fmt_hz_short(char *t, float hz)
         itoa_dec(d % 10, f); str_append(t, f); str_append(t, "k");
     }
 }
-static void draw_dist_tone_knob(int32_t col, float tone)
+static void fmt_filter_hz(char *t, int is_hp, float fc)
 {
-    char t[16], hz[12];
-    int is_hp = 0;
-    float fc = fx_dist_tone_hz(tone, &is_hp);
-    if (fc <= 0.0f) { knob(col, "TONE", tone, "FLAT"); return; }
+    char hz[12];
     t[0] = is_hp ? 'H' : 'L'; t[1] = 'P'; t[2] = ' '; t[3] = 0;
     if (fc < 995.0f) itoa_dec((int32_t)(fc + 0.5f), hz);
     else {
@@ -4891,14 +4996,35 @@ static void draw_dist_tone_knob(int32_t col, float tone)
         itoa_dec(d / 10, hz); str_append(hz, "."); itoa_dec(d % 10, f); str_append(hz, f); str_append(hz, "k");
     }
     str_append(t, hz);
+}
+static void fmt_fx_width(char *t, uint8_t algo, float w)
+{
+    if (w <= 0.02f) { str_set(t, "MONO"); return; }
+    if (w >= 0.96f) { str_set(t, "WIDE"); return; }
+    if (algo == FX_REVERB) {
+        if (w >= 0.46f && w <= 0.54f) { str_set(t, "STEREO"); return; }
+        itoa_dec((int32_t)(w * 200.0f + 0.5f), t);
+    } else {
+        itoa_dec((int32_t)(w * 100.0f + 0.5f), t);
+    }
+    str_append(t, "%");
+}
+static void draw_dist_tone_knob(int32_t col, float tone)
+{
+    char t[16];
+    int is_hp = 0;
+    float fc = fx_dist_tone_hz(tone, &is_hp);
+    if (fc <= 0.0f) { knob(col, "TONE", tone, "FLAT"); return; }
+    fmt_filter_hz(t, is_hp, fc);
     knob(col, "TONE", tone, t);
 }
-/* FX_DISTORT's knobs: DRIVE/LEVEL/TONE on the 5 distortion curves; RATE/LEVEL/BITS/TONE on BITCRUSH. */
+/* FX_DISTORT's knobs: DRIVE/LEVEL/(blank)/TONE on the 5 curves; RATE/LEVEL/BITS/TONE on BITCRUSH. */
 static void draw_dist_knobs(int slot)
 {
+    uint8_t dt = fx_slot_dist(slot) < N_DIST ? fx_slot_dist(slot) : DIST_SCURVE;
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
-    if (fx_slot_dist(slot) == DIST_CRUSH) {
-        char t[16];
+    char t[16];
+    if (dt == DIST_CRUSH) {
         float bits = fx_crush_bits(k2);
         fmt_hz_short(t, fx_crush_rate_hz(k0));
         knob(0, "RATE", k0, t);
@@ -4914,9 +5040,12 @@ static void draw_dist_knobs(int slot)
         knob(2, "BITS", k2, t);
         draw_dist_tone_knob(3, k3);
     } else {
-        knob_pct(0, "DRIVE", k0);
+        int32_t db = (int32_t)(6.0206f * fm_log2f(fx_dist_drive(dt, k0)) + 0.5f);
+        if (db <= 0) str_set(t, "0dB");
+        else { t[0] = '+'; itoa_dec(db, t + 1); str_append(t, "dB"); }
+        knob(0, "DRIVE", k0, t);
         knob_pct(1, "LEVEL", k1);
-        draw_dist_tone_knob(2, k2);
+        draw_dist_tone_knob(3, k3);
     }
 }
 
@@ -5098,10 +5227,12 @@ static void draw_fx_reverb(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
-    const float base_rx = 104.0f, base_ry = 34.0f * FX_VS;
     float decay = fx_slot_k_eff(slot, 0);
     float damp = fx_slot_k_eff(slot, 2);
+    float diff = fx_slot_k_eff(slot, 3);
+    float width = fx_slot_width_eff(slot);
     float mix = fx_slot_mix_eff(slot);
+    const float base_rx = 74.0f + 44.0f * width, base_ry = (30.0f + 7.0f * diff) * FX_VS;
     float env_in = fm_clampf(fs->env_in * 2.2f, 0.0f, 1.0f);
     float env_wet = fm_clampf(fs->env_wet * 2.4f, 0.0f, 1.0f);
     float t = (float)(plat_ms() % 60000u) * 0.001f;
@@ -5109,7 +5240,7 @@ static void draw_fx_reverb(int slot)
      * dissolving into very faint ambient stardust behind the knobs and off all four edges. */
     float reach = 0.38f + 0.62f * decay + 0.92f * decay * decay * decay;
     float speed = 0.22f - 0.09f * decay + 0.14f * env_wet;
-    int32_t n_rings = 3 + (int32_t)fm_floorf(decay * 7.0f + 0.5f);
+    int32_t n_rings = 3 + (int32_t)fm_floorf(decay * 6.0f + diff * 2.0f + 0.5f);
     int32_t k, i;
 
     for (k = 0; k < n_rings; k++) {
@@ -5135,10 +5266,10 @@ static void draw_fx_reverb(int slot)
         else if (fade > 0.065f) col = RGB(48, 38, 16); /* very faint warm dust */
         else col = RGB(28, 25, 18);                    /* ultra-faint edge dust */
 
-        steps = (int32_t)(24.0f + fm_clampf(rad, 0.2f, 1.8f) * (66.0f - 32.0f * damp));
+        steps = (int32_t)((18.0f + 12.0f * diff) + fm_clampf(rad, 0.2f, 1.8f) * (54.0f + 22.0f * diff - 28.0f * damp));
         if (rad > 1.05f) steps = (steps * 3) / 4; /* sparser dust motes far from center */
-        if (steps < 18) steps = 18;
-        dust_jitter = rad > 0.95f ? (rad - 0.95f) * 6.0f : 0.0f;
+        if (steps < 16) steps = 16;
+        dust_jitter = (rad > 0.95f ? (rad - 0.95f) * 6.0f : 0.0f) + diff * 2.5f * u;
         for (i = 0; i < steps; i++) {
             float a = FM_TWO_PI * (float)i / (float)steps + (float)k * 0.21f;
             float jr = dust_jitter > 0.0f ? (fx_hashf((uint32_t)(k * 131 + i * 17 + 3)) - 0.5f) * dust_jitter : 0.0f;
@@ -5484,7 +5615,7 @@ static void draw_fx_pingpong(int slot)
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2, hmax = (FX_VIZ_Y1 - FX_VIZ_Y0) / 2 - 4;
     const int32_t ymin = FX_VIZ_Y0 + 4, ymax = FX_VIZ_Y1 - 4;
     float time_s = fx_pp_time_s(fx_slot_k_eff(slot, 0), patch.tempo_bpm), fb = 0.95f * fx_slot_k_eff(slot, 1);
-    float width = fx_slot_k_eff(slot, 3), tone = fx_slot_k_eff(slot, 2);
+    float width = fx_slot_width_eff(slot), tone = fx_slot_k_eff(slot, 3);
     float gap = 8.0f + 104.0f * fm_clampf(time_s / 0.544f, 0.0f, 1.0f) / 4.0f;
     int32_t y_shift = -(int32_t)((tone - 0.5f) * 2.0f * (float)(hmax / 2));
     int live = fs->env_wet > 0.004f;
@@ -5669,7 +5800,14 @@ static void draw_tape_delay_knobs(int slot)
     str_append(t1, "%");
     knob(1, "FEEDBACK", k1, t1);
     knob_pct(2, "WEAR", fx_slot_k(slot, 2));
-    knob_pct(3, "TONE", fx_slot_k(slot, 3));
+    {
+        float tone = fx_slot_k(slot, 3);
+        char t3[16];
+        if (tone < 0.45f) fmt_filter_hz(t3, 0, 310.0f * fm_exp2f((tone / 0.45f) * 2.2f));
+        else if (tone > 0.55f) fmt_filter_hz(t3, 1, 90.0f * fm_exp2f(((tone - 0.55f) / 0.45f) * 4.55f));
+        else str_set(t3, "WARM");
+        knob(3, "TONE", tone, t3);
+    }
 }
 
 /* RING MOD: dual polar sideband-interference rings. Lobe count scales with carrier FREQ, lobe shape morphs
@@ -5772,9 +5910,21 @@ static void draw_ring_mod_knobs(int slot)
         }
         knob(0, "FREQ", k0, t0);
     }
-    knob_pct(1, "WAVE", fx_slot_k(slot, 1));
-    knob_pct(2, "SPREAD", fx_slot_k(slot, 2));
-    knob_pct(3, "TONE", fx_slot_k(slot, 3));
+    {
+        float w = fx_slot_k(slot, 1), sp = fx_slot_k(slot, 2), tn = fx_slot_k(slot, 3);
+        const char *wn = w < 0.12f ? "SINE" : (w < 0.38f ? "SIN+TRI" : (w < 0.62f ? "TRI" : (w < 0.88f ? "TRI+DIO" : "DIODE")));
+        char ts[16], tt[16];
+        knob(1, "WAVE", w, wn);
+        if (sp <= 0.01f) str_set(ts, "MONO");
+        else { itoa_dec((int32_t)(sp * 180.0f + 0.5f), ts); str_append(ts, " DEG"); }
+        knob(2, "SPREAD", sp, ts);
+        if (tn >= 0.98f) str_set(tt, "OPEN");
+        else {
+            float c = 0.04f + 0.94f * tn * tn;
+            fmt_filter_hz(tt, 0, 7018.7f * c / fm_sqrtf(1.0f - c));
+        }
+        knob(3, "TONE", tn, tt);
+    }
 }
 
 /* RINGS: in SYMPATH/STRING modes, 6 or 2 vibrating horizontal harmonic strings plucked by live audio;
@@ -6226,6 +6376,35 @@ static void draw_fx_cloudy_spectral(int slot)
     }
 }
 
+static void draw_reverb_knobs(int slot)
+{
+    char t[16];
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    if (k0 >= 0.98f) str_set(t, "INF");
+    else fmt_time(t, 0.4f * fm_exp2f(k0 * 5.0f));
+    knob(0, "DECAY", k0, t);
+    if (k1 < 0.02f) str_set(t, "OFF");
+    else fmt_filter_hz(t, 1, 10.0f * fm_exp2f(7.0f * k1));
+    knob(1, "LO DAMP", k1, t);
+    if (k2 < 0.02f) str_set(t, "OPEN");
+    else fmt_filter_hz(t, 0, 16000.0f * fm_exp2f(-k2 * 2.8f));
+    knob(2, "HI DAMP", k2, t);
+    knob(3, "DIFFUSE", k3, k3 < 0.25f ? "SPARSE" : (k3 < 0.55f ? "ROOM" : (k3 < 0.80f ? "HALL" : "CLOUD")));
+}
+static void draw_pingpong_knobs(int slot)
+{
+    char t[16];
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k3 = fx_slot_k(slot, 3);
+    knob(0, "TIME", k0, FX_PP_TIME_NAMES[fx_pp_time_idx(k0)]);
+    knob_pct(1, "FEEDBACK", k1);
+    if (k3 >= 0.96f) str_set(t, "OPEN");
+    else {
+        float c = 0.06f + 0.94f * k3 * k3;
+        fmt_filter_hz(t, 0, 7018.7f * c / fm_sqrtf(1.0f - c));
+    }
+    knob(3, "TONE", k3, t);
+}
+
 static void draw_fx_screen(int slot)
 {
     uint8_t algo = fx_slot_algo(slot);
@@ -6268,6 +6447,12 @@ static void draw_fx_screen(int slot)
         const char *mode = RINGS_MODEL_NAMES[rg];
         cv_text(232 - text_w(&FONT_XS, mode), 22, &FONT_XS, mode, CR_WHITE);
         algo_knob("MODEL", (float)rg / (float)(N_RINGS_MODEL - 1), mode);
+    } else if (algo == FX_REVERB || algo == FX_PINGPONG) {
+        char wt[16];
+        float w = fx_slot_width(slot);
+        fmt_fx_width(wt, algo, w);
+        cv_text(232 - text_w(&FONT_XS, wt), 22, &FONT_XS, wt, CR_YELLOW_DIM);
+        algo_knob("WIDTH", w, wt);
     } else if (fx_has_pitch_freeze(algo)) {
         char pt[16];
         fmt_pitch_st(pt, pitch);
@@ -6305,12 +6490,8 @@ static void draw_fx_screen(int slot)
     else if (algo == FX_TAPE_DELAY) draw_tape_delay_knobs(slot);
     else if (algo == FX_RING_MOD) draw_ring_mod_knobs(slot);
     else if (algo == FX_RINGS) draw_rings_knobs(slot);
-    else if (algo == FX_PINGPONG) {
-        knob(0, "TIME", fx_slot_k(slot, 0), FX_PP_TIME_NAMES[fx_pp_time_idx(fx_slot_k(slot, 0))]);
-        for (i = 1; i < 4; i++) knob_pct(i, FX_K_LABELS[FX_PINGPONG][i], fx_slot_k(slot, (int)i));
-    } else
-        for (i = 0; i < 4; i++)
-            if (FX_K_LABELS[algo][i][0]) knob_pct(i, FX_K_LABELS[algo][i], fx_slot_k(slot, (int)i));
+    else if (algo == FX_REVERB) draw_reverb_knobs(slot);
+    else if (algo == FX_PINGPONG) draw_pingpong_knobs(slot);
     for (i = 0; i < 4; i++) {
         uint8_t d = fx_slot_k_dest(slot, (int)i);
         if (fx_k_label(algo, dist, (int)i)[0] && lfo_mods(d))
@@ -6320,7 +6501,7 @@ static void draw_fx_screen(int slot)
 
 /* GLO: every setting in a list with its value at the right, always on screen; the cursor's row outlined, its
  * value on K4's dial (SELECT edits it too); ABOUT and PERF, under the cursor, take the full screen. */
-#define GLO_ROW_H 19
+#define GLO_ROW_H 17
 static float glo_value(int item, char *t)
 {
     t[0] = 0;
@@ -6331,6 +6512,8 @@ static float glo_value(int item, char *t)
         return (float)(patch.voice_mode % N_VMODE) / (float)(N_VMODE - 1);
     case GLO_CLOCK: str_append(t, CLOCKSRC_NAMES[patch.clock_source % N_CLOCKSRC]);
         return (float)(patch.clock_source % N_CLOCKSRC) / (float)(N_CLOCKSRC - 1);
+    case GLO_FXROUTE: str_append(t, FXROUTE_NAMES[patch.fx_route % N_FXROUTE]);
+        return (float)(patch.fx_route % N_FXROUTE) / (float)(N_FXROUTE - 1);
     case GLO_MIDICH: t[0] = 'C'; t[1] = 'H'; t[2] = ' '; itoa_dec(patch.midi_channel + 1, t + 3);
         return (float)patch.midi_channel / 15.0f;
     case GLO_PANIC: str_append(t, "TURN"); return 0.0f;
@@ -6411,7 +6594,7 @@ static void draw_glo_screen(void)
         int32_t y = 6 + i * GLO_ROW_H;
         int on = i == glo_item;
         glo_value(i, t);
-        if (on) outline(4, y - 2, 232, GLO_ROW_H - 2, CR_YELLOW);
+        if (on) outline(4, y - 1, 232, GLO_ROW_H, CR_YELLOW);
         cv_text(10, y + 1, &FONT_S, GLO_NAMES[i], on ? CR_YELLOW : CR_YELLOW_DIM);
         if (t[0]) cv_text(228 - text_w(&FONT_S, t), y + 1, &FONT_S, t, on ? CR_WHITE : C_GRAY);
     }
@@ -6964,7 +7147,12 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "lfo_depth_pct")) *got = (int)(patch.lfo_depth * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_rate_chz")) *got = (int)(patch.lfo_rate_hz * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_div")) *got = patch.lfo_div;
+    else if (!strcmp(what, "lfo_sync")) *got = patch.lfo_sync;
+    else if (!strcmp(what, "lfo_sync_div")) *got = patch.lfo_sync_div;
     else if (!strcmp(what, "lfo_trig")) *got = patch.lfo_trig;
+    else if (!strcmp(what, "fx_route")) *got = patch.fx_route;
+    else if (!strcmp(what, "fx_width_pct")) *got = (int)(patch.fx_width * 100.0f + 0.5f);
+    else if (!strcmp(what, "fx2_width_pct")) *got = (int)(patch.fx2_width * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_fade_pct")) *got = (int)(patch.lfo_fade * 100.0f + (patch.lfo_fade < 0.0f ? -0.5f : 0.5f));
     else if (!strcmp(what, "lfo_fade_env_pct")) *got = (int)(lfo_fade_env * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_phase_pct")) *got = (int)(lfo_phase * 100.0f + 0.5f);

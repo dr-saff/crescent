@@ -89,14 +89,14 @@ expect dirty 0
 # --- 4. Set globals (TEMPO=140, MIDI CH=4) & a SEQ STEP pattern (excluded from presets) ---
 tap GLO
 wait 30
-# Default glo_item is GLO_TEMPO (5): +20 clicks -> 140 BPM
+# Default glo_item is GLO_TEMPO (6): +20 clicks -> 140 BPM
 turn K4 20
 wait 30
 expect tempo 140
-# Scroll PRESET to GLO_MIDICH (2): from 5 -> 2 is -3
+# Scroll PRESET to GLO_MIDICH (3): from 6 -> 3 is -3
 turn PRESET -3
 wait 30
-expect glo_item 2
+expect glo_item 3
 turn K4 3
 wait 30
 expect midi_channel 3

@@ -175,3 +175,45 @@ expect lfo_st_length 12
 turn K3 3
 wait 1100
 shot lfo_steps.png
+
+# TRI / SQUARE tempo-synced mode via KA: CLOCK (HZ / SYNC) and K1 musical divisions (8 BAR .. 1/32)
+# From STEPS (menu pos 4) -> +2 wraps to TRI (menu pos 0)
+turn PRESET 2
+wait 50
+expect lfo_shape 0
+expect lfo_sync 0
+expect lfo_sync_div 7
+turn ALGO 1
+wait 30
+expect lfo_sync 1
+# 1 BAR (idx 3) at 120 BPM = 2000 ms per cycle -> 500 ms advances ~25% of phase
+turn K1 -4
+wait 30
+expect lfo_sync_div 3
+turn K2 1
+wait 30
+expect lfo_trig 1
+key 7 down
+wait 500
+expect lfo_phase_pct >20
+expect lfo_phase_pct <30
+shot lfo_tri_sync.png
+key 7 up
+# SQUARE (menu pos 1) at 1/8 (idx 10, 250 ms/cycle @ 120 BPM) -> 125 ms advances ~50% of phase
+turn PRESET 2
+wait 50
+expect lfo_shape 1
+turn K1 7
+wait 30
+expect lfo_sync_div 10
+key 7 down
+wait 125
+expect lfo_phase_pct >44
+expect lfo_phase_pct <56
+shot lfo_sq_sync.png
+key 7 up
+# Return to HZ mode
+turn ALGO -1
+wait 30
+expect lfo_sync 0
+

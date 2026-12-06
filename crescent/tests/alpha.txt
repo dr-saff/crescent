@@ -311,10 +311,10 @@ expect fx_algo 0
 
 tap GLO
 wait 1600
-expect glo_item 5
+expect glo_item 6
 shot glo_tempo_default.png
 
-# GLO: the list always on, PRESET moves the cursor (opening on TEMPO=5), SELECT or K4 edits
+# GLO: the list always on, PRESET moves the cursor (opening on TEMPO=6), SELECT or K4 edits
 turn PRESET 1
 wait 1550
 shot glo_voices.png
@@ -326,10 +326,14 @@ wait 1550
 shot glo_clock.png
 turn PRESET 1
 wait 1550
+expect glo_item 2
+shot glo_fxroute.png
+turn PRESET 1
+wait 1550
 shot glo_midich.png
 turn PRESET 2
 wait 1550
-expect glo_item 4
+expect glo_item 5
 shot glo_perf.png
 wait 30
 
@@ -691,7 +695,7 @@ release PLAY
 wait 50
 expect any_voice_active 0
 expect seq_running 0
-# Re-latch and verify GLO -> PANIC (item 3, two steps back from TEMPO=5) also clears all
+# Re-latch and verify GLO -> PANIC (item 4, two steps back from TEMPO=6) also clears all
 key 0 down
 wait 30
 key 0 up
@@ -699,10 +703,10 @@ wait 50
 expect any_voice_active 1
 tap GLO
 wait 30
-expect glo_item 4
+expect glo_item 5
 turn PRESET -1
 wait 30
-expect glo_item 3
+expect glo_item 4
 turn SELECT 1
 wait 50
 expect any_voice_active 0

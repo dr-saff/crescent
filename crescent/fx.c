@@ -87,7 +87,7 @@ float fx_crush_bits(float k2)
     return 16.0f * fm_exp2f(-k2 * 3.8f); /* 16b -> ~8.3b @25% -> ~4.3b @50% -> ~2.2b @75% -> ~1.15b @100% */
 }
 
-static inline float fx_dist_drive(uint8_t dist_type, float k0)
+float fx_dist_drive(uint8_t dist_type, float k0)
 {
     switch (dist_type) {
     case DIST_HARD:  return fm_exp2f(k0 * 6.5f); /* 1x .. 90.5x  (brutal brickwall fuzz) */
@@ -96,6 +96,13 @@ static inline float fx_dist_drive(uint8_t dist_type, float k0)
     case DIST_SHRED: return fm_exp2f(k0 * 5.8f); /* 1x .. 55.7x  (violent multi-wrap sawtooth shredder) */
     default:         return fm_exp2f(k0 * 6.0f); /* DIST_SCURVE: 1x .. 64x (thick saturated fuzz wall) */
     }
+}
+
+float fx_reverb_diffuse(float k3)
+{
+    float u = fm_clampf(k3, 0.0f, 1.0f);
+    /* Smooth quadratic-tapered Clouds Reverb diffusion: 0.15 sparse -> ~0.68..0.71 classic hall -> 0.85 dense cloud */
+    return 0.15f + 0.70f * (u * (1.5f - 0.5f * u));
 }
 
 /* Bipolar tone filter: < 0.45 post-LPF (420 Hz .. 17.7 kHz), 0.45..0.55 flat bypass, > 0.55 pre-HPF (30 Hz .. 2.7 kHz) */
@@ -730,8 +737,7 @@ static void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
                          int *is_hp, float *tone_a, float *d_drive,
                          float *crush_step, float *crush_levels, float *crush_gain)
 {
-    float tone = (dt == DIST_CRUSH) ? k3 : k2;
-    float fc = fx_dist_tone_hz(tone, is_hp);
+    float fc = fx_dist_tone_hz(k3, is_hp); /* TONE is consistently K4 across all 6 distortion/bitcrush modes */
     *tone_a = fc > 0.0f ? (fc / (fc + 7018.7f)) : 0.0f;
     if (dt == DIST_CRUSH) {
         *d_drive = 1.0f;
@@ -747,8 +753,9 @@ static void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
 }
 
 static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_dist, int8_t pitch_i,
-                                  uint8_t fx_freeze, const float base_k[4], float base_mix, float tempo_bpm,
-                                  float track_hz, float track_note, float *buf_l, float *buf_r, int mono_in,
+                                  uint8_t fx_freeze, const float base_k[4], float base_mix, float base_width,
+                                  float tempo_bpm, float track_hz, float track_note,
+                                  float *buf_l, float *buf_r, int mono_in,
                                   const float *lfo, int sl, float dr0, float dr1, int sd, uint32_t n)
 {
     float cur_k[4] = {base_k[0], base_k[1], base_k[2], base_k[3]};
@@ -770,10 +777,13 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
     if (fx_algo == FX_REVERB) {
         float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
         float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
+        float cur_wid = base_width;
         if (sl >= 0 && sl < 4) cur_k[sl] = fm_clampf(cur_k[sl] + mid_lfo, 0.0f, 1.0f);
         else if (sl == 4) cur_mix = fm_clampf(cur_mix + mid_lfo, 0.0f, 1.0f);
+        else if (sl == 5) cur_wid = fm_clampf(cur_wid + mid_lfo, 0.0f, 1.0f);
         if (sd >= 0 && sd < 4) cur_k[sd] = fm_clampf(cur_k[sd] + mid_dr, 0.0f, 1.0f);
         else if (sd == 4) cur_mix = fm_clampf(cur_mix + mid_dr, 0.0f, 1.0f);
+        else if (sd == 5) cur_wid = fm_clampf(cur_wid + mid_dr, 0.0f, 1.0f);
 
         for (i = 0; i < n; i += 8u) {
             float mag = mono_in ? fm_fabsf(buf_l[i]) : 0.5f * (fm_fabsf(buf_l[i]) + fm_fabsf(buf_r[i]));
@@ -785,13 +795,14 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             return;
         }
         {
-            float dcy = cur_k[0], lo_k = cur_k[1], hi = cur_k[2], wid = cur_k[3];
+            float dcy = cur_k[0], lo_k = cur_k[1], hi = cur_k[2];
+            float diff = fx_reverb_diffuse(cur_k[3]);
             float time = fm_clampf(0.35f + 0.63f * dcy, 0.0f, 0.98f);
             float lp = 0.97f - 0.37f * hi;
             float fc = 10.0f * fm_exp2f(7.0f * lo_k);
             float c = fm_clampf(FM_TWO_PI * fc / 44100.0f, 0.0f, 1.0f);
-            clouds_reverb_set(&s->mem.reverb, 1.0f, time, 0.7f, lp, 0.4f);
-            clouds_reverb_process_mix(&s->mem.reverb, buf_l, buf_r, n, c, 2.0f * wid, cur_mix, s->rv_lc);
+            clouds_reverb_set(&s->mem.reverb, 1.0f, time, diff, lp, 0.4f);
+            clouds_reverb_process_mix(&s->mem.reverb, buf_l, buf_r, n, c, 2.0f * cur_wid, cur_mix, s->rv_lc);
         }
         for (i = 0; i < n; i += 8u) {
             float mag = 0.5f * (fm_fabsf(buf_l[i]) + fm_fabsf(buf_r[i])) * cur_mix;
@@ -929,11 +940,11 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             c_rate = fx_density_hz(base_k[2]);
             c_pitch = (base_pitch > -0.01f && base_pitch < 0.01f) ? 1.0f : fm_exp2f(base_pitch * (1.0f / 12.0f));
         } else if (fx_algo == FX_PINGPONG) {
-            float tone = fm_clampf(base_k[2], 0.0f, 1.0f);
+            float tone = fm_clampf(base_k[3], 0.0f, 1.0f);
             pp_target = fx_pp_time_s(base_k[0], tempo_bpm) * 44100.0f;
             pp_fb = 0.95f * fm_clampf(base_k[1], 0.0f, 1.0f);
             pp_c = 0.06f + 0.94f * tone * tone;
-            pp_w = fm_clampf(base_k[3], 0.0f, 1.0f);
+            pp_w = fm_clampf(base_width, 0.0f, 1.0f);
         } else if (fx_algo == FX_TAPE_DELAY) {
             fx_td_prep(td_sync, base_k[0], base_k[1], base_k[2], base_k[3], tempo_bpm,
                        &td_target, &td_fb, &td_fb_drive, &td_wear, &td_clp, &td_chp);
@@ -988,11 +999,11 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                         c_rate = fx_density_hz(cur_k[2]);
                         c_pitch = (pitch_st > -0.01f && pitch_st < 0.01f) ? 1.0f : fm_exp2f(pitch_st * (1.0f / 12.0f));
                     } else if (fx_algo == FX_PINGPONG) {
-                        float tone = fm_clampf(cur_k[2], 0.0f, 1.0f);
+                        float tone = fm_clampf(cur_k[3], 0.0f, 1.0f);
                         pp_target = fx_pp_time_s(cur_k[0], tempo_bpm) * 44100.0f;
                         pp_fb = 0.95f * fm_clampf(cur_k[1], 0.0f, 1.0f);
                         pp_c = 0.06f + 0.94f * tone * tone;
-                        pp_w = fm_clampf(cur_k[3], 0.0f, 1.0f);
+                        pp_w = fm_clampf(base_width + ma, 0.0f, 1.0f);
                     } else if (fx_algo == FX_TAPE_DELAY) {
                         fx_td_prep(td_sync, cur_k[0], cur_k[1], cur_k[2], cur_k[3], tempo_bpm,
                                    &td_target, &td_fb, &td_fb_drive, &td_wear, &td_clp, &td_chp);
@@ -1080,7 +1091,11 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
 {
     uint8_t fx1_algo = p_in->fx_algo < N_FX ? p_in->fx_algo : FX_GRAIN_CLOUD;
     uint8_t fx2_algo = p_in->fx2_algo < N_FX ? p_in->fx2_algo : FX_REVERB;
+    uint8_t route = p_in->fx_route < N_FXROUTE ? p_in->fx_route : FXROUTE_SERIES;
     float fx2_k[4] = {p_in->rev_decay, p_in->rev_lo_damp, p_in->rev_hi_damp, p_in->rev_width};
+    int s0l = fx_dest_slot0(lfo_dest), s0d = fx_dest_slot0(dr_dest);
+    int s1l = fx_dest_slot1(lfo_dest), s1d = fx_dest_slot1(dr_dest);
+    float dd = n ? (dr1 - dr0) / (float)n : 0.0f;
     uint32_t i;
 
     if (n == 0u) return;
@@ -1091,20 +1106,89 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
         (fx1_algo == FX_RINGS && fx2_algo == FX_RINGS))
         fx2_algo = FX_REVERB;
 
-    /* Copy mono voices into stereo L buffer (R buffer already holds mono input in dry_and_r). */
-    for (i = 0; i < n; i++) out_l[i] = dry_and_r[i];
-
-    /* Slot 0: FX1 (mono voice input -> stereo L/R). */
-    fx_slot_process_block(&fx->slot[0], fx1_algo, p_in->fx_dist_type, p_in->fx_pitch, p_in->fx_freeze,
-                          p_in->fx_k, p_in->fx_mix, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
-                          out_l, dry_and_r, 1,
-                          lfo, fx_dest_slot0(lfo_dest), dr0, dr1, fx_dest_slot0(dr_dest), n);
-
-    /* Slot 1: FX2 / HOME (stereo L/R -> stereo L/R in series after FX1). */
-    fx_slot_process_block(&fx->slot[1], fx2_algo, p_in->fx2_dist_type, p_in->fx2_pitch, p_in->fx2_freeze,
-                          fx2_k, p_in->reverb_send, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
-                          out_l, dry_and_r, 0,
-                          lfo, fx_dest_slot1(lfo_dest), dr0, dr1, fx_dest_slot1(dr_dest), n);
+    if (route == FXROUTE_PARALLEL) {
+        int m1_mod = (s0l == 4 && lfo) || (s0d == 4);
+        int m2_mod = (s1l == 4 && lfo) || (s1d == 4);
+        int run1 = fx1_algo != FX_NONE && (p_in->fx_mix > 0.001f || m1_mod);
+        int run2 = fx2_algo != FX_NONE && (p_in->reverb_send > 0.001f || m2_mod);
+        for (i = 0; i < n; i++) {
+            float d = dry_and_r[i];
+            fx->route_dry[i] = d;
+            out_l[i] = d;
+            fx->route_l[i] = d;
+            fx->route_r[i] = d;
+        }
+        if (run1) {
+            fx_slot_process_block(&fx->slot[0], fx1_algo, p_in->fx_dist_type, p_in->fx_pitch, p_in->fx_freeze,
+                                  p_in->fx_k, 1.0f, p_in->fx_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                                  out_l, dry_and_r, 1,
+                                  lfo, s0l == 4 ? -1 : s0l, dr0, dr1, s0d == 4 ? -1 : s0d, n);
+        } else {
+            for (i = 0; i < n; i += 8u) fx_env_step(&fx->slot[0].env_wet, 0.0f, 0.105f, 0.00112f);
+        }
+        if (run2) {
+            fx_slot_process_block(&fx->slot[1], fx2_algo, p_in->fx2_dist_type, p_in->fx2_pitch, p_in->fx2_freeze,
+                                  fx2_k, 1.0f, p_in->fx2_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                                  fx->route_l, fx->route_r, 1,
+                                  lfo, s1l == 4 ? -1 : s1l, dr0, dr1, s1d == 4 ? -1 : s1d, n);
+        } else {
+            for (i = 0; i < n; i += 8u) fx_env_step(&fx->slot[1].env_wet, 0.0f, 0.105f, 0.00112f);
+        }
+        for (i = 0; i < n; i++) {
+            float m1 = 0.0f, m2 = 0.0f, dry_g, d = fx->route_dry[i];
+            if (run1) {
+                m1 = p_in->fx_mix + (s0l == 4 && lfo ? lfo[i] : 0.0f) + (s0d == 4 ? (dr0 + dd * (float)i) : 0.0f);
+                m1 = fm_clampf(m1, 0.0f, 1.0f);
+            }
+            if (run2) {
+                m2 = p_in->reverb_send + (s1l == 4 && lfo ? lfo[i] : 0.0f) + (s1d == 4 ? (dr0 + dd * (float)i) : 0.0f);
+                m2 = fm_clampf(m2, 0.0f, 1.0f);
+            }
+            dry_g = 1.0f - (m1 > m2 ? m1 : m2);
+            out_l[i]     = d * dry_g + (run1 ? m1 * out_l[i]     : 0.0f) + (run2 ? m2 * fx->route_l[i] : 0.0f);
+            dry_and_r[i] = d * dry_g + (run1 ? m1 * dry_and_r[i] : 0.0f) + (run2 ? m2 * fx->route_r[i] : 0.0f);
+        }
+    } else if (route == FXROUTE_FX2_WET) {
+        /* FX2 processes ONLY FX1's pure wet signal; dry bypasses FX2 completely and blends via FX1 MIX. */
+        for (i = 0; i < n; i++) {
+            float d = dry_and_r[i];
+            fx->route_dry[i] = d;
+            out_l[i] = d;
+        }
+        if (fx1_algo != FX_NONE) {
+            fx_slot_process_block(&fx->slot[0], fx1_algo, p_in->fx_dist_type, p_in->fx_pitch, p_in->fx_freeze,
+                                  p_in->fx_k, 1.0f, p_in->fx_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                                  out_l, dry_and_r, 1,
+                                  lfo, s0l == 4 ? -1 : s0l, dr0, dr1, s0d == 4 ? -1 : s0d, n);
+        } else {
+            for (i = 0; i < n; i++) { out_l[i] = 0.0f; dry_and_r[i] = 0.0f; }
+            fx->slot[0].last_algo = FX_NONE;
+            fx->slot[0].env_in = fx->slot[0].env_wet = 0.0f;
+        }
+        fx_slot_process_block(&fx->slot[1], fx2_algo, p_in->fx2_dist_type, p_in->fx2_pitch, p_in->fx2_freeze,
+                              fx2_k, p_in->reverb_send, p_in->fx2_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                              out_l, dry_and_r, 0,
+                              lfo, s1l, dr0, dr1, s1d, n);
+        for (i = 0; i < n; i++) {
+            float d = fx->route_dry[i];
+            float m1 = (fx1_algo == FX_NONE) ? 0.0f
+                : fm_clampf(p_in->fx_mix + (s0l == 4 && lfo ? lfo[i] : 0.0f) + (s0d == 4 ? (dr0 + dd * (float)i) : 0.0f), 0.0f, 1.0f);
+            float dry_g = 1.0f - m1;
+            out_l[i]     = d * dry_g + m1 * out_l[i];
+            dry_and_r[i] = d * dry_g + m1 * dry_and_r[i];
+        }
+    } else {
+        /* FXROUTE_SERIES (default): mono dry -> FX1 -> FX2. */
+        for (i = 0; i < n; i++) out_l[i] = dry_and_r[i];
+        fx_slot_process_block(&fx->slot[0], fx1_algo, p_in->fx_dist_type, p_in->fx_pitch, p_in->fx_freeze,
+                              p_in->fx_k, p_in->fx_mix, p_in->fx_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                              out_l, dry_and_r, 1,
+                              lfo, s0l, dr0, dr1, s0d, n);
+        fx_slot_process_block(&fx->slot[1], fx2_algo, p_in->fx2_dist_type, p_in->fx2_pitch, p_in->fx2_freeze,
+                              fx2_k, p_in->reverb_send, p_in->fx2_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
+                              out_l, dry_and_r, 0,
+                              lfo, s1l, dr0, dr1, s1d, n);
+    }
 
     /* Master 10 Hz stereo DC blocker (runs on Core 2 after FX2 to eliminate asymmetric engine/granular drift). */
     {

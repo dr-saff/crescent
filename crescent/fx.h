@@ -34,11 +34,14 @@ void  fx_set_track_note(fx_state_t *fx, int note);
 /* FX_RINGS: K4 TUNE maps 0..1 to -24..+24 semitones around tracked MIDI note (noon = unison 0 st) */
 float fx_rings_tune_st(float k3);
 /* FX_DISTORT helpers shared by fx.c DSP and app.c's live transfer-curve / knob-unit display */
+float fx_dist_drive(uint8_t dist_type, float k0);
 float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2);
 int   fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2);
 float fx_crush_rate_hz(float k0);
 float fx_crush_bits(float k2);
 float fx_dist_tone_hz(float tone, int *is_hp); /* 0.0f = flat bypass; *is_hp=1 pre-HPF, 0 post-LPF */
+/* FX_REVERB K4 DIFFUSE (0..1 -> Clouds Reverb diffusion 0.15..0.85) */
+float fx_reverb_diffuse(float k3);
 /* BEADY's knobs in their units (the FX screen shows them): K2 at FX_BEADS_DELAY_K and up is its delay mode */
 #define FX_BEADS_DELAY_K 0.97f
 float fx_beads_time_s(float k1);
