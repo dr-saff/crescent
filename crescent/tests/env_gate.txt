@@ -1,0 +1,128 @@
+# ENV -> GATE (Buchla 292 / filter-agnostic vactrol gate):
+# PRESET ADSR/GATE switch, auto +75% AMT on entry from 0%, SELECT <-> FILTER AMT sync,
+# KA = PORTA preserved, RISE/FALL/HOLD/RING controls, close-toward-rest sweep across
+# filter types, negative AMT inverted gate, and SAVE + reboot persistence.
+wait 2200
+
+# Turn off default TURING arp so manual notes cleanly excite the vactrol gate
+tap ARP
+turn PRESET -3
+wait 30
+expect arp_mode 0
+
+# Verify ADSR default and switch to GATE via PRESET (+2 = peek + step)
+tap ENV
+expect env_mode 0
+expect filter_env_amt_pct 0
+turn PRESET 2
+wait 30
+expect env_mode 1
+expect filter_env_amt_pct 75
+shot env_gate_menu.png
+wait 1100
+shot env_gate_default.png
+
+# Verify SELECT on GATE edits filter_env_amt in sync with FILTER (EDIT) SELECT
+turn SELECT 5
+wait 30
+expect filter_env_amt_pct 85
+tap EDIT
+expect filter_env_amt_pct 85
+turn SELECT -5
+wait 30
+expect filter_env_amt_pct 75
+
+# Verify close-toward-rest cutoff at rest (~473 Hz), crisp open peak on strike (>10 kHz), and downward vactrol sweep
+expect edit_live_cutoff_hz <600
+peakreset
+key 7 down
+wait 5
+expect edit_live_cutoff_hz >10000
+wait 120
+expect edit_live_cutoff_hz <4000
+key 7 up
+wait 600
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Test GATE driving non-LP filters (BP 12, then HP 12)
+turn PRESET 3
+wait 30
+expect filter_type 2
+wait 1100
+peakreset
+tapkey 7
+wait 500
+expect peak_db_max -0.3
+expect peak_db_min -42
+
+turn PRESET 2
+wait 30
+expect filter_type 3
+wait 1100
+peakreset
+tapkey 7
+wait 500
+expect peak_db_max -0.3
+expect peak_db_min -48
+
+# Back to LP 12 and check negative AMT (-75%): rests at 18 kHz, ducks downward on strike
+turn PRESET 4
+wait 30
+expect filter_type 0
+turn SELECT -75
+wait 30
+expect filter_env_amt_pct -75
+expect edit_live_cutoff_hz >17000
+key 7 down
+wait 40
+expect edit_live_cutoff_hz <4000
+key 7 up
+wait 600
+
+# Return to ENV GATE, verify KA still controls PORTA and K1..K4 control RISE/FALL/HOLD/RING
+tap ENV
+shot env_gate_neg.png
+turn SELECT 75
+wait 30
+expect filter_env_amt_pct 75
+turn ALGO 25
+wait 30
+expect portamento_pct 50
+turn K1 8
+turn K2 15
+turn K3 20
+turn K4 10
+wait 1100
+expect gate_rise_ms 10
+expect gate_fall_ms 500
+expect gate_hold_pct 40
+expect gate_ring_pct 75
+# ADSR times remain untouched while editing GATE
+expect env_a_ms 10
+expect env_d_ms 300
+shot env_gate_hold.png
+
+# Verify live visual + audio with HOLD + RING + PORTA
+peakreset
+key 7 down
+wait 150
+shot env_gate_live.png
+key 7 up
+wait 800
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# SAVE + reboot preserves ENV GATE mode, params, and synced AMT
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 50
+expect env_mode 1
+expect gate_rise_ms 10
+expect gate_fall_ms 500
+expect gate_hold_pct 40
+expect gate_ring_pct 75
+expect filter_env_amt_pct 75
+expect portamento_pct 50

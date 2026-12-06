@@ -43,10 +43,11 @@ Full second stereo FX slot running in series after `FX` (FX1), defaulting to **C
   the target note. Build and flash custom `CRSB` sample banks from your browser using the
   **[Web Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)**.
 
-### ENV — Amplifier/Filter Envelope & Portamento
-`K1`–`K4` set Attack, Decay, Sustain, Release (with fine 1 ms low-end stepping below 20 ms); `SELECT` continuously
-morphs curve shape from exponential through linear to logarithmic; `ALGORITHM` sets **Portamento / Glide** time
-(`OFF`, `5 ms – 1.5 s`) across Poly, Mono, and Unison voice modes.
+### ENV — Amplifier/Filter Envelope, Vactrol Gate & Portamento
+`PRESET` switches between **`ADSR`** and **`GATE`**:
+- **`ADSR`:** `K1`–`K4` set Attack, Decay, Sustain, Release (with fine 1 ms low-end stepping below 20 ms); `SELECT` continuously morphs curve shape from exponential through linear to logarithmic.
+- **`GATE`:** Buchla 292-inspired, filter-agnostic vactrol gate driving both the VCA and whichever filter is selected on `EDIT` (`LP 12`, `LP 24`, `BP 12`, `HP 12`, `NOTCH`, or `COMB`). `K1` `RISE` (`1 ms – 1.0 s`), `K2` `FALL` (`15 ms – 4.0 s`), `K3` `HOLD` (`0%` pure percussive strike/ping → `100%` sustained gate), `K4` `RING` (nonlinear two-stage luminescent CdS tail & subtle organic filter knock). `SELECT` sets bipolar **`AMT` (`-100%..+100%`)** synced directly with `EDIT`'s `AMT` (auto-defaults to `+75%` when switching from `ADSR` at `0%`), pulling the cutoff closed toward rest for positive `AMT` (so it works immediately even at `18 kHz`) and ducking downward on strike for negative `AMT`.
+- **`ALGORITHM` (`KA`):** Sets **Portamento / Glide** time (`OFF`, `5 ms – 1.5 s`) across both `ADSR` and `GATE` in Poly, Mono, and Unison modes.
 
 ### EDIT — 6-Mode Resonant Filter & Analogue Overdrive
 `PRESET` picks `LP 12`, `LP 24`, `BP 12`, `HP 12`, `NOTCH`, or `COMB`. `K1` Cutoff, `K2` Resonance (pushes into

@@ -45,6 +45,14 @@ static void fx2_defaults(patch_t *p)
     p->fx2_pitch = 0;
     p->fx2_freeze = 0;
 }
+static void gate_defaults(patch_t *p)
+{
+    p->env_mode = ENVMODE_ADSR;
+    p->gate_rise = 0.002f; /* 2 ms snappy Buchla vactrol strike */
+    p->gate_fall = 0.35f;  /* 350 ms natural woody vactrol decay */
+    p->gate_hold = 0.0f;   /* 0% pure strike/ping; raise to sustain held keys */
+    p->gate_ring = 0.55f;  /* 55% organic luminescent CdS tail */
+}
 static void patch_defaults(patch_t *p)
 {
     p->magic = PATCH_MAGIC;
@@ -83,6 +91,7 @@ static void patch_defaults(patch_t *p)
     fx2_defaults(p);
     p->portamento = 0.0f;
     p->rings_model = RINGS_MODEL_MODAL;
+    gate_defaults(p);
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -133,8 +142,8 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
  * full-name popup already uses -- see touch_list below). Once that window elapses, or any other control is
  * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
  * visualizations). */
-enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_SAMPLE, LIST_FILTER, LIST_LFOSHAPE, LIST_FX,
-       LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST };
+enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_SAMPLE, LIST_ENVMODE, LIST_FILTER,
+       LIST_LFOSHAPE, LIST_FX, LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
 static uint32_t rt_grow_t0; /* RAINTREE: plat_ms() when the tree shown started growing; 0: not yet (rt_reveal_update) */
@@ -173,6 +182,7 @@ static int32_t osc_order_pos(uint8_t algo)
     for (i = 0; i < N_OSC; i++) if (OSC_ORDER[i] == algo) return i;
     return 0;
 }
+static const char *const ENVMODE_NAMES[N_ENVMODE] = {"ADSR", "GATE"};
 static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "HP 12", "NOTCH", "COMB"};
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
@@ -297,8 +307,8 @@ static void patch_apply_loaded(int n)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     plaits_k_stashed = 0;
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V5 && n != (int)PATCH_SIZE_V4 &&
-         n != (int)PATCH_SIZE_V3 && n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) ||
+    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V6 && n != (int)PATCH_SIZE_V5 &&
+         n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 && n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) ||
         patch.magic != PATCH_MAGIC)
         patch_defaults(&patch);
     else {
@@ -307,11 +317,15 @@ static void patch_apply_loaded(int n)
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3) fx2_defaults(&patch); /* saved before dual FX */
         if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 || n == (int)PATCH_SIZE_V4)
             patch.portamento = 0.0f; /* saved before ENV KA portamento */
-        if (n != (int)sizeof patch)
+        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 ||
+            n == (int)PATCH_SIZE_V4 || n == (int)PATCH_SIZE_V5)
             patch.rings_model = RINGS_MODEL_MODAL; /* saved before OSC_RINGS */
+        if (n != (int)sizeof patch)
+            gate_defaults(&patch); /* saved before ENV GATE */
     }
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     if (patch.rings_model >= N_RINGS_MODEL) patch.rings_model = RINGS_MODEL_MODAL;
+    if (patch.env_mode >= N_ENVMODE) patch.env_mode = ENVMODE_ADSR;
     if (patch.lfo_st_length < 1 || patch.lfo_st_length > LFO_STEPS_MAX) patch.lfo_st_length = 8;
     if (patch.lfo_shape >= N_LFOSHAPE) patch.lfo_shape = LFO_TRIANGLE;
     if (patch.lfo_dest >= N_LFODEST) patch.lfo_dest = LFODEST_NONE;
@@ -335,6 +349,10 @@ static void patch_apply_loaded(int n)
         patch.rev_hi_damp = fm_clampf(patch.rev_hi_damp, 0.0f, 1.0f);
         patch.rev_width = fm_clampf(patch.rev_width, 0.0f, 1.0f);
         patch.portamento = fm_clampf(patch.portamento, 0.0f, 1.0f);
+        patch.gate_rise = fm_clampf(patch.gate_rise, 0.001f, 1.0f);
+        patch.gate_fall = fm_clampf(patch.gate_fall, 0.015f, 4.0f);
+        patch.gate_hold = fm_clampf(patch.gate_hold, 0.0f, 1.0f);
+        patch.gate_ring = fm_clampf(patch.gate_ring, 0.0f, 1.0f);
         patch.filter_env_amt = fm_clampf(patch.filter_env_amt, -1.0f, 1.0f);
         patch.filter_reso = (patch.filter_type == FILTER_COMB || patch.filter_type == FILTER_NOTCH)
             ? fm_clampf(patch.filter_reso, -1.0f, 1.0f)
@@ -351,7 +369,19 @@ static void patch_apply_loaded(int n)
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
     voice_apply_env_shape(voices, &patch);
+    voice_apply_env_mode(voices, &patch);
     voice_apply_portamento(&patch);
+}
+
+static void env_set_mode_raw(uint8_t next)
+{
+    if (next >= N_ENVMODE) next = ENVMODE_ADSR;
+    if (next == patch.env_mode) return;
+    patch.env_mode = next;
+    /* Entering GATE with AMT still at 0%: default to +75% so the vactrol filter sweep works immediately. */
+    if (next == ENVMODE_GATE && fm_fabsf(patch.filter_env_amt) < 0.005f)
+        patch.filter_env_amt = 0.75f;
+    voice_apply_env_mode(voices, &patch);
 }
 
 /* ----------------------------------------------------------------- helpers --- */
@@ -816,17 +846,29 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         }
         break;
     /* Envelope (ENV) + Filter (EDIT) — aligned with GM Sound Controllers CC 70..75 */
-    case 70: patch.env_s = v01; voice_apply_env_times(voices, &patch, 44100.0f); break;
+    case 70:
+        if (patch.env_mode == ENVMODE_GATE) patch.gate_hold = v01;
+        else { patch.env_s = v01; voice_apply_env_times(voices, &patch, 44100.0f); }
+        break;
     case 71:
         if (patch.filter_type == FILTER_COMB || patch.filter_type == FILTER_NOTCH)
             patch.filter_reso = val == 0 ? -1.0f : fm_clampf((float)((int32_t)val - 64) * (1.0f / 63.0f), -1.0f, 1.0f);
         else
             patch.filter_reso = v01;
         break;
-    case 72: patch.env_r = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
-    case 73: patch.env_a = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
+    case 72:
+        if (patch.env_mode == ENVMODE_GATE) patch.gate_ring = v01;
+        else { patch.env_r = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); }
+        break;
+    case 73:
+        if (patch.env_mode == ENVMODE_GATE) patch.gate_rise = fm_clampf(0.001f * fm_exp2f(v01 * 9.965784f), 0.001f, 1.0f);
+        else { patch.env_a = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); }
+        break;
     case 74: patch.filter_cutoff_hz = fm_clampf(20.0f * fm_exp2f(v01 * 9.8137812f), 20.0f, 18000.0f); break;
-    case 75: patch.env_d = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); break;
+    case 75:
+        if (patch.env_mode == ENVMODE_GATE) patch.gate_fall = fm_clampf(0.015f * fm_exp2f(v01 * 8.058894f), 0.015f, 4.0f);
+        else { patch.env_d = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); }
+        break;
     case 76: patch.filter_drive = v01; break;
     case 77: patch.filter_env_amt = val == 0 ? -1.0f : fm_clampf((float)((int32_t)val - 64) * (1.0f / 63.0f), -1.0f, 1.0f); break;
     case 78: patch.filter_keytrack = v01; break;
@@ -981,6 +1023,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         arp.tm_tie = 0;
         break;
     case 113: patch.fx2_freeze = (uint8_t)(val >= 64u); break;
+    case 114: env_set_mode_raw((uint8_t)clampi((int32_t)val, 0, N_ENVMODE - 1)); break;
     /* Standard Panic: All Sound Off (120) and All Notes Off (123) */
     case 120:
     case 123:
@@ -1392,19 +1435,47 @@ static int input_sel(uint32_t k, int32_t e)
     return 0;
 }
 
+static float step_bipolar(float cur, int32_t e, float step)
+{
+    float v = fm_clampf(cur + (float)e * step, -1.0f, 1.0f);
+    return fm_fabsf(v) < 0.005f ? 0.0f : v;
+}
+
 static int input_env(uint32_t k, int32_t e)
 {
     int changed = 0;
-    if (k == EN_SELECT && e) {
-        patch.env_shape = step01(patch.env_shape, e, 0.02f);
-        touch_param("SHAPE");
-        voice_apply_env_shape(voices, &patch);
-        return 1;
+    if (k == EN_PRESET && e) {
+        int32_t d = list_step_delta("ENV MODE", LIST_ENVMODE, e);
+        if (!d) return 0;
+        {
+            uint32_t f = plat_lock();
+            env_set_mode_raw((uint8_t)step_enum(patch.env_mode, d, N_ENVMODE));
+            plat_unlock(f);
+            return 1;
+        }
     }
     if (k == EN_ALGO && e) {
         patch.portamento = step01(patch.portamento, e, 0.02f);
         voice_apply_portamento(&patch);
         touch_param("PORTAMENTO");
+        return 1;
+    }
+    if (patch.env_mode == ENVMODE_GATE) {
+        if (k == EN_SELECT && e) {
+            patch.filter_env_amt = step_bipolar(patch.filter_env_amt, e, 0.02f);
+            touch_param("ENV AMOUNT");
+            return 1;
+        }
+        if (k == EN_K1) { patch.gate_rise = fm_clampf(step_env_time(patch.gate_rise, e), 0.001f, 1.0f); touch_param("RISE"); return 1; }
+        if (k == EN_K2) { patch.gate_fall = fm_clampf(step_env_time(patch.gate_fall, e), 0.015f, 4.0f); touch_param("FALL"); return 1; }
+        if (k == EN_K3) { patch.gate_hold = step01(patch.gate_hold, e, 0.02f); touch_param("HOLD"); return 1; }
+        if (k == EN_K4) { patch.gate_ring = step01(patch.gate_ring, e, 0.02f); touch_param("RING"); return 1; }
+        return 0;
+    }
+    if (k == EN_SELECT && e) {
+        patch.env_shape = step01(patch.env_shape, e, 0.02f);
+        touch_param("SHAPE");
+        voice_apply_env_shape(voices, &patch);
         return 1;
     }
     if (k == EN_K1) { patch.env_a = step_env_time(patch.env_a, e); touch_param("ATTACK"); changed = 1; }
@@ -1417,11 +1488,6 @@ static int input_env(uint32_t k, int32_t e)
 
 /* SELECT = Env Amount (was K3); K3 is freed for a new, real pre-filter overdrive control (voice.c), not just
  * cosmetic (docs/ALPHA.md). */
-static float step_bipolar(float cur, int32_t e, float step)
-{
-    float v = fm_clampf(cur + (float)e * step, -1.0f, 1.0f);
-    return fm_fabsf(v) < 0.005f ? 0.0f : v;
-}
 
 static int filter_has_bipolar_reso(uint8_t ft)
 {
@@ -2477,8 +2543,10 @@ static void draw_ctl_popup(uint32_t now)
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FXKS));
         else if (screen == SCR_EDIT && lfo_mods(LFODEST_FLT_ENV))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, 0.5f + 0.5f * fm_clampf(sel_pending.v + mod_now(LFODEST_FLT_ENV), -1.0f, 1.0f));
-        else if (screen == SCR_ENV && lfo_mods(LFODEST_ENV_SHP))
+        else if (screen == SCR_ENV && patch.env_mode == ENVMODE_ADSR && lfo_mods(LFODEST_ENV_SHP))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ENV_SHP));
+        else if (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (lfo_mods(LFODEST_FLT_ENV) || lfo_mods(LFODEST_ENV_SHP)))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, 0.5f + 0.5f * fm_clampf(sel_pending.v + mod_now(LFODEST_FLT_ENV) + mod_now(LFODEST_ENV_SHP), -1.0f, 1.0f));
         else if (screen == SCR_HOME && lfo_mods(LFODEST_REV_MIX))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_REV_MIX));
         else if (screen == SCR_ARP && lfo_mods(LFODEST_ARPKS) &&
@@ -2558,6 +2626,7 @@ static void draw_hot_list(void)
         if (n_inst > 0) list_options(8, 224, 36, names, n_inst, patch.sampler_inst);
         break;
     }
+    case LIST_ENVMODE: list_options(8, 224, 36, ENVMODE_NAMES, N_ENVMODE, patch.env_mode); break;
     case LIST_FILTER: list_options(8, 224, 36, FILTER_NAMES, N_FILTER, patch.filter_type); break;
     case LIST_LFOSHAPE: list_options(8, 224, 36, LFOSHAPE_NAMES, N_LFOSHAPE, patch.lfo_shape); break;
     case LIST_FX:
@@ -3774,25 +3843,155 @@ static void env_shape_text(float shape01, char *out)
 }
 
 static void fmt_time(char *t, float sec);
+static uint8_t gate_vis_active;
+
+/* GATE dual-curve visual: bright yellow VCA vactrol curve + silver-grey filter cutoff sweep curve
+ * (closing toward rest for positive AMT, ducking for negative AMT) + live strike dots & active filter tag. */
+static void draw_gate_shape(void)
+{
+    const int32_t x0 = 8, x1 = 232, y0 = CONTENT_Y0, y1 = CONTENT_Y1, h = y1 - y0;
+    float rise = fm_clampf(patch.gate_rise + mod_now(LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
+    float fall = fm_clampf(patch.gate_fall + mod_now(LFODEST_ENV_DCY) * 2.0f, 0.015f, 4.0f);
+    float hold = fm_clampf(patch.gate_hold + mod_now(LFODEST_ENV_SUS), 0.0f, 1.0f);
+    float ring = fm_clampf(patch.gate_ring + mod_now(LFODEST_ENV_REL), 0.0f, 1.0f);
+    float amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV) + mod_now(LFODEST_ENV_SHP), -1.0f, 1.0f);
+    float rise_n = fm_clampf((fm_log2f(rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
+    float fall_n = fm_clampf((fm_log2f(fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
+    int32_t w_rise = 6 + (int32_t)(rise_n * 46.0f + 0.5f);
+    int32_t w_hold = hold > 0.01f ? (10 + (int32_t)(hold * 34.0f + 0.5f)) : 0;
+    int32_t x_rise = x0 + w_rise;
+    int32_t x_hold = x_rise + w_hold;
+    /* Per-step decay rate mapped perceptually from FALL (15 ms fast drop .. 4000 ms long stretch) */
+    float step_fall = 0.025f + (1.0f - fall_n) * (1.0f - fall_n) * 0.42f;
+    float v = 0.0f, f = 0.0f;
+    int32_t px = x0, py_v = y1, py_f = y1, i;
+    float live_v = 0.0f, live_f = 0.0f;
+
+    /* Baseline + subtle dotted resting-cutoff floor when positive AMT pulls filter closed */
+    cv_line(x0, y1, x1, y1, C_DIM);
+    if (amt > 0.02f) {
+        int32_t y_rest = y1 - (int32_t)((1.0f - amt) * (float)h + 0.5f);
+        int32_t dx;
+        for (dx = x0; dx < x1; dx += 6) cv_line(dx, y_rest, dx + 1, y_rest, C_DIM);
+    }
+
+    {
+        float f_y01 = amt >= 0.0f ? (1.0f - amt) : 1.0f;
+        py_f = y1 - (int32_t)(fm_clampf(f_y01, 0.0f, 1.0f) * (float)h + 0.5f);
+    }
+
+    for (i = 1; i <= 56; i++) {
+        int32_t x = x0 + i * 4;
+        if (x <= x_rise) {
+            float u = (float)(x - x0) / (float)(x_rise - x0);
+            float iu = 1.0f - u;
+            v = 1.0f - iu * iu * iu;
+            f = 1.0f - iu * iu * iu * iu;
+        } else {
+            float tgt = (w_hold > 0 && x <= x_hold) ? hold : 0.0f;
+            int sub;
+            for (sub = 0; sub < 2; sub++) {
+                if (v > tgt) {
+                    float iv = 1.0f - v;
+                    float sp = 1.0f - ring * 0.88f * iv * iv;
+                    v += (tgt - v) * (step_fall * 0.5f * sp);
+                }
+                if (f > tgt) {
+                    float inf = 1.0f - f;
+                    float sp = 1.0f - ring * 0.85f * inf * inf;
+                    float af = step_fall * 0.5f * (1.0f + 0.85f * ring) * sp;
+                    if (af > 0.95f) af = 0.95f;
+                    f += (tgt - f) * af;
+                }
+            }
+        }
+        {
+            float f_y01 = amt >= 0.0f ? ((1.0f - amt) + amt * f) : (1.0f + amt * f);
+            int32_t yv = y1 - (int32_t)(fm_clampf(v, 0.0f, 1.0f) * (float)h + 0.5f);
+            int32_t yf = y1 - (int32_t)(fm_clampf(f_y01, 0.0f, 1.0f) * (float)h + 0.5f);
+            cv_line(px, py_f, x, yf, C_GRAY);
+            cv_line(px, py_v, x, yv, CR_YELLOW);
+            px = x; py_v = yv; py_f = yf;
+        }
+    }
+
+    /* Subtle active filter + synced AMT legend top-right of plot (always clear of SELECT/ALGO popup) */
+    {
+        char tag[24];
+        int32_t pct = (int32_t)(patch.filter_env_amt * 100.0f + (patch.filter_env_amt < 0.0f ? -0.5f : 0.5f));
+        str_set(tag, FILTER_NAMES[patch.filter_type]);
+        if (pct == 0) {
+            str_append(tag, " VCA");
+        } else {
+            char num[8];
+            str_append(tag, pct > 0 ? " +" : " ");
+            itoa_dec(pct, num);
+            str_append(tag, num);
+            str_append(tag, "%");
+        }
+        cv_text(x1 - text_w(&FONT_T, tag), 26, &FONT_T, tag, C_GRAY);
+    }
+
+    /* Live vactrol activity dots on the left edge while notes strike and ring out */
+    for (i = 0; i < POLY; i++) {
+        if (voices[i].note >= 0) {
+            if (voices[i].gate_vca > live_v) live_v = voices[i].gate_vca;
+            if (voices[i].gate_flt > live_f) live_f = voices[i].gate_flt;
+        }
+    }
+    if (live_v > 0.005f || live_f > 0.005f) {
+        float lf_y01 = amt >= 0.0f ? ((1.0f - amt) + amt * live_f) : (1.0f + amt * live_f);
+        int32_t lyv = y1 - (int32_t)(fm_clampf(live_v, 0.0f, 1.0f) * (float)h + 0.5f);
+        int32_t lyf = y1 - (int32_t)(fm_clampf(lf_y01, 0.0f, 1.0f) * (float)h + 0.5f);
+        cv_line(x0, y1, x0, lyv, CR_YELLOW_DIM);
+        cv_rect(x0 - 1, lyf - 1, 3, 3, C_GRAY);
+        cv_rect(x0 - 1, lyv - 1, 3, 3, CR_WHITE);
+        gate_vis_active = 1;
+    } else {
+        gate_vis_active = 0;
+    }
+}
 
 static void draw_env_screen(void)
 {
     char t[16];
-    title(0);
-    env_shape_text(patch.env_shape, t);
-    select_knob("SHAPE", patch.env_shape, t);
+    const char *mode_name = ENVMODE_NAMES[patch.env_mode < N_ENVMODE ? patch.env_mode : ENVMODE_ADSR];
+    title(mode_name);
     if (patch.portamento <= 0.001f) {
         str_set(t, "OFF");
     } else {
         fmt_time(t, voice_porta_time_s(patch.portamento));
         if (!(msg_until && plat_ms() < msg_until)) {
             char hdr[20];
+            int32_t tw = text_w(&FONT_B, mode_name);
             str_set(hdr, "PORTA ");
             str_append(hdr, t);
-            cv_text(232 - text_w(&FONT_XS, hdr), 6, &FONT_XS, hdr, CR_WHITE);
+            cv_text(232 - tw - 10 - text_w(&FONT_XS, hdr), 9, &FONT_XS, hdr, CR_WHITE);
         }
     }
     algo_knob("PORTA", patch.portamento, t);
+
+    if (patch.env_mode == ENVMODE_GATE) {
+        float rn = fm_clampf((fm_log2f(patch.gate_rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
+        float fn = fm_clampf((fm_log2f(patch.gate_fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
+        select_bipolar_pct("AMT", patch.filter_env_amt);
+        draw_gate_shape();
+        fmt_time(t, patch.gate_rise);
+        knob(0, "RISE", rn, t);
+        if (lfo_mods(LFODEST_ENV_ATK)) mod_dot(0, rn + mod_now(LFODEST_ENV_ATK) * 0.5f);
+        fmt_time(t, patch.gate_fall);
+        knob(1, "FALL", fn, t);
+        if (lfo_mods(LFODEST_ENV_DCY)) mod_dot(1, fn + mod_now(LFODEST_ENV_DCY) * 0.5f);
+        knob_pct(2, "HOLD", patch.gate_hold);
+        if (lfo_mods(LFODEST_ENV_SUS)) mod_dot(2, patch.gate_hold + mod_now(LFODEST_ENV_SUS));
+        knob_pct(3, "RING", patch.gate_ring);
+        if (lfo_mods(LFODEST_ENV_REL)) mod_dot(3, patch.gate_ring + mod_now(LFODEST_ENV_REL));
+        return;
+    }
+
+    gate_vis_active = 0;
+    env_shape_text(patch.env_shape, t);
+    select_knob("SHAPE", patch.env_shape, t);
     draw_env_shape();
     knob_num(0, "ATK", patch.env_a / 4.0f, 0, 4000, "ms");
     if (lfo_mods(LFODEST_ENV_ATK)) mod_dot(0, patch.env_a / 4.0f + mod_now(LFODEST_ENV_ATK) * 0.5f);
@@ -3935,18 +4134,21 @@ static float edit_env_now(int *live)
     int i;
     *live = 0;
     for (i = 0; i < POLY; i++)
-        if (voices[i].note >= 0) { *live = 1; if (voices[i].env.value > mx) mx = voices[i].env.value; }
+        if (voices[i].note >= 0) {
+            float ev = patch.env_mode == ENVMODE_GATE ? voices[i].gate_flt : voices[i].env.value;
+            *live = 1;
+            if (ev > mx) mx = ev;
+        }
     return *live ? mx : 0.0f;
 }
 
-/* The live cutoff voice.c computes right now (CUTOFF + ENV AMOUNT * env + LFO -> CUTOFF). */
+/* The live cutoff voice.c computes right now (ADSR or GATE + ENV AMOUNT + LFO -> CUTOFF). */
 static float edit_cutoff_at(float env01)
 {
     float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
-    float env_amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV), -1.0f, 1.0f);
-    float cut = env_amt < 0.0f
-        ? (patch.filter_cutoff_hz * fm_exp2f(env_amt * env01 * 6.0f) + lfo_hz)
-        : (patch.filter_cutoff_hz + env_amt * env01 * 8000.0f + lfo_hz);
+    float env_amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV) +
+                              (patch.env_mode == ENVMODE_GATE ? mod_now(LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
+    float cut = voice_filter_cutoff_hz(patch.env_mode, patch.filter_cutoff_hz, env_amt, env01, lfo_hz);
     return fm_clampf(cut, 20.0f, 18000.0f);
 }
 
@@ -5986,7 +6188,8 @@ static int dest_on_screen(uint8_t d, uint8_t sc)
     case SCR_EDIT: return d == LFODEST_CUTOFF || (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
     case SCR_SEL:  return d >= LFODEST_OSCK1 && d <= LFODEST_OSCKA;
     case SCR_FX:   return d >= LFODEST_FXK1 && d <= LFODEST_FXKA;
-    case SCR_ENV:  return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP;
+    case SCR_ENV:  return (d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP) ||
+                          (patch.env_mode == ENVMODE_GATE && d == LFODEST_FLT_ENV);
     case SCR_HOME: return (d >= LFODEST_REV_MIX && d <= LFODEST_REV_WID) || d == LFODEST_FX2_KA;
     case SCR_ARP:  return d >= LFODEST_ARPK1 && d <= LFODEST_ARPKS;
     case SCR_SEQ:  return d == LFODEST_SEQ_LEN || d == LFODEST_SEQ_RATE;
@@ -6131,6 +6334,7 @@ void app_frame(void)
                 ui_redraw = 1;
             screen_animating = arp_anim || lfo_anim || fx_anim || home_anim ||
                 (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
+                (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (v_live || gate_vis_active)) ||
                 screen_has_mod(screen);
         }
     }
@@ -6240,6 +6444,11 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "env_s_pct")) *got = (int)(patch.env_s * 100.0f + 0.5f);
     else if (!strcmp(what, "env_r_ms")) *got = (int)(patch.env_r * 1000.0f + 0.5f);
     else if (!strcmp(what, "env_shape_pct")) *got = (int)(patch.env_shape * 100.0f + 0.5f);
+    else if (!strcmp(what, "env_mode")) *got = patch.env_mode;
+    else if (!strcmp(what, "gate_rise_ms")) *got = (int)(patch.gate_rise * 1000.0f + 0.5f);
+    else if (!strcmp(what, "gate_fall_ms")) *got = (int)(patch.gate_fall * 1000.0f + 0.5f);
+    else if (!strcmp(what, "gate_hold_pct")) *got = (int)(patch.gate_hold * 100.0f + 0.5f);
+    else if (!strcmp(what, "gate_ring_pct")) *got = (int)(patch.gate_ring * 100.0f + 0.5f);
     else if (!strcmp(what, "portamento_pct")) *got = (int)(patch.portamento * 100.0f + 0.5f);
     else if (!strcmp(what, "voice0_pitch_cent")) *got = (int)(voices[0].pitch_cur * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_depth_pct")) *got = (int)(patch.lfo_depth * 100.0f + 0.5f);

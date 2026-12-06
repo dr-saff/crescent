@@ -26,10 +26,25 @@ void voice_set_rings_model(voice_t v[POLY], uint8_t model);
 void voice_apply_osc_k(voice_t v[POLY], const patch_t *p);
 void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate);
 void voice_apply_env_shape(voice_t v[POLY], const patch_t *p);
+void voice_apply_env_mode(voice_t v[POLY], const patch_t *p);
 void voice_apply_portamento(const patch_t *p);
 float voice_porta_time_s(float p01);
 void voice_set_filter_type(voice_t v[POLY], uint8_t type);
 void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank);
+
+/* Shared ADSR / GATE filter-cutoff modulation formula used by both voice.c and EDIT's live curve. */
+static inline float voice_filter_cutoff_hz(uint8_t env_mode, float base_cutoff, float eff_env_amt,
+                                           float flt_env, float lfo_cutoff_hz)
+{
+    if (env_mode == ENVMODE_GATE) {
+        return eff_env_amt >= 0.0f
+            ? (base_cutoff * fm_exp2f(-eff_env_amt * (1.0f - flt_env) * 7.0f) + lfo_cutoff_hz)
+            : (base_cutoff * fm_exp2f(eff_env_amt * flt_env * 6.0f) + lfo_cutoff_hz);
+    }
+    return eff_env_amt < 0.0f
+        ? (base_cutoff * fm_exp2f(eff_env_amt * flt_env * 6.0f) + lfo_cutoff_hz)
+        : (base_cutoff + eff_env_amt * flt_env * 8000.0f + lfo_cutoff_hz);
+}
 
 /* note: MIDI note number. velocity01: 0..1. Steals the oldest active voice past POLY simultaneous notes.
  * Returns the voice index used. */

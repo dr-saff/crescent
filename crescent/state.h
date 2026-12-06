@@ -85,6 +85,9 @@ enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, C
 /* GLO VOICES. POLY first: 0 is what an older saved patch has in this byte (the struct's tail padding). MONO and
  * UNISON play every note on 1/2/3 detuned voices together, last-note priority, returning to a note still held. */
 enum { VMODE_POLY, VMODE_MONO, VMODE_UNI2, VMODE_UNI3, N_VMODE };
+/* ENV modes (PRESET on ENV): ADSR (0 = default for older saved patches) or GATE (Buchla 292-style
+ * filter-agnostic vactrol gate driving both VCA and whichever filter type is selected on EDIT). */
+enum { ENVMODE_ADSR, ENVMODE_GATE, N_ENVMODE };
 
 /* ---------------------------------------------------------------------- voice --- */
 typedef struct {
@@ -100,6 +103,8 @@ typedef struct {
     uint8_t osc_was_mod;
     uint8_t env_was_mod;
     uint8_t sampler_mod_div;
+    uint8_t gate_stage;        /* ENVMODE_GATE: 0 = idle, 1 = strike/rise, 2 = hold/ring-out */
+    float gate_vca, gate_flt;  /* ENVMODE_GATE: dual-cell vactrol VCA & filter brightness (0..1) */
     osc_sampler_t sampler;
     /* a union with max_align_t, not a GNU `__attribute__((aligned))` on the array itself: that attribute's
      * propagation to the *enclosing* struct's own alignment turned out to disagree between this file's two
@@ -343,11 +348,16 @@ typedef struct {
     /* added 2026-12-05: OSC_RINGS resonator model (RINGS_MODEL_*).
      * Patches saved before (PATCH_SIZE_V5 bytes) load with rings_model = RINGS_MODEL_MODAL (0). */
     uint8_t rings_model;
+    /* added 2026-12-06: ENV mode (ADSR / GATE) and vactrol GATE controls (RISE/FALL/HOLD/RING).
+     * Patches saved before (PATCH_SIZE_V6 bytes) load as ENVMODE_ADSR (0) with default GATE params. */
+    uint8_t env_mode;
+    float gate_rise, gate_fall, gate_hold, gate_ring;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V3 ((__builtin_offsetof(patch_t, rev_width) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V4 ((__builtin_offsetof(patch_t, fx2_freeze) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V5 ((__builtin_offsetof(patch_t, portamento) + sizeof(float) + 3u) & ~3u)
+#define PATCH_SIZE_V6 ((__builtin_offsetof(patch_t, rings_model) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

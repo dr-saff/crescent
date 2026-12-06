@@ -50,12 +50,13 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **73** | Attack (`K1`) | `0–127` → **log** `1 ms – 4.0 s` |
-| **75** | Decay (`K2`) | `0–127` → **log** `1 ms – 4.0 s` |
-| **70** | Sustain (`K3`) | `0–127` → `0–100%` |
-| **72** | Release (`K4`) | `0–127` → **log** `1 ms – 4.0 s` |
-| **80** | Curve Shape (`SELECT`) | `0–127` → Exp (`0`) ↔ Linear (`64`) ↔ Log (`127`) |
-| **5** | Portamento Time (`ALGORITHM` / `KA`) | `0` OFF, `1–127` → **exp** `~5 ms – 1.5 s` glide |
+| **114** | Envelope Mode (`PRESET`) | `0` ADSR, `1` GATE *(vactrol gate; auto-sets CC 77 to `+75%` if entering GATE at `0%`)* |
+| **73** | Attack / Gate Rise (`K1`) | **ADSR:** log `1 ms – 4.0 s` · **GATE:** log `1 ms – 1.0 s` |
+| **75** | Decay / Gate Fall (`K2`) | **ADSR:** log `1 ms – 4.0 s` · **GATE:** log `15 ms – 4.0 s` |
+| **70** | Sustain / Gate Hold (`K3`) | `0–127` → `0–100%` |
+| **72** | Release / Gate Ring (`K4`) | **ADSR:** log `1 ms – 4.0 s` · **GATE:** `0–100%` vactrol tail/ring |
+| **80** | ADSR Curve Shape (`SELECT`) | `0–127` → Exp (`0`) ↔ Linear (`64`) ↔ Log (`127`) *(in GATE mode, `SELECT` edits CC 77 `AMT`)* |
+| **5** | Portamento Time (`ALGORITHM` / `KA`) | `0` OFF, `1–127` → **exp** `~5 ms – 1.5 s` glide *(both ADSR and GATE)* |
 
 ### LFO (`LFO`)
 
