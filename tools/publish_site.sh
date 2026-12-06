@@ -12,6 +12,19 @@ APP="$(cd "${1:?usage: tools/publish_site.sh APP_DIR VERSION}" && pwd)"
 V="${2:?usage: tools/publish_site.sh APP_DIR VERSION}"
 PY="${PYTHON:-python3}"
 NAME="$(sed -n 's/^name *= *"\([^"]*\)".*/\1/p' "$APP/fm1.toml" | tr 'A-Z' 'a-z')"
+if [ -z "${JIELI_TOOLCHAIN:-}" ] && [ -d "$HERE/.toolchain/jieli/toolchain" ]; then
+    export JIELI_TOOLCHAIN="$HERE/.toolchain/jieli/toolchain"
+fi
+if [ -z "${AC79_SDK:-}" ] && [ -d "$HOME/fw-AC79_AIoT_SDK" ]; then
+    export AC79_SDK="$HOME/fw-AC79_AIoT_SDK"
+fi
+REMOTE="$(git -C "$APP" remote get-url origin)"
+PREV_TMP="$(mktemp -d)"
+trap 'rm -rf "$PREV_TMP"' EXIT
+HAS_PREV=0
+if git clone -q --depth 1 -b gh-pages "$REMOTE" "$PREV_TMP/gh" 2>/dev/null; then
+    HAS_PREV=1
+fi
 if [ -n "${3:-}" ]; then
     PKG="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
     [ -f "$PKG" ] || { echo "publish_site.sh: no package $3"; exit 1; }
@@ -22,15 +35,21 @@ else
     "$PY" "$HERE/tools/build.py" "$APP" --release "$V"
     PKG="$APP/build/$NAME-$V.fwsc"
 fi
-if [ "$V" = "unstable" ]; then
-    "$PY" "$HERE/tools/build.py" "$APP" --web
+if command -v emcc >/dev/null 2>&1; then
+    if [ "$V" = "unstable" ]; then
+        "$PY" "$HERE/tools/build.py" "$APP" --web
+    else
+        "$PY" "$HERE/tools/build.py" "$APP" --web --release "$V"
+    fi
+elif [ "$V" = "unstable" ] && [ "$HAS_PREV" = "1" ] && [ -f "$PREV_TMP/gh/emu/app.wasm" ]; then
+    echo "publish_site.sh: emcc not found; reusing existing gh-pages emu/ for unstable publish"
+    rm -rf "$APP/build/emu"
+    cp -R "$PREV_TMP/gh/emu" "$APP/build/emu"
 else
-    "$PY" "$HERE/tools/build.py" "$APP" --web --release "$V"
+    echo "publish_site.sh: emcc not found (required for --web build)" >&2
+    exit 1
 fi
-REMOTE="$(git -C "$APP" remote get-url origin)"
-PREV_TMP="$(mktemp -d)"
-trap 'rm -rf "$PREV_TMP"' EXIT
-if git clone -q --depth 1 -b gh-pages "$REMOTE" "$PREV_TMP/gh" 2>/dev/null && [ -d "$PREV_TMP/gh/firmware" ]; then
+if [ "$HAS_PREV" = "1" ] && [ -d "$PREV_TMP/gh/firmware" ]; then
     "$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site" --prev-dir "$PREV_TMP/gh/firmware"
 else
     "$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site"

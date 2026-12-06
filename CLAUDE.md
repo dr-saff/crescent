@@ -45,6 +45,12 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 ## Status (2026-12-05)
 
+- **Standing publish workflow (every finished batch of commits):**
+  1. Verify all 22+ host tests (`crescent/tests/*.txt`) and the FM-1 device build pass.
+  2. Push `main` to `origin/main` (`git push origin main`).
+  3. Rebuild and publish the **`latest (unstable)`** Web Installer slot via `sh tools/publish_site.sh crescent unstable` (updates `gh-pages` `firmware/crescent-latest-unstable.fwsc`, `releases.json`, `install/`, `manual/`, `sampler/`, and `emu/` if `emcc` is available — or reuses existing `gh-pages/emu/` if `emcc` is absent — while preserving all numbered releases and `.rfm1` files).
+  4. Remove untracked `crescent/web/` afterwards so the working tree stays clean.
+  5. **Never cut a numbered release tag** (`vX.Y.Z`) or GitHub Release unless the user explicitly asks to cut a release.
 - Confirmed working on FM-1 hardware (`v0.8.2` soak-tested; post-`v0.8.2` builds clean with `~24.6 KiB` free SRAM, zero soft-double, zero 64-bit mul): 4-voice polyphony (3-voice cap on heaviest engines: `String`, `Modal`, `Bass Drum`, `Snare Drum`, `Rings`), Core-2 offload for dual series FX (`FX1` → `FX2`) + Voice 3 + 10 Hz stereo DC blocker, tear-free `audio_aside` buffering, 44.1 kHz stereo USB audio recording (`CRESCENT FM-1`, auto-muting internal speaker while streaming; headphones unaffected), and full USB/TRS MIDI CC API (`crescent/docs/MIDI.md`).
 - `SAVE` persists `OBJ_PATCH` (`PATCH_SIZE_V5`) and `OBJ_ARP` (`ARP_SAVED_V2`) via the append-only `CRL1` NOR log (`0x9B000`). The sequencer pattern is not persisted.
 - See `docs/FUTURE_TASKS.md` and `docs/RELEASE_CHECKLIST.md` for completed post-alpha work and remaining `[NEEDS INPUT]` roadmap items.

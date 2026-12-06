@@ -48,8 +48,9 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
    python3 tools/build.py crescent --web
    python3 tools/build.py crescent --rfm1
    ```
-5. **Release Policy:**
-   - Do **not** cut a numbered release tag or push `gh-pages` unless explicitly asked; work on `main` (or a feature branch if requested) and verify all builds + host tests pass.
+5. **Release & Unstable Deploy Policy:**
+   - **After finishing any batch of commits on `main`:** verify host tests + FM-1 device build, **push `main`** (`git push origin main`), and **rebuild & publish the `latest (unstable)` Web Installer** (`sh tools/publish_site.sh crescent unstable`, then clean untracked `crescent/web/`) so the user can install the latest build directly from `https://dr-saff.github.io/crescent/install/`.
+   - **Do NOT cut a numbered release tag** (`vX.Y.Z`) or GitHub Release unless the user explicitly asks to cut a release.
 
 ---
 

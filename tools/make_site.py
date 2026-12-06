@@ -239,6 +239,12 @@ def main(app, pkg, version, out, prev_dir=None):
     rfm1_src = pkg.with_suffix(".rfm1")
     if rfm1_src.exists():
         shutil.copy(rfm1_src, out / "firmware" / rfm1_src.name)
+    if prev_dir and Path(prev_dir).is_dir():
+        prefix = file_name + "-"
+        for rf in sorted(Path(prev_dir).glob(f"{prefix}*.rfm1")):
+            dst = out / "firmware" / rf.name
+            if not dst.exists() and NUM_VER_RE.fullmatch(rf.stem[len(prefix):]):
+                shutil.copy(rf, dst)
     # m-bootloader (MIT), which the installer offers to install after the firmware, with its licence
     boot = SRC / "web" / "m-bootloader" / f"fm1-uboot-{MBOOT_VERSION}.fwsc"
     boot_name = f"m-bootloader-{MBOOT_VERSION}.fwsc"
