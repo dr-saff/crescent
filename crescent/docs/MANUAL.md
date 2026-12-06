@@ -13,7 +13,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 | **`PRESET`** | Pick the active screen's mode or engine from a full-height menu (first click opens the menu without changing selection) |
 | **`K1`–`K4`** | Main performance knobs for the current screen |
 | **`SELECT`** | Hidden secondary dial (routing, mix, length, envelope shape, or list menu) — appears top-left while turning |
-| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Rings Voice model, Distort mode, Tape Delay Free/Sync, Ring Mod Free/Track, Rings FX model, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps cursor) — appears top-left while turning |
+| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Ringy Voice model, Distort mode, Tape Delay Free/Sync, Ring Mod Free/Track, Ringy FX model, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps cursor) — appears top-left while turning |
 | **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release; visual feedback on the keys) |
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** on the active FX slot (`FX` or `HOME`) without changing octave (lights both OCT LEDs while frozen) |
 | **`PLAY`** | Stops the arpeggiator and releases all held/latched notes & voices (toggles transport in `STEP` mode) |
@@ -25,7 +25,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 ## Screens
 
 ### HOME — FX2 (Series Stereo FX Slot, Defaults to Cloudy Reverb)
-Full second stereo FX slot running in series after `FX` (FX1), defaulting to **Cloudy Reverb** (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width). Turn `PRESET` to pick any algorithm from the full 12-mode FX suite — including **`NONE`** for zero-CPU bypass, **Tape Delay**, **Ring Mod**, and **Rings** — with `ALGORITHM` for sub-modes / Pitch (`-24..+24 st`) and `OCT-` + `OCT+` for Freeze. *(Cloudy Spectral and Rings FX can run in either `FX` or `HOME`, one slot at a time — enabling classic **Plaits → Rings → Clouds** chains.)*
+Full second stereo FX slot running in series after `FX` (FX1), defaulting to **Cloudy Reverb** (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width). Turn `PRESET` to pick any algorithm from the full 12-mode FX suite — including **`NONE`** for zero-CPU bypass, **Tape Delay**, **Ring Mod**, and **Ringy** — with `ALGORITHM` for sub-modes / Pitch (`-24..+24 st`) and `OCT-` + `OCT+` for Freeze. *(Cloudy Spectral and Ringy FX can run in either `FX` or `HOME`, one slot at a time — enabling classic **Plaity → Ringy → Cloudy** chains.)*
 
 ### SEL — Oscillators (26 Engines)
 ![Plaity Swarm oscillator](img/plaity.png)
@@ -34,7 +34,7 @@ Full second stereo FX slot running in series after `FX` (FX1), defaulting to **C
   `SWARM`, `MODAL`, `ADDITIVE`, `CHORD`, `NOISE`, `PARTICLE`, `BASS DR`, `SNARE`, `HI-HAT`, `SPEECH`, `VA VCF`,
   `PH DIST`, `TERRAIN`, `STR MCH`, `CHIPTUNE`, `SIX-OP 1`, `SIX-OP 2`, `SIX-OP 3`. `K1`–`K3` control Timbre, Morph,
   Harmonics; `K4` blends the engine's `AUX` output.
-- **`RINGS`:** Physical-modeling resonator synth powered by Mutable Instruments Rings (`SELECT` or `ALGORITHM` picks
+- **`RINGY`:** Physical-modeling resonator synth powered by Mutable Instruments Rings (`SELECT` or `ALGORITHM` picks
   `MODAL`, `SYMPATH`, `STRING`, or `FM VOICE`; `K1`–`K4` control Structure, Brightness, Damping, and Position;
   automatically capped to 3 voices to preserve DSP headroom).
 - **`SAMPLER`:** Flash-backed multi-sample oscillator (`SELECT` opens the fullscreen instrument list; `K1`–`K4` set
@@ -92,7 +92,7 @@ Both `FX` (FX1) and `HOME` (FX2) share the same 12-algorithm stereo FX library (
 - **`TAPE DELAY`:** Gritty reel-to-reel stereo tape delay (`TIME` smoothly slewed for tape pitch-warble, `FEEDBACK` `0–110%` with soft-saturating self-oscillation, `WEAR` combining wow/flutter, oxide hiss, dropouts & HF erosion, `TONE`; `ALGORITHM` switches `FREE` `30–1000 ms` vs tempo-`SYNC` `1/32–1/1`).
 - **`REVERB`:** Stereo Cloudy Reverb (`DECAY`, `LO DAMP`, `HI DAMP`, `WIDTH`).
 - **`RING MOD`:** Audio-rate stereo ring modulator & vintage diode-bridge waveshaper (`FREQ`/`RATIO`, `WAVE` morphing sine → triangle → soft-clipped diode ring, `SPREAD` `0–180°` stereo quadrature phase offset, `TONE` post-LPF; `ALGORITHM` switches `FREE` `1 Hz – 4 kHz` vs MIDI note-`TRACK` `0.25×–4.0×` ratio).
-- **`RINGS`:** Stereo Mutable Instruments Rings resonator processor (`STRUCT`, `BRIGHT`, `DAMP`, `TUNE` `-24..+24 st` around the last played MIDI note with a `0 st` noon detent; `ALGORITHM` selects `MODAL`, `SYMPATH` 6-string Bryan Noll chord bank, `STRING` stereo dispersed strings, or `FM VOICE`; exclusive to one FX slot).
+- **`RINGY`:** Stereo Mutable Instruments Rings resonator processor (`STRUCT`, `BRIGHT`, `DAMP`, `TUNE` `-24..+24 st` around the last played MIDI note with a `0 st` noon detent; `ALGORITHM` selects `MODAL`, `SYMPATH` 6-string Bryan Noll chord bank, `STRING` stereo dispersed strings, or `FM VOICE`; exclusive to one FX slot).
 
 ### GLO — Global Settings & Performance Monitor
 `PRESET` moves the cursor (remembered across screen switches); `SELECT` or `K4` edits `TEMPO`, `VOICES` (`POLY x4`, `MONO`, `UNISON x2`, `UNISON x3`), `CLOCK`, `MIDI CH`, `PANIC` (silences all voices & clears latched notes), `PERF` (live dual-core CPU, Peak, Late blocks, Voices/FX split, build hash — turn `SELECT`/`K4` to reset Peak), and `ABOUT`.

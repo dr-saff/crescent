@@ -154,7 +154,7 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY STRING", "PLAITY SWARM", "PLAITY MODAL", "PLAITY ADDITIVE", "PLAITY CHORD",
     "PLAITY NOISE", "PLAITY PARTICLE", "PLAITY BASS DR", "PLAITY SNARE", "PLAITY HI-HAT",
     "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
-    "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3", "SAMPLER", "RINGS"
+    "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3", "SAMPLER", "RINGY"
 };
 /* Alphabetical display & PRESET-scroll order for SEL (keeps OSC_* enum IDs stable for saved patches). */
 static const uint8_t OSC_ORDER[N_OSC] = {
@@ -199,8 +199,8 @@ static const char *const LFODEST_NAMES[N_LFODEST] = {
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGS"
-}; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Rings restricted to one slot. */
+    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY"
+}; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Ringy restricted to one slot. */
 static const uint8_t FX_ORDER[N_FX] = {
     FX_NONE, FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP,
     FX_CLOUDY_SPECTRAL, FX_GRAIN_BEADS, FX_PINGPONG, FX_TAPE_DELAY, FX_REVERB, FX_RING_MOD, FX_RINGS
@@ -5294,27 +5294,111 @@ static void draw_fx_rings(int slot)
             cv_rect(x1 - 1, sy - 1, 3, 3, live ? CR_WHITE : C_GRAY);
         }
     } else {
-        /* MODAL / FM VOICE: concentric stretched resonance rings + central strike node */
-        int n_rings = 6;
-        float max_r = 36.0f + 8.0f * dp;
-        float stretch = 0.72f + 0.65f * st;
-        for (s = 0; s < n_rings; s++) {
-            float u = (float)(s + 1) / (float)n_rings;
-            float r = 7.0f + (max_r - 7.0f) * fm_exp2f((u - 1.0f) * (2.2f - 1.0f * st));
-            float rx = r * (1.25f + 0.15f * env);
-            float ry = r * (0.85f + 0.12f * env);
-            float wobble = live ? (env * (1.2f + 2.2f * br) * fm_sinf(fx_wet_phase[slot] * (5.0f + (float)s * stretch))) : 0.0f;
-            int pts = 36 + s * 10;
-            uint16_t col = (s == 0 && live) ? CR_WHITE
-                         : (live && (s & 1) ? CR_GREEN : (u <= 0.35f + 0.65f * br ? (live ? CR_YELLOW : CR_YELLOW_DIM) : C_DIM));
-            for (i = 0; i < pts; i++) {
-                float a = FM_TWO_PI * (float)i / (float)pts;
-                float mod = 1.0f + 0.04f * wobble * fm_sinf(a * (float)(2 + s));
-                fx_pset(cx + (int32_t)fm_floorf(rx * mod * fm_cosf(a) + 0.5f),
-                        cy + (int32_t)fm_floorf(ry * mod * fm_sinf(a) + 0.5f), col);
+        /* MODAL / FM VOICE: wide, flat-perspective 3D planetary rings orbiting a central sun,
+         * with selected rings pivoting boldly out of the horizontal plane as STRUCTURE increases. */
+        enum { N_ORB = 5, ORB_SEGS = 48 };
+        static const float BASE_R[N_ORB]   = {25.0f, 42.0f, 60.0f, 78.0f, 95.0f};
+        static const float TILT_K[N_ORB]   = {0.06f, 0.88f, -0.96f, 0.10f, 0.62f};
+        static const float BASE_YAW[N_ORB] = {0.00f, 0.42f, -0.58f, 0.12f, 0.92f};
+        static const float ORB_SPD[N_ORB]  = {1.45f, -0.98f, 0.72f, -0.52f, 0.36f};
+        const float cos_cam = 0.9553f; /* ~17.2 deg flat camera elevation -> wide sleek ovals */
+        const float sin_cam = 0.2955f;
+        const float persp_d = 290.0f;
+        const float t = (float)(plat_ms() % 120000u) * 0.001f;
+        const float fm_ripple = (rm == RINGS_MODEL_FM) ? (0.045f + 0.055f * env) : (0.012f * env);
+        int32_t sx[N_ORB][ORB_SEGS + 1], sy[N_ORB][ORB_SEGS + 1];
+        float sz[N_ORB][ORB_SEGS + 1];
+        int32_t px_pl[N_ORB], py_pl[N_ORB];
+        float pz_pl[N_ORB];
+        int pass;
+
+        /* Precompute 3D orbital paths & planet positions for clean back -> sun -> front layering */
+        const int32_t ocy = cy + 4;
+        for (s = 0; s < N_ORB; s++) {
+            float u = (float)(s + 1) / (float)N_ORB;
+            float r = BASE_R[s] * (0.90f + 0.14f * dp + 0.05f * env)
+                    + (st - 0.5f) * (float)(s - 2) * 3.5f;
+            float tilt_amp = 0.20f + 0.62f * st + (rm == RINGS_MODEL_FM ? 0.14f : 0.0f);
+            float wobble = live ? (0.09f * env * fm_sinf(fx_wet_phase[slot] * (4.0f + (float)s * 1.1f))) : 0.0f;
+            float inc = TILT_K[s] * tilt_amp + wobble;
+            float yaw = BASE_YAW[s] + (TILT_K[s] > 0.25f || TILT_K[s] < -0.25f ? t * (0.14f * ORB_SPD[s]) : 0.0f);
+            float ci = fm_cosf(inc), si = fm_sinf(inc);
+            float cyaw = fm_cosf(yaw), syaw = fm_sinf(yaw);
+            float pl_a = t * (0.65f + 0.85f * env) * ORB_SPD[s] + (float)s * 1.37f;
+            for (i = 0; i <= ORB_SEGS; i++) {
+                float a = FM_TWO_PI * (float)i / (float)ORB_SEGS;
+                float rr = r * (1.0f + (live ? fm_ripple * fm_sinf(a * (float)(3 + s) + fx_wet_phase[slot] * 6.0f) : 0.0f));
+                float x0 = rr * fm_cosf(a);
+                float z0 = rr * fm_sinf(a);
+                float y1 = -z0 * si;
+                float z1 =  z0 * ci;
+                float x2 =  x0 * cyaw + z1 * syaw;
+                float z2 = -x0 * syaw + z1 * cyaw;
+                /* Looking slightly down onto the equatorial plane: +z (front) projects lower (+y) */
+                float y3 =  y1 * cos_cam + z2 * sin_cam;
+                float z3 = -y1 * sin_cam + z2 * cos_cam;
+                float p = persp_d / (persp_d - z3);
+                sx[s][i] = clampi(cx + (int32_t)fm_floorf(x2 * p + 0.5f), FX_VIZ_X0, FX_VIZ_X1);
+                sy[s][i] = clampi(ocy + (int32_t)fm_floorf(y3 * p + 0.5f), FX_VIZ_Y0, FX_VIZ_Y1);
+                sz[s][i] = z3;
+            }
+            /* Orbiting planet / resonance node on this ring */
+            {
+                float x0 = r * fm_cosf(pl_a);
+                float z0 = r * fm_sinf(pl_a);
+                float y1 = -z0 * si;
+                float z1 =  z0 * ci;
+                float x2 =  x0 * cyaw + z1 * syaw;
+                float z2 = -x0 * syaw + z1 * cyaw;
+                float y3 =  y1 * cos_cam + z2 * sin_cam;
+                float z3 = -y1 * sin_cam + z2 * cos_cam;
+                float p = persp_d / (persp_d - z3);
+                px_pl[s] = clampi(cx + (int32_t)fm_floorf(x2 * p + 0.5f), FX_VIZ_X0 + 1, FX_VIZ_X1 - 1);
+                py_pl[s] = clampi(ocy + (int32_t)fm_floorf(y3 * p + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 1);
+                pz_pl[s] = z3;
+            }
+            (void)u;
+        }
+
+        /* Pass 0: back halves (z < 0, behind the sun). Pass 1: front halves (z >= 0, in front). */
+        for (pass = 0; pass < 2; pass++) {
+            if (pass == 1) {
+                /* Central sun / resonator core drawn between back and front orbital arcs */
+                int32_t halo_r = 7 + (int32_t)fm_floorf(env * 4.0f + 0.5f);
+                uint16_t halo_c = live ? CR_GREEN_DIM : (br > 0.35f ? CR_YELLOW_DIM : C_LINE);
+                for (i = 0; i < 24; i++) {
+                    float a = FM_TWO_PI * (float)i / 24.0f;
+                    fx_pset(cx + (int32_t)fm_floorf((float)halo_r * fm_cosf(a) + 0.5f),
+                            ocy + (int32_t)fm_floorf((float)halo_r * fm_sinf(a) + 0.5f), halo_c);
+                }
+                cv_rect(cx - 3, ocy - 2, 7, 5, live ? CR_YELLOW : CR_YELLOW_DIM);
+                cv_rect(cx - 2, ocy - 3, 5, 7, live ? CR_YELLOW : CR_YELLOW_DIM);
+                cv_rect(cx - 1, ocy - 1, 3, 3, live ? CR_WHITE : CR_YELLOW);
+            }
+            for (s = 0; s < N_ORB; s++) {
+                int tilted = (TILT_K[s] > 0.25f || TILT_K[s] < -0.25f);
+                int bright_ring = ((float)s / (float)(N_ORB - 1)) <= (0.35f + 0.65f * br);
+                uint16_t col_back = (live && tilted) ? CR_GREEN_DIM : (bright_ring ? C_DIM : C_LINE);
+                uint16_t col_front = live
+                    ? (tilted ? CR_GREEN : (bright_ring ? CR_YELLOW : CR_YELLOW_DIM))
+                    : (tilted ? (bright_ring ? CR_YELLOW : CR_YELLOW_DIM) : (bright_ring ? CR_YELLOW_DIM : C_GRAY));
+                uint16_t col = (pass == 0) ? col_back : col_front;
+                for (i = 0; i < ORB_SEGS; i++) {
+                    float zm = 0.5f * (sz[s][i] + sz[s][i + 1]);
+                    if ((pass == 0 && zm < 0.0f) || (pass == 1 && zm >= 0.0f)) {
+                        cv_line(sx[s][i], sy[s][i], sx[s][i + 1], sy[s][i + 1], col);
+                    }
+                }
+                if ((pass == 0 && pz_pl[s] < 0.0f) || (pass == 1 && pz_pl[s] >= 0.0f)) {
+                    if (pass == 0) {
+                        cv_rect(px_pl[s], py_pl[s], 2, 2, live ? CR_YELLOW_DIM : C_GRAY);
+                    } else {
+                        uint16_t pc = live ? (tilted ? CR_WHITE : CR_GREEN) : CR_YELLOW;
+                        cv_rect(px_pl[s] - 1, py_pl[s] - 1, 3, 3, pc);
+                    }
+                }
             }
         }
-        cv_rect(cx - 2, cy - 2, 5, 5, live ? CR_GREEN : CR_YELLOW_DIM);
     }
 }
 

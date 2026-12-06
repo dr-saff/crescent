@@ -1,12 +1,12 @@
 # Crescent
 
 Crescent is an OP-1-style modal polyphonic synthesizer firmware for the M-VAVE FM-1, by **Dr. Saff**. It packs 26
-oscillator engines (24 Plaity engines from Mutable Instruments Plaits, Mutable Instruments Rings, and a flash
+oscillator engines (24 Plaity engines from Mutable Instruments Plaits, Ringy from Mutable Instruments Rings, and a flash
 multi-sampler), a 6-mode self-oscillating filter with pre+post analogue overdrive, bipolar envelope modulation, and
 negative Comb/Notch resonance, continuous-shape ADSR with portamento, 6-shape LFO, generative arpeggiators (Arp,
 64-step Turing, Raintree, 64-step Marbly, 64-step Drone), a 64-step polyphonic sequencer, dual series stereo FX slots
 on the second core (`FX` + `HOME` — Distort, Cloudy Granular, Cloudy Stretch, Cloudy Looping Delay, Cloudy Spectral,
-Beady, Ping Pong, Gritty Tape Delay, Cloudy Reverb, Ring Mod, Rings, and None bypass), and 44.1 kHz stereo USB audio
+Beady, Ping Pong, Gritty Tape Delay, Cloudy Reverb, Ring Mod, Ringy, and None bypass), and 44.1 kHz stereo USB audio
 recording.
 
 ![Crescent Home screen on the FM-1](manual/img/screen.png "Crescent on the FM-1's screen")

@@ -16,7 +16,7 @@ System Real-Time transport messages (`0xFA` Start, `0xFC` Stop) are channel-inde
 | **MIDI Start** | `FA` | Starts Step Sequencer if `SEQ` is in `STEP` mode |
 | **MIDI Stop** | `FC` | Stops Step Sequencer & Arp and releases all held/latched notes and voices |
 
-> Heavy operations (**Oscillator Engine switch**, **Sampler instrument load / Rings model switch**, and **Raintree tree regrow**) are safely deferred from the audio ISR to the main control thread so real-time audio never glitches.
+> Heavy operations (**Oscillator Engine switch**, **Sampler instrument load / Ringy model switch**, and **Raintree tree regrow**) are safely deferred from the audio ISR to the main control thread so real-time audio never glitches.
 
 ---
 
@@ -29,11 +29,11 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | CC | Parameter | Mapping |
 | --- | --- | --- |
 | **20** | Oscillator Engine (`PRESET`) | `0–25` (see [Engine Index Table](#oscillator-engine-indices-program-change--cc-20)) |
-| **21** | Osc `K1` (`TIMBRE` / Rings `STRUCT` / Sampler `START`) | `0–127` → `0–100%` |
-| **22** | Osc `K2` (`MORPH` / Rings `BRIGHT` / Sampler `L.START`) | `0–127` → `0–100%` |
-| **23** | Osc `K3` (`HARM` / Rings `DAMP` / Sampler `L.END`) | `0–127` → `0–100%` |
-| **24** | Osc `K4` (`AUX MIX` / Rings `POS` / Sampler `XFADE`) | `0–127` → `0–100%` |
-| **25** | Sampler Instrument / Rings Model (`SELECT`) | **Sampler:** `0–N-1` (clamped to active sample bank) · **Rings:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice |
+| **21** | Osc `K1` (`TIMBRE` / Ringy `STRUCT` / Sampler `START`) | `0–127` → `0–100%` |
+| **22** | Osc `K2` (`MORPH` / Ringy `BRIGHT` / Sampler `L.START`) | `0–127` → `0–100%` |
+| **23** | Osc `K3` (`HARM` / Ringy `DAMP` / Sampler `L.END`) | `0–127` → `0–100%` |
+| **24** | Osc `K4` (`AUX MIX` / Ringy `POS` / Sampler `XFADE`) | `0–127` → `0–100%` |
+| **25** | Sampler Instrument / Ringy Model (`SELECT`) | **Sampler:** `0–N-1` (clamped to active sample bank) · **Ringy:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice |
 
 ### Filter (`EDIT`)
 
@@ -75,26 +75,26 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb, `8` None *(zero-CPU bypass)*, `9` Tape Delay, `10` Ring Mod, `11` Rings *(clears Freeze; `4` Spectral and `11` Rings are each exclusive to one slot)* |
+| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb, `8` None *(zero-CPU bypass)*, `9` Tape Delay, `10` Ring Mod, `11` Ringy *(clears Freeze; `4` Spectral and `11` Ringy are each exclusive to one slot)* |
 | **88** | FX1 Mix (`SELECT`) | `0–127` → `0–100%` |
 | **89** | FX1 `K1` | `0–127` → `0–100%` |
 | **90** | FX1 `K2` | `0–127` → `0–100%` |
 | **92** | FX1 `K3` | `0–127` → `0–100%` |
 | **93** | FX1 `K4` | `0–127` → `0–100%` |
-| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Rings:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
+| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
 | **95** | FX1 Freeze (`OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
 
 ### FX2 (`HOME`, series after FX1; defaults to Reverb)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **100** | FX2 Algorithm (`PRESET`) | `0–11` (same table as **CC 87**, including `8` None, `9` Tape Delay, `10` Ring Mod, `11` Rings; default `7` = Reverb; clears Freeze; `4` Spectral and `11` Rings are each exclusive to one slot) |
+| **100** | FX2 Algorithm (`PRESET`) | `0–11` (same table as **CC 87**, including `8` None, `9` Tape Delay, `10` Ring Mod, `11` Ringy; default `7` = Reverb; clears Freeze; `4` Spectral and `11` Ringy are each exclusive to one slot) |
 | **91** | FX2 Mix (`SELECT`) | `0–127` → `0–100%` (standard Reverb Send CC; `0` bypasses Reverb/Distort) |
 | **96** | FX2 `K1` (Reverb Decay) | `0–127` → `0–100%` |
 | **97** | FX2 `K2` (Reverb Lo Damp) | `0–127` → `0–100%` |
 | **98** | FX2 `K3` (Reverb Hi Damp) | `0–127` → `0–100%` |
 | **99** | FX2 `K4` (Reverb Width) | `0–127` → `0–100%` |
-| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Rings:** `0–3` Model · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
+| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0–3` Model · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
 | **113** | FX2 Freeze (`OCT-`+`OCT+` on `HOME`) | `0–63` OFF, `64–127` ON |
 
 ### Arpeggiator, Generative & Drone (`ARP`)
@@ -141,7 +141,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | `9` | Plaity Chord | 4 | `22` | Plaity Six-Op 2 | 4 |
 | `10` | Plaity Noise | 4 | `23` | Plaity Six-Op 3 | 4 |
 | `11` | Plaity Particle | 4 | `24` | Sampler | 4 |
-| `12` | Plaity Bass Drum | 3 | `25` | Rings | 3 |
+| `12` | Plaity Bass Drum | 3 | `25` | Ringy | 3 |
 
 ### Modulation Destination Indices (CC 82 & CC 105 Drone)
 

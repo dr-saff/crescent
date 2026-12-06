@@ -6,9 +6,9 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ## Unreleased (Post-`v0.8.2`)
 
-- **Mutable Instruments Rings — Voice Engine (`OSC_RINGS`) & Stereo FX (`FX_RINGS`):**
-  - Ported the vendored MIT-licensed `rings` DSP (`resonator`, `string`, `fm_voice`, `resources`) with zero extra SRAM overhead by reusing the per-voice Plaits arena (3-voice poly cap) and the shared `fx_slot_t` union (exclusive to one FX slot, completing the **Plaits → Rings → Clouds** chain on FM-1).
-  - Four selectable models via `SELECT`/`ALGORITHM` or MIDI CC 25 / CC 94 / CC 101: `MODAL`, `SYMPATH` (sympathetic strings / 6-string Bryan Noll chord bank in FX), `STRING` (dispersed curved-bridge string), and `FM VOICE`, with vibrating harmonic string and concentric resonance ring visuals.
+- **Ringy (Mutable Instruments Rings) — Voice Engine (`OSC_RINGS`) & Stereo FX (`FX_RINGS`):**
+  - Ported the vendored MIT-licensed `rings` DSP (`resonator`, `string`, `fm_voice`, `resources`), branded **`RINGY`** in the UI for consistency with `PLAITY`, `CLOUDY`, `BEADY`, and `MARBLY`, with zero extra SRAM overhead by reusing the per-voice Plaits arena (3-voice poly cap) and the shared `fx_slot_t` union (exclusive to one FX slot, completing the **Plaity → Ringy → Cloudy** chain on FM-1).
+  - Four selectable models via `SELECT`/`ALGORITHM` or MIDI CC 25 / CC 94 / CC 101: `MODAL`, `SYMPATH` (sympathetic strings / 6-string Bryan Noll chord bank in FX), `STRING` (dispersed curved-bridge string), and `FM VOICE`, with vibrating harmonic strings and a flat-perspective 3D tilted planetary-rings visualizer around a glowing central sun.
 - **Gritty Tape Delay FX (`FX_TAPE_DELAY`):**
   - Dual-head stereo tape delay reusing the 96 KiB FX delay buffer (`0 B` extra SRAM) with smoothly slewed `TIME` (`FREE` `30–1000 ms` or tempo-`SYNC` `1/32–1/1` via `ALGORITHM`), soft-saturating `0–110%` self-oscillating `FEEDBACK`, combined wow/flutter/hiss/dropout/HF-erosion `WEAR`, `TONE`, `SELECT = MIX`, and an animated reel-to-reel visual.
 - **Stereo Ring Modulator FX (`FX_RING_MOD`):**

@@ -4,7 +4,7 @@
 
 # Crescent
 
-**Crescent** is a custom polyphonic synth firmware for the M-VAVE FM-1 built around a simple UI inspired by the OP-1 and Elektron boxes — one page per function, four knobs, no shift layer, no menu dive, and minimalistic live visuals. For sound it leans on Mutable Instruments Plaits (all 24 engines), Mutable Instruments Rings, and a flash sampler, a self-oscillating filter with overdrive, and two stereo FX slots running Clouds, Rings, Beads, Tape Delay, Ping Pong, Ring Mod, and Typhon-style distortion. On the sequencing side you get a 64-step chord sequencer feeding some slightly weird generative arps — a 64-step Turing Machine, a 64-step Marbles-style probability wheel, a Drone mode, and Raintree, which grows branching trees that rain down notes. By **Dr. Saff**.
+**Crescent** is a custom polyphonic synth firmware for the M-VAVE FM-1 built around a simple UI inspired by the OP-1 and Elektron boxes — one page per function, four knobs, no shift layer, no menu dive, and minimalistic live visuals. For sound it leans on Mutable Instruments Plaits (all 24 engines), Mutable Instruments Rings (**Ringy**), and a flash sampler, a self-oscillating filter with overdrive, and two stereo FX slots running Clouds, Ringy, Beads, Tape Delay, Ping Pong, Ring Mod, and Typhon-style distortion. On the sequencing side you get a 64-step chord sequencer feeding some slightly weird generative arps — a 64-step Turing Machine, a 64-step Marbles-style probability wheel, a Drone mode, and Raintree, which grows branching trees that rain down notes. By **Dr. Saff**.
 
 <p align="center">
   <img src="docs/img/screen.png" width="180" alt="Crescent Home screen" style="image-rendering: pixelated;" />
@@ -30,7 +30,7 @@
 
 - **26 Oscillator Engines (`SEL`):**
   - All 24 **Plaity** engines (homage to **Mutable Instruments Plaits**, running vendored Plaits v1.2 DSP — including the orange-bank DX7 6-op FM, Chiptune, Wave Terrain, String Machine, Phase Distortion, and VA VCF engines, with `K4 = AUX` mix)
-  - **Rings** physical-modeling resonator synth (vendored **Mutable Instruments Rings** DSP: `MODAL`, `SYMPATH`, `STRING`, and `FM VOICE` via `SELECT`/`ALGORITHM`; 3-voice cap)
+  - **Ringy** physical-modeling resonator synth (homage to **Mutable Instruments Rings**, running vendored Rings DSP: `MODAL`, `SYMPATH`, `STRING`, and `FM VOICE` via `SELECT`/`ALGORITHM`; 3-voice cap)
   - Flash-backed polyphonic **Sampler** (factory bank built in + browser **[Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)**; `SELECT` picks instrument from a fullscreen list; `K1`–`K4` set Start, Loop Start, Loop End, Crossfade)
 - **6-Mode Resonant Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with **self-oscillating resonance** (electric curve glow at high `RES`, plus **bipolar `-100%..+100%` resonance** on `COMB` and `NOTCH`), **split pre+post analogue overdrive** (`DRIVE` — warm pre-filter harmonics plus heavy post-filter asymmetric overdrive that screaming resonance feeds straight into), **bipolar envelope amount** (`SELECT`, `-100%..+100%`), and key tracking.
 - **Continuous-Shape ADSR + Portamento (`ENV`):** Smooth exponential → linear → logarithmic envelope shaping (`SELECT`, with 1 ms low-end resolution) and poly/mono/unison **Portamento / Glide** (`ALGORITHM`, `5 ms – 1.5 s`).
@@ -52,11 +52,11 @@
     - **Ping Pong** — tempo-synced stereo ping-pong delay
     - **Tape Delay** — gritty dual-head reel-to-reel tape delay (`FREE`/`SYNC`, slewed pitch-warble `TIME`, `0–110%` self-oscillating `FEEDBACK`, wow/flutter/hiss/erosion `WEAR`, `TONE`)
     - **Ring Mod** — audio-rate stereo ring modulator & vintage diode-bridge waveshaper (`FREE`/`TRACK`, sine → tri → diode `WAVE`, stereo quadrature `SPREAD`, `TONE`)
-    - **Rings** — vendored **Mutable Instruments Rings** stereo resonator FX (`MODAL`, `SYMPATH` 6-string chord bank, `STRING`, `FM VOICE`; exclusive to one slot — enabling **Plaits → Rings → Clouds**)
+    - **Ringy** — vendored **Mutable Instruments Rings** stereo resonator FX (`MODAL`, `SYMPATH` 6-string chord bank, `STRING`, `FM VOICE`; exclusive to one slot — enabling **Plaity → Ringy → Cloudy**)
 - **Controls without shift layers:**
   - `PRESET` (and list-backed `SELECT` menus) open a full-height list on the **first click without changing the current selection**, then step on subsequent clicks; the active page button stays lit and `SAVE` pulses slowly whenever the patch has unsaved edits.
   - `K1`–`K4` are always-visible performance dials with fine perceptual low-end tapers on depth, mix, drive, `PROB`, `DEJA VU`, and short envelope times.
-  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (ENV Portamento, Rings model, Distort curve, Tape Delay Free/Sync, Ring Mod Free/Track, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
+  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets secondary character (ENV Portamento, Ringy model, Distort curve, Tape Delay Free/Sync, Ring Mod Free/Track, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Steps cursor).
   - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** (on the active FX slot when on `FX` or `HOME`) without shifting octave.
 - **USB MIDI & 44.1 kHz Stereo USB Audio Recording (`CRESCENT FM-1`):** Full MIDI CC/PC/Transport control, automatic speaker mute while recording over USB (headphones unaffected), 4-voice Poly (3-voice cap on heaviest engines) / Mono / Unison x2 / Unison x3, live performance monitor (`GLO → PERF`), and dual-core audio rendering (Voices 0–2 on Core 1; FX1 + FX2 + offloaded Voice 3 + 10 Hz DC blocker on Core 2).
 
@@ -98,7 +98,7 @@ Crescent's app code is licensed under **MPL-2.0** ([LICENSE](LICENSE)). It stand
 - **[fm1-base](https://github.com/charlesvestal/fm1-base)** by **Charles Vestal** (MPL-2.0) — platform layer, host simulator, WebAssembly emulator, Web MIDI installer, and Firmware Hub tooling.
 - **[felucca-bsp](https://github.com/hugelton/felucca-bsp)** by **Leo Kuroshita / Hügelton Instruments** (MPL-2.0) — hardware BSP grown from Felucca.
 - **[Melodee](https://github.com/keremimo/melodee)** by **Kerem Kilic (`keremimo`)** (MPL-2.0 with permission) — second-core (`fm1_cpu1`), LZMA boot packing, and USB MIDI clock/transport.
-- **[Mutable Instruments Eurorack](https://github.com/pichenettes/eurorack)** by **Emilie Gillet** (MIT) — vendored unmodified `plaits`, `rings`, `clouds`, and `stmlib` DSP powering **Plaity** (24 engines), **Rings** (Voice + FX), and **Cloudy** (Reverb, Stretch, Looping Delay, Spectral), plus inspiration for **Cloudy Granular**, **Beady**, and **Marbly**.
+- **[Mutable Instruments Eurorack](https://github.com/pichenettes/eurorack)** by **Emilie Gillet** (MIT) — vendored unmodified `plaits`, `rings`, `clouds`, and `stmlib` DSP powering **Plaity** (24 engines), **Ringy** (Voice + FX), and **Cloudy** (Reverb, Stretch, Looping Delay, Spectral), plus inspiration for **Cloudy Granular**, **Beady**, and **Marbly**.
 - **[KARMA](https://github.com/eatyourgreensstudio-dotcom/karma-fm1)** (`eatyourgreensstudio-dotcom`) — placement-new / `stmlib::BufferAllocator` pattern for running `plaits` without `malloc` on `pi32v2` (pattern read for reference, independently implemented).
 - **Tom Whitwell / Music Thing Modular** — inspiration for the Turing shift-register sequencer.
 - **Dreadbox / Sinevibes** — inspiration for the 6-mode Distort FX.

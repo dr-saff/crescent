@@ -37,7 +37,7 @@
     the FM-1's SRAM and second-core budget).
   - **Rings** DSP (unmodified from `third_party/vendor/mutable-instruments/rings` + `stmlib`): its Modal
     Resonator, Karplus-Strong Sympathetic & Modulated String, Plucker, and Resonant FM Voice powering both
-    Crescent's **Rings** synth voice engine (`OSC_RINGS`) and **Rings** stereo FX slot (`FX_RINGS`) via
+    Crescent's **Ringy** synth voice engine (`OSC_RINGS`) and **Ringy** stereo FX slot (`FX_RINGS`) via
     `crescent/rings_wrap.cc` / `lib/rings_dsp.h`, placement-new'd into existing voice and FX workspaces with
     zero extra SRAM.
   - Inspiration for Crescent's original C99 homages **Cloudy Granular** (Clouds texture granulator), **Beady**
