@@ -343,52 +343,103 @@ static inline float fx_fast_sin01(float ph)
 }
 static inline float fx_tape_sat(float x)
 {
-    float b = fm_clampf(x + 0.06f * x * x, -3.0f, 3.0f);
+    float b = fm_clampf(x + 0.12f * x * x, -3.0f, 3.0f);
     return b * (27.0f + b * b) / (27.0f + 9.0f * b * b);
 }
-static void fx_tape_delay(fx_slot_t *s, float target, float fb_gain, float wear, float c_lp, float c_hp,
-                          float mix, float dry_l, float dry_r, float in_m,
+static inline float fx_tape_crunch(float x, float drive, float wear)
+{
+    /* Asymmetric magnetic bias saturation + oxide grit on the feedback path */
+    float d = x * drive;
+    float bias = (0.24f + 0.38f * wear) * d * fm_fabsf(d) * 0.35f;
+    float sat = fx_tape_sat(d + bias);
+    if (wear > 0.25f) {
+        float g = (wear - 0.25f) * (1.0f / 0.75f);
+        float steps = 20.0f - 13.0f * g; /* oxide grain -> crunchy lo-fi magnetic grit */
+        float q = fm_floorf(sat * steps + 0.5f) / steps;
+        sat += (q - sat) * (0.60f * g * g);
+    }
+    return sat / (1.0f + 0.70f * (drive - 1.0f));
+}
+static void fx_td_prep(uint8_t td_sync, float k0, float k1, float k2, float k3, float tempo_bpm,
+                       float *target, float *fb_gain, float *fb_drive, float *wear_out,
+                       float *c_lp, float *c_hp)
+{
+    float fbk = fm_clampf(k1, 0.0f, 1.0f);
+    float wear = fm_clampf(k2, 0.0f, 1.0f);
+    float tone = fm_clampf(k3, 0.0f, 1.0f);
+    float eff_tone = tone * (1.0f - 0.18f * wear);
+    float hp_tilt = tone > 0.50f ? ((tone - 0.50f) * 2.0f) : 0.0f;
+    *target = fx_td_time_s(td_sync, k0, tempo_bpm) * 44100.0f;
+    *fb_gain = fbk * (1.02f + 0.36f * fbk * fbk);
+    *fb_drive = 1.5f + 4.5f * fbk + 10.0f * wear * wear;
+    *wear_out = wear;
+    /* 2-pole wet LP sweeps ~310 Hz dark dub (0%) -> ~1.4 kHz warm tape (50%) -> open crisp (100%) */
+    *c_lp = 0.068f + 0.89f * eff_tone * eff_tone;
+    /* 1-pole HP removes rumble below 50% and sweeps up to ~2.1 kHz airy/radio tape past 50% */
+    *c_hp = 0.005f + 0.29f * hp_tilt * hp_tilt + 0.014f * wear;
+}
+static void fx_tape_delay(fx_slot_t *s, float target, float fb_gain, float fb_drive, float wear,
+                          float c_lp, float c_hp, float mix, float dry_l, float dry_r, float in_m,
                           float *l_out, float *r_out, float *wet_aud)
 {
-    float mod, back_l, back_r, tl, tr, hiss = 0.0f, fb_in, fb_filt, rec, wl, wr;
+    float mod, back_l, back_r, tl, tr, tl_d, tr_d, wl_f, wr_f, fb_in, out_g, dark_comp;
+    float hiss = 0.0f, crackle = 0.0f, fb_sig, rec, wl, wr;
     s->td_back += (target - s->td_back) * 0.00035f;
     s->td_wow_ph += 1.2471655e-5f; /* ~0.55 Hz wow */
     if (s->td_wow_ph >= 1.0f) s->td_wow_ph -= 1.0f;
-    s->td_flut_ph += 1.3151927e-4f; /* ~5.8 Hz flutter */
+    s->td_flut_ph += 1.5419501e-4f; /* ~6.8 Hz flutter */
     if (s->td_flut_ph >= 1.0f) s->td_flut_ph -= 1.0f;
 
     if (wear > 0.005f) {
-        float wow_d = wear * fm_clampf(s->td_back * 0.009f, 4.0f, 220.0f);
-        float flut_d = wear * wear * 22.0f;
+        float wow_d = wear * fm_clampf(s->td_back * 0.032f, 18.0f, 750.0f);
+        float flut_d = wear * wear * 65.0f;
         float n = fx_randf(s) * 2.0f - 1.0f;
+        float act = fm_clampf((s->env_in + s->env_wet) * 4.5f + 0.10f * wear, 0.0f, 1.0f);
         mod = fx_fast_sin01(s->td_wow_ph) * wow_d + fx_fast_sin01(s->td_flut_ph) * flut_d;
-        s->td_hiss_lp += 0.22f * (n - s->td_hiss_lp);
-        hiss = s->td_hiss_lp * (wear * wear * 0.010f)
-             * fm_clampf((s->env_in + s->env_wet) * 4.0f + 0.04f, 0.0f, 1.0f);
-        if (wear > 0.20f && (s->grain_rng & 0x7FFFu) < (uint32_t)(wear * wear * 16.0f))
-            s->td_drop_env *= (1.0f - 0.42f * wear);
-        s->td_drop_env += (1.0f - s->td_drop_env) * 0.0007f;
+        s->td_hiss_lp += 0.38f * (n - s->td_hiss_lp);
+        hiss = (n - s->td_hiss_lp) * (wear * wear * 0.042f) * act;
+        if (wear > 0.30f && (s->grain_rng & 0xFFFFu) < (uint32_t)(wear * wear * 24.0f))
+            crackle = (fx_randf(s) * 2.0f - 1.0f) * (0.16f * wear) * act;
+        if (wear > 0.25f && (s->grain_rng & 0xFFFFFu) < (uint32_t)(wear * wear * 55.0f))
+            s->td_drop_env *= (1.0f - 0.72f * wear);
+        s->td_drop_env += (1.0f - s->td_drop_env) * 0.00055f;
     } else {
         mod = 0.0f;
         s->td_drop_env = 1.0f;
     }
 
     back_l = fm_clampf(s->td_back + mod, 32.0f, (float)(FX_GRAIN_BUF_LEN - 8));
-    back_r = fm_clampf(s->td_back * 0.965f - mod * 0.6f, 32.0f, (float)(FX_GRAIN_BUF_LEN - 8));
+    back_r = fm_clampf(s->td_back * 0.962f - mod * 0.65f, 32.0f, (float)(FX_GRAIN_BUF_LEN - 8));
     tl = fx_grain_read(s, back_l);
     tr = fx_grain_read(s, back_r);
 
-    fb_in = tl * s->td_drop_env;
-    s->td_lp += c_lp * (fb_in - s->td_lp);
-    s->td_hp += c_hp * (s->td_lp - s->td_hp);
-    fb_filt = s->td_lp - s->td_hp;
+    tl_d = tl * s->td_drop_env;
+    tr_d = tr * s->td_drop_env;
 
-    rec = fx_tape_sat(in_m + fb_gain * fb_filt + hiss);
+    /* 2-pole LP + 1-pole HP tone stack on wet stereo outputs; gentler 1-pole LP + partial HP on
+     * feedback so dark dub & airy radio TONE both color repeat #1 strongly AND sustain self-oscillation.
+     * (Reuses inactive Ping-Pong/Ring-Mod filter states inside fx_slot_t: zero extra SRAM.) */
+    s->td_lp += c_lp * (tl_d - s->td_lp);
+    s->pp_lp[0] += c_lp * (s->td_lp - s->pp_lp[0]);
+    s->td_hp += c_hp * (s->pp_lp[0] - s->td_hp);
+    wl_f = s->pp_lp[0] - s->td_hp;
+
+    s->rm_lp[0] += c_lp * (tr_d - s->rm_lp[0]);
+    s->pp_lp[1] += c_lp * (s->rm_lp[0] - s->pp_lp[1]);
+    s->rm_lp[1] += c_hp * (s->pp_lp[1] - s->rm_lp[1]);
+    wr_f = s->pp_lp[1] - s->rm_lp[1];
+
+    /* Feedback crunch, hiss, crackle & magnetic head saturation */
+    fb_in = s->td_lp - s->td_hp * 0.55f;
+    fb_sig = fx_tape_crunch(fb_in, fb_drive, wear);
+    rec = fx_tape_sat(in_m * (1.0f + 0.55f * wear) + fb_gain * fb_sig + hiss + crackle);
     s->mem.grain_buf[s->grain_write] = (int16_t)(rec * 32767.0f);
     if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
 
-    wl = tl * s->td_drop_env + hiss * 0.5f;
-    wr = tr * s->td_drop_env - hiss * 0.5f;
+    dark_comp = c_lp < 0.25f ? ((0.25f - c_lp) * 3.8f) : 0.0f;
+    out_g = 1.25f + dark_comp + c_hp * 1.6f;
+    wl = wl_f * out_g + hiss * 0.72f + crackle * 0.55f;
+    wr = wr_f * out_g - hiss * 0.72f - crackle * 0.55f;
     *wet_aud = 0.5f * (fm_fabsf(wl) + fm_fabsf(wr));
     *l_out = dry_l + (wl - dry_l) * mix;
     *r_out = dry_r + (wr - dry_r) * mix;
@@ -647,6 +698,7 @@ static void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, fl
         s->td_hp = 0.0f;
         s->td_hiss_lp = 0.0f;
         s->td_drop_env = 1.0f;
+        s->rm_lp[0] = s->rm_lp[1] = 0.0f;
     }
     s->env_in = 0.0f;
     s->env_wet = 0.0f;
@@ -852,7 +904,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         int has_mod = (sl >= 0 || sd >= 0);
         float c_size = 0.0f, c_rate = 0.0f, c_back = 0.0f, c_pitch = 1.0f;
         float pp_target = 0.0f, pp_fb = 0.0f, pp_c = 0.5f, pp_w = 0.5f;
-        float td_target = 11025.0f, td_fb = 0.0f, td_wear = 0.0f, td_clp = 0.5f, td_chp = 0.015f;
+        float td_target = 11025.0f, td_fb = 0.0f, td_fb_drive = 1.15f, td_wear = 0.0f, td_clp = 0.5f, td_chp = 0.004f;
         uint8_t td_sync = (base_dist == TAPE_SYNC) ? TAPE_SYNC : TAPE_FREE;
         float rm_inc = 0.001f, rm_wave = 0.0f, rm_spread = 0.0f, rm_clp = 1.0f;
         uint8_t rm_track = (base_dist == RM_TRACK) ? RM_TRACK : RM_FREE;
@@ -883,15 +935,8 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             pp_c = 0.06f + 0.94f * tone * tone;
             pp_w = fm_clampf(base_k[3], 0.0f, 1.0f);
         } else if (fx_algo == FX_TAPE_DELAY) {
-            float fbk = fm_clampf(base_k[1], 0.0f, 1.0f);
-            float wear = fm_clampf(base_k[2], 0.0f, 1.0f);
-            float tone = fm_clampf(base_k[3], 0.0f, 1.0f);
-            float eff_tone = tone * (1.0f - 0.35f * wear);
-            td_target = fx_td_time_s(td_sync, base_k[0], tempo_bpm) * 44100.0f;
-            td_fb = fbk * (1.05f + 0.45f * fbk * fbk);
-            td_wear = wear;
-            td_clp = 0.10f + 0.85f * eff_tone * eff_tone;
-            td_chp = 0.008f + 0.008f * wear;
+            fx_td_prep(td_sync, base_k[0], base_k[1], base_k[2], base_k[3], tempo_bpm,
+                       &td_target, &td_fb, &td_fb_drive, &td_wear, &td_clp, &td_chp);
         } else if (fx_algo == FX_RING_MOD) {
             float hz = rm_track == RM_TRACK ? (track_hz * fx_rm_track_ratio(base_k[0])) : fx_rm_free_hz(base_k[0]);
             float tone = fm_clampf(base_k[3], 0.0f, 1.0f);
@@ -949,15 +994,8 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                         pp_c = 0.06f + 0.94f * tone * tone;
                         pp_w = fm_clampf(cur_k[3], 0.0f, 1.0f);
                     } else if (fx_algo == FX_TAPE_DELAY) {
-                        float fbk = fm_clampf(cur_k[1], 0.0f, 1.0f);
-                        float wear = fm_clampf(cur_k[2], 0.0f, 1.0f);
-                        float tone = fm_clampf(cur_k[3], 0.0f, 1.0f);
-                        float eff_tone = tone * (1.0f - 0.35f * wear);
-                        td_target = fx_td_time_s(td_sync, cur_k[0], tempo_bpm) * 44100.0f;
-                        td_fb = fbk * (1.05f + 0.45f * fbk * fbk);
-                        td_wear = wear;
-                        td_clp = 0.10f + 0.85f * eff_tone * eff_tone;
-                        td_chp = 0.008f + 0.008f * wear;
+                        fx_td_prep(td_sync, cur_k[0], cur_k[1], cur_k[2], cur_k[3], tempo_bpm,
+                                   &td_target, &td_fb, &td_fb_drive, &td_wear, &td_clp, &td_chp);
                     } else if (fx_algo == FX_RING_MOD) {
                         float hz = rm_track == RM_TRACK ? (track_hz * fx_rm_track_ratio(cur_k[0])) : fx_rm_free_hz(cur_k[0]);
                         float tone = fm_clampf(cur_k[3], 0.0f, 1.0f);
@@ -1003,7 +1041,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                 }
                 break;
             case FX_TAPE_DELAY:
-                fx_tape_delay(s, td_target, td_fb, td_wear, td_clp, td_chp, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
+                fx_tape_delay(s, td_target, td_fb, td_fb_drive, td_wear, td_clp, td_chp, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
                 if ((i & 7u) == 0u) {
                     fx_env_step(&s->env_in, fm_fabsf(in_m), 0.11f, 0.00176f);
                     fx_env_step(&s->env_wet, wet_aud, 0.105f, 0.00096f);
