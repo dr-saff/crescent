@@ -349,37 +349,30 @@ static void patch_apply_loaded(int n)
     const uint8_t *bank = sampler_active_bank();
     uint32_t n_inst = sampler_bank_n_inst(bank);
     plaits_k_stashed = 0;
-    if ((n != (int)sizeof patch && n != (int)PATCH_SIZE_V10 && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8 && n != (int)PATCH_SIZE_V7 &&
-         n != (int)PATCH_SIZE_V6 && n != (int)PATCH_SIZE_V5 && n != (int)PATCH_SIZE_V4 && n != (int)PATCH_SIZE_V3 &&
-         n != (int)PATCH_SIZE_V2 && n != (int)PATCH_SIZE_V1) ||
-        patch.magic != PATCH_MAGIC)
-        patch_defaults(&patch);
-    else {
-        if (n == (int)PATCH_SIZE_V1) lfo_steps_defaults(&patch); /* saved before STEPS LFO */
-        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2) reverb_defaults(&patch); /* saved before HOME reverb */
-        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3) fx2_defaults(&patch); /* saved before dual FX */
-        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 || n == (int)PATCH_SIZE_V4)
-            patch.portamento = 0.0f; /* saved before ENV KA portamento */
-        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 ||
-            n == (int)PATCH_SIZE_V4 || n == (int)PATCH_SIZE_V5)
-            patch.rings_model = RINGS_MODEL_MODAL; /* saved before OSC_RINGS */
-        if (n == (int)PATCH_SIZE_V1 || n == (int)PATCH_SIZE_V2 || n == (int)PATCH_SIZE_V3 ||
-            n == (int)PATCH_SIZE_V4 || n == (int)PATCH_SIZE_V5 || n == (int)PATCH_SIZE_V6)
-            gate_defaults(&patch); /* saved before ENV GATE */
-        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V10 && n != (int)PATCH_SIZE_V9 && n != (int)PATCH_SIZE_V8)
-            patch.lfo_mb_bias = 0.5f; /* saved before WARBLY LFO BIAS */
-        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V10 && n != (int)PATCH_SIZE_V9) {
-            patch.lfo_trig = 0;
-            patch.lfo_fade = 0.0f; /* saved before LFO FREE/TRIG & FADE */
+    {
+        static const uint16_t SZ[] = {
+            PATCH_SIZE_V1, PATCH_SIZE_V2, PATCH_SIZE_V3, PATCH_SIZE_V4, PATCH_SIZE_V5,
+            PATCH_SIZE_V6, PATCH_SIZE_V7, PATCH_SIZE_V8, PATCH_SIZE_V9, PATCH_SIZE_V10, (uint16_t)sizeof patch
+        };
+        int ok = 0, si;
+        for (si = 0; si < (int)(sizeof SZ / sizeof SZ[0]); si++) if (n == (int)SZ[si]) ok = 1;
+        if (!ok || patch.magic != PATCH_MAGIC) {
+            patch_defaults(&patch);
+        } else {
+            if (n < (int)PATCH_SIZE_V2) lfo_steps_defaults(&patch);
+            if (n < (int)PATCH_SIZE_V3) reverb_defaults(&patch);
+            if (n < (int)PATCH_SIZE_V4) fx2_defaults(&patch);
+            if (n < (int)PATCH_SIZE_V5) patch.portamento = 0.0f;
+            if (n < (int)PATCH_SIZE_V6) patch.rings_model = RINGS_MODEL_MODAL;
+            if (n < (int)PATCH_SIZE_V7) gate_defaults(&patch);
+            if (n < (int)PATCH_SIZE_V8) patch.lfo_mb_bias = 0.5f;
+            if (n < (int)PATCH_SIZE_V9) { patch.lfo_trig = 0; patch.lfo_fade = 0.0f; }
+            if (n < (int)PATCH_SIZE_V10) {
+                patch.fx_route = FXROUTE_SERIES; patch.fx_width = 0.5f; patch.fx2_width = 0.5f;
+                patch.lfo_sync = 0; patch.lfo_sync_div = LFOSYNC_4TH;
+            }
+            if (n < (int)sizeof patch) patch.sel_viz = 0;
         }
-        if (n != (int)sizeof patch && n != (int)PATCH_SIZE_V10) {
-            patch.fx_route = FXROUTE_SERIES;
-            patch.fx_width = 0.5f;
-            patch.fx2_width = 0.5f;
-            patch.lfo_sync = 0;
-            patch.lfo_sync_div = LFOSYNC_4TH;
-        }
-        if (n != (int)sizeof patch) patch.sel_viz = 0;
     }
     if (patch.sel_viz > 1u) patch.sel_viz = 0;
     if (patch.osc_algo >= N_OSC) patch.osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
@@ -3228,7 +3221,7 @@ static void draw_marbles(void)
     const int32_t px_l = 214, px_r = 228, py_top = 26, py_bot = 156;
     const int32_t iy0 = py_top + 1, iy1 = py_bot, ih = iy1 - iy0;
     const int32_t tile_x = px_l + 1, tile_w = (px_r - px_l) - 1;
-    const uint16_t COL_WHITE_KEY = RGB(108, 108, 116);
+    const uint16_t COL_WHITE_KEY = RGB(116, 112, 104); /* warm neutral grey matching Crescent palette */
     const marbles_t *m = &arp.mb;
     uint8_t L = m->length ? m->length : 1u;
     uint32_t now_ms = plat_ms();
@@ -4738,7 +4731,7 @@ static void draw_lfo_steps(void)
 
 static void draw_lfo_waveform(void)
 {
-    const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
+    const int32_t x0 = 8, y0 = CONTENT_Y0 + 18, x1 = 232, y1 = CONTENT_Y1;
     const int32_t n = 120;
     int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy, cursor_x, cursor_y;
     float amp = (float)(y1 - y0) / 2.4f;

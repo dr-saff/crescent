@@ -40,13 +40,13 @@ typedef struct {
     float t, hit;
 } pv_ctx_t;
 
-/* Out-of-line math wrappers keep -Oz Flash footprint tight across all 24 engines */
-static PV_NOINLINE float pv_sin(float x) { return fm_sinf(x); }
-static PV_NOINLINE float pv_cos(float x) { return fm_cosf(x); }
-static PV_NOINLINE float pv_exp(float x) { return fm_expf(x); }
-static PV_NOINLINE float pv_pow(float a, float b) { return fm_powf(a, b); }
-static PV_NOINLINE float pv_sqrt(float x) { return fm_sqrtf(x); }
-static PV_NOINLINE float pv_floor(float x) { return fm_floorf(x); }
+/* Direct fastmath.h mappings (-Oz already outlines shared fastmath helpers cleanly) */
+#define pv_sin   fm_sinf
+#define pv_cos   fm_cosf
+#define pv_exp   fm_expf
+#define pv_pow   fm_powf
+#define pv_sqrt  fm_sqrtf
+#define pv_floor fm_floorf
 static PV_NOINLINE float pv_lerp(float a, float b, float u) { return a + (b - a) * u; }
 static PV_NOINLINE float pv_frac(float x) { return x - pv_floor(x); }
 static PV_NOINLINE int32_t pv_irnd(float x) { return (int32_t)pv_floor(x + 0.5f); }
@@ -87,7 +87,8 @@ static PV_NOINLINE void pv_line_ex(int32_t x0, int32_t y0, int32_t x1, int32_t y
     int32_t sy = y0 < y1 ? 1 : -1;
     int32_t err = dx - dy, step = 0;
     for (;;) {
-        if (!dash || (step % 5) < 2) pv_pset(x0, y0, c);
+        if ((!dash || (step % 5) < 2) && (uint32_t)x0 < (uint32_t)PV_W && (uint32_t)y0 < (uint32_t)PV_H)
+            cv_pset(x0, PV_Y0 + y0, c);
         if (x0 == x1 && y0 == y1) break;
         {
             int32_t e2 = err * 2;
@@ -247,11 +248,16 @@ typedef struct { float x, y, z, p; } pv_p3_t;
 
 static PV_NOINLINE pv_p3_t pv_proj3(float x, float y, float z, float cx, float cy, float el)
 {
-    float c = pv_cos(el), s = pv_sin(el);
-    float y1 = y * c + z * s, z1 = -y * s + z * c;
-    float p = 270.0f / (270.0f - z1);
-    pv_p3_t r = { cx + x * p, cy + y1 * p, z1, p };
-    return r;
+    static float last_el = -99.0f, c_el = 1.0f, s_el = 0.0f;
+    float y1, z1, p;
+    if (el != last_el) { last_el = el; c_el = pv_cos(el); s_el = pv_sin(el); }
+    y1 = y * c_el + z * s_el;
+    z1 = -y * s_el + z * c_el;
+    p = 270.0f / (270.0f - z1);
+    {
+        pv_p3_t r = { cx + x * p, cy + y1 * p, z1, p };
+        return r;
+    }
 }
 
 /* ===================================================== 0. PLAITY VIRT AN === */
@@ -425,15 +431,15 @@ static void pv_grain(const pv_ctx_t *p)
 {
     float neck = 4.0f + p->k2 * 5.0f;
     int i, d, n;
-    int16_t sx[4] = {92, 148, 0, 0}, sy[4] = {38, 38, 75, 75};
-    pv_fillbox(64, 10, 112, 6, PV_YD, PV_Y);
-    pv_fillbox(64, 138, 112, 6, PV_YD, PV_Y);
+    int16_t sx[4] = {92, 148, 0, 0}, sy[4] = {42, 42, 78, 78};
+    pv_fillbox(64, 16, 112, 5, PV_YD, PV_Y);
+    pv_fillbox(64, 140, 112, 5, PV_YD, PV_Y);
     for (i = 0; i < 2; i++) {
         int32_t px = i ? 168 : 72;
-        pv_line(px, 16, px, 138, PV_GR);
-        pv_circ((float)px, 77.0f, 2.8f, PV_YD, 1);
-        pv_circ((float)px, 22.0f, 1.8f, PV_Y, 1);
-        pv_circ((float)px, 132.0f, 1.8f, PV_Y, 1);
+        pv_line(px, 21, px, 140, PV_GR);
+        pv_circ((float)px, 80.0f, 2.8f, PV_YD, 1);
+        pv_circ((float)px, 27.0f, 1.8f, PV_Y, 1);
+        pv_circ((float)px, 134.0f, 1.8f, PV_Y, 1);
     }
     for (d = 0; d < 2; d++) {
         int16_t xl[17], xr[17], yy[17];
@@ -442,25 +448,25 @@ static void pv_grain(const pv_ctx_t *p)
             float w = d ? pv_lerp(neck, 40.0f, pv_pow(u, 0.72f)) : pv_lerp(40.0f, neck, pv_pow(u, 1.4f));
             xl[i] = (int16_t)pv_irnd(PV_CX - w);
             xr[i] = (int16_t)pv_irnd(PV_CX + w);
-            yy[i] = (int16_t)pv_irnd(d ? pv_lerp(77.0f, 138.0f, u) : pv_lerp(16.0f, 77.0f, u));
+            yy[i] = (int16_t)pv_irnd(d ? pv_lerp(80.0f, 140.0f, u) : pv_lerp(21.0f, 80.0f, u));
         }
         pv_poly(xl, yy, 17, PV_GR, 0);
         pv_poly(xr, yy, 17, PV_GR, 0);
     }
     sx[2] = (int16_t)pv_irnd(PV_CX + neck * 0.7f);
     sx[3] = (int16_t)pv_irnd(PV_CX - neck * 0.7f);
-    pv_fill_poly(sx, sy, 4, RGB(34, 23, 5), PV_YD);
+    pv_fill_poly(sx, sy, 4, PV_YF, PV_YD);
     n = 7 + pv_irnd(p->k2 * 10.0f);
     for (i = 0; i < n; i++) {
         float ph = pv_frac(p->t * 0.26f + pv_hash(i * 19 + 5));
         float sp = (pv_hash(i * 31 + 11) - 0.5f) * (neck * 1.3f + ph * 8.0f);
-        pv_orb(PV_CX + sp, pv_lerp(74.0f, 122.0f, ph), ph > 0.85f ? 1.8f : 1.3f,
+        pv_orb(PV_CX + sp, pv_lerp(77.0f, 124.0f, ph), ph > 0.85f ? 1.8f : 1.3f,
                (p->k4 > 0.35f && (i % 5) == 0) ? PV_G : (ph < 0.2f ? PV_W_C : PV_Y), PV_YD, 0);
     }
     n = 3 + pv_irnd(p->k1 * 2.0f);
     for (i = 0; i < n; i++) {
         float rp = pv_frac(p->t * 0.28f + (float)i / (float)n);
-        pv_ell(PV_CX, 122.0f, 5.0f + rp * (24.0f + p->k3 * 10.0f + p->hit * 4.0f), 2.0f + rp * 8.0f,
+        pv_ell(PV_CX, 124.0f, 5.0f + rp * (24.0f + p->k3 * 10.0f + p->hit * 4.0f), 2.0f + rp * 8.0f,
                (i == 0 && p->k4 > 0.35f) ? PV_G : (rp < 0.35f ? PV_W_C : (rp < 0.7f ? PV_Y : PV_YD)), 0);
     }
 }
@@ -515,8 +521,8 @@ static void pv_string(const pv_ctx_t *p)
         float focus = fm_fabsf(u - p->k1);
         uint16_t col = (p->k4 > 0.35f && (i == 0 || i == 9 || i == 17)) ? PV_G
                      : (focus < 0.18f ? PV_W_C : (focus < 0.4f ? PV_Y : PV_YD));
-        pv_quad(xTop, 10.0f, midX, PV_CY, xBot, 144.0f, col);
-        if (focus < 0.14f) pv_quad(xTop + 1.0f, 10.0f, midX + 1.0f, PV_CY, xBot + 1.0f, 144.0f, col);
+        pv_quad(xTop, 20.0f, midX, 83.0f, xBot, 146.0f, col);
+        if (focus < 0.14f) pv_quad(xTop + 1.0f, 20.0f, midX + 1.0f, 83.0f, xBot + 1.0f, 146.0f, col);
     }
 }
 
@@ -624,7 +630,7 @@ static void pv_additive(const pv_ctx_t *p)
         if (h < 16) h = 16;
         topY = 102 - h;
         pv_line(ix, 102, ix - pw / 2, 92, PV_D); pv_line(ix, 102, ix + pw / 2, 92, PV_D);
-        pv_fillbox(ix - pw / 2, topY, pw, 92 - topY, en > 0.65f ? RGB(38, 28, 6) : PV_FILL, col);
+        pv_fillbox(ix - pw / 2, topY, pw, 92 - topY, en > 0.65f ? PV_YF : PV_FILL, col);
         pv_line(ix - pw / 2 + 1, 92, ix + pw / 2 - 1, 92, en > 0.55f ? PV_W_C : PV_Y);
     }
 }
@@ -658,14 +664,14 @@ static void pv_chord(const pv_ctx_t *p)
         if (!((BLK_MASK >> (s % 12)) & 1u)) { noteX[s] = (float)(14 + wi * 15) + 7.5f; wi++; }
         else noteX[s] = (float)(14 + wi * 15) - 0.5f;
     }
-    pv_dlinef(16.0f, 46.0f, 224.0f, 46.0f, PV_L);
+    pv_dlinef(16.0f, 50.0f, 224.0f, 50.0f, PV_L);
     for (i = 0; i < 24; i++) {
         float u = (float)i * (1.0f / 23.0f);
         float br = pv_pow(1.0f - u + 1e-4f, 2.2f - p->k3 * 1.75f);
-        int32_t h = pv_irnd(3.0f + br * (0.78f + 0.22f * pv_sin((float)i * 1.4f + p->k3 * 7.0f - p->t * 1.2f)) * (24.0f + p->hit * 6.0f));
-        int32_t x = pv_irnd(18.0f + (float)i * 8.9f), topY = 46 - h;
-        pv_line(x, 46, x, topY, h > 16 ? PV_YD : PV_D);
-        pv_rect(x - 1, topY - 1, 3, 2, (i == 0 && p->k4 > 0.35f) ? PV_G : (h > 20 ? PV_W_C : PV_Y));
+        int32_t h = pv_irnd(3.0f + br * (0.78f + 0.22f * pv_sin((float)i * 1.4f + p->k3 * 7.0f - p->t * 1.2f)) * (18.0f + p->hit * 4.0f));
+        int32_t x = pv_irnd(18.0f + (float)i * 8.9f), topY = 50 - h;
+        pv_line(x, 50, x, topY, h > 13 ? PV_YD : PV_D);
+        pv_rect(x - 1, topY - 1, 3, 2, (i == 0 && p->k4 > 0.35f) ? PV_G : (h > 16 ? PV_W_C : PV_Y));
     }
     for (i = 0; i < nn - 1; i++) {
         float x1 = noteX[sn[i]], x2 = noteX[sn[i + 1]], rx = fm_maxf(4.0f, fm_fabsf(x2 - x1) * 0.5f);
@@ -682,7 +688,7 @@ static void pv_chord(const pv_ctx_t *p)
                 int on = (int)((mask >> s) & 1u), isG = (on && s == notes[0] && p->k4 > 0.25f);
                 if (!blk) {
                     int32_t x = 14 + wi * 15;
-                    pv_fillbox(x, 84, 14, 58, on ? (isG ? PV_GF : RGB(44, 32, 4)) : RGB(11, 9, 6),
+                    pv_fillbox(x, 84, 14, 58, on ? (isG ? PV_GF : PV_YF) : PV_FILL,
                                on ? (isG ? PV_G : (p->hit > 0.35f ? PV_W_C : PV_Y)) : PV_D);
                     if (on) pv_rect(x + 3, 134, 8, 4, isG ? PV_G : PV_Y);
                     wi++;
@@ -698,8 +704,15 @@ static void pv_chord(const pv_ctx_t *p)
 /* V4-C Hybrid: Crescent-Moon Pixel Surf Horizon — reuses crescent_logo_bits for the moon! */
 static void pv_noise(const pv_ctx_t *p)
 {
-    int32_t cell = pv_irnd(13.0f - p->k1 * 10.0f), py, px, tTick = (int32_t)pv_floor(p->t * 6.0f);
+    int32_t cell = pv_irnd(13.0f - p->k1 * 10.0f), py, px, ci, ncols = 0, tTick = (int32_t)pv_floor(p->t * 6.0f);
+    float sinX[80], cosX[80];
     if (cell < 3) cell = 3;
+    for (px = 0; px < PV_W && ncols < 80; px += cell) {
+        float ax = (float)px * (FM_TWO_PI * 1.3f / 240.0f);
+        sinX[ncols] = pv_sin(ax);
+        cosX[ncols] = pv_cos(ax);
+        ncols++;
+    }
     for (py = 2; py < 46; py += cell) {
         for (px = 103; px < 137; px += cell) {
             int32_t lx = ((px + cell / 2 - 103) * CRESCENT_LOGO_W) / 34;
@@ -716,10 +729,12 @@ static void pv_noise(const pv_ctx_t *p)
     for (py = 48; py < PV_H; py += cell) {
         float d = (float)(py - 48) * (1.0f / 106.0f), z = 1.0f / (0.12f + d * 1.3f);
         float invPW = 1.0f / (16.0f + d * 56.0f), swBase = z * (2.5f + p->k3 * 2.1f) - p->t * 1.5f;
-        for (px = 0; px < PV_W; px += cell) {
+        float cz = pv_cos(z * 0.35f), sz = pv_sin(z * 0.35f);
+        float glGain = 0.6f + p->k2 * 0.45f + p->hit * 0.18f;
+        for (ci = 0, px = 0; ci < ncols; ci++, px += cell) {
             float gd = ((float)px - PV_CX) * invPW;
-            float sw = pv_sin(swBase + pv_sin((float)px * (FM_TWO_PI * 1.3f / 240.0f) + z * 0.35f) * 1.2f);
-            float v = sw * 0.65f + (1.0f / (1.0f + gd * gd)) * (0.6f + p->k2 * 0.45f + p->hit * 0.18f)
+            float sw = pv_sin(swBase + (sinX[ci] * cz + cosX[ci] * sz) * 1.2f);
+            float v = sw * 0.65f + (1.0f / (1.0f + gd * gd)) * glGain
                     + (pv_hash(px * 3 + py * 17 + tTick) - 0.5f) * 0.2f;
             if (v > 1.02f) pv_rect(px, py, cell, cell, PV_W_C);
             else if (v > 0.66f) pv_rect(px, py, cell, cell, (p->k4 > 0.42f && ((px + py) % (cell * 4)) == 0) ? PV_G : PV_Y);
@@ -774,7 +789,7 @@ static void pv_bass_dr(const pv_ctx_t *p)
     pv_linef(fx - 8.0f, 74.0f + ry, fx + 12.0f, 138.0f, PV_GR);
     pv_linef(bx + 4.0f, 74.0f + ry, bx - 12.0f, 138.0f, PV_D);
     pv_ell(fx, 76.0f, rx + 2.0f, ry + 2.0f, PV_Y, 0);
-    pv_ell(fx, 76.0f, rx, ry, RGB(13, 10, 6), 1);
+    pv_ell(fx, 76.0f, rx, ry, PV_FILL, 1);
     pv_ell(fx, 76.0f, rx, ry, p->hit > 0.3f ? PV_W_C : PV_Y, 0);
     for (i = 0; i < 8; i++) {
         float a = (float)i * (FM_PI * 0.25f);
@@ -845,7 +860,7 @@ static void pv_hihat(const pv_ctx_t *p)
         ys[i] = (int16_t)pv_irnd(yT - q * arch - pv_exp(-bd * bd) * bellH);
         ys[49 - i] = (int16_t)pv_irnd(yT + q * 8.5f);
     }
-    pv_fill_poly(xs, ys, 50, RGB(26, 19, 7), p->hit > 0.3f ? PV_W_C : PV_Y);
+    pv_fill_poly(xs, ys, 50, PV_FILL, p->hit > 0.3f ? PV_W_C : PV_Y);
     for (i = 0; i < dimples; i++) {
         float u = 0.14f + pv_hash(i * 17 + 3) * 0.72f, d = fm_fabsf(u - 0.5f) * 2.0f;
         pv_psetf(38.0f + u * 164.0f, yT - (1.0f - d * d) * arch * (0.2f + pv_hash(i * 29 + 7) * 0.65f),
@@ -1013,9 +1028,11 @@ static void pv_str_mch(const pv_ctx_t *p)
                      + pv_sin(u * FM_TWO_PI * (1.2f + p->k2 * 1.4f) + p->t * LCFG[li][4] + LCFG[li][5]) * LCFG[li][1]
                      + pv_cos(u * FM_TWO_PI * 2.5f - p->t * 0.22f + (float)li) * (6.0f + p->k3 * 8.0f);
             float rayH = lh * (0.8f + 0.275f * pv_sin(u * 14.0f + p->t * 0.8f + (float)li)) + p->hit * 8.0f;
-            int32_t iby = pv_irnd(by);
-            pv_line(x, iby, x, pv_irnd(by - rayH), ray);
-            pv_line(x, iby, x, pv_irnd(by - rayH * 0.32f), col);
+            int32_t iby = pv_irnd(by), rt = pv_irnd(by - rayH), rb = pv_irnd(by - rayH * 0.32f);
+            if (rt < 18) rt = 18;
+            if (rb < 18) rb = 18;
+            pv_line(x, iby, x, rt, ray);
+            pv_line(x, iby, x, rb, col);
             hx[idx] = (int16_t)x; hy[idx] = (int16_t)iby; idx++;
         }
         pv_poly(hx, hy, idx, (li == 2 && p->hit > 0.35f) ? PV_W_C : col, 0);
@@ -1090,9 +1107,12 @@ static PV_NOINLINE pv_p3_t pv_ring_pt(float ox, float oz, float r, float a, floa
 static PV_NOINLINE void pv_ring3(float ox, float oz, float r, float inc, float yaw, float el, uint16_t col)
 {
     int16_t xs[33], ys[33];
+    float si = pv_sin(inc), ci = pv_cos(inc), cy = pv_cos(yaw), sy = pv_sin(yaw);
     int s;
     for (s = 0; s <= 32; s++) {
-        pv_p3_t pr = pv_ring_pt(ox, oz, r, (float)s * (FM_TWO_PI * 0.03125f), inc, yaw, el);
+        float a = (float)s * (FM_TWO_PI * 0.03125f);
+        float x0 = pv_cos(a) * r, s0 = pv_sin(a) * r;
+        pv_p3_t pr = pv_proj3(ox + x0 * cy - s0 * ci * sy, s0 * si, oz + x0 * sy + s0 * ci * cy, PV_CX, PV_CY, el);
         xs[s] = (int16_t)pv_irnd(pr.x); ys[s] = (int16_t)pv_irnd(pr.y);
     }
     pv_poly(xs, ys, 33, col, 1);
