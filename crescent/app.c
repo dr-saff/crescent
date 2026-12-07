@@ -5480,6 +5480,8 @@ static void draw_fx_reverb(int slot)
     static const float TILT_K[MAX_R]   = { 0.08f,  0.85f, -0.92f,  0.52f, -0.68f,  0.98f, -0.40f};
     static const float BASE_YAW[MAX_R] = { 0.00f,  0.55f, -0.62f,  1.15f, -1.05f,  0.28f, -0.88f};
     static const float ORB_SPD[MAX_R]  = { 0.90f, -0.68f,  0.54f, -0.42f,  0.34f, -0.26f,  0.20f};
+    static float rev_orb_ph[2];
+    static uint32_t rev_orb_ms[2];
     const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     float decay   = fx_slot_k_eff(slot, 0);
@@ -5491,7 +5493,9 @@ static void draw_fx_reverb(int slot)
     float env_in  = fm_clampf(fs->env_in * 2.2f, 0.0f, 1.0f);
     float env_wet = fm_clampf(fs->env_wet * 2.4f, 0.0f, 1.0f);
     int live = (env_in > 0.02f || env_wet > 0.02f);
-    float t = (float)(plat_ms() % 120000u) * 0.001f;
+    uint32_t now_ms = plat_ms();
+    float dt_s = rev_orb_ms[slot] ? (float)(now_ms - rev_orb_ms[slot]) * 0.001f : 0.0f;
+    float t = (float)(now_ms % 120000u) * 0.001f;
     const float cos_cam = 0.9553f, sin_cam = 0.2955f, persp_d = 320.0f;
     /* High DECAY expands the satellite cloud well past the 240x240 screen limits */
     float reach = 0.40f + 0.60f * decay + 0.95f * decay * decay;
@@ -5504,6 +5508,10 @@ static void draw_fx_reverb(int slot)
     int32_t n_grain = 26 + (int32_t)fm_floorf((0.35f * decay + 0.65f * diff) * (float)(MAX_GRAINS - 26) + 0.5f);
     float r_rad[MAX_R], r_ci[MAX_R], r_si[MAX_R], r_cy[MAX_R], r_sy[MAX_R];
     int32_t k, i, pass;
+    rev_orb_ms[slot] = now_ms;
+    if (dt_s > 0.1f) dt_s = 0.1f;
+    rev_orb_ph[slot] += dt_s * (0.55f + 0.45f * (1.0f - decay * 0.4f));
+    if (rev_orb_ph[slot] > 10000.0f) rev_orb_ph[slot] -= 10000.0f;
     if (n_rings > MAX_R) n_rings = MAX_R;
 
     for (k = 0; k < n_rings; k++) {
@@ -5564,7 +5572,7 @@ static void draw_fx_reverb(int slot)
             int32_t rk = i % n_rings;
             float rad = r_rad[rk] * (0.86f + 0.22f * fx_hashf((uint32_t)(i * 23 + 5)));
             float spd = ORB_SPD[rk] * (0.65f + 0.55f * fx_hashf((uint32_t)(i * 31 + 11)));
-            float a = fx_hashf((uint32_t)(i * 41 + 3)) * FM_TWO_PI + t * spd * (0.55f + 0.45f * (1.0f - decay * 0.4f));
+            float a = fx_hashf((uint32_t)(i * 41 + 3)) * FM_TWO_PI + rev_orb_ph[slot] * spd;
             float x0 = rad * pv_cos(a), z0 = rad * pv_sin(a);
             float y_off = (fx_hashf((uint32_t)(i * 61 + 17)) * 2.0f - 1.0f) * y_spread * 0.78f;
             float y1 = -z0 * r_si[rk] + y_off, z1 = z0 * r_ci[rk];
@@ -5784,19 +5792,59 @@ static void draw_fx_beads(int slot)
     }
     u_time = 0.12f + wire_len * 0.76f;
 
-    /* Draw the sinuous wire spine in 72 smooth segments */
+    /* Draw the sinuous wire spine in 72 smooth segments with Plucked Wire Motion Blur (Style A) */
     {
-        uint16_t wcol = env_in > 0.05f ? C_GRAY : (mix > 0.12f ? C_DIM : C_LINE);
+        float blur_amp = env_in > 0.05f ? env_in * (4.5f + size01 * 4.5f) : 0.0f;
+        uint16_t wcol = env_in > 0.05f ? CR_WHITE : (mix > 0.12f ? C_DIM : C_LINE);
+        if (blur_amp > 0.50f) {
+            const uint16_t col_faint = RGB(46, 33, 0);
+            int32_t pu1 = 0, pl1 = 0, pg3 = 0, pbx = 0;
+            uint32_t tick = (uint32_t)fm_floorf(fx_in_phase[slot] * 24.0f);
+            for (i = 0; i <= 48; i++) {
+                float u = (float)i / 48.0f;
+                float env_u = fm_sinf(u * FM_PI);
+                int32_t bx, by;
+                beads_wire_pt(u, wire_len, fb, fx_in_phase[slot], 0.0f, &bx, &by);
+                {
+                    float e = blur_amp * env_u;
+                    int32_t u1 = clampi(by + (int32_t)fm_floorf(e * 0.90f + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                    int32_t l1 = clampi(by - (int32_t)fm_floorf(e * 0.90f + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                    int32_t g3 = clampi(by + (int32_t)fm_floorf(
+                        fm_cosf(u * FM_TWO_PI - fx_in_phase[slot] * 14.0f) * e * 0.70f + 0.5f),
+                        FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                    if (i > 0) {
+                        cv_line(pbx, pu1, bx, u1, col_faint);
+                        cv_line(pbx, pl1, bx, l1, col_faint);
+                        cv_line(pbx, pg3, bx, g3, CR_YELLOW_DIM);
+                    }
+                    pbx = bx; pu1 = u1; pl1 = l1; pg3 = g3;
+                }
+            }
+            /* Shimmer fuzz specks inside the pluck envelope */
+            for (i = 0; i < 24; i++) {
+                uint32_t h1 = ((uint32_t)i * 23u + tick) * 2654435761u;
+                uint32_t h2 = ((uint32_t)i * 41u + tick * 3u) * 2246822519u;
+                float u = 0.06f + (float)((h1 >> 8) & 0xFFFFu) * (0.88f / 65536.0f);
+                float r = (float)((h2 >> 8) & 0xFFFFu) * (2.0f / 65536.0f) - 1.0f;
+                int32_t bx, by, sy;
+                beads_wire_pt(u, wire_len, fb, fx_in_phase[slot], 0.0f, &bx, &by);
+                sy = clampi(by + (int32_t)fm_floorf(r * blur_amp * fm_sinf(u * FM_PI) + 0.5f),
+                            FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                fx_pset(bx, sy, (i & 3) == 0 ? CR_WHITE : CR_YELLOW_DIM);
+            }
+        }
         for (i = 0; i <= 72; i++) {
             int32_t x, y;
-            beads_wire_pt((float)i / 72.0f, wire_len, fb, fx_in_phase[slot], env_in, &x, &y);
+            beads_wire_pt((float)i / 72.0f, wire_len, fb, fx_in_phase[slot],
+                          blur_amp > 0.50f ? env_in * 0.28f : env_in, &x, &y);
+            y = clampi(y, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
             if (i > 0) cv_line(px, py, x, y, wcol);
             px = x; py = y;
         }
         /* End-cap ticks at u = 0 and u = 1 */
-        beads_wire_pt(0.0f, wire_len, fb, fx_in_phase[slot], env_in, &px, &py);
+        beads_wire_pt(0.0f, wire_len, fb, fx_in_phase[slot], 0.0f, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
-        beads_wire_pt(1.0f, wire_len, fb, fx_in_phase[slot], env_in, &px, &py);
+        beads_wire_pt(1.0f, wire_len, fb, fx_in_phase[slot], 0.0f, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
     }
 
@@ -6260,68 +6308,101 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         cv_line(x0, y_top - rail_pad, x1, y_top - rail_pad, C_DIM);
         cv_line(x0, y_top + span_y + rail_pad, x1, y_top + span_y + rail_pad, C_DIM);
 
-        /* Draw taut high-tension strings (zero slack sag; vibration extends under the transparent ramps to the bridges) */
+        /* Draw taut high-tension strings with Standing-Wave Spindle Blur (Style A):
+         * +/- harmonic spindle envelope + 2 flickering inner ghost strands + bright razor-taut core */
         for (s = 0; s < n_str; s++) {
             int32_t sy = y_top + (n_str > 1 ? (s * span_y) / (n_str - 1) : 0);
             float g_f = (n_str == 6)
                 ? ((1.0f - br) * 1.4f + ((float)s / 5.0f) * (0.9f - 0.45f * br))
                 : ((1.0f - br) * 1.8f);
             int32_t gauge = clampi(1 + (int32_t)fm_floorf(g_f + 0.5f), 1, 3);
-            /* Tight realistic transverse vibration amplitude (never loose/floppy) */
-            float max_a = (n_str == 6) ? 6.5f : (n_str == 1 ? 11.5f : 9.0f);
-            float amp = max_a * env * (0.28f + 0.72f * dp);
+            float max_a = (n_str == 6) ? 7.5f : (n_str == 1 ? 13.5f : 10.5f);
+            float amp = max_a * env * (0.30f + 0.70f * dp);
             float harm = (n_str == 6)
                 ? (1.0f + (float)((s + (int)(st * 4.9f)) % 4))
                 : (1.0f + fm_floorf(st * 4.2f));
             float over_mix = 0.14f + 0.58f * st;
-            /* High-tension rapid oscillation when plucked */
-            float ph1 = phase * (22.0f + 4.3f * (float)s) + (float)s * 1.35f;
-            float ph2 = ph1 * (1.7f + 0.35f * harm) + 0.9f;
-            float c1 = fm_cosf(ph1), c2 = fm_cosf(ph2);
+            int is_green = (n_str > 1 && (s & 1));
             uint16_t col = live
-                ? ((n_str > 1 && (s & 1)) ? CR_GREEN : (env > 0.45f || br > 0.72f ? CR_WHITE : CR_YELLOW))
+                ? (is_green ? CR_GREEN : (env > 0.45f || br > 0.72f ? CR_WHITE : CR_YELLOW))
                 : (br > 0.50f ? CR_YELLOW : (br > 0.18f ? CR_YELLOW_DIM : C_GRAY));
             uint16_t col_edge = live
-                ? ((n_str > 1 && (s & 1)) ? CR_GREEN_DIM : CR_YELLOW_DIM)
+                ? (is_green ? CR_GREEN_DIM : CR_YELLOW_DIM)
                 : (br > 0.50f ? CR_YELLOW_DIM : C_DIM);
-            uint16_t col_ghost = (n_str > 1 && (s & 1)) ? CR_GREEN_DIM : CR_YELLOW_DIM;
-            int32_t px = bx0, py = sy, pgy = sy;
-            int ghost = live && amp > 1.1f;
+            uint16_t col_mid = is_green ? CR_GREEN_DIM : CR_YELLOW_DIM;
+            uint16_t col_faint = is_green ? RGB(18, 44, 24) : RGB(46, 33, 0);
 
-            for (i = 0; i <= 48; i++) {
-                int32_t x = bx0 + (i * bw) / 48;
-                float u = bw > 0 ? (float)(x - bx0) / (float)bw : 0.0f;
-                float defl = 0.0f;
-                if (live && i > 0 && i < 48) {
-                    /* Smooth tension envelope all the way to the bridges, attenuated (not frozen!) under the ramps */
-                    float dist_l = (float)(x - bx0);
-                    float dist_r = (float)(bx1 - x);
-                    float edge_d = dist_l < dist_r ? dist_l : dist_r;
-                    float ramp_att = 1.0f;
-                    if (pad_w > 0 && edge_d < (float)pad_w) {
-                        float r01 = edge_d / (float)pad_w;
-                        ramp_att = 0.32f + 0.68f * r01; /* visibly vibrating ends underneath the transparent ramp */
+            /* Outer standing-wave spindle envelope + 2 flickering inner ghost filaments */
+            if (live && amp > 0.55f) {
+                float osc_a = 0.88f + 0.12f * fm_sinf(phase * (64.0f + (float)s * 7.0f));
+                float osc_b = fm_sinf(phase * (53.0f + (float)s * 5.7f) + (float)s * 1.4f);
+                float osc_c = fm_cosf(phase * (71.0f + (float)s * 6.3f) + (float)s * 2.1f);
+                int32_t px = bx0, pu1 = sy, pl1 = sy, pm1 = sy, pm2 = sy;
+                for (i = 0; i <= 48; i++) {
+                    int32_t x = bx0 + (i * bw) / 48;
+                    float u = bw > 0 ? (float)(x - bx0) / (float)bw : 0.0f;
+                    float e = 0.0f;
+                    if (i > 0 && i < 48) {
+                        float dist_l = (float)(x - bx0);
+                        float dist_r = (float)(bx1 - x);
+                        float edge_d = dist_l < dist_r ? dist_l : dist_r;
+                        float ramp_att = (pad_w > 0 && edge_d < (float)pad_w)
+                            ? (0.34f + 0.66f * (edge_d / (float)pad_w)) : 1.0f;
+                        float win = fm_sinf(u * FM_PI);
+                        float hw = fm_fabsf(fm_sinf(u * harm * FM_PI));
+                        e = amp * ramp_att * ((1.0f - over_mix * 0.65f) * win + over_mix * 0.65f * hw * win);
                     }
                     {
-                        float win = fm_sinf(u * FM_PI);
-                        float w1 = win * c1;
-                        float w2 = fm_sinf(u * harm * FM_PI) * c2;
-                        float buzz = br > 0.35f ? (0.20f * (br - 0.35f) * fm_sinf(u * (6.0f + 4.0f * st) * FM_PI) * c2) : 0.0f;
-                        defl = amp * ramp_att * win * ((1.0f - over_mix) * w1 + over_mix * w2 + buzz);
+                        int32_t u1 = clampi(sy - (int32_t)fm_floorf(e * osc_a + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        int32_t l1 = clampi(sy + (int32_t)fm_floorf(e * osc_a + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        int32_t m1 = clampi(sy + (int32_t)fm_floorf(
+                            e * 0.62f * osc_b * (0.55f + 0.45f * fm_sinf(u * harm * FM_PI)) + 0.5f),
+                            FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        int32_t m2 = clampi(sy - (int32_t)fm_floorf(
+                            e * 0.52f * osc_c * (0.55f + 0.45f * fm_sinf(u * (harm + 1.0f) * FM_PI)) + 0.5f),
+                            FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        if (i > 0) {
+                            cv_line(px, pu1, x, u1, col_faint);
+                            cv_line(px, pl1, x, l1, col_faint);
+                            cv_line(px, pm1, x, m1, col_mid);
+                            cv_line(px, pm2, x, m2, col_faint);
+                        }
+                        px = x; pu1 = u1; pl1 = l1; pm1 = m1; pm2 = m2;
                     }
                 }
-                {
-                    int32_t y = clampi(sy + (int32_t)fm_floorf(defl + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                    int32_t gy = clampi(sy + (int32_t)fm_floorf(-defl * 0.80f + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                    if (i > 0) {
-                        if (ghost) cv_line(px, pgy, x, gy, col_ghost);
-                        if (gauge >= 2) cv_line(px, py + 1, x, y + 1, col_edge);
-                        if (gauge >= 3) cv_line(px, py - 1, x, y - 1, col_edge);
-                        cv_line(px, py, x, y, col);
-                        if (gauge >= 2 && (i & 3) == 0 && !live)
-                            fx_pset(x, y, br > 0.35f ? CR_WHITE : C_GRAY); /* taut wound-string sheen */
+            }
+
+            /* Razor-taut vibrating core drawn crisp on top of the spindle blur */
+            {
+                float core_osc = fm_sinf(phase * (82.0f + (float)s * 9.3f));
+                float core_harm = st > 0.55f ? harm : 1.0f;
+                int32_t cpx = bx0, cpy = sy;
+                for (i = 0; i <= 48; i++) {
+                    int32_t x = bx0 + (i * bw) / 48;
+                    float u = bw > 0 ? (float)(x - bx0) / (float)bw : 0.0f;
+                    float defl = 0.0f;
+                    if (live && i > 0 && i < 48) {
+                        float dist_l = (float)(x - bx0);
+                        float dist_r = (float)(bx1 - x);
+                        float edge_d = dist_l < dist_r ? dist_l : dist_r;
+                        float ramp_att = (pad_w > 0 && edge_d < (float)pad_w)
+                            ? (0.34f + 0.66f * (edge_d / (float)pad_w)) : 1.0f;
+                        float win = fm_sinf(u * FM_PI);
+                        float hw = fm_fabsf(fm_sinf(u * harm * FM_PI));
+                        float e = amp * ramp_att * ((1.0f - over_mix * 0.65f) * win + over_mix * 0.65f * hw * win);
+                        defl = e * 0.24f * core_osc * fm_sinf(u * FM_PI * core_harm);
                     }
-                    px = x; py = y; pgy = gy;
+                    {
+                        int32_t y = clampi(sy + (int32_t)fm_floorf(defl + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        if (i > 0) {
+                            if (gauge >= 2) cv_line(cpx, cpy + 1, x, y + 1, col_edge);
+                            if (gauge >= 3) cv_line(cpx, cpy - 1, x, y - 1, col_edge);
+                            cv_line(cpx, cpy, x, y, col);
+                            if (gauge >= 2 && (i & 3) == 0 && !live)
+                                fx_pset(x, y, br > 0.35f ? CR_WHITE : C_GRAY); /* taut wound-string sheen */
+                        }
+                        cpx = x; cpy = y;
+                    }
                 }
             }
         }
