@@ -831,7 +831,7 @@ static void pv_modal(const pv_ctx_t *p)
         for (j = N_ARC; j >= 0; j--) { bodyX[bn] = arcX[j]; bodyY[bn] = arcY[j]; bn++; }
     }
     for (j = M_SIL; j >= 0; j--) { bodyX[bn] = s2X[j]; bodyY[bn] = s2Y[j]; bn++; }
-    pv_fill_poly(bodyX, bodyY, bn, PV_FILL, PV_FILL);
+    pv_fill_poly(bodyX, bodyY, bn, PV_BG, PV_BG);
 
     /* 3. Subtle exterior contour ribs (front-facing hemisphere only) */
     for (r = 1; r <= 3; r++) {
