@@ -136,7 +136,7 @@ static inline int sampler_bank_valid(const uint8_t *bank, uint32_t max_bytes)
     const sampler_inst_t *insts;
     const sampler_zone_t *zones;
     uint32_t tbl_bytes, i;
-    if (!bank || max_bytes < sizeof(sampler_bank_hdr_t)) return 0;
+    if (!bank || ((uintptr_t)bank & 3u) != 0u || max_bytes < sizeof(sampler_bank_hdr_t)) return 0;
     h = (const sampler_bank_hdr_t *)bank;
     if (h->magic != SAMPLER_BANK_MAGIC || h->version != SAMPLER_BANK_VER) return 0;
     if (h->n_inst == 0u || h->n_inst > SAMPLER_MAX_INST || h->n_zones == 0u) return 0;

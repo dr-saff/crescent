@@ -468,7 +468,7 @@ def write_c_header(blob: bytes, out_h: str):
         f.write("#pragma once\n")
         f.write("#include <stdint.h>\n\n")
         f.write(f"#define CRESCENT_FACTORY_BANK_BYTES {len(blob)}u\n\n")
-        f.write("static const uint8_t CRESCENT_FACTORY_BANK[CRESCENT_FACTORY_BANK_BYTES] = {\n")
+        f.write("static const uint8_t __attribute__((aligned(4))) CRESCENT_FACTORY_BANK[CRESCENT_FACTORY_BANK_BYTES] = {\n")
         for i in range(0, len(blob), 16):
             chunk = blob[i:i + 16]
             f.write("    " + ",".join(f"0x{b:02X}" for b in chunk) + ",\n")

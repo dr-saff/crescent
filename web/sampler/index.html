@@ -1954,7 +1954,7 @@ input[type="range"].white::-webkit-slider-thumb { background: var(--text); }
       "",
       `#define CRESCENT_FACTORY_BANK_BYTES ${bin.length}u`,
       "",
-      "static const uint8_t CRESCENT_FACTORY_BANK[CRESCENT_FACTORY_BANK_BYTES] = {"
+      "static const uint8_t __attribute__((aligned(4))) CRESCENT_FACTORY_BANK[CRESCENT_FACTORY_BANK_BYTES] = {"
     ];
     for (let i = 0; i < bin.length; i += 16) {
       const slice = Array.from(bin.slice(i, i + 16), (b) => "0x" + b.toString(16).toUpperCase().padStart(2, "0"));

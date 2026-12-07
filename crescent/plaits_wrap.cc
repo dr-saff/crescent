@@ -252,7 +252,21 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
         for (uint32_t i = 0; i < n; i++) out[i] = 0.0f;
         return;
     }
-    v->active->Render(p, out, aux, (size_t)n, &enveloped);
+    if (v->active_type >= PLAITS_SIX_OP_1 && v->active_type <= PLAITS_SIX_OP_3 && n > 12u) {
+        // SixOpEngine::Render runs staggered 2-voice blocks of size*2 inside a 4*kMaxBlockSize (96-float)
+        // temp_buffer_ where buffers[2]=temp+2*(size*2); chunking to <=12 (real Plaits kBlockSize) keeps
+        // buffers[2] at temp+48..71 instead of overflowing into acc_buffer_ at temp+96..143.
+        uint32_t off = 0u;
+        while (off < n) {
+            uint32_t chunk = n - off;
+            if (chunk > 12u) chunk = 12u;
+            v->active->Render(p, out + off, aux + off, (size_t)chunk, &enveloped);
+            p.trigger &= ~TRIGGER_RISING_EDGE;
+            off += chunk;
+        }
+    } else {
+        v->active->Render(p, out, aux, (size_t)n, &enveloped);
+    }
     {
         float gain = kEngineGain[v->active_type];
         if (aux_mix01 <= 0.0f) {
@@ -263,4 +277,78 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
                 out[i] = fast_soft_limit((out[i] + aux[i] * aux_mix01) * gain);
         }
     }
+}
+
+extern "C" float plaits_wavshp_sample(float phase01, float timbre, float morph, float harm, float aux_mix)
+{
+    // Exact WaveshapingEngine transfer: skewed triangle slope -> 4-table waveshaper (harm) -> wavefolder (timbre)
+    float ph = phase01 - fm_floorf(phase01);
+    float pw = morph * 0.45f + 0.5f;
+    float slope = (ph < pw) ? (2.0f * ph / pw - 1.0f) : (1.0f - 2.0f * (ph - pw) / (1.0f - pw));
+    float tri = (ph < 0.5f) ? (4.0f * ph - 1.0f) : (3.0f - 4.0f * ph);
+    float shape = harm * 3.9999f;
+    int si = (int)shape;
+    float sf = shape - (float)si;
+    if (si < 0) si = 0;
+    if (si > 3) si = 3;
+    const int16_t *t1 = lookup_table_i16_table[si];
+    const int16_t *t2 = lookup_table_i16_table[si + 1];
+    float ws = 127.0f * slope + 128.0f;
+    int wi = ((int)ws) & 255;
+    float wf = ws - (float)(int)ws;
+    float x = ((float)t1[wi] + ((float)t1[wi + 1] - (float)t1[wi]) * wf) * (1.0f / 32768.0f);
+    float y = ((float)t2[wi] + ((float)t2[wi + 1] - (float)t2[wi]) * wf) * (1.0f / 32768.0f);
+    float mix = x + (y - x) * sf;
+    float wf_gain = 0.03f + 0.46f * timbre;
+    float idx = mix * wf_gain + 0.5f;
+    if (idx < 0.0f) idx = 0.0f;
+    if (idx > 0.999f) idx = 0.999f;
+    float fi_f = idx * 512.0f;
+    int fi = (int)fi_f;
+    float ff = fi_f - (float)fi;
+    float fold = lut_fold[1 + fi] + (lut_fold[2 + fi] - lut_fold[1 + fi]) * ff;
+    if (aux_mix <= 0.005f) return fold;
+    float fold2 = -(lut_fold_2[1 + fi] + (lut_fold_2[2 + fi] - lut_fold_2[1 + fi]) * ff);
+    float sine = fm_sinf((tri * 0.25f + 0.5f) * FM_TWO_PI);
+    float ot = timbre * (2.0f - timbre);
+    float aux = sine + (fold2 - sine) * ot * (2.0f - ot);
+    return fast_soft_limit((fold + aux * aux_mix) * 0.85f);
+}
+
+static inline float wavtbl_read_one(int x, int y, int bank, float ph)
+{
+    int i = bank * 64 + y * 8 + x;
+    int w = (bank == 3) ? ((i * 101) % 192) : i;
+    if (w < 0) w = 0;
+    if (w >= 192) w = 191;
+    const int16_t *tbl = wav_integrated_waves + (size_t)w * 132u;
+    float pos = ph * 128.0f;
+    int idx = ((int)pos) & 127;
+    float f = pos - (float)(int)pos;
+    // wav_integrated_waves stores cumulative sums: first difference recovers the exact 128-pt waveform
+    float s0 = (float)(tbl[idx + 1] - tbl[idx]);
+    float s1 = (float)(tbl[idx + 2] - tbl[idx + 1]);
+    return (s0 + (s1 - s0) * f) * (1.0f / 2600.0f);
+}
+
+extern "C" float plaits_wavtbl_sample(float phase01, float bank_k, float row_k, float col_k)
+{
+    float ph = phase01 - fm_floorf(phase01);
+    float z = bank_k * 3.999f;
+    int zi = (int)z;
+    if (zi < 0) zi = 0;
+    if (zi > 3) zi = 3;
+    float x = col_k * 6.999f, y = row_k * 6.999f;
+    int xi = (int)x, yi = (int)y;
+    float xf = x - (float)xi, yf = y - (float)yi;
+    if (xi < 0) { xi = 0; xf = 0.0f; } else if (xi > 6) { xi = 6; xf = 1.0f; }
+    if (yi < 0) { yi = 0; yf = 0.0f; } else if (yi > 6) { yi = 6; yf = 1.0f; }
+    float a = wavtbl_read_one(xi, yi, zi, ph);
+    float b = wavtbl_read_one(xi + 1, yi, zi, ph);
+    float c = wavtbl_read_one(xi, yi + 1, zi, ph);
+    float d = wavtbl_read_one(xi + 1, yi + 1, zi, ph);
+    float top = a + (b - a) * xf;
+    float bot = c + (d - c) * xf;
+    float v = top + (bot - top) * yf;
+    return fast_soft_limit(v);
 }

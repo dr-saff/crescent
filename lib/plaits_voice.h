@@ -85,6 +85,12 @@ void plaits_voice_set_params(void *storage, float timbre01, float morph01, float
  * oscillators have no aux signal and don't call this. */
 void plaits_voice_render(void *storage, float *out, uint32_t n, float aux_mix01);
 
+/* Direct Flash LUT readouts for Plaity live visuals (0 B extra ROM/RAM):
+ * - plaits_wavshp_sample: exact WaveshapingEngine waveshaper+wavefolder+aux output at phase01 (0..1)
+ * - plaits_wavtbl_sample: exact WavetableEngine bank/row/col waveform sample from wav_integrated_waves */
+float plaits_wavshp_sample(float phase01, float timbre, float morph, float harm, float aux_mix);
+float plaits_wavtbl_sample(float phase01, float bank_k, float row_k, float col_k);
+
 #ifdef __cplusplus
 }
 #endif
