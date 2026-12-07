@@ -1878,10 +1878,12 @@ def build_web():
                            ["-O2", "-std=c++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-w",
                             "-DTEST", "-DPLAT_HOST", "-DPLAT_WEB"], emu / "cxx", cxx_inc)
     parts = emu_parts()
+    _emv = re.search(r"(\d+)\.(\d+)\.(\d+)", subprocess.run(["emcc", "--version"], capture_output=True, text=True).stdout)
+    _stk = "-sTOTAL_STACK=1048576" if (_emv and tuple(int(g) for g in _emv.groups()) < (3, 1, 27)) else "-sSTACK_SIZE=1048576"
     link_flags = ["-O2", "-DPLAT_HOST", "-DPLAT_WEB", *opt_flags(), *(f"-DFM1B_EMU_{p.upper()}=1" for p in parts),
                   *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))),
                   *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []), *["-DFM1B_WIFI=1"] * WIFI,
-                  *wf, "--no-entry", "-sSTANDALONE_WASM", "-sSTACK_SIZE=1048576", "-sINITIAL_MEMORY=33554432",
+                  *wf, "--no-entry", "-sSTANDALONE_WASM", _stk, "-sINITIAL_MEMORY=33554432",
                   "-sFILESYSTEM=0", "-o", str(emu / "app.wasm")]
     web_link_files = [str(f) for u in CONF.get("web_link", []) for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[")
                                                                         else [APP / u])]
@@ -2026,7 +2028,9 @@ def build_rfm1():
                            [*feats, "-O2", "-std=c++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-w",
                             "-DTEST", "-DPLAT_HOST", "-DPLAT_WEB", "-DPLAT_RFM1"], out / "cxx", cxx_inc)
     wasm = out / "app.wasm"
-    link_flags = [*feats, "-O2", "--no-entry", "-sSTANDALONE_WASM", "-sFILESYSTEM=0", "-sSTACK_SIZE=1048576",
+    _emv = re.search(r"(\d+)\.(\d+)\.(\d+)", subprocess.run(["emcc", "--version"], capture_output=True, text=True).stdout)
+    _stk = "-sTOTAL_STACK=1048576" if (_emv and tuple(int(g) for g in _emv.groups()) < (3, 1, 27)) else "-sSTACK_SIZE=1048576"
+    link_flags = [*feats, "-O2", "--no-entry", "-sSTANDALONE_WASM", "-sFILESYSTEM=0", _stk,
                   f"-sINITIAL_MEMORY={mem << 20}", "-sALLOW_MEMORY_GROWTH=0", "-o", str(wasm)]
     if cxx_objs:
         rfm1_o = out / "rfm1.o"
