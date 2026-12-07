@@ -61,11 +61,73 @@ void fx_set_track_note(fx_state_t *fx, int note)
     }
 }
 
+/* Symmetric fine sub-semitone detune steps around 0 (±5c, ±12c, ±25c, ±50c).
+ * Encoded in int8_t fx_pitch as ±101..±104 so existing -24..+24 whole-semitone presets & MIDI CCs stay compatible. */
+static const float FX_FINE_ST[4] = {0.05f, 0.12f, 0.25f, 0.50f};
+
+int fx_pitch_valid(int8_t code)
+{
+    int c = (int)code;
+    if (c >= -24 && c <= 24) return 1;
+    return (c >= 101 && c <= 104) || (c <= -101 && c >= -104);
+}
+
+float fx_pitch_to_st(int8_t code)
+{
+    int c = (int)code;
+    if (c >= 101 && c <= 104) return FX_FINE_ST[c - 101];
+    if (c <= -101 && c >= -104) return -FX_FINE_ST[(-c) - 101];
+    if (c < -24) c = -24;
+    if (c > 24) c = 24;
+    return (float)c;
+}
+
+static int fx_pitch_to_idx(int8_t code)
+{
+    int c = (int)code;
+    if (c >= -24 && c <= -1) return c + 24;          /* 0..23 -> -24..-1 st */
+    if (c <= -101 && c >= -104) return 28 + (c + 100); /* 24..27 -> -50c..-5c */
+    if (c == 0) return 28;                           /* 28 -> 0 st */
+    if (c >= 101 && c <= 104) return 28 + (c - 100); /* 29..32 -> +5c..+50c */
+    if (c >= 1 && c <= 24) return 32 + c;            /* 33..56 -> +1..+24 st */
+    return 28;
+}
+
+int8_t fx_pitch_step(int8_t cur, int32_t delta)
+{
+    int idx = fx_pitch_to_idx(cur) + (int)delta;
+    if (idx < 0) idx = 0;
+    if (idx > 56) idx = 56;
+    if (idx < 24) return (int8_t)(idx - 24);
+    if (idx < 28) return (int8_t)(-(28 - idx) - 100);
+    if (idx == 28) return 0;
+    if (idx <= 32) return (int8_t)((idx - 28) + 100);
+    return (int8_t)(idx - 32);
+}
+
+float fx_pitch_norm01(int8_t code)
+{
+    return (float)fx_pitch_to_idx(code) * (1.0f / 56.0f);
+}
+
 float fx_rings_tune_st(float k3)
 {
     float k = fm_clampf(k3, 0.0f, 1.0f);
-    if (k >= 0.49f && k <= 0.51f) return 0.0f; /* clean noon detent for exact unison */
-    return (k - 0.5f) * 48.0f; /* -24 .. +24 semitones */
+    float d = k - 0.5f;
+    float ad = d < 0.0f ? -d : d;
+    float sign = d < 0.0f ? -1.0f : 1.0f;
+    if (ad <= 0.01f) return 0.0f; /* clean noon detent for exact unison */
+    /* 4 clicks each side of noon (0.02..0.08): smooth sub-semitone detune ±5c, ±12c, ±25c, ±50c;
+     * 5th click (0.10) lands cleanly on ±1.0 ST, then linear to ±24.0 ST at extremes. */
+    if (ad <= 0.10f) {
+        static const float KNOTS[6] = {0.0f, 0.05f, 0.12f, 0.25f, 0.50f, 1.00f};
+        float u = ad * 50.0f; /* 0.02 per click -> 0..5 */
+        int idx = (int)u;
+        float f = u - (float)idx;
+        if (idx >= 5) return sign * 1.0f;
+        return sign * (KNOTS[idx] + (KNOTS[idx + 1] - KNOTS[idx]) * f);
+    }
+    return sign * (1.0f + (ad - 0.10f) * (23.0f / 0.40f)); /* ±1 .. ±24 semitones */
 }
 
 /* Dreadbox Typhon / Sinevibes FX1-inspired Distortion & Bit Crush suite:
@@ -464,7 +526,7 @@ float fx_rm_free_hz(float k0)
 }
 float fx_rm_track_ratio(float k0)
 {
-    return 0.25f * fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 4.0f); /* 0.25x .. 4.0x */
+    return fm_exp2f(fx_rings_tune_st(k0) * (1.0f / 12.0f)); /* 0.25x .. 4.0x, fine cents around 1.00x */
 }
 static inline float fx_rm_diode(float a)
 {
@@ -760,7 +822,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
 {
     float cur_k[4] = {base_k[0], base_k[1], base_k[2], base_k[3]};
     float cur_mix = base_mix;
-    float base_pitch = (float)pitch_i;
+    float base_pitch = fx_pitch_to_st(pitch_i);
     uint8_t cur_dist = base_dist < N_DIST ? base_dist : DIST_SCURVE;
     float dd = (n && sd >= 0) ? (dr1 - dr0) / (float)n : 0.0f;
     uint32_t i;

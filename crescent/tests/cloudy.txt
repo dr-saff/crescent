@@ -47,13 +47,23 @@ wait 30
 turn K3 80
 wait 30
 
-# --- 2. CLOUDY GRANULAR (fx_algo 1, default): ALGORITHM PITCH + FREEZE ---
+# --- 2. CLOUDY GRANULAR (fx_algo 1, default): ALGORITHM PITCH (with fine-cent detents around 0) + FREEZE ---
 tap FX
 wait 30
 expect fx_algo 1
 turn SELECT 45
 turn K3 30
-turn ALGO 7
+# Fine sub-semitone detents around 0: +1=+5c(101), +2=+12c(102), +3=+25c(103), +4=+50c(104), +5=+1 ST(1)
+turn ALGO 2
+wait 30
+expect fx_pitch 102
+turn ALGO -4
+wait 30
+expect fx_pitch -102
+turn ALGO 2
+wait 30
+expect fx_pitch 0
+turn ALGO 11
 wait 30
 expect fx_pitch 7
 peakreset
@@ -80,7 +90,7 @@ expect peak_db_max -0.2
 expect peak_db_min -45
 
 # Reset pitch to 0
-turn ALGO -7
+turn ALGO -11
 wait 30
 expect fx_pitch 0
 
@@ -98,7 +108,7 @@ turn K3 -100
 turn K3 35
 turn K4 -100
 turn K4 40
-turn ALGO 5
+turn ALGO 9
 wait 30
 expect fx_pitch 5
 peakreset
@@ -132,7 +142,7 @@ wait 350
 expect peak_db_max -0.2
 expect peak_db_min -45
 
-turn ALGO -5
+turn ALGO -9
 wait 30
 expect fx_pitch 0
 
@@ -150,7 +160,7 @@ turn K3 -100
 turn K3 55
 turn K4 -100
 turn K4 40
-turn ALGO 12
+turn ALGO 16
 wait 30
 expect fx_pitch 12
 peakreset
@@ -175,7 +185,7 @@ wait 30
 expect fx_freeze 1
 key 10 up
 wait 500
-turn ALGO -12
+turn ALGO -16
 wait 1100
 shot cloudy_loop_frozen.png
 peakreset

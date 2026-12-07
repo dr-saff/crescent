@@ -31,8 +31,13 @@ float fx_td_time_s(uint8_t sync_mode, float k1, float bpm);
 float fx_rm_free_hz(float k0);
 float fx_rm_track_ratio(float k0);
 void  fx_set_track_note(fx_state_t *fx, int note);
-/* FX_RINGS: K4 TUNE maps 0..1 to -24..+24 semitones around tracked MIDI note (noon = unison 0 st) */
+/* FX_RINGS: K4 TUNE maps 0..1 to -24..+24 semitones around tracked MIDI note (noon = 0 ST, fine cents around 0) */
 float fx_rings_tune_st(float k3);
+/* Cloudy/Beady int8_t fx_pitch encoding: -24..+24 = whole semitones; ±101..±104 = ±5c, ±12c, ±25c, ±50c around 0 */
+int    fx_pitch_valid(int8_t code);
+float  fx_pitch_to_st(int8_t code);
+int8_t fx_pitch_step(int8_t cur, int32_t delta);
+float  fx_pitch_norm01(int8_t code);
 /* FX_DISTORT helpers shared by fx.c DSP and app.c's live transfer-curve / knob-unit display */
 float fx_dist_drive(uint8_t dist_type, float k0);
 float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2);

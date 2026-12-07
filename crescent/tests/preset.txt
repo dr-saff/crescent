@@ -79,7 +79,7 @@ turn K2 -15
 turn K3 -20
 turn K4 15
 turn SELECT 10
-turn ALGO 5
+turn ALGO 9
 wait 30
 expect fx_k1_pct 50
 expect fx_k2_pct 30

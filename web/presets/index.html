@@ -586,6 +586,58 @@ button.rec-btn.recording .rec-dot {
   min-width: 220px;
 }
 
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+  padding: 16px;
+}
+.modal-backdrop.open { display: flex; }
+.modal-box {
+  width: min(760px, 100%);
+  max-height: 86vh;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.modal-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.crash-pre {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text);
+  max-height: 46vh;
+  overflow: auto;
+  white-space: pre;
+  margin: 0;
+}
+
 .hidden-input { display: none; }
 </style>
 </head>
@@ -601,6 +653,7 @@ button.rec-btn.recording .rec-dot {
       <button id="btnConnect" class="primary">Connect FM-1</button>
       <button id="btnRefresh" disabled>Refresh</button>
       <button id="btnRecHeader" class="rec-btn" disabled><span class="rec-dot"></span><span>Rec Perf</span></button>
+      <button id="btnCrashes" disabled title="Extract saved hardware crash reports from FM-1 flash">Crash Log</button>
       <button id="btnExportBank">Backup Bank</button>
       <button id="btnImportBank">Restore Bank</button>
       <a class="btn" href="../">Crescent Home</a>
@@ -725,6 +778,28 @@ button.rec-btn.recording .rec-dot {
       </p>
     </section>
   </main>
+</div>
+
+<div id="crashModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="crashModalTitle">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <span id="crashModalTitle" class="panel-title">FM-1 Hardware Crash Log</span>
+        <span id="crashModalSub" class="card-sub" style="margin-left:10px;">Read via SysEx F0 7D 4C 48 F7</span>
+      </div>
+      <button id="btnCloseCrashes">Close</button>
+    </div>
+    <div class="modal-body">
+      <pre id="crashOutput" class="crash-pre">Connect FM-1 and click Read Crash Log...</pre>
+      <div class="action-bar">
+        <button id="btnReadCrashes" class="primary">Re-read from FM-1</button>
+        <button id="btnCopyCrashes">Copy Report</button>
+        <button id="btnDownloadCrashes">Download fm1_crashes.txt</button>
+        <button id="btnClearCrashes" class="danger">Clear Flash Log</button>
+      </div>
+      <div class="cr1-status">Paste the copied report directly into a bug report or chat — includes firmware build ID, PC/RETS, registers, and stack headroom.</div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1128,14 +1203,24 @@ class CrescentMidi {
     this.seq = 1;
     this.pending = new Map();
     this.onPerfBatch = null;
+    this._onCrashFrame = null;
     this._onMsg = this._onMsg.bind(this);
   }
   get connected() { return !!(this.input && this.output); }
 
   _onMsg(ev) {
     const d = ev.data;
-    if (!d || d.length < 7 || d[0] !== 0xF0 || d[d.length - 1] !== 0xF7) return;
-    if (d[1] !== 0x7D || d[2] !== 0x43 || d[3] !== 0x52) return;
+    if (!d || d.length < 6 || d[0] !== 0xF0 || d[d.length - 1] !== 0xF7) return;
+    // FM-1 platform crash log frames: F0 7D 4C 48 <ASCII text> F7
+    if (d[1] === 0x7D && d[2] === 0x4C && d[3] === 0x48) {
+      if (this._onCrashFrame) {
+        let s = "";
+        for (let i = 4; i < d.length - 1; i++) s += String.fromCharCode(d[i]);
+        this._onCrashFrame(s);
+      }
+      return;
+    }
+    if (d.length < 7 || d[1] !== 0x7D || d[2] !== 0x43 || d[3] !== 0x52) return;
     const cmd = d[4], seq = d[5];
     if ((cmd & 0x40) === 0) return; // ignore echoes
     // Unsolicited batched live performance capture stream (cmd 0x5B, seq 0)
@@ -1150,6 +1235,59 @@ class CrescentMidi {
       clearTimeout(p.timer);
       p.resolve(unpack7(d.slice(6, d.length - 1)));
     }
+  }
+
+  async readCrashes(timeoutMs = 3000) {
+    if (!this.connected) throw new Error("Not connected to FM-1");
+    return new Promise((resolve, reject) => {
+      const lines = [];
+      let endCount = null;
+      const done = () => {
+        clearTimeout(timer);
+        this._onCrashFrame = null;
+        resolve({ lines, endCount });
+      };
+      const timer = setTimeout(done, timeoutMs);
+      this._onCrashFrame = (txt) => {
+        if (txt.startsWith("end ")) {
+          endCount = parseInt(txt.slice(4), 10);
+          done();
+        } else {
+          lines.push(txt);
+        }
+      };
+      try {
+        this.output.send([0xF0, 0x7D, 0x4C, 0x48, 0xF7]);
+      } catch (e) {
+        clearTimeout(timer);
+        this._onCrashFrame = null;
+        reject(e);
+      }
+    });
+  }
+
+  async clearCrashes(timeoutMs = 3000) {
+    if (!this.connected) throw new Error("Not connected to FM-1");
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._onCrashFrame = null;
+        reject(new Error("Timed out waiting for crash log clear reply"));
+      }, timeoutMs);
+      this._onCrashFrame = (txt) => {
+        if (txt === "cleared" || txt === "clear failed") {
+          clearTimeout(timer);
+          this._onCrashFrame = null;
+          resolve(txt);
+        }
+      };
+      try {
+        this.output.send([0xF0, 0x7D, 0x4C, 0x48, 0x43, 0x4C, 0x52, 0xF7]);
+      } catch (e) {
+        clearTimeout(timer);
+        this._onCrashFrame = null;
+        reject(e);
+      }
+    });
   }
 
   async sendCmd(cmd, body = new Uint8Array(0), timeoutMs = 2500) {
@@ -1446,7 +1584,12 @@ function fxSubName(algo, distType, pitch) {
   if (algo === 9) return TAPE_MODES[distType] || String(distType);
   if (algo === 10) return RM_MODES[distType] || String(distType);
   if (algo === 11) return RINGS_MODELS[distType] || String(distType);
-  if (algo >= 1 && algo <= 5) return (pitch >= 0 ? "+" : "") + pitch + " st";
+  if (algo >= 1 && algo <= 5) {
+    const fine = [5, 12, 25, 50];
+    if (pitch >= 101 && pitch <= 104) return "+" + fine[pitch - 101] + "c";
+    if (pitch <= -101 && pitch >= -104) return "-" + fine[-pitch - 101] + "c";
+    return (pitch >= 0 ? "+" : "") + pitch + " st";
+  }
   return "—";
 }
 
@@ -1614,6 +1757,7 @@ function updateControls() {
     : "Offline (No FM-1)";
   $("btnConnect").textContent = conn ? "Reconnect" : "Connect FM-1";
   $("btnRefresh").disabled = !conn || busy;
+  $("btnCrashes").disabled = !conn || busy;
 
   const sel = state.selected;
   const isSlot = sel >= 0 && sel < PRESET_COUNT;
@@ -2564,6 +2708,90 @@ $("fileLoadPerf").onchange = async (ev) => {
     setStatus(`Loaded ${f.name} (${(cap.duration_ms / 1000).toFixed(1)}s, ${perfCap.events.length} events).`, "ok");
   } catch (e) {
     setStatus("Load performance failed: " + e.message, "err");
+  }
+};
+
+// =========================================================================
+// FM-1 Hardware Crash Log Extractor (SysEx F0 7D 4C 48 F7)
+// =========================================================================
+let lastCrashText = "";
+
+async function fetchAndShowCrashLog() {
+  if (!midi.connected) return;
+  $("crashModal").classList.add("open");
+  $("crashOutput").textContent = "Reading crash log from FM-1 flash...";
+  $("crashModalSub").textContent = "Querying F0 7D 4C 48 F7...";
+  try {
+    state.busy = true; updateControls();
+    const { lines, endCount } = await midi.readCrashes(3000);
+    const stamp = new Date().toISOString();
+    if (endCount === null && lines.length === 0) {
+      lastCrashText = "";
+      $("crashModalSub").textContent = "No response";
+      $("crashOutput").textContent = "No crash log response from FM-1 (older firmware or MIDI frame lost).";
+    } else if (endCount === 0 && lines.length === 0) {
+      lastCrashText = `# Crescent FM-1 Crash Log (${stamp})\nNo crash reports saved on this FM-1.\n`;
+      $("crashModalSub").textContent = "0 crashes saved";
+      $("crashOutput").textContent = "No crash reports saved on this FM-1.";
+    } else {
+      const header = `# Crescent FM-1 Hardware Crash Log (${stamp})\n# Port: ${midi.portName} · Records: ${endCount ?? "?"}\n`;
+      lastCrashText = header + lines.join("\n") + "\n";
+      $("crashModalSub").textContent = `${endCount ?? lines.length} crash record(s)`;
+      $("crashOutput").textContent = lastCrashText;
+    }
+  } catch (e) {
+    lastCrashText = "";
+    $("crashModalSub").textContent = "Error";
+    $("crashOutput").textContent = "Failed to read crash log: " + e.message;
+  } finally {
+    state.busy = false; updateControls();
+  }
+}
+
+$("btnCrashes").onclick = fetchAndShowCrashLog;
+$("btnReadCrashes").onclick = fetchAndShowCrashLog;
+$("btnCloseCrashes").onclick = () => $("crashModal").classList.remove("open");
+$("crashModal").onclick = (ev) => {
+  if (ev.target === $("crashModal")) $("crashModal").classList.remove("open");
+};
+
+$("btnCopyCrashes").onclick = async () => {
+  const txt = lastCrashText || $("crashOutput").textContent;
+  try {
+    await navigator.clipboard.writeText(txt);
+    setStatus("Copied FM-1 crash log to clipboard!", "ok");
+  } catch (_) {
+    setStatus("Clipboard copy blocked — click Download fm1_crashes.txt instead.", "err");
+  }
+};
+
+$("btnDownloadCrashes").onclick = () => {
+  const txt = lastCrashText || $("crashOutput").textContent;
+  const blob = new Blob([txt], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  a.href = url;
+  a.download = `fm1_crashes_${stamp}.txt`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setStatus("Downloaded FM-1 crash report.", "ok");
+};
+
+$("btnClearCrashes").onclick = async () => {
+  if (!midi.connected) return;
+  if (!confirm("Clear all saved crash reports from FM-1 flash?")) return;
+  try {
+    state.busy = true; updateControls();
+    const res = await midi.clearCrashes(3000);
+    $("crashModalSub").textContent = res;
+    $("crashOutput").textContent = res === "cleared" ? "Crash log cleared from FM-1 flash." : "FM-1 reported: " + res;
+    lastCrashText = "";
+    setStatus("FM-1 crash log: " + res, res === "cleared" ? "ok" : "err");
+  } catch (e) {
+    setStatus("Clear crash log failed: " + e.message, "err");
+  } finally {
+    state.busy = false; updateControls();
   }
 };
 
