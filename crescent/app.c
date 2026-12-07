@@ -3700,19 +3700,6 @@ static void draw_marbles(void)
         if (pc == 0)
             cv_line(px_r + 2, ymid, px_r + 3, ymid, C_GRAY);
     }
-
-    /* Active BIAS/SPREAD target-span bracket on the right of the note column (keeps the left intake zone clear) */
-    {
-        int32_t by0 = iy1 - ((tgt_hi + 1 - vis_lo) * ih) / n_semi;
-        int32_t by1 = iy1 - ((tgt_lo - vis_lo) * ih) / n_semi - 1;
-        uint16_t bc = any_flying ? CR_YELLOW : CR_YELLOW_DIM;
-        if (by0 < iy0) by0 = iy0;
-        if (by1 > iy1 - 1) by1 = iy1 - 1;
-        if (by1 < by0) by1 = by0;
-        cv_line(px_r + 6, by0, px_r + 6, by1, bc);
-        cv_line(px_r + 4, by0, px_r + 6, by0, bc);
-        cv_line(px_r + 4, by1, px_r + 6, by1, bc);
-    }
 }
 
 /* DRONE: the notes it holds (big, in the middle) over its modulator's steps, as the LFO's MARBLES draws them */

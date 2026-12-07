@@ -1317,25 +1317,51 @@ static void pv_speech(const pv_ctx_t *p)
     static const int16_t HX[11] = {50, 54, 44, 52, 82, 124, 144, 148, 156, 144, 146};
     static const int16_t HY[11] = {146, 118, 72, 34, 16, 20, 40, 62, 72, 80, 86};
     float jaw = 4.0f + p->k2 * 14.0f + p->hit * 3.0f;
-    float wavePh = 0.65f * p->t + 0.45f * p->tk[2];
+    float wavePh = 0.55f * p->t + 1.15f * p->tk[2];
     int16_t jx[4] = {144, 138, 114, 116};
     int16_t jy[4] = {0, 0, 114, 146};
-    int i;
+    int nArcs = 2 + pv_irnd(p->k3 * 4.0f);
+    float arcSpan = 0.34f + p->k3 * 0.48f;
+    float arcReach = 30.0f + p->k3 * 48.0f + p->hit * 12.0f;
+    float harmRip = p->k3 * 3.6f;
+    float harmFreq = 3.0f + p->k3 * 7.0f;
+    int i, j;
     jy[0] = (int16_t)pv_irnd(86.0f + jaw);
     jy[1] = (int16_t)pv_irnd(108.0f + jaw * 0.4f);
     pv_poly(HX, HY, 11, PV_GR, 0); pv_poly(jx, jy, 4, PV_GR, 0);
-    pv_rect(124, 48, 17, 2, PV_W_C);
+    /* Visor eye bar intensifies and widens slightly with HARM (voice bank / synth model) */
+    pv_rect(124 - pv_irnd(p->k3 * 4.0f), 48, 14 + pv_irnd(p->k3 * 7.0f), 2,
+            p->k3 > 0.65f ? PV_Y : PV_W_C);
+    if (p->k3 > 0.45f)
+        pv_line(124 - pv_irnd(p->k3 * 4.0f), 51, 138, 51, PV_YD);
+    /* Vocal tract formant ribs: HARM boosts resonant width, wave harmonics, and brightness */
     for (i = 0; i < 12; i++) {
         float u = (float)i * (1.0f / 11.0f), ang = pv_lerp(FM_PI, FM_PI * 1.5f, u);
         float ca = pv_cos(ang), sa = pv_sin(ang), cx = 134.0f + ca * 52.0f, cy = 142.0f + sa * 56.0f;
-        float rad = 7.0f + pv_sin(u * FM_TWO_PI + p->k1 * 3.0f) * (3.0f + p->k1 * 4.0f) + u * jaw * 0.35f;
-        pv_linef(cx - ca * rad, cy - sa * rad, cx + ca * rad, cy + sa * rad,
-                 (i == 6 && p->k4 > 0.35f) ? PV_G : ((i & 1) == 0 ? PV_Y : PV_YD));
+        float formant = pv_sin(u * FM_TWO_PI * (1.0f + p->k3 * 2.0f) + p->k1 * 3.0f + p->tk[2] * 2.5f);
+        float rad = (5.0f + p->k3 * 5.0f) + formant * (2.5f + p->k1 * 3.5f + p->k3 * 3.5f) + u * jaw * 0.35f;
+        uint16_t rcol = (i == 6 && p->k4 > 0.35f) ? PV_G
+                      : ((p->k3 > 0.60f && (i % 3) == 0) ? PV_W_C
+                      : (((i & 1) == 0 || p->k3 > 0.40f) ? PV_Y : PV_YD));
+        pv_linef(cx - ca * rad, cy - sa * rad, cx + ca * rad, cy + sa * rad, rcol);
     }
-    for (i = 0; i < 4; i++) {
-        float ph = pv_frac(wavePh + (float)i * 0.25f);
-        pv_arc(148.0f, 86.0f + jaw * 0.4f, 8.0f + ph * (48.0f + p->hit * 12.0f), -0.55f, 0.55f,
-               (i == 0 && p->k4 > 0.35f) ? PV_G : (ph < 0.35f ? PV_W_C : (ph < 0.7f ? PV_Y : PV_YD)));
+    /* Emitted speech waves: HARM drives wave count (2..6), angular spread, reach, and harmonic ripple */
+    for (i = 0; i < nArcs; i++) {
+        float ph = pv_frac(wavePh + (float)i / (float)nArcs);
+        float rad = 8.0f + ph * arcReach;
+        float mx = 148.0f, my = 86.0f + jaw * 0.4f;
+        uint16_t col = (i == 0 && p->k4 > 0.35f) ? PV_G
+                     : (ph < 0.32f ? PV_W_C : (ph < 0.68f ? PV_Y : PV_YD));
+        int16_t ax[17], ay[17];
+        for (j = 0; j <= 16; j++) {
+            float v = (float)j * (1.0f / 16.0f);
+            float a = pv_lerp(-arcSpan, arcSpan, v);
+            float env = pv_sin(v * FM_PI);
+            float rMod = rad + pv_sin(v * FM_PI * harmFreq + wavePh * 5.0f + (float)i) * harmRip * env * (0.4f + 0.6f * ph);
+            ax[j] = (int16_t)pv_irnd(mx + pv_cos(a) * rMod);
+            ay[j] = (int16_t)pv_irnd(my + pv_sin(a) * rMod);
+        }
+        pv_poly(ax, ay, 17, col, 0);
     }
 }
 
