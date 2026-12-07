@@ -1006,9 +1006,11 @@ static void pv_noise(const pv_ctx_t *p)
 {
     int32_t cell = pv_irnd(13.0f - p->k1 * 10.0f), py, px, ci, ncols = 0;
     float wavePh = 0.22f * p->t + 3.4f * p->tk[1];
-    float waveAmp = 0.06f + p->k3 * 0.94f;
+    float waveAmp = (0.06f + p->k3 * 0.94f) * (0.38f + 0.62f * p->k2);
     float waveFreq = 0.8f + p->k3 * 5.2f;
     float chop = 0.12f + p->k3 * 2.1f;
+    float invK2 = 1.0f - p->k2;
+    float sparseOff = invK2 * invK2 * 0.44f;
     int32_t tTick = (int32_t)pv_floor(1.2f * p->t + 9.0f * p->tk[1]);
     float sinX[80], cosX[80];
     if (cell < 3) cell = 3;
@@ -1033,16 +1035,16 @@ static void pv_noise(const pv_ctx_t *p)
     }
     for (py = 48; py < PV_H; py += cell) {
         float d = (float)(py - 48) * (1.0f / 106.0f), z = 1.0f / (0.12f + d * 1.3f);
-        float invPW = 1.0f / (10.0f + p->k2 * 22.0f + d * (34.0f + p->k2 * 44.0f));
+        float invPW = 1.0f / (4.0f + p->k2 * 28.0f + d * (12.0f + p->k2 * 66.0f));
         float swBase = z * waveFreq - wavePh;
         float cz = pv_cos(z * 0.35f + wavePh * 0.25f), sz = pv_sin(z * 0.35f + wavePh * 0.25f);
-        float glGain = 0.52f + p->k2 * 0.62f + p->hit * 0.20f;
+        float glGain = 0.28f + p->k2 * 0.86f + p->hit * (0.10f + 0.16f * p->k2);
         float jitter = (0.04f + p->k3 * 0.28f);
         for (ci = 0, px = 0; ci < ncols; ci++, px += cell) {
             float gd = ((float)px - PV_CX) * invPW;
             float sw = pv_sin(swBase + (sinX[ci] * cz + cosX[ci] * sz) * chop);
             float v = sw * 0.72f * waveAmp + (1.0f / (1.0f + gd * gd)) * glGain
-                    + (pv_hash(px * 3 + py * 17 + tTick) - 0.5f) * jitter;
+                    + (pv_hash(px * 3 + py * 17 + tTick) - 0.5f) * jitter - sparseOff;
             if (v > 0.98f) pv_rect(px, py, cell, cell, PV_W_C);
             else if (v > 0.60f) {
                 int greenFoam = (p->k4 > 0.16f && (((px * 5 + py * 3) / cell) % (p->k4 > 0.6f ? 3 : 6)) == 0);
