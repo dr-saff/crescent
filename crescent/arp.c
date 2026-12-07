@@ -543,7 +543,12 @@ void arp_raintree_grow(arp_t *a, int topology)
         for (i = n_nodes - 1; i >= 1; i--) if (rp[i] > 0.0f) rp[rt_parent[i]] += rp[i];
         for (i = 1; i < n_nodes; i++) { float r = fm_powf(rp[i], 1.0f / n_exp); if (r > max_r) max_r = r; }
         if (max_r <= 0.0f) max_r = 1.0f;
-        for (i = 1; i < n_nodes; i++) a->rt_branches[i - 1].thickness = fm_powf(rp[i], 1.0f / n_exp) / max_r;
+        for (i = 1; i < n_nodes; i++) {
+            float th = fm_powf(rp[i], 1.0f / n_exp) / max_r;
+            a->rt_branches[i - 1].thickness = th;
+            /* Structural length scale: thick boughs ring longer, fine outer twigs are crisper plucks */
+            a->rt_branches[i - 1].length = 0.28f + 0.72f * th;
+        }
     }
     {   /* whole now: app.c reveals it from rt_n_live 0 */
         uint32_t f = plat_lock();
@@ -551,6 +556,9 @@ void arp_raintree_grow(arp_t *a, int topology)
         a->rt_n_live = 0;
         a->rt_topology = (uint8_t)(topology % N_RT_TOPOLOGY);
         a->rt_rng = rng;
+        a->rt_cursor = -1;
+        a->rt_burst_rem = 0;
+        a->rt_dir = 0;
         plat_unlock(f);
     }
 }
@@ -563,13 +571,85 @@ static int arp_mod_step(int base, float mv, float scale, int lo, int hi)
     return v;
 }
 
+static int rt_pick_weighted(arp_t *a, int live)
+{
+    int i, chosen = 0;
+    float total = 0.0f, r, acc = 0.0f;
+    for (i = 0; i < live; i++) total += 0.3f + 0.7f * a->rt_branches[i].thickness;
+    r = rt_randf(&a->rt_rng) * total;
+    for (i = 0; i < live; i++) {
+        acc += 0.3f + 0.7f * a->rt_branches[i].thickness;
+        if (r <= acc) { chosen = i; break; }
+    }
+    return chosen;
+}
+
+static void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_ms,
+                           const int8_t *sorted, int n, int chosen, int live,
+                           float ylo, float yhi, float speed_hz,
+                           float eff_centre, float eff_spread, float eff_bend,
+                           float y_bias, float gate_scale, float vel_bias, float bend_scale)
+{
+    rt_branch_t *b = &a->rt_branches[chosen];
+    float delta_y = yhi - ylo > 1e-3f ? 2.0f * (b->y_pos - ylo) / (yhi - ylo) - 1.0f : 0.0f;
+    float offset_f;
+    int c, offset, k, idx, oct, note_i, i, slot = -1, oldest = 0;
+    int8_t note;
+    float bend_cents, vel01, gate_ms;
+
+    delta_y = fm_clampf(delta_y + y_bias, -1.0f, 1.0f);
+    offset_f = delta_y * eff_spread * 2.0f * (float)n;
+    c = (int)((eff_centre * 4.0f - 2.0f) * (float)n + (eff_centre * 4.0f - 2.0f >= 0.0f ? 0.5f : -0.5f));
+    offset = (int)(offset_f >= 0.0f ? offset_f + 0.5f : offset_f - 0.5f);
+    k = c + offset;
+    idx = k % n; if (idx < 0) idx += n;
+    oct = (k - idx) / n;
+    note_i = sorted[idx] + 12 * oct;
+    while (note_i > 115) note_i -= 12;
+    while (note_i < 12) note_i += 12;
+    note = (int8_t)note_i;
+    if (note < a->rt_note_lo) a->rt_note_lo = note;
+    if (note > a->rt_note_hi) a->rt_note_hi = note;
+
+    bend_cents = eff_bend * (1.0f - b->thickness) * b->x_pos * 200.0f * bend_scale;
+    vel01 = fm_clampf((45.0f + b->thickness * 75.0f) / 127.0f + vel_bias, 0.18f, 1.0f);
+    gate_ms = (80.0f + b->length * 900.0f) * (6.0f / (1.0f + speed_hz)) * gate_scale;
+    if (gate_ms > 4000.0f) gate_ms = 4000.0f;
+    if (gate_ms < 28.0f) gate_ms = 28.0f;
+
+    for (i = 0; i < RT_MAX_ACTIVE; i++) if (a->rt_active[i].note == NOTE_NONE) { slot = i; break; }
+    if (slot < 0) {
+        uint32_t oldest_deadline = a->rt_active[0].release_at_ms;
+        for (i = 1; i < RT_MAX_ACTIVE; i++)
+            if (a->rt_active[i].release_at_ms < oldest_deadline) { oldest_deadline = a->rt_active[i].release_at_ms; oldest = i; }
+        voice_note_off(v, a->rt_active[oldest].note);
+        slot = oldest;
+    }
+    voice_note_on_bend(v, note, bend_cents, vel01, now_ms);
+    a->rt_active[slot].branch = (uint8_t)chosen;
+    a->rt_active[slot].note = note;
+    a->rt_active[slot].release_at_ms = now_ms + (uint32_t)gate_ms;
+
+    /* Struck branch flashes cleanly; immediate parent/children receive a restrained 0.42 glow (halfway intensity) */
+    b->excitation = 1.0f;
+    {
+        int16_t par = a->rt_branch_parent[chosen];
+        if (par >= 0 && par < live && a->rt_branches[par].excitation < 0.42f)
+            a->rt_branches[par].excitation = 0.42f;
+        for (i = chosen + 1; i < live; i++)
+            if (a->rt_branch_parent[i] == chosen && a->rt_branches[i].excitation < 0.42f)
+                a->rt_branches[i].excitation = 0.42f;
+    }
+}
+
 static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
 {
-    int i, n, chosen = 0, live;
+    int i, n, chosen = 0, live, topo;
     int8_t sorted[ARP_MAX_HELD];
-    float speed_hz, total, r, acc;
+    float speed_hz, r, base_dt, next_dt;
     float eff_speed, eff_centre, eff_spread, eff_bend;
-    rt_branch_t *b;
+    float ylo = 1.0f, yhi = 0.0f, yspan;
+    float y_bias = 0.0f, gate_scale = 1.0f, vel_bias = 0.0f, bend_scale = 1.0f;
 
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE && now_ms >= a->rt_active[i].release_at_ms) {
@@ -585,6 +665,8 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const 
                 a->rt_active[i].note = NOTE_NONE;
             }
         a->rt_next_event_s = 0.2f;
+        a->rt_cursor = -1;
+        a->rt_burst_rem = 0;
         return;
     }
     if (live == 0) { a->rt_next_event_s = 0.2f; return; } /* no tree yet: pause (section 5) */
@@ -598,85 +680,204 @@ static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const 
     eff_centre = fm_clampf(a->rt_centre + (mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f), 0.0f, 1.0f);
     eff_spread = fm_clampf(a->rt_spread + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.0f, 1.0f);
     eff_bend   = fm_clampf(a->rt_bend   + (mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f), 0.0f, 1.0f);
-    speed_hz = 0.25f * fm_exp2f(eff_speed * 6.9f); /* exponential 0.25 Hz (a drop every ~4 s) .. 30 Hz: the
-        doc's linear 0.1-30 Hz put nearly the whole knob above several drops a second (the user's report) */
+    speed_hz = 0.25f * fm_exp2f(eff_speed * 6.9f); /* exponential 0.25 Hz .. 30 Hz */
     r = rt_randf(&a->rt_rng); if (r < 1e-6f) r = 1e-6f;
-    a->rt_next_event_s = -fm_logf(r) / speed_hz; /* Poisson inter-onset: dt = -ln(U)/lambda */
+    base_dt = -fm_logf(r) / speed_hz; /* base Poisson inter-onset */
+    next_dt = base_dt;
 
-    /* branch selection, weighted toward thicker branches so structural branches fire more reliably */
-    total = 0.0f;
-    for (i = 0; i < live; i++) total += 0.3f + 0.7f * a->rt_branches[i].thickness;
-    r = rt_randf(&a->rt_rng) * total; acc = 0.0f;
-    for (i = 0; i < live; i++) {
-        acc += 0.3f + 0.7f * a->rt_branches[i].thickness;
-        if (r <= acc) { chosen = i; break; }
+    for (i = 0; i < a->rt_n_branches; i++) {
+        if (a->rt_branches[i].y_pos < ylo) ylo = a->rt_branches[i].y_pos;
+        if (a->rt_branches[i].y_pos > yhi) yhi = a->rt_branches[i].y_pos;
     }
-    b = &a->rt_branches[chosen];
+    yspan = yhi - ylo > 1e-3f ? (yhi - ylo) : 1.0f;
+    topo = a->rt_topology % N_RT_TOPOLOGY;
 
-    {
-        /* Pitch (the spec's section 4, widened as MARBLES: both knobs were heard as barely doing anything). The pool
-         * is the held notes over -2..+2 octaves: k counts its steps from the lowest held note, n a step an octave.
-         * CENTRE sweeps that whole pool (50%: the octave played). SPREAD moves away from CENTRE by the branch's
-         * height within this tree's own lowest..highest branch (raw heights bunched in the canopy: little moved),
-         * up to +-2 octaves at 100%: low branches below CENTRE, high ones above. */
-        float ylo = 1.0f, yhi = 0.0f, delta_y, offset_f;
-        int c, offset, k, idx, oct, note_i;
-        int8_t note;
-        for (i = 0; i < a->rt_n_branches; i++) {
-            if (a->rt_branches[i].y_pos < ylo) ylo = a->rt_branches[i].y_pos;
-            if (a->rt_branches[i].y_pos > yhi) yhi = a->rt_branches[i].y_pos;
+    if (topo == RT_BROAD_OAK) {
+        /* BROAD OAK: lush full-canopy coverage with warm polyphonic 2-note canopy chords (~32% of drops) */
+        chosen = rt_pick_weighted(a, live);
+        gate_scale = 1.15f;
+        rt_fire_branch(a, v, now_ms, sorted, n, chosen, live, ylo, yhi, speed_hz,
+                       eff_centre, eff_spread, eff_bend, 0.0f, gate_scale, 0.0f, 1.0f);
+        if (live > 4 && rt_randf(&a->rt_rng) < 0.32f) {
+            /* Pick a companion branch on the opposite side of the wide oak crown */
+            int best = -1, tries;
+            float want_sign = a->rt_branches[chosen].x_pos >= 0.0f ? -1.0f : 1.0f;
+            for (tries = 0; tries < 8; tries++) {
+                int cand = rt_pick_weighted(a, live);
+                if (cand != chosen && a->rt_branches[cand].x_pos * want_sign >= 0.0f) { best = cand; break; }
+            }
+            if (best >= 0) {
+                rt_fire_branch(a, v, now_ms, sorted, n, best, live, ylo, yhi, speed_hz,
+                               eff_centre, eff_spread, eff_bend, 0.0f, gate_scale * 1.1f, -0.14f, 1.0f);
+            }
         }
-        delta_y = yhi - ylo > 1e-3f ? 2.0f * (b->y_pos - ylo) / (yhi - ylo) - 1.0f : 0.0f;
-        offset_f = delta_y * eff_spread * 2.0f * (float)n;
-        c = (int)((eff_centre * 4.0f - 2.0f) * (float)n + (eff_centre * 4.0f - 2.0f >= 0.0f ? 0.5f : -0.5f));
-        offset = (int)(offset_f >= 0.0f ? offset_f + 0.5f : offset_f - 0.5f);
-        k = c + offset;
-        idx = k % n; if (idx < 0) idx += n;
-        oct = (k - idx) / n;
-        note_i = sorted[idx] + 12 * oct;
-        while (note_i > 115) note_i -= 12; /* off the top or bottom: folded back an octave at a time */
-        while (note_i < 12) note_i += 12;
-        note = (int8_t)note_i;
-        if (note < a->rt_note_lo) a->rt_note_lo = note;
-        if (note > a->rt_note_hi) a->rt_note_hi = note;
-        {
-        /* MaxBendCents 200 (the spec's section 5 says e.g. 50): x_pos is within about +-0.5, so the thinnest outer
-         * twigs reach +-100 cents at BEND 100%, thick branches stay near 12-TET. At 50 the most was ~12 cents:
-         * not heard on the hardware */
-        float bend_cents = eff_bend * (1.0f - b->thickness) * b->x_pos * 200.0f;
-        float vel01 = (45.0f + b->thickness * 75.0f) / 127.0f;
-        float gate_ms = (80.0f + b->length * 900.0f) * (6.0f / (1.0f + speed_hz)); /* longer branches sustain
-            longer; faster Speed shortens gates, both per section 3.4 */
-        int slot = -1, oldest = 0;
-
-        if (gate_ms > 4000.0f) gate_ms = 4000.0f;
-        if (gate_ms < 30.0f) gate_ms = 30.0f;
-
-        for (i = 0; i < RT_MAX_ACTIVE; i++) if (a->rt_active[i].note == NOTE_NONE) { slot = i; break; }
-        if (slot < 0) { /* this engine's real polyphony is full: retire the Raintree note due to end soonest
-            (never a literal "stuck note": every slot always has a scheduled release) */
-            uint32_t oldest_deadline = a->rt_active[0].release_at_ms;
-            for (i = 1; i < RT_MAX_ACTIVE; i++)
-                if (a->rt_active[i].release_at_ms < oldest_deadline) { oldest_deadline = a->rt_active[i].release_at_ms; oldest = i; }
-            voice_note_off(v, a->rt_active[oldest].note);
-            slot = oldest;
-        }
-        voice_note_on_bend(v, note, bend_cents, vel01, now_ms);
-        a->rt_active[slot].branch = (uint8_t)chosen;
-        a->rt_active[slot].note = note;
-        a->rt_active[slot].release_at_ms = now_ms + (uint32_t)gate_ms;
-        /* Highlight the struck branch + immediate parent & children; app.c propagates & lingers the wave further */
-        b->excitation = 1.0f;
-        {
-            int16_t par = a->rt_branch_parent[chosen];
-            if (par >= 0 && par < live && a->rt_branches[par].excitation < 0.80f)
-                a->rt_branches[par].excitation = 0.80f;
-            for (i = chosen + 1; i < live; i++)
-                if (a->rt_branch_parent[i] == chosen && a->rt_branches[i].excitation < 0.80f)
-                    a->rt_branches[i].excitation = 0.80f;
-        }
-        }
+        a->rt_cursor = (int16_t)chosen;
+        a->rt_next_event_s = next_dt;
+        return;
     }
+
+    if (topo == RT_TALL_CONIFER) {
+        /* TALL CONIFER: rising tiered spiral climbs from wide low boughs up to the narrow summit */
+        float cur_y = (a->rt_cursor >= 0 && a->rt_cursor < live) ? a->rt_branches[a->rt_cursor].y_pos : (ylo - 0.1f);
+        float want_min = cur_y + yspan * 0.05f;
+        float want_max = cur_y + yspan * 0.24f;
+        int best = -1, count = 0;
+        if (cur_y > ylo + yspan * 0.86f || a->rt_cursor < 0) {
+            /* Restart low at the base tiers */
+            want_min = ylo;
+            want_max = ylo + yspan * 0.25f;
+        }
+        for (i = 0; i < live; i++) {
+            float y = a->rt_branches[i].y_pos;
+            if (y >= want_min && y <= want_max) {
+                count++;
+                if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+            }
+        }
+        if (best < 0) best = rt_pick_weighted(a, live);
+        chosen = best;
+        gate_scale = 0.85f;
+        /* Steadier rhythmic climb pulse; slight breath at the summit before restarting low */
+        next_dt = (0.55f / speed_hz) + 0.55f * base_dt;
+        if (a->rt_branches[chosen].y_pos > ylo + yspan * 0.86f) next_dt *= 1.55f;
+    } else if (topo == RT_WEEPING_WILLOW) {
+        /* WEEPING WILLOW: downward cascades dripping along hanging curtains with dreamy legato sustain */
+        int cur = a->rt_cursor;
+        int best = -1, count = 0;
+        if (cur < 0 || cur >= live || a->rt_burst_rem == 0 || a->rt_branches[cur].y_pos < ylo + yspan * 0.14f) {
+            /* Start a fresh droplet high in the willow dome */
+            for (i = 0; i < live; i++) {
+                if (a->rt_branches[i].y_pos >= ylo + yspan * 0.68f) {
+                    count++;
+                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                }
+            }
+            if (best < 0) best = rt_pick_weighted(a, live);
+            chosen = best;
+            a->rt_burst_rem = (uint8_t)(3 + (int)(rt_randf(&a->rt_rng) * 3.9f));
+            next_dt = base_dt * 0.62f;
+        } else {
+            /* Drip down to a lower branch on the same hanging curtain side */
+            float cx = a->rt_branches[cur].x_pos, cy = a->rt_branches[cur].y_pos;
+            float best_score = 1e9f;
+            for (i = 0; i < live; i++) {
+                float dy = cy - a->rt_branches[i].y_pos;
+                if (dy > yspan * 0.04f && dy < yspan * 0.34f) {
+                    float dx = fm_fabsf(a->rt_branches[i].x_pos - cx);
+                    float score = dx * 2.4f + dy + rt_randf(&a->rt_rng) * 0.14f;
+                    if (score < best_score) { best_score = score; best = i; }
+                }
+            }
+            chosen = best >= 0 ? best : rt_pick_weighted(a, live);
+            a->rt_burst_rem--;
+            /* Accelerate gently mid-cascade; pause gracefully after the last falling drop */
+            next_dt = a->rt_burst_rem > 0 ? ((0.35f / speed_hz) + 0.35f * base_dt) : (base_dt * 1.75f);
+        }
+        gate_scale = 1.75f;
+    } else if (topo == RT_DESERT_SCRUB) {
+        /* DESERT SCRUB: earthy, lower-biased dry staccato plucks with quick neighbor scurries */
+        if (a->rt_burst_rem > 0 && a->rt_cursor >= 0 && a->rt_cursor < live) {
+            /* Quick nearby stem scurry */
+            int cur = a->rt_cursor, best = -1, count = 0;
+            int16_t par = a->rt_branch_parent[cur];
+            for (i = 0; i < live; i++) {
+                if (i != cur && (a->rt_branch_parent[i] == cur || a->rt_branch_parent[i] == par || i == par)) {
+                    count++;
+                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                }
+            }
+            chosen = best >= 0 ? best : rt_pick_weighted(a, live);
+            a->rt_burst_rem--;
+            vel_bias = -0.10f;
+            next_dt = a->rt_burst_rem > 0 ? (0.30f / speed_hz) : (base_dt * 1.45f);
+        } else {
+            chosen = rt_pick_weighted(a, live);
+            if (rt_randf(&a->rt_rng) < 0.42f) {
+                a->rt_burst_rem = (uint8_t)(1 + (rt_randf(&a->rt_rng) < 0.35f ? 1 : 0));
+                next_dt = (0.28f / speed_hz) + 0.12f * base_dt;
+            } else {
+                next_dt = base_dt * 1.35f;
+            }
+            vel_bias = 0.08f;
+        }
+        y_bias = -0.18f;
+        gate_scale = 0.38f;
+    } else if (topo == RT_LIGHTNING_CORAL) {
+        /* LIGHTNING: rapid jagged forked streaks along connected branches followed by dramatic thunder pauses */
+        if (a->rt_burst_rem == 0 || a->rt_cursor < 0 || a->rt_cursor >= live) {
+            /* Start a fresh bolt near the trunk or mid-fork */
+            int best = -1, count = 0;
+            for (i = 0; i < live; i++) {
+                if (a->rt_branches[i].y_pos <= ylo + yspan * 0.45f) {
+                    count++;
+                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                }
+            }
+            chosen = best >= 0 ? best : 0;
+            a->rt_burst_rem = (uint8_t)(2 + (int)(rt_randf(&a->rt_rng) * 3.0f)); /* 3..5 total notes in bolt */
+            vel_bias = 0.18f;
+            next_dt = (0.16f + 0.12f * rt_randf(&a->rt_rng)) / speed_hz;
+        } else {
+            /* Follow a direct child branch outward along the lightning fork */
+            int cur = a->rt_cursor, best = -1, count = 0;
+            for (i = cur + 1; i < live; i++) {
+                if (a->rt_branch_parent[i] == cur) {
+                    count++;
+                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                }
+            }
+            if (best < 0) {
+                /* Reached a tip: jump to a high adjacent zigzag branch */
+                for (i = 0; i < live; i++) {
+                    if (i != cur && a->rt_branches[i].y_pos >= a->rt_branches[cur].y_pos - yspan * 0.15f) {
+                        count++;
+                        if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                    }
+                }
+            }
+            chosen = best >= 0 ? best : rt_pick_weighted(a, live);
+            a->rt_burst_rem--;
+            vel_bias = 0.14f;
+            next_dt = a->rt_burst_rem > 0
+                ? ((0.16f + 0.14f * rt_randf(&a->rt_rng)) / speed_hz)
+                : ((1.90f + 1.50f * rt_randf(&a->rt_rng)) / speed_hz + base_dt * 0.8f);
+        }
+        gate_scale = 0.30f;
+        bend_scale = 1.35f;
+    } else {
+        /* BONSAI: sparse, meditative, asymmetric legato phrases with occasional gentle grace-note pairs */
+        if (a->rt_burst_rem > 0 && a->rt_cursor >= 0 && a->rt_cursor < live) {
+            /* Soft grace-note neighbor in the leaning foliage pad */
+            int cur = a->rt_cursor, best = -1;
+            float best_d = 1e9f;
+            for (i = 0; i < live; i++) {
+                if (i == cur) continue;
+                float dx = a->rt_branches[i].x_pos - a->rt_branches[cur].x_pos;
+                float dy = a->rt_branches[i].y_pos - a->rt_branches[cur].y_pos;
+                float d = dx * dx + dy * dy + rt_randf(&a->rt_rng) * 0.04f;
+                if (d < best_d) { best_d = d; best = i; }
+            }
+            chosen = best >= 0 ? best : rt_pick_weighted(a, live);
+            a->rt_burst_rem = 0;
+            vel_bias = -0.14f;
+            next_dt = base_dt * 1.65f;
+        } else {
+            chosen = rt_pick_weighted(a, live);
+            if (rt_randf(&a->rt_rng) < 0.34f) {
+                a->rt_burst_rem = 1;
+                next_dt = (0.34f / speed_hz) + 0.12f * base_dt;
+            } else {
+                next_dt = base_dt * 1.55f;
+            }
+        }
+        gate_scale = 2.15f;
+        bend_scale = 1.15f;
+    }
+
+    rt_fire_branch(a, v, now_ms, sorted, n, chosen, live, ylo, yhi, speed_hz,
+                   eff_centre, eff_spread, eff_bend, y_bias, gate_scale, vel_bias, bend_scale);
+    a->rt_cursor = (int16_t)chosen;
+    a->rt_next_event_s = next_dt;
 }
 
 /* -------------------------------------------------------------- marbles --- */

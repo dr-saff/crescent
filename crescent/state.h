@@ -207,6 +207,9 @@ typedef struct {
     uint8_t rt_n_live;         /* RAINTREE: branches grown so far (app.c animates 0..rt_n_branches); rain falls on these */
     int8_t rt_note_lo, rt_note_hi; /* RAINTREE: the lowest/highest note since the host tests' rt_range_reset */
     rt_active_t rt_active[RT_MAX_ACTIVE];
+    int16_t rt_cursor;         /* RAINTREE: last struck branch index for topology-aware climbs/cascades/bolts */
+    uint8_t rt_burst_rem;      /* RAINTREE: remaining strikes in a cascade/burst/grace phrase */
+    uint8_t rt_dir;            /* RAINTREE: per-topology traversal phase/side flag */
 
     int8_t held[ARP_MAX_HELD]; /* active/latched pitch pool from SEQ/MIDI (NOTE_NONE: unused slots) */
     uint8_t held_n;

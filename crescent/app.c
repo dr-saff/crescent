@@ -3028,16 +3028,6 @@ static void draw_seq_screen(void)
     }
 }
 
-/* Raintree's own small RNG, for the visualization's jitter only (never musical -- arp.c's rt_rng drives the
- * actual note math). The one place in this alpha with motion on screen, by explicit request: a branch
- * vibrates briefly when a note fires on it (app_frame keeps redrawing this screen continuously for it). */
-static uint32_t tree_rng = 7777777u;
-static float tree_randf(void)
-{
-    tree_rng ^= tree_rng << 13; tree_rng ^= tree_rng >> 17; tree_rng ^= tree_rng << 5;
-    return (float)(tree_rng & 0xFFFFFFu) * (1.0f / 16777216.0f);
-}
-
 /* The tree: its root halfway down the knob row, its trunk rising between the 2nd and 3rd knobs, its crown short
  * of the top; drawn first so the knobs sit over it. Thick branches bright yellow (2 px), the
  * fine ones dim; a branch a note just fired on turns green and shakes. No panel behind it. */
@@ -3063,6 +3053,8 @@ static void draw_raintree(void)
     const float root_x = 120.0f, root_y = 203.0f, room_x = 104.0f, room_y = 165.0f; /* the trunk from halfway down
         * the knob row, the crown short of the top */
     float max_y = 0.05f, max_x = 0.05f, scale;
+    float anim_t = (float)(plat_ms() % 60000u) * 0.001f;
+    uint32_t tick = (uint32_t)(plat_ms() / 20u);
     int i, n_live = arp.rt_n_live < arp.rt_n_branches ? arp.rt_n_live : arp.rt_n_branches;
     /* growth stops at RT_MAX_BRANCHES, usually well before the crown reaches its topology's full extent: scale the
      * tree as grown (one scale for both axes, its shape kept) so it always fills the room it has */
@@ -3074,46 +3066,93 @@ static void draw_raintree(void)
         if (fm_fabsf(b->x0) > max_x) max_x = fm_fabsf(b->x0);
     }
     scale = room_y / max_y < room_x / max_x ? room_y / max_y : room_x / max_x;
+
+    /* Pass 1: Style A mechanical vibration blur + edge fuzz underneath struck branches */
+    for (i = 0; i < n_live; i++) {
+        const rt_branch_t *b = &arp.rt_branches[i];
+        float exc = b->excitation;
+        if (exc <= 0.12f) continue;
+        {
+            float sx0 = root_x + b->x0 * scale, sy0 = root_y - b->y0 * scale;
+            float sx1 = root_x + b->x1 * scale, sy1 = root_y - b->y1 * scale;
+            float dx, dy, len, nx, ny, amp, osc1, osc2;
+            uint16_t c_faint, c_mid;
+            int f, n_fuzz;
+            if (sy0 > root_y) sy0 = root_y;
+            if (sy1 > root_y) sy1 = root_y;
+            dx = sx1 - sx0; dy = sy1 - sy0;
+            len = fm_sqrtf(dx * dx + dy * dy);
+            if (len < 1e-3f) len = 1.0f;
+            nx = -dy / len; ny = dx / len;
+            amp = exc * 3.1f;
+            osc1 = amp * (0.85f + 0.15f * fm_sinf(anim_t * (64.0f + (float)(i & 7) * 5.3f) + (float)i));
+            osc2 = amp * 0.48f * fm_cosf(anim_t * (49.0f + (float)(i & 3) * 4.7f) + (float)i * 0.7f);
+            c_faint = exc > 0.34f ? RGB(18, 44, 24) : RGB(46, 33, 0);
+            c_mid   = exc > 0.34f ? CR_GREEN_DIM    : CR_YELLOW_DIM;
+            /* Anchor near parent joint (0.25x at base, 1.0x at tip) so twig vibrates mechanically */
+            cv_line((int32_t)(sx0 + nx * osc1 * 0.25f), (int32_t)(sy0 + ny * osc1 * 0.25f),
+                    (int32_t)(sx1 + nx * osc1),         (int32_t)(sy1 + ny * osc1),         c_faint);
+            cv_line((int32_t)(sx0 - nx * osc1 * 0.25f), (int32_t)(sy0 - ny * osc1 * 0.25f),
+                    (int32_t)(sx1 - nx * osc1),         (int32_t)(sy1 - ny * osc1),         c_faint);
+            cv_line((int32_t)(sx0 + nx * osc2 * 0.25f), (int32_t)(sy0 + ny * osc2 * 0.25f),
+                    (int32_t)(sx1 + nx * osc2),         (int32_t)(sy1 + ny * osc2),         c_mid);
+            cv_line((int32_t)(sx0 - nx * osc2 * 0.25f), (int32_t)(sy0 - ny * osc2 * 0.25f),
+                    (int32_t)(sx1 - nx * osc2),         (int32_t)(sy1 - ny * osc2),         c_mid);
+            n_fuzz = exc > 0.45f ? 4 : 2;
+            for (f = 0; f < n_fuzz; f++) {
+                uint32_t h1 = ((uint32_t)i * 37u + (uint32_t)f * 19u + tick) * 2654435761u;
+                uint32_t h2 = ((uint32_t)i * 61u + (uint32_t)f * 29u + tick * 3u) * 2246822519u;
+                float u = 0.20f + (float)((h1 >> 8) & 0xFFFFu) * (0.80f / 65536.0f);
+                float r = ((float)((h2 >> 8) & 0xFFFFu) * (2.0f / 65536.0f) - 1.0f) * amp * (0.25f + 0.75f * u);
+                int32_t fx = (int32_t)(sx0 + dx * u + nx * r);
+                int32_t fy = (int32_t)(sy0 + dy * u + ny * r);
+                if (fx >= 2 && fx < 238 && fy >= 2 && fy <= (int32_t)root_y)
+                    cv_pset(fx, fy, (f == 0 && exc > 0.62f) ? CR_WHITE : c_mid);
+            }
+        }
+    }
+
+    /* Pass 2: Crisp tree branches with restrained halfway-intensity strike highlight + tight core tremor */
     for (i = 0; i < n_live; i++) { /* what has grown so far (rt_reveal_update) */
         rt_branch_t *b = &arp.rt_branches[i];
         int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
         float sx0 = root_x + b->x0 * scale, sy0 = root_y - b->y0 * scale;
         float sx1 = root_x + b->x1 * scale, sy1 = root_y - b->y1 * scale;
         float exc = b->excitation;
-        int lit = exc > 0.055f;
         uint16_t color;
         if (sy0 > root_y) sy0 = root_y; /* nothing under the ground: the knobs stay clear */
         if (sy1 > root_y) sy1 = root_y;
         if (tip) color = CR_GREEN;
-        else if (exc > 0.72f) color = CR_WHITE;
-        else if (exc > 0.18f) color = CR_GREEN;
-        else if (lit) color = CR_GREEN_DIM;
+        else if (exc > 0.78f) color = CR_WHITE;
+        else if (exc > 0.34f) color = CR_GREEN;
+        else if (exc > 0.14f) color = CR_GREEN_DIM;
         else color = b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM;
-        if (lit) { /* jitter the tip, perpendicular to the branch, scaled by excitation */
+        if (exc > 0.12f) { /* tight high-frequency core tremor perpendicular to the struck branch */
             float dx = sx1 - sx0, dy = sy1 - sy0, len = fm_sqrtf(dx * dx + dy * dy);
             float px, py, off;
             if (len < 1e-3f) len = 1.0f;
             px = -dy / len; py = dx / len;
-            off = (tree_randf() * 2.0f - 1.0f) * exc * 3.0f;
+            off = fm_sinf(anim_t * (78.0f + (float)(i & 7) * 6.0f) + (float)i) * exc * 1.15f;
             sx1 += px * off; sy1 += py * off;
         }
         cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
-        if (b->thickness > 0.35f || exc > 0.18f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
-        if (b->thickness > 0.7f || exc > 0.72f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
+        if (b->thickness > 0.35f || exc > 0.78f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
+        if (b->thickness > 0.7f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
     }
-    /* Propagate excitation outward along connected parent/child branches and linger smoothly */
+
+    /* Gentle 1-hop propagation & crisp decay (halfway between original single-branch flash and previous wide wave) */
     for (i = 0; i < n_live; i++) rt_prop[i] = arp.rt_branches[i].excitation;
     for (i = 0; i < n_live; i++) {
         int16_t p = arp.rt_branch_parent[i];
         if (p >= 0 && p < n_live) {
-            float pe = arp.rt_branches[p].excitation * 0.78f;
-            float ce = arp.rt_branches[i].excitation * 0.78f;
+            float pe = arp.rt_branches[p].excitation * 0.42f;
+            float ce = arp.rt_branches[i].excitation * 0.42f;
             if (pe > rt_prop[i]) rt_prop[i] = pe;
             if (ce > rt_prop[p]) rt_prop[p] = ce;
         }
     }
     for (i = 0; i < n_live; i++) {
-        float e = rt_prop[i] * 0.91f;
+        float e = rt_prop[i] * 0.86f;
         arp.rt_branches[i].excitation = e > 0.03f ? e : 0.0f;
     }
 }
