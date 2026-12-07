@@ -5476,7 +5476,7 @@ static void draw_fx_distort(int slot)
  * - WIDTH (KA): tilts rings out of the horizontal plane while orbiting the center (like Ringy's 3D planetary rings) */
 static void draw_fx_reverb(int slot)
 {
-    enum { MAX_R = 7, RING_PTS = 36, MAX_BIG = 12, MAX_SMALL = 24, MAX_GRAINS = 72 };
+    enum { MAX_R = 7, MAX_BIG = 14, MAX_SMALL = 30, MAX_GRAINS = 80 };
     static const float TILT_K[MAX_R]   = { 0.08f,  0.85f, -0.92f,  0.52f, -0.68f,  0.98f, -0.40f};
     static const float BASE_YAW[MAX_R] = { 0.00f,  0.55f, -0.62f,  1.15f, -1.05f,  0.28f, -0.88f};
     static const float ORB_SPD[MAX_R]  = { 0.90f, -0.68f,  0.54f, -0.42f,  0.34f, -0.26f,  0.20f};
@@ -5492,33 +5492,34 @@ static void draw_fx_reverb(int slot)
     float env_wet = fm_clampf(fs->env_wet * 2.4f, 0.0f, 1.0f);
     int live = (env_in > 0.02f || env_wet > 0.02f);
     float t = (float)(plat_ms() % 120000u) * 0.001f;
-    const float cos_cam = 0.9553f, sin_cam = 0.2955f, persp_d = 290.0f;
-    float reach = 0.48f + 0.52f * decay;
-    float base_r = 58.0f + 22.0f * width;
-    float tilt_amp = 1.25f * width; /* WIDTH 0% = flat horizontal plane -> 100% = full 3D inclined orbits */
-    int32_t n_rings = 3 + (int32_t)fm_floorf(decay * 3.0f + 0.5f);
+    const float cos_cam = 0.9553f, sin_cam = 0.2955f, persp_d = 320.0f;
+    /* High DECAY expands the satellite cloud well past the 240x240 screen limits */
+    float reach = 0.40f + 0.60f * decay + 0.95f * decay * decay;
+    float base_r = 72.0f + 22.0f * width;
+    float tilt_amp = 1.25f * width; /* WIDTH 0% = flat horizontal plane -> 100% = full 3D inclined satellite orbits */
+    float y_spread = diff * diff * 86.0f * (0.65f + 0.45f * reach); /* DIFFUSE expands cloud vertically in 3D */
+    int32_t n_rings = 3 + (int32_t)fm_floorf(decay * 4.0f + 0.5f);
     int32_t n_big   = (int32_t)fm_floorf((1.0f - lo_damp) * (float)MAX_BIG + 0.5f);
     int32_t n_small = (int32_t)fm_floorf((1.0f - hi_damp) * (float)MAX_SMALL + 0.5f);
-    int32_t n_grain = 24 + (int32_t)fm_floorf((0.35f * decay + 0.65f * diff) * (float)(MAX_GRAINS - 24) + 0.5f);
-    float r_rad[MAX_R], r_ci[MAX_R], r_si[MAX_R], r_cy[MAX_R], r_sy[MAX_R], r_fade[MAX_R];
+    int32_t n_grain = 26 + (int32_t)fm_floorf((0.35f * decay + 0.65f * diff) * (float)(MAX_GRAINS - 26) + 0.5f);
+    float r_rad[MAX_R], r_ci[MAX_R], r_si[MAX_R], r_cy[MAX_R], r_sy[MAX_R];
     int32_t k, i, pass;
     if (n_rings > MAX_R) n_rings = MAX_R;
 
     for (k = 0; k < n_rings; k++) {
-        float u = ((float)k + 0.70f) / (float)n_rings;
+        float u = ((float)k + 0.65f) / (float)n_rings;
         float inc = TILT_K[k] * tilt_amp;
         float yaw = BASE_YAW[k] + (width > 0.04f ? t * 0.12f * ORB_SPD[k] : 0.0f);
-        r_rad[k] = (0.26f + 0.74f * fm_sqrtf(u)) * reach * base_r * (1.0f + 0.04f * env_wet);
+        r_rad[k] = (0.20f + 0.80f * fm_sqrtf(u)) * reach * base_r * (1.0f + 0.04f * env_wet);
         r_ci[k] = pv_cos(inc); r_si[k] = pv_sin(inc);
         r_cy[k] = pv_cos(yaw); r_sy[k] = pv_sin(yaw);
-        r_fade[k] = (1.0f - u * (0.28f + 0.35f * hi_damp)) * (0.45f + 0.55f * mix + 0.20f * env_wet);
     }
 
     /* Pass 0: back halves (z < 0), then central source, then Pass 1: front halves (z >= 0) */
     for (pass = 0; pass < 2; pass++) {
         if (pass == 1) {
             /* Central acoustic source + subtle live green pulse ring */
-            float pr = (8.0f + 12.0f * env_wet + 2.0f * pv_sin(t * 3.0f)) * (0.75f + 0.25f * reach);
+            float pr = (8.0f + 12.0f * env_wet + 2.0f * pv_sin(t * 3.0f)) * (0.75f + 0.18f * fm_minf(reach, 1.5f));
             uint16_t pc = live ? CR_GREEN : CR_GREEN_DIM;
             for (i = 0; i < 24; i++) {
                 float a = FM_TWO_PI * (float)i / 24.0f;
@@ -5531,19 +5532,18 @@ static void draw_fx_reverb(int slot)
             fx_pset(cx, cy, env_in > 0.04f ? CR_WHITE : CR_GREEN);
         }
 
-        /* 1. 3D acoustic grain cloud: DIFFUSE 0% = flat horizontal plane (y=0) -> 100% = full 3D vertical cloud */
+        /* 1. 3D acoustic grain cloud: flat plane at DIFFUSE=0%, vast 3D nebula past screen edges at high DECAY+DIFFUSE */
         {
-            float y_spread = diff * diff * 72.0f * (0.75f + 0.25f * reach);
-            float r_max = base_r * reach * 1.20f;
+            float r_max = base_r * reach * 1.15f;
             for (i = 0; i < n_grain; i++) {
                 uint32_t h = (uint32_t)(i * 73 + 19);
                 float a = fx_hashf(h) * FM_TWO_PI + t * (0.12f + 0.24f * fx_hashf(h + 1u)) * ((i & 1) ? 1.0f : -1.0f);
-                float gr = (0.16f + 0.84f * fm_sqrtf(fx_hashf(h + 2u))) * r_max;
+                float gr = (0.14f + 0.86f * fm_sqrtf(fx_hashf(h + 2u))) * r_max;
                 float gx0 = gr * pv_cos(a), gz0 = gr * pv_sin(a);
                 float gy0 = (fx_hashf(h + 3u) * 2.0f - 1.0f) * y_spread;
                 float y3 = gy0 * cos_cam + gz0 * sin_cam;
                 float z3 = -gy0 * sin_cam + gz0 * cos_cam;
-                if ((pass == 0 && z3 >= 0.0f) || (pass == 1 && z3 < 0.0f)) continue;
+                if ((pass == 0 && z3 >= 0.0f) || (pass == 1 && z3 < 0.0f) || z3 >= persp_d - 40.0f) continue;
                 {
                     float p = persp_d / (persp_d - z3);
                     int32_t px = cx + pv_irnd(gx0 * p);
@@ -5559,50 +5559,18 @@ static void draw_fx_reverb(int slot)
             }
         }
 
-        /* 2. 3D orbital rings tilted out of the horizontal plane by WIDTH (like Ringy) */
-        for (k = 0; k < n_rings; k++) {
-            float rad = r_rad[k], ci = r_ci[k], si = r_si[k], cyaw = r_cy[k], syaw = r_sy[k];
-            float fade = r_fade[k];
-            uint16_t col;
-            int32_t ppx = 0, ppy = 0;
-            float pz = 0.0f;
-            if (fade < 0.04f) continue;
-            if (pass == 0) {
-                col = fade > 0.34f ? RGB(52, 46, 26) : RGB(32, 28, 16);
-            } else {
-                if (fade > 0.62f) col = CR_YELLOW;
-                else if (fade > 0.28f) col = CR_YELLOW_DIM;
-                else col = C_DIM;
-            }
-            for (i = 0; i <= RING_PTS; i++) {
-                float a = FM_TWO_PI * (float)i / (float)RING_PTS;
-                float x0 = rad * pv_cos(a), z0 = rad * pv_sin(a);
-                float y1 = -z0 * si, z1 = z0 * ci;
-                float x2 = x0 * cyaw + z1 * syaw, z2 = -x0 * syaw + z1 * cyaw;
-                float y3 = y1 * cos_cam + z2 * sin_cam, z3 = -y1 * sin_cam + z2 * cos_cam;
-                float p = persp_d / (persp_d - z3);
-                int32_t px = cx + pv_irnd(x2 * p);
-                int32_t py = cy + pv_irnd(y3 * p);
-                if (i > 0) {
-                    float zm = 0.5f * (pz + z3);
-                    if ((pass == 0 && zm < 0.0f) || (pass == 1 && zm >= 0.0f))
-                        cv_line(ppx, ppy, px, py, col);
-                }
-                ppx = px; ppy = py; pz = z3;
-            }
-        }
-
-        /* 3. Big satellites (bass mass): LO DAMP reduces count (12 big orbs at 0% -> 0 at 100%) */
+        /* 2. Big satellites (bass mass): tilted by WIDTH, spread in 3D by DIFFUSE, expanded past screen by DECAY, culled by LO DAMP */
         for (i = 0; i < n_big; i++) {
             int32_t rk = i % n_rings;
-            float rad = r_rad[rk] * (0.90f + 0.16f * fx_hashf((uint32_t)(i * 23 + 5)));
+            float rad = r_rad[rk] * (0.86f + 0.22f * fx_hashf((uint32_t)(i * 23 + 5)));
             float spd = ORB_SPD[rk] * (0.65f + 0.55f * fx_hashf((uint32_t)(i * 31 + 11)));
             float a = fx_hashf((uint32_t)(i * 41 + 3)) * FM_TWO_PI + t * spd * (0.55f + 0.45f * (1.0f - decay * 0.4f));
             float x0 = rad * pv_cos(a), z0 = rad * pv_sin(a);
-            float y1 = -z0 * r_si[rk], z1 = z0 * r_ci[rk];
+            float y_off = (fx_hashf((uint32_t)(i * 61 + 17)) * 2.0f - 1.0f) * y_spread * 0.78f;
+            float y1 = -z0 * r_si[rk] + y_off, z1 = z0 * r_ci[rk];
             float x2 = x0 * r_cy[rk] + z1 * r_sy[rk], z2 = -x0 * r_sy[rk] + z1 * r_cy[rk];
             float y3 = y1 * cos_cam + z2 * sin_cam, z3 = -y1 * sin_cam + z2 * cos_cam;
-            if ((pass == 0 && z3 >= 0.0f) || (pass == 1 && z3 < 0.0f)) continue;
+            if ((pass == 0 && z3 >= 0.0f) || (pass == 1 && z3 < 0.0f) || z3 >= persp_d - 40.0f) continue;
             {
                 float p = persp_d / (persp_d - z3);
                 int32_t px = cx + pv_irnd(x2 * p);
@@ -5621,17 +5589,18 @@ static void draw_fx_reverb(int slot)
             }
         }
 
-        /* 4. Smallest satellites (high-frequency shimmer): HI DAMP makes them disappear (24 at 0% -> 0 at 100%) */
+        /* 3. Smallest satellites (high-frequency shimmer): tilted by WIDTH, 3D spread by DIFFUSE, culled by HI DAMP */
         for (i = 0; i < n_small; i++) {
             int32_t rk = (i * 5 + 1) % n_rings;
-            float rad = r_rad[rk] * (0.85f + 0.24f * fx_hashf((uint32_t)(i * 17 + 7)));
+            float rad = r_rad[rk] * (0.82f + 0.28f * fx_hashf((uint32_t)(i * 17 + 7)));
             float spd = ORB_SPD[rk] * (1.25f + 0.90f * fx_hashf((uint32_t)(i * 19 + 13)));
             float a = fx_hashf((uint32_t)(i * 53 + 29)) * FM_TWO_PI + t * spd;
             float x0 = rad * pv_cos(a), z0 = rad * pv_sin(a);
-            float y1 = -z0 * r_si[rk], z1 = z0 * r_ci[rk];
+            float y_off = (fx_hashf((uint32_t)(i * 71 + 23)) * 2.0f - 1.0f) * y_spread * 0.92f;
+            float y1 = -z0 * r_si[rk] + y_off, z1 = z0 * r_ci[rk];
             float x2 = x0 * r_cy[rk] + z1 * r_sy[rk], z2 = -x0 * r_sy[rk] + z1 * r_cy[rk];
             float y3 = y1 * cos_cam + z2 * sin_cam, z3 = -y1 * sin_cam + z2 * cos_cam;
-            if ((pass == 0 && z3 >= 0.0f) || (pass == 1 && z3 < 0.0f)) continue;
+            if ((pass == 0 && z3 >= 0.0f) || (pass == 1 && z3 < 0.0f) || z3 >= persp_d - 40.0f) continue;
             {
                 float p = persp_d / (persp_d - z3);
                 int32_t px = cx + pv_irnd(x2 * p);
