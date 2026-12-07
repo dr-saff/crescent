@@ -184,24 +184,6 @@ static int32_t osc_family(uint8_t algo)
     if (algo == OSC_SAMPLER) return OSCFAM_SAMPLER;
     return OSCFAM_PLAITY;
 }
-/* Alphabetical display & ALGORITHM-scroll order for the 24 Plaity engines (OSC_* IDs stay stable for presets). */
-#define N_PLAITS_ALGOS 24
-static const uint8_t PLAITS_ORDER[N_PLAITS_ALGOS] = {
-    OSC_PLAITS_ADDITIVE, OSC_PLAITS_BASS_DRUM, OSC_PLAITS_CHIPTUNE, OSC_PLAITS_CHORD,
-    OSC_PLAITS_FM, OSC_PLAITS_GRAIN, OSC_PLAITS_HI_HAT, OSC_PLAITS_MODAL,
-    OSC_PLAITS_NOISE, OSC_PLAITS_PARTICLE, OSC_PLAITS_PHASE_DISTORTION,
-    OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
-    OSC_PLAITS_SNARE_DRUM, OSC_PLAITS_SPEECH, OSC_PLAITS_STRING_MACHINE,
-    OSC_PLAITS_STRING, OSC_PLAITS_SWARM, OSC_PLAITS_WAVE_TERRAIN,
-    OSC_PLAITS_VIRTUAL_ANALOG_VCF, OSC_PLAITS_VIRTUAL_ANALOG,
-    OSC_PLAITS_WAVESHAPING, OSC_PLAITS_WAVETABLE
-};
-static int32_t plaits_order_pos(uint8_t algo)
-{
-    int32_t i;
-    for (i = 0; i < N_PLAITS_ALGOS; i++) if (PLAITS_ORDER[i] == algo) return i;
-    return 0;
-}
 static const char *const ENVMODE_NAMES[N_ENVMODE] = {"ADSR", "GATE"};
 static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "HP 12", "NOTCH", "COMB"};
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
@@ -2740,6 +2722,8 @@ static void draw_ctl_popup(uint32_t now)
         else if (screen == SCR_ARP && lfo_mods(LFODEST_ARPKS) &&
                  (arp.mode == ARP_TURING || arp.mode == ARP_MARBLES || arp.mode == ARP_DRONE))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ARPKS) * (8.0f / 63.0f));
+        else if (screen == SCR_SEL && !osc_is_plaits(patch.osc_algo) && (lfo_mods(LFODEST_OSCKS) || lfo_mods(LFODEST_OSCKA)))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_OSCKS) + mod_now(LFODEST_OSCKA));
         else if (screen == SCR_SEQ && seq.mode == SEQ_STEP && lfo_mods(LFODEST_SEQ_LEN))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
                        sel_pending.v + mod_now(LFODEST_SEQ_LEN) * (8.0f / (float)(NSTEPS - 2)));
@@ -2749,6 +2733,9 @@ static void draw_ctl_popup(uint32_t now)
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FXKA) * 0.5f);
         else if (screen == SCR_HOME && lfo_mods(LFODEST_FX2_KA))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FX2_KA) * 0.5f);
+        else if (screen == SCR_SEL && (lfo_mods(LFODEST_OSCKA) || (!osc_is_plaits(patch.osc_algo) && lfo_mods(LFODEST_OSCKS))))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
+                       alg_pending.v + mod_now(LFODEST_OSCKA) + (osc_is_plaits(patch.osc_algo) ? 0.0f : mod_now(LFODEST_OSCKS)));
     }
 }
 
@@ -2785,6 +2772,137 @@ static void list_options(int32_t x, int32_t w, int32_t y, const char *const *nam
     }
 }
 
+/* Live context-aware meaning for each LFODEST_* entry (e.g. OSC K4 -> "PLAITY AUX", FX1 K1 -> "DIST DRIVE").
+ * Returns 1 when the target is active on the current patch/mode, 0 when unused/bypassed. */
+static int lfodest_desc(uint8_t d, char *out)
+{
+    static const char *const FX_SHORT[N_FX] = {
+        "DIST", "CLOUD", "STRETCH", "LOOP", "SPECTR",
+        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY"
+    };
+    static const char *const ENV_ADSR_LBL[5] = {"ADSR ATK", "ADSR DCY", "ADSR SUS", "ADSR REL", "ADSR SHAPE"};
+    static const char *const ENV_GATE_LBL[5] = {"GATE RISE", "GATE FALL", "GATE HOLD", "GATE RING", "GATE AMT"};
+    static const char *const ARP_LBL[N_ARPMODE][5] = {
+        {"OFF", "OFF", "OFF", "OFF", "OFF"},
+        {"ARP RATE", "ARP OCT", "ARP GATE", "ARP DIR", "-"},
+        {"TURING PROB", "TURING ACC", "TURING LEG", "TURING RNG", "TURING LEN"},
+        {"TREE SPEED", "TREE CTR", "TREE SPRD", "TREE BEND", "-"},
+        {"MARBLY GATE", "MARBLY DEJA", "MARBLY BIAS", "MARBLY SPRD", "MARBLY LEN"},
+        {"DRONE RATE", "DRONE DEJA", "-", "DRONE DEPTH", "DRONE LEN"}
+    };
+    const char *fam = OSCFAM_NAMES[osc_family(patch.osc_algo)];
+    out[0] = 0;
+    if (d == LFODEST_NONE) return 1;
+    if (d == LFODEST_CUTOFF) {
+        str_set(out, FILTER_NAMES[patch.filter_type % N_FILTER]);
+        str_append(out, " FREQ");
+        return 1;
+    }
+    if (d >= LFODEST_OSCK1 && d <= LFODEST_OSCK3) {
+        str_set(out, fam);
+        str_append(out, " ");
+        str_append(out, SEL_K_LABELS[patch.osc_algo][d - LFODEST_OSCK1]);
+        return 1;
+    }
+    if (d == LFODEST_OSCK4) {
+        str_set(out, fam);
+        str_append(out, " ");
+        str_append(out, osc_is_plaits(patch.osc_algo) ? "AUX" : SEL_K_LABELS[patch.osc_algo][3]);
+        return 1;
+    }
+    if (d == LFODEST_OSCKS) {
+        if (osc_is_plaits(patch.osc_algo)) { str_set(out, "-"); return 0; }
+        str_set(out, patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL");
+        return 1;
+    }
+    if (d == LFODEST_OSCKA) {
+        if (osc_is_plaits(patch.osc_algo)) str_set(out, "PLAITY ALGO");
+        else str_set(out, patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL");
+        return 1;
+    }
+    if ((d >= LFODEST_FXK1 && d <= LFODEST_FXKA) ||
+        (d >= LFODEST_REV_MIX && d <= LFODEST_REV_WID) || d == LFODEST_FX2_KA) {
+        int slot = (d >= LFODEST_REV_MIX);
+        uint8_t fa = slot ? patch.fx2_algo : patch.fx_algo;
+        uint8_t dt = slot ? patch.fx2_dist_type : patch.fx_dist_type;
+        const char *pfx = (fa == FX_DISTORT && dt == DIST_CRUSH) ? "CRUSH" : FX_SHORT[fa % N_FX];
+        if (fa == FX_NONE) { str_set(out, "OFF"); return 0; }
+        if (d == LFODEST_FXKS || d == LFODEST_REV_MIX) {
+            str_set(out, pfx); str_append(out, " MIX"); return 1;
+        }
+        if (d == LFODEST_FXKA || d == LFODEST_FX2_KA) {
+            str_set(out, pfx);
+            if (fa == FX_DISTORT) { str_append(out, " MODE"); return 1; }
+            if (fa == FX_RINGS) { str_append(out, " MODEL"); return 1; }
+            if (fa == FX_REVERB || fa == FX_PINGPONG) { str_append(out, " WIDTH"); return 1; }
+            if (fx_has_pitch_freeze(fa)) { str_append(out, " PITCH"); return 1; }
+            str_set(out, "-"); return 0;
+        }
+        {
+            int ki = slot ? (int)(d - LFODEST_REV_DCY) : (int)(d - LFODEST_FXK1);
+            const char *lbl = fx_k_label(fa, dt, ki);
+            if (!lbl[0]) { str_set(out, "-"); return 0; }
+            str_set(out, pfx); str_append(out, " "); str_append(out, lbl);
+            return 1;
+        }
+    }
+    if (d == LFODEST_FLT_RESO) {
+        str_set(out, FILTER_NAMES[patch.filter_type % N_FILTER]);
+        str_append(out, patch.filter_type == FILTER_COMB ? " FDBK"
+                      : (patch.filter_type == FILTER_NOTCH ? " Q" : " RESO"));
+        return 1;
+    }
+    if (d == LFODEST_FLT_DRIVE) { str_set(out, "FLT DRIVE"); return 1; }
+    if (d == LFODEST_FLT_KEY)   { str_set(out, "FLT KEYTRK"); return 1; }
+    if (d == LFODEST_FLT_ENV)   { str_set(out, patch.env_mode == ENVMODE_GATE ? "GATE AMT" : "FLT ENV AMT"); return 1; }
+    if (d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP) {
+        int ei = (int)(d - LFODEST_ENV_ATK);
+        str_set(out, patch.env_mode == ENVMODE_GATE ? ENV_GATE_LBL[ei] : ENV_ADSR_LBL[ei]);
+        return 1;
+    }
+    if (d >= LFODEST_ARPK1 && d <= LFODEST_ARPKS) {
+        uint8_t am = arp.mode < N_ARPMODE ? arp.mode : ARP_DISABLED;
+        const char *lbl = ARP_LBL[am][d - LFODEST_ARPK1];
+        str_set(out, lbl);
+        return am != ARP_DISABLED && lbl[0] != '-';
+    }
+    if (d == LFODEST_SEQ_LEN || d == LFODEST_SEQ_RATE) {
+        if (seq.mode != SEQ_STEP) { str_set(out, "OFF"); return 0; }
+        str_set(out, d == LFODEST_SEQ_LEN ? "STEP LENGTH" : "STEP RATE");
+        return 1;
+    }
+    return 1;
+}
+
+static void draw_lfodest_list(uint8_t current)
+{
+    int32_t visible = N_LFODEST < LIST_VISIBLE ? N_LFODEST : LIST_VISIBLE;
+    int32_t top = (int32_t)current - visible / 2, i;
+    if (top > N_LFODEST - visible) top = N_LFODEST - visible;
+    if (top < 0) top = 0;
+    for (i = 0; i < visible; i++) {
+        int32_t idx = top + i, ry = 36 + i * LIST_ROW_H;
+        int on = (idx == (int32_t)current);
+        char desc[28];
+        int active = lfodest_desc((uint8_t)idx, desc);
+        const char *base = LFODEST_NAMES[idx];
+        if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
+        if (!desc[0]) {
+            cv_text(12, ry + 2, &FONT_S, base, on ? C_BLACK : CR_YELLOW_DIM);
+        } else {
+            char pref[16];
+            int32_t pw;
+            const felucca_font_t *df;
+            str_set(pref, base);
+            str_append(pref, ": ");
+            pw = text_w(&FONT_S, pref);
+            df = (pw + text_w(&FONT_S, desc) > 216) ? &FONT_XS : &FONT_S;
+            cv_text(12, ry + 2, &FONT_S, pref, on ? C_BLACK : (active ? CR_YELLOW_DIM : C_DIM));
+            cv_text(12 + pw, ry + (df == &FONT_XS ? 3 : 2), df, desc,
+                    on ? C_BLACK : (active ? CR_WHITE : C_DIM));
+        }
+    }
+}
 
 /* Whichever list was most recently touched (hot_list), fullscreen, for as long as touch_is_list stays set --
  * see touch_list. draw() calls this instead of the screen's own draw_xxx_screen while that's true. */
@@ -2845,8 +2963,8 @@ static void draw_hot_list(void)
         break;
     }
     case LIST_GLO: list_options(8, 224, 36, GLO_NAMES, N_GLOITEM, glo_item); break;
-    case LIST_LFODEST: list_options(8, 224, 36, LFODEST_NAMES, N_LFODEST, patch.lfo_dest); break;
-    case LIST_DRDEST: list_options(8, 224, 36, LFODEST_NAMES, N_LFODEST, arp.dr_dest); break;
+    case LIST_LFODEST: draw_lfodest_list(patch.lfo_dest); break;
+    case LIST_DRDEST: draw_lfodest_list(arp.dr_dest); break;
     default: break;
     }
 }
@@ -3739,6 +3857,18 @@ static uint32_t sel_warmup_samples(int algo)
 }
 static float sel_prev_k[4];      /* what the preview was last drawn with */
 static uint32_t sel_prev_at;     /* and when (ms) */
+static uint8_t sel_prev_algo = 0xFFu;
+static uint8_t sel_eff_plaits_algo(void)
+{
+    if (!osc_is_plaits(patch.osc_algo)) return patch.osc_algo;
+    return lfo_mods(LFODEST_OSCKA) ? plaits_mod_algo(patch.osc_algo, mod_now(LFODEST_OSCKA)) : patch.osc_algo;
+}
+static uint8_t sel_eff_rings_model(void)
+{
+    uint8_t base = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
+    if (patch.osc_algo != OSC_RINGS || (!lfo_mods(LFODEST_OSCKA) && !lfo_mods(LFODEST_OSCKS))) return base;
+    return (uint8_t)osc_mod_index((int)base, mod_now(LFODEST_OSCKA) + mod_now(LFODEST_OSCKS), N_RINGS_MODEL);
+}
 static void sel_osc_k_now(float k[4])
 {
     int i;
@@ -3751,7 +3881,10 @@ static void sel_preview_follow_mod(uint32_t now)
 {
     float k[4];
     int i;
-    if (sel_preview_dirty || now - sel_prev_at < (sel_noisy(patch.osc_algo) ? 60u : 25u)) return;
+    uint8_t eff_a = osc_is_plaits(patch.osc_algo) ? sel_eff_plaits_algo()
+                  : (patch.osc_algo == OSC_RINGS ? sel_eff_rings_model() : patch.osc_algo);
+    if (sel_preview_dirty || now - sel_prev_at < (sel_noisy(eff_a) ? 60u : 25u)) return;
+    if (eff_a != sel_prev_algo) { sel_preview_dirty = 1; return; }
     sel_osc_k_now(k);
     for (i = 0; i < 4; i++)
         if (fm_fabsf(k[i] - sel_prev_k[i]) > 0.004f) { sel_preview_dirty = 1; return; }
@@ -3764,8 +3897,10 @@ static void sel_render_preview(void)
     int i;
     sel_osc_k_now(k);
     if (osc_is_plaits(patch.osc_algo)) {
+        uint8_t eff_algo = sel_eff_plaits_algo();
+        int want_eng = osc_to_plaits_engine(eff_algo);
         voice_t *pv = 0;
-        uint32_t done = 0, saved_age = 0, warmup = sel_warmup_samples(patch.osc_algo);
+        uint32_t done = 0, saved_age = 0, warmup = sel_warmup_samples(eff_algo);
         uint32_t f = plat_lock();
         int busy, vi;
         /* any idle voice, the last first (POLY fills from the first): busy only if every voice is sounding.
@@ -3781,9 +3916,11 @@ static void sel_render_preview(void)
         }
         plat_unlock(f);
         if (busy) return;
+        sel_prev_algo = eff_algo;
 
-        /* Reuse the engine already initialized in pv by voice_set_algo() — avoids 24 KiB arena teardown/re-init
-         * on every single knob turn or modulation frame. */
+        /* Reuse the engine already initialized in pv when unchanged; switch cleanly when OSC KA modulates it. */
+        if (plaits_voice_get_engine(pv->plaits_storage.bytes) != want_eng)
+            plaits_voice_set_engine(pv->plaits_storage.bytes, want_eng);
         plaits_voice_set_params(pv->plaits_storage.bytes, k[0], k[1], k[2]);
         plaits_voice_note_on(pv->plaits_storage.bytes, 69.0f + 12.0f * fm_log2f(hz / 440.0f));
         while (done < warmup) {
@@ -3792,7 +3929,7 @@ static void sel_render_preview(void)
             done += PLAITS_RENDER_BLOCK;
         }
         done = 0;
-        if (sel_noisy(patch.osc_algo)) { /* each column's signed peak over SEL_ENV_COL samples */
+        if (sel_noisy(eff_algo)) { /* each column's signed peak over SEL_ENV_COL samples */
             float blk[PLAITS_RENDER_BLOCK];
             uint32_t j, total = SEL_ENV_COLS * SEL_ENV_COL;
             for (i = 0; i < (int)SEL_ENV_COLS; i++) sel_preview[i] = 0.0f;
@@ -3829,6 +3966,7 @@ static void sel_render_preview(void)
         pv->age = saved_age;
         plat_unlock(f);
     } else if (patch.osc_algo == OSC_RINGS) {
+        uint8_t eff_rm = sel_eff_rings_model();
         voice_t *pv = 0;
         uint32_t done = 0, saved_age = 0;
         uint32_t f = plat_lock();
@@ -3843,9 +3981,11 @@ static void sel_render_preview(void)
         }
         plat_unlock(f);
         if (busy) return;
+        sel_prev_algo = eff_rm;
         {
             float raw[SEL_PREVIEW_N + SEL_PREVIEW_TRIG];
             uint32_t total = SEL_PREVIEW_N + SEL_PREVIEW_TRIG, trig = 0u;
+            rings_voice_set_model(pv->plaits_storage.bytes, eff_rm);
             rings_voice_set_params(pv->plaits_storage.bytes, k[0], k[1], k[2], k[3]);
             rings_voice_note_on(pv->plaits_storage.bytes, 69.0f + 12.0f * fm_log2f(hz / 440.0f), 0.9f);
             while (done < 72u) {
@@ -4034,18 +4174,29 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
 static void draw_sel_screen(void)
 {
     int32_t i;
+    uint8_t eff_plaits = sel_eff_plaits_algo();
+    int algo_shifted = osc_is_plaits(patch.osc_algo) && eff_plaits != patch.osc_algo;
     if (patch.osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
         uint32_t n_inst = sampler_bank_n_inst(bank);
-        const sampler_inst_t *inst = sampler_bank_inst(bank, patch.sampler_inst);
-        float frac = n_inst > 1u ? (float)patch.sampler_inst / (float)(n_inst - 1u) : 0.0f;
-        select_knob("SAMPLE", frac, inst ? inst->name : "NONE");
-        algo_knob("SAMPLE", frac, inst ? inst->name : "NONE");
-        draw_sel_sampler();
+        uint8_t eff_inst = patch.sampler_inst;
+        if (n_inst > 1u && (lfo_mods(LFODEST_OSCKA) || lfo_mods(LFODEST_OSCKS)))
+            eff_inst = (uint8_t)osc_mod_index((int)patch.sampler_inst,
+                                              mod_now(LFODEST_OSCKA) + mod_now(LFODEST_OSCKS), (int)n_inst);
+        {
+            const sampler_inst_t *inst = sampler_bank_inst(bank, eff_inst);
+            float frac = n_inst > 1u ? (float)patch.sampler_inst / (float)(n_inst - 1u) : 0.0f;
+            select_knob("SAMPLE", frac, inst ? inst->name : "NONE");
+            algo_knob("SAMPLE", frac, inst ? inst->name : "NONE");
+            draw_sel_sampler();
+            if (eff_inst != patch.sampler_inst && inst)
+                cv_text(232 - text_w(&FONT_XS, inst->name), 22, &FONT_XS, inst->name, CR_GREEN);
+        }
     } else if (patch.osc_algo == OSC_RINGS) {
-        uint8_t rm = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
+        uint8_t base_rm = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
+        uint8_t rm = sel_eff_rings_model();
         const char *mname = RINGS_MODEL_NAMES[rm];
-        float frac = (float)rm / (float)(N_RINGS_MODEL - 1);
+        float frac = (float)base_rm / (float)(N_RINGS_MODEL - 1);
         select_knob("MODEL", frac, mname);
         algo_knob("MODEL", frac, mname);
         if (patch.sel_viz == 0u) {
@@ -4068,13 +4219,19 @@ static void draw_sel_screen(void)
         } else {
             draw_sel_waveform();
         }
-        cv_text(232 - text_w(&FONT_XS, mname), 22, &FONT_XS, mname, CR_WHITE);
+        cv_text(232 - text_w(&FONT_XS, mname), 22, &FONT_XS, mname, rm != base_rm ? CR_GREEN : CR_WHITE);
     } else if (patch.sel_viz == 0u && osc_is_plaits(patch.osc_algo)) {
-        draw_plaity_viz(patch.osc_algo);
+        draw_plaity_viz(eff_plaits);
     } else {
         draw_sel_waveform();
     }
-    title(OSC_NAMES[patch.osc_algo]);
+    if (algo_shifted && !(msg_until && plat_ms() < msg_until)) {
+        const char *nm = OSC_NAMES[eff_plaits];
+        const felucca_font_t *f = text_w(&FONT_B, nm) > 224 ? &FONT_S : &FONT_B;
+        cv_text(232 - text_w(f, nm), 6, f, nm, CR_GREEN);
+    } else {
+        title(OSC_NAMES[patch.osc_algo]);
+    }
     for (i = 0; i < 4; i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
             knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
@@ -4778,8 +4935,16 @@ static void draw_lfo_screen(void)
 {
     char t[16];
     uint8_t sh = patch.lfo_shape;
+    uint32_t now = plat_ms();
     title(LFOSHAPE_NAMES[sh]);
     select_knob("DEST", (float)patch.lfo_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[patch.lfo_dest]);
+    if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+        char desc[28], lbl[40];
+        int active = lfodest_desc(patch.lfo_dest, desc);
+        str_set(lbl, LFODEST_NAMES[patch.lfo_dest]);
+        if (desc[0]) { str_append(lbl, ": "); str_append(lbl, desc); }
+        cv_text(8, 8, &FONT_XS, lbl, patch.lfo_dest == LFODEST_NONE ? C_DIM : (active ? CR_GREEN : C_DIM));
+    }
     if (sh == LFO_STEPS) {
         int8_t v = patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX];
         float step01_v = patch.lfo_st_length > 1 ? (float)lfo_st_cursor / (float)(patch.lfo_st_length - 1) : 0.0f;
@@ -7188,6 +7353,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "gate_ring_pct")) *got = (int)(patch.gate_ring * 100.0f + 0.5f);
     else if (!strcmp(what, "portamento_pct")) *got = (int)(patch.portamento * 100.0f + 0.5f);
     else if (!strcmp(what, "voice0_pitch_cent")) *got = (int)(voices[0].pitch_cur * 100.0f + 0.5f);
+    else if (!strcmp(what, "voice0_plaits_eng")) *got = plaits_voice_get_engine(voices[0].plaits_storage.bytes);
     else if (!strcmp(what, "lfo_depth_pct")) *got = (int)(patch.lfo_depth * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_rate_chz")) *got = (int)(patch.lfo_rate_hz * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_div")) *got = patch.lfo_div;

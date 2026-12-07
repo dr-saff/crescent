@@ -16,6 +16,24 @@ void voice_set_mode(voice_t v[POLY], uint8_t mode);
 
 extern uint32_t voice_attacks; /* note-ons so far (a legato glide is not one): for the host tests */
 
+/* Alphabetical display & ALGORITHM-scroll order for the 24 Plaity engines (OSC_* IDs stay stable for presets). */
+#define N_PLAITS_ALGOS 24
+extern const uint8_t PLAITS_ORDER[N_PLAITS_ALGOS];
+int32_t plaits_order_pos(uint8_t algo);
+static inline int osc_mod_index(int base, float mv, int count)
+{
+    int idx;
+    if (count <= 1) return 0;
+    idx = base + (int)fm_floorf(mv * (float)(count - 1) + 0.5f);
+    if (idx < 0) idx = 0;
+    if (idx >= count) idx = count - 1;
+    return idx;
+}
+static inline uint8_t plaits_mod_algo(uint8_t base_algo, float mv)
+{
+    return PLAITS_ORDER[osc_mod_index((int)plaits_order_pos(base_algo), mv, N_PLAITS_ALGOS)];
+}
+
 /* Call whenever the SEL screen's ALGORITHM changes: (re)selects the active Plaits engine on every voice
  * (harmless/cheap for the three non-Plaits stand-ins). Follow with voice_apply_osc_k to push the current K1-4. */
 void voice_set_algo(voice_t v[POLY], int algo);

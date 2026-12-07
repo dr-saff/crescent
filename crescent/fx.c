@@ -820,6 +820,13 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         uint32_t off = 0u;
         if (sl >= 0 && sl < 4) cur_k[sl] = fm_clampf(cur_k[sl] + mid_lfo, 0.0f, 1.0f);
         if (sd >= 0 && sd < 4) cur_k[sd] = fm_clampf(cur_k[sd] + mid_dr, 0.0f, 1.0f);
+        if (sl == 5 || sd == 5) {
+            float ma = (sl == 5 ? mid_lfo : 0.0f) + (sd == 5 ? mid_dr : 0.0f);
+            int rm = (int)rmodel + (int)fm_floorf(ma * (float)(N_RINGS_MODEL - 1) + 0.5f);
+            if (rm < 0) rm = 0;
+            if (rm >= N_RINGS_MODEL) rm = N_RINGS_MODEL - 1;
+            rmodel = (uint8_t)rm;
+        }
 
         rp.structure = cur_k[0];
         rp.brightness = cur_k[1];

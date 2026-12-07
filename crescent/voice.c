@@ -9,6 +9,24 @@ static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
 static uint8_t storage_is_rings = 0;
 
+const uint8_t PLAITS_ORDER[N_PLAITS_ALGOS] = {
+    OSC_PLAITS_ADDITIVE, OSC_PLAITS_BASS_DRUM, OSC_PLAITS_CHIPTUNE, OSC_PLAITS_CHORD,
+    OSC_PLAITS_FM, OSC_PLAITS_GRAIN, OSC_PLAITS_HI_HAT, OSC_PLAITS_MODAL,
+    OSC_PLAITS_NOISE, OSC_PLAITS_PARTICLE, OSC_PLAITS_PHASE_DISTORTION,
+    OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
+    OSC_PLAITS_SNARE_DRUM, OSC_PLAITS_SPEECH, OSC_PLAITS_STRING_MACHINE,
+    OSC_PLAITS_STRING, OSC_PLAITS_SWARM, OSC_PLAITS_WAVE_TERRAIN,
+    OSC_PLAITS_VIRTUAL_ANALOG_VCF, OSC_PLAITS_VIRTUAL_ANALOG,
+    OSC_PLAITS_WAVESHAPING, OSC_PLAITS_WAVETABLE
+};
+
+int32_t plaits_order_pos(uint8_t algo)
+{
+    int32_t i;
+    for (i = 0; i < N_PLAITS_ALGOS; i++) if (PLAITS_ORDER[i] == algo) return i;
+    return 0;
+}
+
 int voice_max_poly(int osc_algo)
 {
     if (osc_algo == OSC_PLAITS_STRING || osc_algo == OSC_PLAITS_MODAL ||
@@ -458,7 +476,8 @@ static inline float voice_kt_mul(voice_t *vv, float eff_keytrack)
     return vv->kt_mul;
 }
 
-static inline int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4; }
+static inline int osc_k_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4; }
+static inline int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCKA; }
 static inline int env_dest(uint8_t d) { return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP; }
 static inline int voice_mod_dest(uint8_t d)
 {
@@ -515,7 +534,9 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
 {
     int i, j;
     int plaits = osc_is_plaits(p->osc_algo);
-    int osc_mod = osc_dest(lfo_dest) || osc_dest(dr_dest);
+    int osc_mod = osc_k_dest(lfo_dest) || osc_k_dest(dr_dest);
+    int osc_algo_mod = (lfo_dest == LFODEST_OSCKA || dr_dest == LFODEST_OSCKA ||
+                        (!plaits && (lfo_dest == LFODEST_OSCKS || dr_dest == LFODEST_OSCKS)));
     int env_mod = env_dest(lfo_dest) || env_dest(dr_dest);
     int any_vmod = voice_mod_dest(lfo_dest) || voice_mod_dest(dr_dest);
     int is_gate = (p->env_mode == ENVMODE_GATE);
@@ -543,6 +564,9 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     float porta_alpha = 1.0f;
     uint8_t ftype = p->filter_type;
     int algo = p->osc_algo;
+    int want_eng = plaits ? osc_to_plaits_engine(algo) : 0;
+    int want_rm = p->rings_model < N_RINGS_MODEL ? (int)p->rings_model : RINGS_MODEL_MODAL;
+    uint8_t want_inst = p->sampler_inst;
     uint32_t s;
 
     if (n == 0u) return;
@@ -554,23 +578,63 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     if (v0 < 0) v0 = 0;
     if (v1 > POLY) v1 = POLY;
 
+    if (osc_algo_mod) {
+        mod_t m0;
+        m0.dest[0] = lfo_dest;
+        m0.v[0] = lfo_buf ? lfo_buf[0] : 0.0f;
+        m0.dest[1] = dr_dest;
+        m0.v[1] = dr0;
+        if (plaits) {
+            want_eng = osc_to_plaits_engine(plaits_mod_algo((uint8_t)algo, mod_at(&m0, LFODEST_OSCKA)));
+        } else if (algo == OSC_RINGS) {
+            float mv = mod_at(&m0, LFODEST_OSCKA) + mod_at(&m0, LFODEST_OSCKS);
+            want_rm = osc_mod_index(want_rm, mv, N_RINGS_MODEL);
+        } else if (algo == OSC_SAMPLER && v0 < v1) {
+            uint32_t n_inst = sampler_bank_n_inst(v[v0].sampler.bank);
+            if (n_inst > 1u) {
+                float mv = mod_at(&m0, LFODEST_OSCKA) + mod_at(&m0, LFODEST_OSCKS);
+                want_inst = (uint8_t)osc_mod_index((int)p->sampler_inst, mv, (int)n_inst);
+            }
+        }
+    }
+
     for (i = v0; i < v1; i++) {
         if (!env_mod && v[i].env_was_mod) {
             envelope_adsr_set(&v[i].env, p->env_a, p->env_d, p->env_s, p->env_r, sample_rate);
             envelope_adsr_set_shape(&v[i].env, p->env_shape);
             v[i].env_was_mod = 0;
         }
-        if (!plaits && !osc_mod && v[i].osc_was_mod) {
+        if (!plaits && !osc_mod && !osc_algo_mod && v[i].osc_was_mod) {
             if (algo == OSC_SAMPLER)
                 osc_sampler_set_params(&v[i].sampler, p->sampler_inst,
                                        p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
-            else if (algo == OSC_RINGS)
+            else if (algo == OSC_RINGS) {
+                if (!v[i].engine_busy) rings_voice_set_model(v[i].plaits_storage.bytes, want_rm);
                 rings_voice_set_params(v[i].plaits_storage.bytes,
                                        p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
+            }
             v[i].osc_was_mod = 0;
         }
-        if (v[i].note != NOTE_NONE && v[i].note != VOICE_CLAIMED)
+        if (v[i].note != NOTE_NONE && v[i].note != VOICE_CLAIMED) {
             active_mask |= (1 << i);
+            if (plaits && !v[i].engine_busy && plaits_voice_get_engine(v[i].plaits_storage.bytes) != want_eng) {
+                plaits_voice_set_engine(v[i].plaits_storage.bytes, want_eng);
+                plaits_voice_set_params(v[i].plaits_storage.bytes, p->osc_k[0], p->osc_k[1], p->osc_k[2]);
+                if (v[i].gate_on)
+                    plaits_voice_note_on(v[i].plaits_storage.bytes,
+                                         v[i].pitch_cur >= 0.0f ? v[i].pitch_cur : (float)v[i].note);
+                v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
+            } else if (algo == OSC_RINGS && !v[i].engine_busy) {
+                rings_voice_set_model(v[i].plaits_storage.bytes, want_rm);
+                if (osc_algo_mod) v[i].osc_was_mod = 1;
+            } else if (algo == OSC_SAMPLER && v[i].sampler.inst_idx != want_inst) {
+                osc_sampler_set_params(&v[i].sampler, want_inst,
+                                       p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
+                if (v[i].gate_on)
+                    osc_sampler_note_on_glide(&v[i].sampler, v[i].pitch_target, v[i].pitch_cur, sr);
+                if (osc_algo_mod) v[i].osc_was_mod = 1;
+            }
+        }
     }
     if (!active_mask) {
         for (s = 0; s < n; s++) out[s] = 0.0f;
@@ -672,7 +736,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 vv->osc_was_mod = 1;
                 if (++vv->sampler_mod_div >= 32u) {
                     vv->sampler_mod_div = 0;
-                    osc_sampler_set_params(&vv->sampler, p->sampler_inst, mk[0], mk[1], mk[2], mk[3]);
+                    osc_sampler_set_params(&vv->sampler, want_inst, mk[0], mk[1], mk[2], mk[3]);
                 }
             }
 

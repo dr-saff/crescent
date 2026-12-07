@@ -217,3 +217,26 @@ turn ALGO -1
 wait 30
 expect lfo_sync 0
 
+# OSC KA (dest 7) live-modulates Plaity algorithm across PLAITS_ORDER and restores cleanly
+# Currently on SQUARE (shape 1), TRIG (1), 2 Hz (500ms period), base osc_algo = MODAL (7, PLAITS_ORDER pos 7)
+turn SELECT 1
+turn SELECT 7
+wait 30
+expect lfo_dest 7
+shot lfo_dest_oscka.png
+turn K4 10
+wait 30
+key 7 down
+# First half of SQUARE (+1.0 at 100% depth): pos 7 + 23 -> clamped 23 -> PLAITS_WAVETABLE (4)
+wait 100
+expect voice0_plaits_eng 4
+# Second half of SQUARE (-1.0 at 100% depth): pos 7 - 23 -> clamped 0 -> PLAITS_ADDITIVE (8)
+wait 250
+expect voice0_plaits_eng 8
+# Leaving OSC KA (back to NONE = 0) restores base engine MODAL (7) on active voice
+turn SELECT 1
+turn SELECT -7
+wait 60
+expect lfo_dest 0
+expect voice0_plaits_eng 7
+key 7 up

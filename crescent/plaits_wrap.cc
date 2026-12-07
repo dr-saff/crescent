@@ -198,6 +198,11 @@ extern "C" void plaits_voice_set_engine(void *storage, int engine)
     v->active->LoadUserData(user_data);
 }
 
+extern "C" int plaits_voice_get_engine(const void *storage)
+{
+    return static_cast<const Voice *>(storage)->active_type;
+}
+
 extern "C" void plaits_voice_note_on(void *storage, float note)
 {
     Voice *v = static_cast<Voice *>(storage);

@@ -66,6 +66,7 @@ void plaits_voice_init(void *storage);
 /* Destroys whichever engine is active (if any) and placement-constructs `engine` (PLAITS_*) in its place. Safe
  * to call again with the same engine (a clean Reset()). */
 void plaits_voice_set_engine(void *storage, int engine);
+int plaits_voice_get_engine(const void *storage);
 
 void plaits_voice_note_on(void *storage, float note);
 void plaits_voice_note_off(void *storage);
