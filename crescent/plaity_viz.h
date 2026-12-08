@@ -1492,94 +1492,152 @@ static void pv_particle(const pv_ctx_t *p)
 }
 
 /* =================================================== 12. PLAITY BASS DR === */
-/* Footless Opaque 3/4 Cylinder + Modal A Pure Ghost Blur (no particles) & Strike Highlight */
+/* Real-World 3/4 Acoustic Bass Drum: sleek single-pixel 48-seg laminated wood counterhoops,
+ * 3D-projected claw-hook tension lugs & rods, telescoping kick spurs, off-center resonant mic
+ * porthole & muffler ring, and 4-tier BRIGHT luminance that goes genuinely dark at low BRIGHT. */
 static void pv_bass_dr(const pv_ctx_t *p)
 {
-    enum { N_BACK = 20, N_RIM = 32 };
-    float rx = 30.0f + p->k3 * 14.0f, ry = rx * 1.10f, depth = 30.0f + p->k2 * 44.0f;
-    float fx = 128.0f + depth * 0.30f, bx = fx - depth, cy = 76.0f;
-    float flex = p->hit * (2.5f + p->k1 * 4.0f);
-    float fuzz = p->hit * (4.2f + p->k1 * 2.0f);
-    int16_t backX[N_BACK + 1], backY[N_BACK + 1], silX[N_BACK + 3], silY[N_BACK + 3];
+    enum { N_ARC = 24, N_RIM = 48 };
+    /* 4 luminance tiers driven by K1 BRIGHT: [0]=rim, [1]=wood hoop, [2]=shell/spurs, [3]=lugs, [4]=rods/sheen, [5]=porthole, [6]=muffler/floor */
+    static const uint16_t BPAL[4][7] = {
+        { RGB(74, 58, 22),   RGB(46, 36, 14),  RGB(44, 44, 50),   RGB(60, 56, 58),  RGB(28, 28, 34),  RGB(54, 42, 16),  RGB(22, 20, 18) },
+        { RGB(152, 112, 24), RGB(86, 62, 12),  RGB(76, 76, 84),   RGB(112, 96, 56), RGB(44, 42, 46),  RGB(96, 72, 18),  RGB(34, 32, 30) },
+        { RGB(255, 184, 0),  RGB(130, 92, 0),  RGB(112, 108, 98), RGB(188, 146, 42),RGB(68, 66, 64),  RGB(130, 92, 0),  RGB(46, 44, 40) },
+        { RGB(240, 232, 216),RGB(255, 184, 0), RGB(164, 158, 144),RGB(255, 184, 0), RGB(108, 104, 96),RGB(255, 184, 0), RGB(64, 58, 44) }
+    };
+    static const float LUG_A[4] = { 2.18f, 2.78f, 3.50f, 4.10f };
+    float ry = 43.0f + p->k3 * 7.0f, rx = ry * 0.72f;
+    float depth = 34.0f + p->k2 * 42.0f;
+    float fx = 122.0f + depth * 0.42f, bx = fx - depth, cy = 72.0f;
+    float hoopW = 4.0f;
+    float flex = p->hit * (2.0f + p->k3 * 3.5f);
+    float fuzz = p->hit * (1.8f + p->k1 * 2.8f + p->k3 * 1.4f);
+    int bTier = (p->k1 < 0.25f) ? 0 : ((p->k1 < 0.52f) ? 1 : ((p->k1 < 0.78f) ? 2 : 3));
+    int hTier = (p->hit > 0.30f && bTier < 3) ? (bTier + 1) : bTier;
+    const uint16_t *bp = BPAL[bTier];
+    const uint16_t *hp = BPAL[hTier];
+    uint16_t rimCol = (p->k4 > 0.35f && p->hit > 0.18f) ? PV_G : hp[0];
+    int16_t backX[N_ARC + 1], backY[N_ARC + 1], silX[N_ARC + 3], silY[N_ARC + 3];
     int16_t rimX[N_RIM], rimY[N_RIM];
     int16_t topSX[2], topSY[2], botSX[2], botSY[2];
-    uint16_t silCol, rimCol;
+    int32_t floorY = pv_irnd(cy + ry + 11.0f);
     int i;
 
-    for (i = 0; i <= N_BACK; i++) {
-        float a = FM_PI * 0.5f + (float)i * (FM_PI / (float)N_BACK);
+    for (i = 0; i <= N_ARC; i++) {
+        float a = FM_PI * 0.5f + (float)i * (FM_PI / (float)N_ARC);
         backX[i] = silX[i] = (int16_t)pv_irnd(bx + pv_cos(a) * rx);
         backY[i] = silY[i] = (int16_t)pv_irnd(cy + pv_sin(a) * ry);
     }
-    silX[N_BACK + 1] = (int16_t)pv_irnd(fx); silY[N_BACK + 1] = (int16_t)pv_irnd(cy - ry);
-    silX[N_BACK + 2] = (int16_t)pv_irnd(fx); silY[N_BACK + 2] = (int16_t)pv_irnd(cy + ry);
+    silX[N_ARC + 1] = (int16_t)pv_irnd(fx); silY[N_ARC + 1] = (int16_t)pv_irnd(cy - ry);
+    silX[N_ARC + 2] = (int16_t)pv_irnd(fx); silY[N_ARC + 2] = (int16_t)pv_irnd(cy + ry);
     topSX[0] = (int16_t)pv_irnd(bx); topSY[0] = (int16_t)pv_irnd(cy - ry);
     topSX[1] = (int16_t)pv_irnd(fx); topSY[1] = topSY[0];
     botSX[0] = (int16_t)pv_irnd(bx); botSY[0] = (int16_t)pv_irnd(cy + ry);
     botSX[1] = (int16_t)pv_irnd(fx); botSY[1] = botSY[0];
     for (i = 0; i < N_RIM; i++) {
         float a = (float)i * (FM_TWO_PI / (float)N_RIM);
-        rimX[i] = (int16_t)pv_irnd(fx + pv_cos(a) * (rx + 2.5f));
-        rimY[i] = (int16_t)pv_irnd(cy + pv_sin(a) * (ry + 2.5f));
+        rimX[i] = (int16_t)pv_irnd(fx + pv_cos(a) * rx);
+        rimY[i] = (int16_t)pv_irnd(cy + pv_sin(a) * ry);
     }
 
-    /* 1. Pure Ghost Blur (zero particles) behind shell silhouettes, back rim & front hoop */
-    if (fuzz > 0.30f) {
-        int layers = p->hit > 0.20f ? 4 : 3;
-        int grn = (p->k4 > 0.35f), hot = (p->hit > 0.35f);
-        pv_blur_poly_ex(topSX, topSY, 2, 0, p->t, fuzz, layers, grn, hot, 0);
-        pv_blur_poly_ex(botSX, botSY, 2, 0, p->t + 0.4f, fuzz, layers, grn, hot, 0);
-        pv_blur_poly_ex(backX, backY, N_BACK + 1, 0, p->t + 0.8f, fuzz * 0.8f, layers - 1, 0, hot, 0);
-        pv_blur_poly_ex(rimX, rimY, N_RIM, 1, p->t, fuzz, layers, grn, hot, 0);
+    /* 1. Modal A Pure Ghost Blur behind shell silhouettes & front hoop (off at dark BRIGHT tier 0) */
+    if (bTier > 0 && fuzz > 0.45f) {
+        int layers = p->hit > 0.25f ? 3 : 2;
+        int grn = (p->k4 > 0.35f), hot = (bTier >= 2 && p->hit > 0.35f);
+        pv_blur_poly_ex(topSX, topSY, 2, 0, p->t, fuzz * 0.80f, layers, grn, hot, 0);
+        pv_blur_poly_ex(botSX, botSY, 2, 0, p->t + 0.4f, fuzz * 0.80f, layers, grn, hot, 0);
+        pv_blur_poly_ex(rimX, rimY, N_RIM, 1, p->t, fuzz * 0.85f, layers, grn, hot, 0);
     }
 
-    /* 2. Opaque wood cylinder silhouette (pure black hidden-line occlusion, Modal-style circumferential ribs) */
-    silCol = p->hit > 0.42f ? PV_Y : PV_YD;
-    rimCol = (p->hit > 0.30f || p->k1 > 0.78f) ? PV_W_C
-           : ((p->k4 > 0.35f && p->hit > 0.15f) ? PV_G : PV_Y);
-    pv_fill_poly(silX, silY, N_BACK + 3, PV_BG, PV_BG);
-    pv_poly(backX, backY, N_BACK + 1, silCol, 0);
-    for (i = 1; i <= 3; i++) {
-        int32_t dx = pv_irnd(depth * ((float)i * 0.25f));
-        uint16_t ribCol = (p->hit > 0.45f && i == 3) ? PV_Y : (p->hit > 0.20f ? PV_YD : PV_D);
-        pv_poly_off(backX, backY, N_BACK + 1, dx, 0, ribCol, 0);
-    }
-    pv_line(topSX[0], topSY[0], topSX[1], topSY[1], silCol);
-    pv_line(botSX[0], botSY[0], botSX[1], botSY[1], silCol);
-
-    /* 3. Front drum hoop & crisp opaque dark batter skin with Modal A strike highlight */
-    pv_poly(rimX, rimY, N_RIM, rimCol, 1);
-    pv_ell(fx, cy, rx, ry, PV_BG, 1);
-    pv_ell(fx, cy, rx, ry, rimCol, 0);
-    if (p->hit > 0.52f)
-        pv_ell(fx, cy, rx * 0.94f, ry * 0.94f, p->k4 > 0.35f ? PV_G : PV_Y, 0);
-    /* Concentric head resonance waves launched outward from center on each note hit (<= 0.86 * r) */
+    /* 2. Ground shadow plane + far right telescoping kick-drum spur behind front hoop */
+    pv_line(pv_irnd(bx - rx * 0.55f), floorY, pv_irnd(fx + rx * 0.92f), floorY, bp[6]);
     {
-        float cxW = fx + flex * 0.35f;
+        float sx0 = fx + rx * 0.42f, sy0 = cy + ry * 0.84f;
+        float sx1 = sx0 + 13.0f, sy1 = (float)floorY - 1.0f;
+        pv_linef(sx0, sy0, sx1, sy1, bp[2]);
+        pv_fillbox(pv_irnd(sx1) - 1, pv_irnd(sy1) - 1, 3, 3, bp[3], bp[2]);
+    }
+
+    /* 3. Opaque 3D cylindrical wooden shell + rear/front laminated wood counterhoop collars */
+    pv_fill_poly(silX, silY, N_ARC + 3, PV_BG, PV_BG);
+    /* Subtle overhead wood shell horizontal lacquer highlight along upper cylinder wall */
+    {
+        float yTop = cy - ry * 0.62f;
+        float xOffT = pv_sqrt(1.0f - 0.62f * 0.62f) * rx;
+        pv_linef(bx - xOffT + hoopW + 2.0f, yTop, fx - xOffT - hoopW - 2.0f, yTop, bp[4]);
+    }
+    /* Rear wood counterhoop (outer edge + 4px inner collar step) */
+    pv_poly(backX, backY, N_ARC + 1, bp[1], 0);
+    pv_poly_off(backX, backY, N_ARC + 1, pv_irnd(hoopW), 0, bp[4], 0);
+    /* Front wood counterhoop back-collar (narrow 4px 3D wood band behind the crisp 1px front rim) */
+    pv_poly_off(backX, backY, N_ARC + 1, pv_irnd(depth - hoopW), 0, hp[1], 0);
+    /* Crisp top & bottom shell edges (highlighted over the 4px wood hoops) */
+    pv_line(topSX[0], topSY[0], topSX[1], topSY[1], bp[2]);
+    pv_line(botSX[0], botSY[0], botSX[1], botSY[1], bp[2]);
+    pv_line(topSX[1] - pv_irnd(hoopW), topSY[1], topSX[1], topSY[1], hp[1]);
+    pv_line(botSX[1] - pv_irnd(hoopW), botSY[1], botSX[1], botSY[1], hp[1]);
+
+    /* 4. Exact 3D-projected claw-hook tension lugs & thin tension rods around the visible shell */
+    for (i = 0; i < 4; i++) {
+        float ca = pv_cos(LUG_A[i]), sa = pv_sin(LUG_A[i]);
+        int32_t yL = pv_irnd(cy + sa * ry);
+        int32_t xR = pv_irnd(bx + ca * rx);
+        int32_t xF = pv_irnd(fx + ca * rx);
+        int32_t xM = (xR + xF) / 2;
+        /* Thin tension rod from rear claw to front claw */
+        pv_line(xR + 2, yL, xF - 2, yL, bp[4]);
+        /* Centered turret lug casing */
+        pv_fillbox(xM - 4, yL - 1, 9, 3, PV_BG, bp[3]);
+        /* Tiny claw hooks gripping rear and front wood hoops */
+        pv_line(xR + 1, yL - 1, xR + 3, yL - 1, bp[3]);
+        pv_line(xR + 1, yL + 1, xR + 3, yL + 1, bp[3]);
+        pv_line(xF - 3, yL - 1, xF - 1, yL - 1, bp[3]);
+        pv_line(xF - 3, yL + 1, xF - 1, yL + 1, bp[3]);
+    }
+
+    /* 5. Near/left telescoping kick-drum spur mounted to lower-mid shell */
+    {
+        float sx0 = bx + depth * 0.42f - rx * 0.78f, sy0 = cy + ry * 0.62f;
+        float sx1 = sx0 - 11.0f, sy1 = (float)floorY - 1.0f;
+        pv_fillbox(pv_irnd(sx0) - 2, pv_irnd(sy0) - 2, 5, 5, PV_BG, bp[3]);
+        pv_linef(sx0, sy0, sx1, sy1, bp[2]);
+        pv_fillbox(pv_irnd(sx1) - 1, pv_irnd(sy1) - 1, 3, 3, bp[3], bp[2]);
+    }
+
+    /* 6. Crisp 48-seg single-pixel front hoop + dark resonant head + muffler ring + mic porthole */
+    pv_fill_poly(rimX, rimY, N_RIM, PV_BG, rimCol);
+    /* Subtle recessed dark head-seat & acoustic damping (muffler) ring — never thick or double-rimmed */
+    pv_ell(fx, cy, rx * 0.85f, ry * 0.85f, bp[6], 0);
+
+    /* Concentric head resonance waves launched outward from center on strike */
+    {
+        float cxW = fx + flex * 0.28f;
         float dur = 0.34f + p->k2 * 0.50f;
         int nR = 2 + pv_irnd(p->k2 * 2.0f), r;
         for (r = 0; r < nR; r++) {
             float rAge = p->age - (float)r * 0.08f;
             if (rAge >= 0.0f && rAge < dur) {
                 float ph = rAge / dur, ip = 1.0f - ph;
-                float sc = 0.12f + (1.0f - ip * ip) * (0.48f + p->k2 * 0.38f);
+                float sc = 0.10f + (1.0f - ip * ip) * (0.46f + p->k2 * 0.34f);
                 uint16_t rc = (r == 0 && p->k4 > 0.35f) ? PV_G
-                            : (ph < 0.24f ? PV_W_C : (ph < 0.60f ? PV_Y : (ph < 0.85f ? PV_YD : PV_L)));
-                if (r == 0 && fuzz > 0.45f) {
-                    int16_t rxp[24], ryp[24];
-                    for (i = 0; i < 24; i++) {
-                        float a = (float)i * (FM_TWO_PI / 24.0f);
-                        rxp[i] = (int16_t)pv_irnd(cxW + pv_cos(a) * rx * sc);
-                        ryp[i] = (int16_t)pv_irnd(cy + pv_sin(a) * ry * sc);
-                    }
-                    pv_blur_poly_ex(rxp, ryp, 24, 1, p->t * 1.1f, fuzz * 0.55f, 2, p->k4 > 0.35f, p->hit > 0.30f, 0);
-                }
+                            : (ph < 0.25f ? hp[0] : (ph < 0.60f ? bp[1] : bp[6]));
                 pv_ell(cxW, cy, rx * sc, ry * sc, rc, 0);
             }
         }
-        /* Subtle central beater mark at rest, flaring white on strike */
-        pv_ell(cxW, cy, rx * (0.14f + p->k1 * 0.14f), ry * (0.14f + p->k1 * 0.14f),
-               p->hit > 0.25f ? PV_W_C : PV_YD, 0);
+        /* Subtle impact glow at center only during active strike */
+        if (p->hit > 0.12f)
+            pv_ell(cxW, cy, rx * (0.08f + p->k3 * 0.09f), ry * (0.08f + p->k3 * 0.09f),
+                   (p->k4 > 0.35f) ? PV_G : hp[0], 0);
+    }
+
+    /* Iconic off-center resonant mic porthole (lower-right quadrant) with thin O-ring & cavity shadow */
+    {
+        float px = fx + rx * 0.33f, py = cy + ry * 0.33f;
+        float prx = rx * (0.21f + p->k3 * 0.03f), pry = ry * (0.21f + p->k3 * 0.03f);
+        uint16_t pCol = (p->hit > 0.28f) ? ((p->k4 > 0.35f) ? PV_G : hp[5]) : bp[5];
+        pv_ell(px, py, prx, pry, PV_BG, 1);
+        pv_ell(px, py, prx, pry, pCol, 0);
+        pv_ell(px - 1.0f, py - 1.0f, prx - 1.5f, pry - 1.5f, bp[6], 0);
     }
 }
 
