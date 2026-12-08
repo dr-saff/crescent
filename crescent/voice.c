@@ -105,7 +105,7 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
     }
 }
 
-void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank)
+V_MINSIZE void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank)
 {
     int i;
     for (i = 0; i < POLY; i++) {
@@ -115,7 +115,7 @@ void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank)
     }
 }
 
-void voice_set_rings_model(voice_t v[POLY], uint8_t model)
+V_MINSIZE void voice_set_rings_model(voice_t v[POLY], uint8_t model)
 {
     int i;
     cur_rings_model = model < N_RINGS_MODEL ? model : RINGS_MODEL_MODAL;
@@ -203,7 +203,7 @@ V_MINSIZE void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
     }
 }
 
-void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
+V_MINSIZE void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
 {
     int i;
     for (i = 0; i < POLY; i++) {
@@ -217,7 +217,7 @@ V_MINSIZE void voice_apply_env_shape(voice_t v[POLY], const patch_t *p)
     for (i = 0; i < POLY; i++) envelope_adsr_set_shape(&v[i].env, p->env_shape);
 }
 
-void voice_apply_env_mode(voice_t v[POLY], const patch_t *p)
+V_MINSIZE void voice_apply_env_mode(voice_t v[POLY], const patch_t *p)
 {
     int i;
     uint8_t mode = p->env_mode < N_ENVMODE ? p->env_mode : ENVMODE_ADSR;
@@ -242,7 +242,7 @@ void voice_apply_env_mode(voice_t v[POLY], const patch_t *p)
     }
 }
 
-void voice_set_filter_type(voice_t v[POLY], uint8_t type)
+V_MINSIZE void voice_set_filter_type(voice_t v[POLY], uint8_t type)
 {
     int i;
     for (i = 0; i < POLY; i++) filter_multi_set_type(&v[i].filter, type);
@@ -397,7 +397,7 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     return i;
 }
 
-void voice_note_off(voice_t v[POLY], int8_t note)
+V_MINSIZE void voice_note_off(voice_t v[POLY], int8_t note)
 {
     int i;
     if (vmode != VMODE_POLY) {
@@ -450,7 +450,7 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
     return 0;
 }
 
-void voice_all_off(voice_t v[POLY])
+V_MINSIZE void voice_all_off(voice_t v[POLY])
 {
     int i;
     mono_n = 0;

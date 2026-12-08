@@ -3342,11 +3342,10 @@ static void draw_marble_small(int32_t cx, int32_t cy, uint16_t body, uint16_t sh
 static void draw_marble_socket(int32_t cx, int32_t cy)
 {
     const uint16_t col = RGB(76, 68, 46);
-    cv_pset(cx - 1, cy - 2, col); cv_pset(cx, cy - 2, col); cv_pset(cx + 1, cy - 2, col);
-    cv_pset(cx - 2, cy - 1, col);                           cv_pset(cx + 2, cy - 1, col);
+    /* Perspective-foreshortened oval socket sitting flat on the tilted 3D platter */
+    cv_pset(cx - 1, cy - 1, col); cv_pset(cx, cy - 1, col); cv_pset(cx + 1, cy - 1, col);
     cv_pset(cx - 2, cy,     col);                           cv_pset(cx + 2, cy,     col);
-    cv_pset(cx - 2, cy + 1, col);                           cv_pset(cx + 2, cy + 1, col);
-    cv_pset(cx - 1, cy + 2, col); cv_pset(cx, cy + 2, col); cv_pset(cx + 1, cy + 2, col);
+    cv_pset(cx - 1, cy + 1, col); cv_pset(cx, cy + 1, col); cv_pset(cx + 1, cy + 1, col);
 }
 
 static void draw_marble_socket_small(int32_t cx, int32_t cy)
@@ -3362,8 +3361,14 @@ static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, 
 {
     float tt = fm_clampf(t, 0.0f, 1.0f);
     float arc = -18.0f * tt * (1.0f - tt);
-    int32_t mx = sx + (int32_t)((float)(ex - sx) * tt + 0.5f);
-    int32_t my = sy + (int32_t)((float)(ey - sy) * tt + arc + 0.5f);
+    int32_t bx = sx + (int32_t)((float)(ex - sx) * tt + 0.5f);
+    int32_t by = sy + (int32_t)((float)(ey - sy) * tt + 0.5f);
+    int32_t mx = bx;
+    int32_t my = by + (int32_t)(arc + 0.5f);
+    /* Subtle ground-plane shadow under the soaring marble for 3D arc height */
+    cv_pset(bx - 1, by + 6, C_LINE);
+    cv_pset(bx,     by + 6, C_LINE);
+    cv_pset(bx + 1, by + 6, C_LINE);
     if (tt > 0.14f) {
         float t1 = tt - 0.11f;
         float a1 = -18.0f * t1 * (1.0f - t1);
@@ -3378,6 +3383,42 @@ static void draw_marbles_flight(int32_t sx, int32_t sy, int32_t ex, int32_t ey, 
     }
     if (tt > 0.80f) draw_marble_dot(mx, my, CR_GREEN, CR_GREEN_DIM);
     else draw_marble_dot(mx, my, CR_YELLOW, CR_YELLOW_DIM);
+}
+
+/* Subtle 3/4 top-down perspective projection for Marbly's turntable/conveyor drum:
+ * gentle vertical foreshortening (0.80x) and mild 1-point X perspective widen toward front (+y). */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void mb_proj(float x, float y, float cx, float cy, int32_t *ox, int32_t *oy)
+{
+    float dy = y - cy;
+    float ps = 1.0f + dy * 0.0014f;
+    *ox = (int32_t)fm_floorf(cx + (x - cx) * ps + 0.5f);
+    *oy = (int32_t)fm_floorf(cy + dy * 0.80f + 0.5f);
+}
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void mb_arc3(float cx, float wy, float cx_r, float rad, float a0, float a1, int n,
+                    int32_t y_off, int skip_slot, uint16_t col_back, uint16_t col_front, int clip_x0)
+{
+    int32_t px0 = 0, py0 = 0;
+    int i, has = 0;
+    for (i = 0; i <= n; i++) {
+        float a = a0 + (a1 - a0) * (float)i / (float)n;
+        float sa = fm_sinf(a);
+        int32_t px, py;
+        int skip = (skip_slot == 1 && (a < 0.14f || a > FM_TWO_PI - 0.14f || fm_fabsf(a) < 0.14f))
+                || (skip_slot == 2 && a > 0.5f * FM_PI - 0.26f && a < 0.5f * FM_PI + 0.26f);
+        if (skip) { has = 0; continue; }
+        mb_proj(cx + rad * fm_cosf(a), wy + rad * sa, cx_r, wy, &px, &py);
+        py += y_off;
+        if (has && (!clip_x0 || px0 >= 0 || px >= 0))
+            cv_line(px0, py0, px, py, sa > 0.0f ? col_front : col_back);
+        px0 = px; py0 = py; has = 1;
+    }
 }
 
 /* Evaluates a point and outward unit normal on the unified Marbly track:
@@ -3415,11 +3456,11 @@ static void mb_track_pt(float d, float R, float S, float cx_r, float wy,
 }
 
 /* MARBLY visualization:
- *   Left:  single continuous rotating track holding all LENGTH compartments — a classic circle for LENGTH <= 16,
- *          morphing seamlessly into a horizontal stadium/conveyor belt for LENGTH 17..64 (extending off-screen
- *          left for very long sequences) while keeping the center feeder hub and 3 o'clock launch chute anchored
- *          inside the right semicircle.
- *   Right: compact vertical chromatic column (uniform-width white/black tiles, high notes at top, low at bottom)
+ *   Left:  3D-tilted rotating carousel drum holding all LENGTH compartments — a circular platter for LENGTH <= 16,
+ *          morphing seamlessly into a horizontal stadium/conveyor drum for LENGTH 17..64 (extending off-screen
+ *          left for very long sequences) with a cylindrical front skirt, rotating drum flutes, raised feeder hub,
+ *          and 3D 3 o'clock launch spout.
+ *   Right: 3D-bevelled vertical chromatic column (uniform-width white/black tiles, high notes at top, low at bottom)
  *          that scrolls and zooms to match the selected notes, BIAS, and SPREAD. */
 static void draw_marbles(void)
 {
@@ -3430,11 +3471,13 @@ static void draw_marbles(void)
     static uint8_t mb_viz_inited, mb_viz_last_len;
     const float FLIGHT_LEAD = 0.72f;
     const float HALF_PI = 0.5f * FM_PI;
-    const int32_t wy = 88, r_in = 13;
-    const int32_t px_l = 214, px_r = 228, py_top = 26, py_bot = 156;
+    const int32_t wy = 84, r_in = 13, DRUM_H = 10, HUB_H = 4;
+    const int32_t px_l = 212, px_r = 225, py_top = 28, py_bot = 156;
     const int32_t iy0 = py_top + 1, iy1 = py_bot, ih = iy1 - iy0;
     const int32_t tile_x = px_l + 1, tile_w = (px_r - px_l) - 1;
     const uint16_t COL_WHITE_KEY = RGB(116, 112, 104); /* warm neutral grey matching Crescent palette */
+    const uint16_t COL_WHITE_HI  = RGB(144, 140, 130); /* subtle 3D key-top catchlight */
+    const uint16_t COL_WALL_DARK = RGB(36, 34, 28);    /* subtle 3D right/top housing wall */
     const marbles_t *m = &arp.mb;
     uint8_t L = m->length ? m->length : 1u;
     uint32_t now_ms = plat_ms();
@@ -3502,54 +3545,58 @@ static void draw_marbles(void)
     if (vis_lo < 12) vis_lo = 12;
     n_semi = vis_hi - vis_lo + 1;
 
-    /* 2. Conveyor belt outer rim (with 3 o'clock launch opening), center feeder hub (6 o'clock reload opening),
-     *    inner guide rails, and moving compartment dividers across all L steps. */
+    /* 2. 3D Carousel / Conveyor Drum: smooth connected outer rim, cylindrical front skirt (DRUM_H),
+     *    side silhouettes, inner guide rails, raised 3D feeder hub, and perspective compartment dividers. */
     if (S <= 0.5f) {
-        for (i = 0; i < 72; i++) {
-            float a = FM_TWO_PI * (float)i / 72.0f;
-            if (a < 0.14f || a > FM_TWO_PI - 0.14f) continue; /* 3 o'clock launch slot */
-            cv_pset(wx + (int32_t)fm_floorf(R_f * fm_cosf(a) + 0.5f),
-                    wy + (int32_t)fm_floorf(R_f * fm_sinf(a) + 0.5f), C_DIM);
-        }
+        int32_t lx0, ly0, rx0, ry0;
+        mb_arc3(cx_r_f, (float)wy, cx_r_f, R_f, 0.0f, FM_TWO_PI, 36, 0, 1, C_DIM, C_GRAY, 0);
+        mb_arc3(cx_r_f, (float)wy, cx_r_f, R_f, 0.0f, FM_PI, 18, DRUM_H, 0, C_DIM, C_DIM, 0);
+        mb_proj(cx_r_f - R_f, (float)wy, cx_r_f, (float)wy, &lx0, &ly0);
+        mb_proj(cx_r_f + R_f, (float)wy, cx_r_f, (float)wy, &rx0, &ry0);
+        cv_line(lx0, ly0, lx0, ly0 + DRUM_H, C_DIM);
+        cv_line(rx0, ry0 + 5, rx0, ry0 + DRUM_H, C_DIM); /* starts cleanly under 3 o'clock launch slot */
     } else {
-        int32_t rx0 = cx_l < 0 ? 0 : cx_l;
-        /* Right semicircle outer rim (-PI/2 .. +PI/2) skipping 3 o'clock launch slot */
-        for (i = 0; i <= 40; i++) {
-            float a = -HALF_PI + FM_PI * (float)i / 40.0f;
-            if (fm_fabsf(a) < 0.14f) continue;
-            cv_pset(wx + (int32_t)fm_floorf(R_f * fm_cosf(a) + 0.5f),
-                    wy + (int32_t)fm_floorf(R_f * fm_sinf(a) + 0.5f), C_DIM);
+        int32_t t0x, t0y, t1x, t1y, b0x, b0y, b1x, b1y;
+        int32_t it0x, it0y, it1x, it1y, ib0x, ib0y, ib1x, ib1y;
+        int32_t rx0, ry0;
+        float x_left = cx_r_f - S;
+        if (x_left < -4.0f) x_left = -4.0f;
+        /* Right semicircle outer rim + front-facing drum skirt */
+        mb_arc3(cx_r_f, (float)wy, cx_r_f, R_f, -HALF_PI, HALF_PI, 20, 0, 1, C_DIM, C_GRAY, 0);
+        mb_arc3(cx_r_f, (float)wy, cx_r_f, R_f, 0.0f, HALF_PI, 10, DRUM_H, 0, C_DIM, C_DIM, 0);
+        mb_proj(cx_r_f + R_f, (float)wy, cx_r_f, (float)wy, &rx0, &ry0);
+        cv_line(rx0, ry0 + 5, rx0, ry0 + DRUM_H, C_DIM);
+        /* Top & bottom straight outer conveyor walls, front drum skirt, and inner guide rails */
+        mb_proj(x_left, (float)wy - R_f, cx_r_f, (float)wy, &t0x, &t0y);
+        mb_proj(cx_r_f, (float)wy - R_f, cx_r_f, (float)wy, &t1x, &t1y);
+        mb_proj(x_left, (float)wy + R_f, cx_r_f, (float)wy, &b0x, &b0y);
+        mb_proj(cx_r_f, (float)wy + R_f, cx_r_f, (float)wy, &b1x, &b1y);
+        mb_proj(x_left, (float)(wy - r_in), cx_r_f, (float)wy, &it0x, &it0y);
+        mb_proj(cx_r_f, (float)(wy - r_in), cx_r_f, (float)wy, &it1x, &it1y);
+        mb_proj(x_left, (float)(wy + r_in), cx_r_f, (float)wy, &ib0x, &ib0y);
+        mb_proj(cx_r_f, (float)(wy + r_in), cx_r_f, (float)wy, &ib1x, &ib1y);
+        if (t0x < 0) t0x = 0;
+        if (b0x < 0) b0x = 0;
+        if (it0x < 0) it0x = 0;
+        if (ib0x < 0) ib0x = 0;
+        if (t0x <= t1x) cv_line(t0x, t0y, t1x, t1y, C_DIM);
+        if (b0x <= b1x) {
+            cv_line(b0x, b0y, b1x, b1y, C_GRAY);
+            cv_line(b0x, b0y + DRUM_H, b1x, b1y + DRUM_H, C_DIM);
         }
-        /* Top & bottom straight outer conveyor walls + inner guide rails */
-        if (rx0 <= wx) {
-            cv_line(rx0, wy - R, wx, wy - R, C_DIM);
-            cv_line(rx0, wy + R, wx, wy + R, C_DIM);
-            cv_line(rx0, wy - r_in, wx, wy - r_in, C_DIM);
-            cv_line(rx0, wy + r_in, wx, wy + r_in, C_DIM);
-        }
-        /* Left semicircle outer & inner rims when visible on screen */
+        if (it0x <= it1x) cv_line(it0x, it0y, it1x, it1y, C_DIM);
+        if (ib0x <= ib1x) cv_line(ib0x, ib0y, ib1x, ib1y, C_DIM);
+        /* Left semicircle outer rim, skirt, and inner rim when visible on screen */
         if (cx_l + R >= 0) {
-            for (i = 0; i <= 40; i++) {
-                float a = HALF_PI + FM_PI * (float)i / 40.0f;
-                int32_t ox = cx_l + (int32_t)fm_floorf(R_f * fm_cosf(a) + 0.5f);
-                int32_t oy = wy + (int32_t)fm_floorf(R_f * fm_sinf(a) + 0.5f);
-                if (ox >= 0) cv_pset(ox, oy, C_DIM);
-            }
-            for (i = 0; i <= 20; i++) {
-                float a = HALF_PI + FM_PI * (float)i / 20.0f;
-                int32_t ix = cx_l + (int32_t)fm_floorf((float)r_in * fm_cosf(a) + 0.5f);
-                int32_t iy = wy + (int32_t)fm_floorf((float)r_in * fm_sinf(a) + 0.5f);
-                if (ix >= 0) cv_pset(ix, iy, C_DIM);
-            }
+            int32_t lx0, ly0;
+            mb_arc3((float)cx_l, (float)wy, cx_r_f, R_f, HALF_PI, 1.5f * FM_PI, 20, 0, 0, C_DIM, C_GRAY, 1);
+            mb_arc3((float)cx_l, (float)wy, cx_r_f, R_f, HALF_PI, FM_PI, 10, DRUM_H, 0, C_DIM, C_DIM, 1);
+            mb_proj((float)cx_l - R_f, (float)wy, cx_r_f, (float)wy, &lx0, &ly0);
+            if (lx0 >= 0) cv_line(lx0, ly0, lx0, ly0 + DRUM_H, C_DIM);
+            mb_arc3((float)cx_l, (float)wy, cx_r_f, (float)r_in, HALF_PI, 1.5f * FM_PI, 12, 0, 0, C_DIM, C_DIM, 1);
         }
     }
-    /* Center marble feeder hub at (wx, wy) with 6 o'clock reload opening */
-    for (i = 0; i < 32; i++) {
-        float a = FM_TWO_PI * (float)i / 32.0f;
-        if (a > HALF_PI - 0.24f && a < HALF_PI + 0.24f) continue;
-        cv_pset(wx + (int32_t)fm_floorf((float)r_in * fm_cosf(a) + 0.5f),
-                wy + (int32_t)fm_floorf((float)r_in * fm_sinf(a) + 0.5f), C_DIM);
-    }
+    /* Perspective compartment dividers + rotating vertical drum flutes along the front skirt */
     if (L > 1u) {
         for (s = 0; s < L; s++) {
             float d_bar = (wheel_pos - ((float)s - 0.5f)) * step_arc;
@@ -3557,20 +3604,33 @@ static void draw_marbles(void)
             int on_r;
             int32_t x0, y0, x1, y1;
             mb_track_pt(d_bar, R_f, S, cx_r_f, (float)wy, &bx, &by, &nx, &ny, &on_r);
-            x0 = (int32_t)fm_floorf(bx + (float)r_in * nx + 0.5f);
-            y0 = (int32_t)fm_floorf(by + (float)r_in * ny + 0.5f);
-            x1 = (int32_t)fm_floorf(bx + (R_f - 1.0f) * nx + 0.5f);
-            y1 = (int32_t)fm_floorf(by + (R_f - 1.0f) * ny + 0.5f);
+            mb_proj(bx + (float)r_in * nx, by + (float)r_in * ny, cx_r_f, (float)wy, &x0, &y0);
+            mb_proj(bx + (R_f - 1.0f) * nx, by + (R_f - 1.0f) * ny, cx_r_f, (float)wy, &x1, &y1);
             if ((x0 < -4 && x1 < -4) || (x0 > 243 && x1 > 243)) continue;
             cv_line(x0, y0, x1, y1, s == 0u ? C_GRAY : C_LINE);
+            if (ny > 0.14f && x1 >= 0 && x1 < 240)
+                cv_line(x1, y1 + 1, x1, y1 + DRUM_H - 1, s == 0u ? C_DIM : C_LINE);
         }
     } else {
         float a = wheel_pos * FM_TWO_PI;
-        cv_line(wx + (int32_t)((float)r_in * fm_cosf(a)), wy + (int32_t)((float)r_in * fm_sinf(a)),
-                wx + (int32_t)((float)(R - 2) * fm_cosf(a)), wy + (int32_t)((float)(R - 2) * fm_sinf(a)), C_LINE);
+        int32_t x0, y0, x1, y1;
+        mb_proj(cx_r_f + (float)r_in * fm_cosf(a), (float)wy + (float)r_in * fm_sinf(a), cx_r_f, (float)wy, &x0, &y0);
+        mb_proj(cx_r_f + (R_f - 2.0f) * fm_cosf(a), (float)wy + (R_f - 2.0f) * fm_sinf(a), cx_r_f, (float)wy, &x1, &y1);
+        cv_line(x0, y0, x1, y1, C_LINE);
+    }
+    /* Raised 3D center marble feeder hub at (wx, wy): base ring (6 o'clock reload slot), vertical walls, top cap */
+    {
+        int32_t hlx, hly, hrx, hry;
+        mb_arc3(cx_r_f, (float)wy, cx_r_f, (float)r_in, 0.0f, FM_TWO_PI, 20, 0, 2, C_LINE, C_LINE, 0);
+        mb_arc3(cx_r_f, (float)wy, cx_r_f, (float)r_in, 0.0f, FM_TWO_PI, 20, -HUB_H, 0, C_DIM, C_GRAY, 0);
+        mb_proj(cx_r_f - (float)r_in, (float)wy, cx_r_f, (float)wy, &hlx, &hly);
+        mb_proj(cx_r_f + (float)r_in, (float)wy, cx_r_f, (float)wy, &hrx, &hry);
+        cv_line(hlx, hly - HUB_H, hlx, hly, C_DIM);
+        cv_line(hrx, hry - HUB_H, hrx, hry, C_DIM);
+        cv_pset(wx, wy - HUB_H, C_DIM); /* hub center spindle pip */
     }
 
-    /* 3. Populated gate compartments along all L steps of the single conveyor track */
+    /* 3. Populated gate compartments along all L steps of the single 3D conveyor track */
     {
         const uint32_t DROP_MS = 220u;
         int can_launch = (m->started && n_held > 0);
@@ -3614,11 +3674,11 @@ static void draw_marbles(void)
                 float rad = (subdiv == 1u) ? 30.0f
                           : (subdiv == 2u) ? (23.0f + (float)i * 14.0f)
                           : (20.0f + (float)i * (19.0f / (float)(subdiv - 1u)));
-                int32_t sx_p = (int32_t)fm_floorf(bx + rad * nx + 0.5f);
-                int32_t sy_p = (int32_t)fm_floorf(by + rad * ny + 0.5f);
+                int32_t sx_p, sy_p;
                 int waiting_launch = 0;
                 int just_launched = 0;
                 float drop_t = -1.0f;
+                mb_proj(bx + rad * nx, by + rad * ny, cx_r_f, (float)wy, &sx_p, &sy_p);
 
                 if (!can_launch) {
                     if (small) draw_marble_small(sx_p, sy_p, CR_YELLOW, CR_YELLOW_DIM);
@@ -3667,7 +3727,7 @@ static void draw_marbles(void)
                 if (drop_t >= 0.0f && drop_t < 1.0f) {
                     float ease = drop_t * drop_t;
                     float dx_f = (float)wx + ((float)sx_p - (float)wx) * ease;
-                    float dy_f = (float)wy + ((float)sy_p - (float)wy) * ease;
+                    float dy_f = (float)(wy - HUB_H) + ((float)sy_p - (float)(wy - HUB_H)) * ease;
                     if (small) draw_marble_socket_small(sx_p, sy_p);
                     else draw_marble_socket(sx_p, sy_p);
                     if (drop_t > 0.01f) {
@@ -3686,7 +3746,7 @@ static void draw_marbles(void)
 
         /* 4. Flying marbles launched from 3 o'clock straight to the target note tile (only when notes can play) */
         if (can_launch) {
-            int32_t sx = wx + R + 2, sy = wy;
+            int32_t sx = wx + R + 3, sy = wy;
             uint8_t sub;
             for (sub = m->cur_sub_idx; sub < m->cur_subdiv && sub < 4u; sub++) {
                 float tl = (float)sub / (float)m->cur_subdiv - arp.clock_phase;
@@ -3727,17 +3787,29 @@ static void draw_marbles(void)
         }
     }
 
-    /* 3 o'clock launch chute lips (lights green as marbles shoot out) */
+    /* 3D 3 o'clock launch spout (top & bottom lips + underside flange thickness; lights green on launch) */
     {
         uint16_t lc = any_flying ? CR_GREEN : CR_WHITE;
-        cv_line(wx + R - 1, wy - 6, wx + R + 4, wy - 4, lc);
-        cv_line(wx + R - 1, wy + 6, wx + R + 4, wy + 4, lc);
+        uint16_t ld = any_flying ? CR_GREEN_DIM : C_DIM;
+        cv_line(wx + R - 1, wy - 5, wx + R + 5, wy - 3, lc);
+        cv_line(wx + R - 1, wy + 5, wx + R + 5, wy + 3, lc);
+        cv_line(wx + R - 1, wy + 8, wx + R + 5, wy + 6, ld);
+        cv_line(wx + R + 5, wy + 3, wx + R + 5, wy + 6, ld);
     }
 
-    /* 5. Right-side scrolling chromatic note column: white/black tiles stay true to their key color so keyboard
-     *    position is always legible; transient hits flash green; held-pool notes get a left-facing intake mouth
-     *    matching the wheel's launch chute (yellow inside BIAS/SPREAD span, dim yellow outside, green on hit). */
-    outline(px_l, py_top, px_r - px_l + 1, py_bot - py_top + 1, C_DIM);
+    /* 5. Right-side 3D-bevelled scrolling chromatic note column: top & right chassis thickness + tactile key tiles;
+     *    transient hits flash green; held-pool notes get a left-facing intake mouth matching the launch spout. */
+    {
+        int32_t d;
+        for (d = 1; d <= 3; d++) {
+            cv_line(px_l + d, py_top - d, px_r + d, py_top - d, d == 3 ? C_DIM : COL_WALL_DARK);
+            cv_line(px_r + d, py_top - d, px_r + d, py_bot - d, d == 3 ? C_DIM : COL_WALL_DARK);
+        }
+        cv_line(px_l, py_top, px_l + 3, py_top - 3, C_DIM);
+        cv_line(px_r, py_top, px_r + 3, py_top - 3, C_DIM);
+        cv_line(px_r, py_bot, px_r + 3, py_bot - 3, C_DIM);
+    }
+    outline(px_l, py_top, px_r - px_l + 1, py_bot - py_top + 1, C_GRAY);
     for (i = vis_lo; i <= vis_hi; i++) {
         int pc = i % 12;
         int black = IS_BLACK[pc];
@@ -3772,8 +3844,11 @@ static void draw_marbles(void)
             : hit_glow ? CR_GREEN_DIM
             : black ? C_BLACK
             : COL_WHITE_KEY;
-        if (col != C_BLACK)
+        if (col != C_BLACK) {
             cv_rect(tile_x, yt, tile_w, fh, col);
+            if (!hit_hot && !hit_glow && fh >= 3)
+                cv_line(tile_x, yt, tile_x + tile_w - 1, yt, COL_WHITE_HI);
+        }
 
         /* Intake mouth on the left edge for notes in the active held pool */
         if (in_pool) {
@@ -3791,9 +3866,9 @@ static void draw_marbles(void)
             }
         }
 
-        /* Subtle octave-C tick on the right edge so scrolling octaves stay intuitive */
+        /* Subtle octave-C tick on the right edge (clear of the 3D right wall) */
         if (pc == 0)
-            cv_line(px_r + 2, ymid, px_r + 3, ymid, C_GRAY);
+            cv_line(px_r + 5, ymid, px_r + 6, ymid, C_GRAY);
     }
 }
 
