@@ -1612,41 +1612,83 @@ static void pv_speech(const pv_ctx_t *p)
 }
 
 /* ==================================================== 16. PLAITY VA VCF === */
+/* Real 3D-perspective vacuum tube seated in a circular collar on a horizontal wood slab plinth */
 static void pv_va_vcf(const pv_ctx_t *p)
 {
+    static const int16_t SLAB_X[4] = {44, 196, 218, 22};
+    static const int16_t SLAB_Y[4] = {112, 112, 134, 134};
     int i, h, harms = 1 + (int)pv_floor(p->k1 * 6.0f);
     int litBars = pv_irnd(fm_clampf(p->k1 * 6.5f + p->hit * 2.5f, 0.0f, 8.0f));
     int nRes = (p->k3 < 0.14f) ? 0 : (1 + pv_irnd(p->k3 * 2.5f));
     int16_t xs[41], ys[41], xa[41];
     float swing = 9.0f + p->k1 * 10.0f + p->hit * 8.0f;
-    /* Tube socket & pins */
-    pv_fillbox(88, 124, 64, 14, PV_L, PV_GR);
-    for (i = 0; i < 4; i++) pv_rect(96 + i * 15, 138, 3, 9, p->hit > 0.35f ? PV_W_C : PV_Y);
-    /* Glass envelope */
-    pv_arc(PV_CX, 46.0f, 34.0f, FM_PI, FM_TWO_PI, PV_GR);
-    pv_line(86, 46, 86, 124, PV_GR); pv_line(154, 46, 154, 124, PV_GR);
-    pv_arc(PV_CX, 46.0f, 30.0f, FM_PI * 1.1f, FM_PI * 1.42f, PV_W_C);
-    pv_ell(PV_CX, 44.0f, 28.0f, 6.0f, PV_D, 0); pv_ell(PV_CX, 114.0f, 28.0f, 6.0f, PV_D, 0);
-    /* Anode side plates + k1 & note-driven illuminated grid bars */
-    pv_line(94, 44, 94, 114, p->hit > 0.35f ? PV_Y : PV_YD); pv_line(146, 44, 146, 114, p->hit > 0.35f ? PV_Y : PV_YD);
+
+    /* 1. Horizontal 3D perspective wood slab plinth (top deck + bevelled front edge + subtle grain) */
+    pv_fill_poly(SLAB_X, SLAB_Y, 4, PV_BG, PV_YD);
+    pv_line(39, 117, 201, 117, PV_YF);
+    pv_line(33, 123, 207, 123, PV_YF);
+    pv_line(28, 129, 212, 129, PV_YF);
+    pv_fillbox(22, 134, 197, 11, PV_BG, PV_YD);
+    pv_line(22, 134, 218, 134, p->hit > 0.35f ? PV_W_C : PV_Y);
+    pv_line(25, 137, 215, 137, PV_YF);
+    pv_line(25, 140, 215, 140, PV_L);
+    pv_line(25, 142, 215, 142, PV_YF);
+    /* Tiny brass deck corner screws */
+    pv_pset(34, 129, PV_Y); pv_pset(35, 129, PV_YD);
+    pv_pset(205, 129, PV_Y); pv_pset(206, 129, PV_YD);
+
+    /* 2. Recessed circular socket mounting ring & raised cylindrical collar seated into the wood */
+    pv_ell(PV_CX, 122.0f, 44.0f, 9.0f, PV_BG, 1);
+    pv_ell(PV_CX, 122.0f, 44.0f, 9.0f, p->hit > 0.25f ? (p->k4 > 0.35f ? PV_G : PV_Y) : PV_YD, 0);
+    pv_pset(81, 122, PV_Y); pv_pset(159, 122, PV_Y);
+    pv_ell(PV_CX, 121.0f, 35.0f, 8.0f, PV_BG, 1);
+    pv_rect(85, 113, 71, 9, PV_BG);
+    pv_ell(PV_CX, 121.0f, 35.0f, 8.0f, PV_GR, 0);
+    pv_rect(85, 113, 71, 8, PV_BG);
+    pv_line(85, 113, 85, 121, PV_GR);
+    pv_line(155, 113, 155, 121, PV_GR);
+    pv_ell(PV_CX, 113.0f, 35.0f, 8.0f, p->hit > 0.35f ? PV_Y : PV_GR, 0);
+
+    /* 3. Subtle 3D perspective blown-glass envelope (slight upward taper + crown + evacuation tip) */
+    pv_arc(PV_CX, 44.0f, 33.0f, FM_PI, FM_TWO_PI, PV_GR);
+    pv_line(117, 12, 120, 7, PV_GR); pv_line(120, 7, 123, 12, PV_GR);
+    pv_pset(119, 9, PV_W_C);
+    pv_line(87, 44, 85, 113, PV_GR);
+    pv_line(153, 44, 155, 113, PV_GR);
+    /* Curved 3D glass specular highlights */
+    pv_arc(PV_CX, 44.0f, 29.0f, FM_PI * 1.08f, FM_PI * 1.42f, PV_W_C);
+    pv_line(91, 48, 89, 104, PV_D);
+    pv_line(149, 50, 151, 102, PV_L);
+
+    /* 4. Perspective internal mica spacer discs (flatter near top horizon, deeper ellipse near base) */
+    pv_ell(PV_CX, 44.0f, 26.0f, 5.5f, PV_D, 0);
+    pv_ell(PV_CX, 106.0f, 28.0f, 7.0f, PV_D, 0);
+
+    /* 5. 3D anode side-plates + k1 & note-driven illuminated grid rungs */
+    pv_line(95, 44, 94, 106, p->hit > 0.35f ? PV_Y : PV_YD);
+    pv_line(97, 45, 96, 105, PV_YF);
+    pv_line(145, 44, 146, 106, p->hit > 0.35f ? PV_Y : PV_YD);
+    pv_line(143, 45, 144, 105, PV_YF);
     for (i = 0; i < 8; i++) {
-        int32_t by = 107 - i * 8;
+        int32_t by = 100 - i * 7;
         uint16_t col = (i < litBars) ? ((i >= 6 || p->hit > 0.45f) ? PV_W_C : PV_Y) : PV_L;
-        pv_line(91, by, 97, by, col);
-        pv_line(143, by, 149, by, col);
+        pv_line(92, by, 98, by, col);
+        pv_line(142, by, 148, by, col);
     }
-    /* HARM (k3) resonance halo rings + note-triggered expanding cathode pulse */
+
+    /* 6. HARM (k3) resonance halo rings + note-triggered expanding cathode pulse */
     for (i = 0; i < nRes; i++) {
         float sc = 0.45f + (float)i * 0.28f;
         uint16_t rCol = (i == 0 && p->k4 > 0.35f) ? PV_GD : (i == 0 ? PV_YD : PV_YF);
-        pv_ell(PV_CX, 79.0f, (10.0f + p->k3 * 16.0f) * sc, (16.0f + p->k3 * 18.0f) * sc, rCol, 0);
+        pv_ell(PV_CX, 75.0f, (10.0f + p->k3 * 16.0f) * sc, (15.0f + p->k3 * 17.0f) * sc, rCol, 0);
     }
     if (p->age < 0.52f) {
         float ph = p->age * (1.0f / 0.52f);
-        pv_ell(PV_CX, 79.0f, 4.0f + ph * 22.0f, 8.0f + ph * 26.0f,
+        pv_ell(PV_CX, 75.0f, 4.0f + ph * 22.0f, 7.0f + ph * 25.0f,
                ph < 0.30f ? PV_W_C : (ph < 0.65f ? (p->k4 > 0.35f ? PV_G : PV_Y) : PV_YD), 0);
     }
-    /* Filament waveform: MORPH (k2) morphs sine -> saw -> pulse, TIMBRE (k1) adds harmonics, HARM (k3) adds resonant peak */
+
+    /* 7. Filament waveform: MORPH (k2) sine->saw->pulse, TIMBRE (k1) harmonics, HARM (k3) resonant peak */
     for (i = 0; i <= 40; i++) {
         float u = (float)i * 0.025f;
         float ph = pv_frac(u * (1.5f + p->k3 * 2.0f) - p->t * 0.45f);
@@ -1664,12 +1706,12 @@ static void pv_va_vcf(const pv_ctx_t *p)
         float sh = (v / (1.0f + 0.45f * fm_fabsf(v)));
         xs[i] = (int16_t)pv_irnd(PV_CX + sh * swing * env);
         xa[i] = (int16_t)pv_irnd(PV_CX + (sineV * 0.7f + resRing) * swing * (0.45f + p->k4 * 0.55f) * env);
-        ys[i] = (int16_t)pv_irnd(46.0f + u * 66.0f);
+        ys[i] = (int16_t)pv_irnd(45.0f + u * 61.0f);
     }
     if (p->k4 > 0.12f) pv_poly(xa, ys, 41, p->k4 > 0.45f ? PV_G : PV_GD, 0);
     pv_poly(xs, ys, 41, p->hit > 0.30f ? PV_W_C : PV_Y, 0);
-    pv_orb(PV_CX, 46.0f, 2.5f + p->k1 * 0.8f + p->hit * 0.8f, p->k4 > 0.35f ? PV_G : PV_W_C, PV_YD, p->hit > 0.30f);
-    pv_orb(PV_CX, 112.0f, 2.5f + p->k1 * 0.8f + p->hit * 0.8f, p->k4 > 0.35f ? PV_G : PV_W_C, PV_YD, p->hit > 0.30f);
+    pv_orb(PV_CX, 45.0f, 2.5f + p->k1 * 0.8f + p->hit * 0.8f, p->k4 > 0.35f ? PV_G : PV_W_C, PV_YD, p->hit > 0.30f);
+    pv_orb(PV_CX, 106.0f, 2.5f + p->k1 * 0.8f + p->hit * 0.8f, p->k4 > 0.35f ? PV_G : PV_W_C, PV_YD, p->hit > 0.30f);
 }
 
 /* =================================================== 17. PLAITY PH DIST === */
