@@ -69,7 +69,7 @@ static void playing_remove(seq_t *s, int8_t note)
     for (i = 0; i < STEP_NOTES; i++) if (s->playing[i] == note) { s->playing[i] = NOTE_NONE; return; }
 }
 
-static void playing_off(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
+static SEQ_MINSIZE void playing_off(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     int i;
     (void)now_ms;
@@ -82,7 +82,7 @@ static void playing_off(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
         if (s->playing[i] != NOTE_NONE) { voice_note_off(v, s->playing[i]); s->playing[i] = NOTE_NONE; }
 }
 
-void seq_init(seq_t *s)
+SEQ_MINSIZE void seq_init(seq_t *s)
 {
     int i;
     s->mode = SEQ_STEP;
@@ -102,7 +102,7 @@ void seq_init(seq_t *s)
     for (i = 0; i < NSTEPS; i++) { int j; for (j = 0; j < STEP_NOTES; j++) s->steps[i].notes[j] = NOTE_NONE; }
 }
 
-int seq_has_notes(const seq_t *s)
+SEQ_MINSIZE int seq_has_notes(const seq_t *s)
 {
     int i, j;
     for (i = 0; i < s->length; i++)
@@ -144,34 +144,34 @@ void seq_set_edit_step(seq_t *s, int delta)
     if (s->running) s->edit_pinned = 1;
 }
 
-static int chord_has(const seq_t *s, int8_t note)
+static SEQ_MINSIZE int chord_has(const seq_t *s, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == note) return 1;
     return 0;
 }
 
-static int chord_count(const seq_t *s)
+static SEQ_MINSIZE int chord_count(const seq_t *s)
 {
     int i, n = 0;
     for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] != NOTE_NONE) n++;
     return n;
 }
 
-static void chord_add(seq_t *s, int8_t note)
+static SEQ_MINSIZE void chord_add(seq_t *s, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == note) return;
     for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == NOTE_NONE) { s->chord_notes[i] = note; return; }
 }
 
-static void chord_remove(seq_t *s, int8_t note)
+static SEQ_MINSIZE void chord_remove(seq_t *s, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == note) { s->chord_notes[i] = NOTE_NONE; return; }
 }
 
-void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
+SEQ_MINSIZE void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     int i;
     s->chord_release_note = NOTE_NONE;
@@ -333,7 +333,7 @@ static const float SEQ_RATE_INV_S[N_SEQRATE] = {
     1.0f / (32.0f * 60.0f * 44100.0f)
 };
 
-void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
+SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
 {
     int rate_i;
     if (s->mode != SEQ_STEP || !s->running)

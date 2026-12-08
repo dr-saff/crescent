@@ -125,7 +125,16 @@ static inline uint8_t marbles_rseq_cell(const marbles_rseq_t *s, uint8_t idx)
  *   deja_vu in [LOCK_LO, LOCK_HI]: locked loop (deterministic step++)
  *   deja_vu < LOCK_LO: quadratic probability of writing a fresh random value into the loop
  *   deja_vu > LOCK_HI: quadratic probability of jumping randomly within the locked loop */
-static inline float marbles_rseq_next(marbles_rseq_t *s, float deja_vu, uint32_t *rng)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define MB_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef MB_MINSIZE
+#define MB_MINSIZE
+#endif
+
+static inline MB_MINSIZE float marbles_rseq_next(marbles_rseq_t *s, float deja_vu, uint32_t *rng)
 {
     float p = 0.0f;
     int mutate = 0;
@@ -158,7 +167,7 @@ static inline float marbles_rseq_next(marbles_rseq_t *s, float deja_vu, uint32_t
 /* Metric-locked multi-resolution Clusters gate decoder.
  * Maps a stored step uniform g in [0, 1), its step index (0..15), and K1 (`gates01` in 0..1) monotonically to
  * 0 (rest), 1 (single gate), or 2/3/4 (double/triplet/quadruplet burst within the step). */
-static inline uint8_t marbles_step_subdiv(float g, uint8_t step_pos, float gates01)
+static inline MB_MINSIZE uint8_t marbles_step_subdiv(float g, uint8_t step_pos, float gates01)
 {
     float k1 = fm_clampf(gates01, 0.0f, 1.0f);
     float p, g_sub, p4, p3, p2;
@@ -201,7 +210,7 @@ static inline uint8_t marbles_step_subdiv(float g, uint8_t step_pos, float gates
  *   0 < spread < 0.5: unimodal bell centered at `bias`
  *   spread = 0.5: uniform (at bias=0.5) or linearly skewed toward `bias`
  *   0.5 < spread <= 1.0: bimodal U-shape pushing mass to extremes (0 with prob 1-bias, 1 with prob bias) */
-static inline float marbles_shape(float u, float spread, float bias)
+static inline MB_MINSIZE float marbles_shape(float u, float spread, float bias)
 {
     float s = fm_clampf(spread, 0.0f, 1.0f);
     float b_raw = fm_clampf(bias, 0.0f, 1.0f);
@@ -267,7 +276,7 @@ static inline int marbles_pool_bits(const int8_t sorted[], int n, uint32_t bits[
 /* Maps shaped_y in [0, 1] onto the held keyboard notes expanded by -2..-1..0..+1..+2 octaves.
  * Uses a 128-bit MIDI bitset (16 bytes of stack) to deduplicate overlapping octaves and keep strict
  * ascending pitch order without allocating a large array. */
-static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shaped_y)
+static inline MB_MINSIZE int8_t marbles_pick_note(const int8_t sorted[], int n, float shaped_y)
 {
     uint32_t bits[4];
     int total = marbles_pool_bits(sorted, n, bits), target, word, bit;
@@ -293,7 +302,7 @@ static inline int8_t marbles_pick_note(const int8_t sorted[], int n, float shape
     return sorted[0];
 }
 
-static inline void marbles_init(marbles_t *m, uint32_t seed)
+static inline MB_MINSIZE void marbles_init(marbles_t *m, uint32_t seed)
 {
     int s, sub;
     m->rng = seed ? seed : 0x4D52424Cu;
@@ -327,7 +336,7 @@ static inline void marbles_init(marbles_t *m, uint32_t seed)
     m->hit_note = -1;
 }
 
-static inline void marbles_set_length(marbles_t *m, uint8_t length)
+static inline MB_MINSIZE void marbles_set_length(marbles_t *m, uint8_t length)
 {
     if (length < 1) length = 1;
     if (length > MARBLES_MAX_LEN) length = MARBLES_MAX_LEN;

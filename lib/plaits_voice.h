@@ -90,6 +90,11 @@ void plaits_voice_render(void *storage, float *out, uint32_t n, float aux_mix01)
  * - plaits_wavtbl_sample: exact WavetableEngine bank/row/col waveform sample from wav_integrated_waves */
 float plaits_wavshp_sample(float phase01, float timbre, float morph, float harm, float aux_mix, float note);
 float plaits_wavtbl_sample(float phase01, float bank_k, float row_k, float col_k);
+/* Direct Flash LUT readouts for SEL knob labels/values (0 B extra ROM):
+ * - plaits_sixop_patch_name: copies the active DX7 patch's 10-char name from fm_patches_table[0..2] (trimmed)
+ * - plaits_fm_ratio: returns the exact harmonic ratio from lut_fm_frequency_quantizer */
+void plaits_sixop_patch_name(int bank012, float harmonics01, char out[12]);
+float plaits_fm_ratio(float harmonics01);
 
 #ifdef __cplusplus
 }

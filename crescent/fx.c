@@ -61,7 +61,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_init(fx_slot_t *s)
     }
 }
 
-void fx_init(fx_state_t *fx)
+FX_MINSIZE void fx_init(fx_state_t *fx)
 {
     fx_slot_init(&fx->slot[0]);
     fx_slot_init(&fx->slot[1]);
@@ -71,7 +71,7 @@ void fx_init(fx_state_t *fx)
     fx->rm_track_note = 60.0f;
 }
 
-void fx_set_track_note(fx_state_t *fx, int note)
+FX_MINSIZE void fx_set_track_note(fx_state_t *fx, int note)
 {
     if (note >= 0 && note <= 127) {
         fx->rm_track_note = (float)note;
@@ -83,14 +83,14 @@ void fx_set_track_note(fx_state_t *fx, int note)
  * Encoded in int8_t fx_pitch as ±101..±104 so existing -24..+24 whole-semitone presets & MIDI CCs stay compatible. */
 static const float FX_FINE_ST[4] = {0.05f, 0.12f, 0.25f, 0.50f};
 
-int fx_pitch_valid(int8_t code)
+FX_MINSIZE int fx_pitch_valid(int8_t code)
 {
     int c = (int)code;
     if (c >= -24 && c <= 24) return 1;
     return (c >= 101 && c <= 104) || (c <= -101 && c >= -104);
 }
 
-float fx_pitch_to_st(int8_t code)
+FX_MINSIZE float fx_pitch_to_st(int8_t code)
 {
     int c = (int)code;
     if (c >= 101 && c <= 104) return FX_FINE_ST[c - 101];
@@ -100,7 +100,7 @@ float fx_pitch_to_st(int8_t code)
     return (float)c;
 }
 
-static int fx_pitch_to_idx(int8_t code)
+static FX_MINSIZE int fx_pitch_to_idx(int8_t code)
 {
     int c = (int)code;
     if (c >= -24 && c <= -1) return c + 24;          /* 0..23 -> -24..-1 st */
@@ -111,7 +111,7 @@ static int fx_pitch_to_idx(int8_t code)
     return 28;
 }
 
-int8_t fx_pitch_step(int8_t cur, int32_t delta)
+FX_MINSIZE int8_t fx_pitch_step(int8_t cur, int32_t delta)
 {
     int idx = fx_pitch_to_idx(cur) + (int)delta;
     if (idx < 0) idx = 0;
@@ -123,12 +123,12 @@ int8_t fx_pitch_step(int8_t cur, int32_t delta)
     return (int8_t)(idx - 32);
 }
 
-float fx_pitch_norm01(int8_t code)
+FX_MINSIZE float fx_pitch_norm01(int8_t code)
 {
     return (float)fx_pitch_to_idx(code) * (1.0f / 56.0f);
 }
 
-float fx_rings_tune_st(float k3)
+FX_MINSIZE float fx_rings_tune_st(float k3)
 {
     float k = fm_clampf(k3, 0.0f, 1.0f);
     float d = k - 0.5f;
@@ -155,19 +155,19 @@ float fx_rings_tune_st(float k3)
  *   3 TRI CLIP  : piecewise triangular peak reflection back toward zero (hollow, reedy PWM-like bite)
  *   4 SHRED     : aggressive sawtooth-wrap wave-tearing distortion (even+odd jagged harmonics)
  *   5 BITCRUSH  : sample-rate decimation (K1 RATE) + bit-depth quantization (K3 BITS) */
-float fx_crush_rate_hz(float k0)
+FX_MINSIZE float fx_crush_rate_hz(float k0)
 {
     if (k0 < 0.01f) return 44100.0f;
     return 44100.0f * fm_exp2f(-k0 * 8.2f); /* 44.1 kHz down to ~150 Hz */
 }
 
-float fx_crush_bits(float k2)
+FX_MINSIZE float fx_crush_bits(float k2)
 {
     if (k2 < 0.01f) return 16.0f;
     return 16.0f * fm_exp2f(-k2 * 3.8f); /* 16b -> ~8.3b @25% -> ~4.3b @50% -> ~2.2b @75% -> ~1.15b @100% */
 }
 
-float fx_dist_drive(uint8_t dist_type, float k0)
+FX_MINSIZE float fx_dist_drive(uint8_t dist_type, float k0)
 {
     switch (dist_type) {
     case DIST_HARD:  return fm_exp2f(k0 * 6.5f); /* 1x .. 90.5x  (brutal brickwall fuzz) */
@@ -178,7 +178,7 @@ float fx_dist_drive(uint8_t dist_type, float k0)
     }
 }
 
-float fx_reverb_diffuse(float k3)
+FX_MINSIZE float fx_reverb_diffuse(float k3)
 {
     float u = fm_clampf(k3, 0.0f, 1.0f);
     /* Smooth quadratic-tapered Clouds Reverb diffusion: 0.15 sparse -> ~0.68..0.71 classic hall -> 0.85 dense cloud */
@@ -186,7 +186,7 @@ float fx_reverb_diffuse(float k3)
 }
 
 /* Bipolar tone filter: < 0.45 post-LPF (420 Hz .. 17.7 kHz), 0.45..0.55 flat bypass, > 0.55 pre-HPF (30 Hz .. 2.7 kHz) */
-float fx_dist_tone_hz(float tone, int *is_hp)
+FX_MINSIZE float fx_dist_tone_hz(float tone, int *is_hp)
 {
     if (tone < 0.45f) {
         if (is_hp) *is_hp = 0;
@@ -237,7 +237,7 @@ static inline float fx_dist_shape_driven(uint8_t dist_type, float x, float drive
     }
 }
 
-float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2)
+FX_MINSIZE float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2)
 {
     if (dist_type == DIST_CRUSH) {
         if (k2 < 0.01f) return fm_clampf(x, -1.0f, 1.0f);
@@ -251,7 +251,7 @@ float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2)
     return fx_dist_shape_driven(dist_type, x, fx_dist_drive(dist_type, k0));
 }
 
-int fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2)
+FX_MINSIZE int fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2)
 {
     float ax = fm_fabsf(x);
     if (dist_type == DIST_CRUSH) return k0 >= 0.02f || k2 >= 0.02f;
@@ -315,12 +315,12 @@ const char *const FX_PP_TIME_NAMES[FX_PP_N_TIMES] = {"1/32", "1/16T", "1/16", "1
                                                      "1/8D", "1/4", "1/4D", "1/2"};
 static const float FX_PP_QN[FX_PP_N_TIMES] = {0.125f, 0.16667f, 0.25f, 0.33333f, 0.375f, 0.5f, 0.66667f, 0.75f,
                                               1.0f, 1.5f, 2.0f};
-int fx_pp_time_idx(float k1)
+FX_MINSIZE int fx_pp_time_idx(float k1)
 {
     int i = (int)(fm_clampf(k1, 0.0f, 1.0f) * (float)(FX_PP_N_TIMES - 1) + 0.5f);
     return i < 0 ? 0 : (i >= FX_PP_N_TIMES ? FX_PP_N_TIMES - 1 : i);
 }
-float fx_pp_time_s(float k1, float bpm)
+FX_MINSIZE float fx_pp_time_s(float k1, float bpm)
 {
     float t = FX_PP_QN[fx_pp_time_idx(k1)] * 60.0f / (bpm > 20.0f ? bpm : 20.0f);
     return fm_clampf(t, 0.002f, (float)(FX_PP_LEN - 4) / 44100.0f);
@@ -406,16 +406,16 @@ const char *const FX_TD_TIME_NAMES[FX_TD_N_TIMES] = {
 static const float FX_TD_QN[FX_TD_N_TIMES] = {
     0.125f, 0.16667f, 0.25f, 0.33333f, 0.375f, 0.5f, 0.66667f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f
 };
-int fx_td_time_idx(float k1)
+FX_MINSIZE int fx_td_time_idx(float k1)
 {
     int i = (int)(fm_clampf(k1, 0.0f, 1.0f) * (float)(FX_TD_N_TIMES - 1) + 0.5f);
     return i < 0 ? 0 : (i >= FX_TD_N_TIMES ? FX_TD_N_TIMES - 1 : i);
 }
-float fx_td_free_time_s(float k1)
+FX_MINSIZE float fx_td_free_time_s(float k1)
 {
     return 0.030f * fm_exp2f(fm_clampf(k1, 0.0f, 1.0f) * 5.0588937f); /* 30 ms .. 1000 ms */
 }
-float fx_td_time_s(uint8_t sync_mode, float k1, float bpm)
+FX_MINSIZE float fx_td_time_s(uint8_t sync_mode, float k1, float bpm)
 {
     if (sync_mode == TAPE_SYNC) {
         float t = FX_TD_QN[fx_td_time_idx(k1)] * 60.0f / (bpm > 20.0f ? bpm : 20.0f);
@@ -538,11 +538,11 @@ static FX_NOINLINE void fx_tape_delay(fx_slot_t *s, float target, float fb_gain,
  * K2 WAVE (sine -> triangle -> soft-clipped square + nonlinear diode bridge),
  * K3 SPREAD (0..180 deg stereo quadrature carrier phase offset),
  * K4 TONE (post-mod low-pass warmth), SELECT MIX. */
-float fx_rm_free_hz(float k0)
+FX_MINSIZE float fx_rm_free_hz(float k0)
 {
     return fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 12.0f); /* 1.0 Hz .. 4096 Hz */
 }
-float fx_rm_track_ratio(float k0)
+FX_MINSIZE float fx_rm_track_ratio(float k0)
 {
     return fm_exp2f(fx_rings_tune_st(k0) * (1.0f / 12.0f)); /* 0.25x .. 4.0x, fine cents around 1.00x */
 }
@@ -684,8 +684,8 @@ static float fx_diffuse(fx_slot_t *s, float x)
 
 /* Cloudy Granular: K1 POSITION, K2 SIZE, K3 DENSITY (bipolar), K4 TEXTURE (window shape + diffuser), ALGORITHM PITCH,
  * OCT- + OCT+ FREEZE. */
-float fx_cloud_size_s(float k2) { return 0.02f * fm_exp2f(k2 * 5.75f); }       /* 20 ms .. ~1.07 s */
-float fx_density_hz(float k3)
+FX_MINSIZE float fx_cloud_size_s(float k2) { return 0.02f * fm_exp2f(k2 * 5.75f); }       /* 20 ms .. ~1.07 s */
+FX_MINSIZE float fx_density_hz(float k3)
 {
     float d = fm_fabsf(k3 - 0.5f) * 2.0f;
     if (d < 0.04f) return 0.0f;

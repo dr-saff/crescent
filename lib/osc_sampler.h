@@ -130,7 +130,16 @@ static inline float sampler_read_cubic(const uint8_t *bank, const sampler_zone_t
 }
 
 /* Validate a CRSB bank blob (header, tables, and every zone's data range). Returns 1 if safe to read. */
-static inline int sampler_bank_valid(const uint8_t *bank, uint32_t max_bytes)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define SAMPLER_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef SAMPLER_MINSIZE
+#define SAMPLER_MINSIZE
+#endif
+
+static inline SAMPLER_MINSIZE int sampler_bank_valid(const uint8_t *bank, uint32_t max_bytes)
 {
     const sampler_bank_hdr_t *h;
     const sampler_inst_t *insts;
@@ -188,7 +197,7 @@ static inline const sampler_zone_t *sampler_bank_zone(const uint8_t *bank, uint3
 }
 
 /* Pick the best keyzone of instrument `inst_idx` for MIDI note `note` (exact range hit, else closest root) */
-static inline const sampler_zone_t *sampler_bank_find_zone(const uint8_t *bank, uint32_t inst_idx, int note)
+static inline SAMPLER_MINSIZE const sampler_zone_t *sampler_bank_find_zone(const uint8_t *bank, uint32_t inst_idx, int note)
 {
     const sampler_inst_t *inst = sampler_bank_inst(bank, inst_idx);
     const sampler_zone_t *best = 0;
@@ -210,7 +219,7 @@ static inline const sampler_zone_t *sampler_bank_find_zone(const uint8_t *bank, 
 
 /* Snap frame index `target` to the nearest rising zero crossing (s[j-1] <= 0 && s[j] > 0) within
  * [lo, hi] and +-max_search frames. Matches both amplitude AND upward slope for click-free splices. */
-static inline uint32_t sampler_snap_zc(const uint8_t *bank, const sampler_zone_t *z,
+static inline SAMPLER_MINSIZE uint32_t sampler_snap_zc(const uint8_t *bank, const sampler_zone_t *z,
                                        uint32_t target, uint32_t lo, uint32_t hi, uint32_t max_search)
 {
     uint32_t d;
@@ -235,7 +244,7 @@ static inline uint32_t sampler_snap_zc(const uint8_t *bank, const sampler_zone_t
 }
 
 /* Resolve K1..K4 (0..1) into snapped frame bounds and safe self-loop crossfade length for `z`. */
-static inline void sampler_resolve_points(const uint8_t *bank, const sampler_zone_t *z,
+static inline SAMPLER_MINSIZE void sampler_resolve_points(const uint8_t *bank, const sampler_zone_t *z,
                                           float k_start, float k_lstart, float k_lend, float k_xfade,
                                           int zc_snap,
                                           uint32_t *out_start, uint32_t *out_lstart,
@@ -270,7 +279,7 @@ static inline void sampler_resolve_points(const uint8_t *bank, const sampler_zon
     *out_xfade = fm_clampf(k_xfade, 0.0f, 1.0f) * 0.45f * (float)loop_len;
 }
 
-static inline void osc_sampler_init(osc_sampler_t *s, const uint8_t *bank)
+static inline SAMPLER_MINSIZE void osc_sampler_init(osc_sampler_t *s, const uint8_t *bank)
 {
     s->bank = bank;
     s->zone = 0;
@@ -291,7 +300,7 @@ static inline void osc_sampler_init(osc_sampler_t *s, const uint8_t *bank)
     s->gain = 1.0f;
 }
 
-static inline void osc_sampler_update_loop(osc_sampler_t *s)
+static inline SAMPLER_MINSIZE void osc_sampler_update_loop(osc_sampler_t *s)
 {
     if (!s->bank || !s->zone) return;
     sampler_resolve_points(s->bank, s->zone, s->k_start, s->k_lstart, s->k_lend, s->k_xfade,
@@ -299,7 +308,7 @@ static inline void osc_sampler_update_loop(osc_sampler_t *s)
     if (s->pos >= (float)s->lend_f) s->pos = (float)s->lstart_f;
 }
 
-static inline void osc_sampler_set_params(osc_sampler_t *s, uint8_t inst_idx,
+static inline SAMPLER_MINSIZE void osc_sampler_set_params(osc_sampler_t *s, uint8_t inst_idx,
                                           float k_start, float k_lstart, float k_lend, float k_xfade)
 {
     s->inst_idx = inst_idx;
@@ -319,7 +328,7 @@ static inline void osc_sampler_set_pitch(osc_sampler_t *s, float note_f, float o
     s->step = fm_clampf(ratio, 0.03125f, 8.0f);
 }
 
-static inline void osc_sampler_note_on_glide(osc_sampler_t *s, float zone_note_f, float pitch_note_f, float out_sr)
+static inline SAMPLER_MINSIZE void osc_sampler_note_on_glide(osc_sampler_t *s, float zone_note_f, float pitch_note_f, float out_sr)
 {
     int note_i = (int)fm_floorf(zone_note_f + 0.5f);
     const sampler_zone_t *z;

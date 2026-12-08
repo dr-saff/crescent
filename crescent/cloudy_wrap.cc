@@ -781,7 +781,17 @@ static_assert(sizeof(SpectralState) + 16 <= 96000, "SpectralState exceeds FX slo
 
 }  // namespace
 
-extern "C" void cloudy_fx_init(void *workspace, size_t workspace_bytes, int mode) {
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define CW_MINSIZE __attribute__((minsize))
+#else
+#define CW_MINSIZE
+#endif
+#else
+#define CW_MINSIZE
+#endif
+
+extern "C" CW_MINSIZE void cloudy_fx_init(void *workspace, size_t workspace_bytes, int mode) {
   uintptr_t raw = reinterpret_cast<uintptr_t>(workspace);
   uintptr_t aligned = align8(raw);
   size_t avail = workspace_bytes - (aligned - raw);
@@ -863,7 +873,7 @@ extern "C" void cloudy_fx_process_block(void *workspace, const cloudy_params_t *
   }
 }
 
-extern "C" void cloudy_fx_viz(const void *workspace, int mode, cloudy_viz_t *out) {
+extern "C" CW_MINSIZE void cloudy_fx_viz(const void *workspace, int mode, cloudy_viz_t *out) {
   std::memset(out, 0, sizeof(*out));
   const void *base = reinterpret_cast<const void *>(align8(reinterpret_cast<uintptr_t>(workspace)));
   const CloudyHeader *hdr = static_cast<const CloudyHeader *>(base);

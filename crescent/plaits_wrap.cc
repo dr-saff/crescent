@@ -181,7 +181,17 @@ extern "C" void plaits_voice_init(void *storage)
     plaits_voice_set_engine(storage, PLAITS_VIRTUAL_ANALOG);
 }
 
-extern "C" void plaits_voice_set_engine(void *storage, int engine)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define PW_MINSIZE __attribute__((minsize))
+#else
+#define PW_MINSIZE
+#endif
+#else
+#define PW_MINSIZE
+#endif
+
+extern "C" PW_MINSIZE void plaits_voice_set_engine(void *storage, int engine)
 {
     Voice *v = static_cast<Voice *>(storage);
     if (engine < 0 || engine >= N_PLAITS_ENGINE)
@@ -290,7 +300,7 @@ static inline float wavshp_tame(float f0, float harmonics, float order)
     return max_amt * max_amt * max_amt;
 }
 
-extern "C" float plaits_wavshp_sample(float phase01, float timbre, float morph, float harm, float aux_mix, float note)
+extern "C" PW_MINSIZE float plaits_wavshp_sample(float phase01, float timbre, float morph, float harm, float aux_mix, float note)
 {
     // Exact WaveshapingEngine transfer including pitch-dependent Tame() anti-aliasing:
     // skewed triangle slope -> 4-table waveshaper (tamed harm) -> wavefolder (tamed timbre)
@@ -349,7 +359,7 @@ static inline float wavtbl_read_one(int x, int y, int bank, float ph)
     return (s0 + (s1 - s0) * f) * (1.0f / 2600.0f);
 }
 
-extern "C" float plaits_wavtbl_sample(float phase01, float bank_k, float row_k, float col_k)
+extern "C" PW_MINSIZE float plaits_wavtbl_sample(float phase01, float bank_k, float row_k, float col_k)
 {
     float ph = phase01 - fm_floorf(phase01);
     float z = bank_k * 3.999f;
@@ -369,4 +379,27 @@ extern "C" float plaits_wavtbl_sample(float phase01, float bank_k, float row_k, 
     float bot = c + (d - c) * xf;
     float v = top + (bot - top) * yf;
     return fast_soft_limit(v);
+}
+
+extern "C" PW_MINSIZE void plaits_sixop_patch_name(int bank012, float harmonics01, char out[12])
+{
+    int b = bank012 < 0 ? 0 : (bank012 > 2 ? 2 : bank012);
+    int idx = (int)(harmonics01 * 1.02f * 32.0f);
+    if (idx < 0) idx = 0;
+    if (idx > 31) idx = 31;
+    const uint8_t *raw = fm_patches_table[b] + (size_t)idx * 128u + 118u;
+    int n = 10;
+    for (int i = 0; i < 10; i++) {
+        uint8_t c = raw[i] & 0x7Fu;
+        out[i] = (c >= 32u && c < 127u) ? (char)c : ' ';
+    }
+    while (n > 0 && out[n - 1] == ' ') n--;
+    out[n] = '\0';
+}
+
+extern "C" PW_MINSIZE float plaits_fm_ratio(float harmonics01)
+{
+    float k = harmonics01 < 0.0f ? 0.0f : (harmonics01 > 1.0f ? 1.0f : harmonics01);
+    float st = stmlib::Interpolate(lut_fm_frequency_quantizer, k, 128.0f);
+    return fm_exp2f(st * (1.0f / 12.0f));
 }

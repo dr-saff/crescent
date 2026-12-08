@@ -1402,36 +1402,45 @@ static int input_arp(uint32_t k, int32_t e)
     return 0;
 }
 
-/* Per-algorithm K1-4 labels, same convention as FX_K_LABELS: Plaity's three main knobs
- * (TIMBRE/MORPH/HARM; K4 is AUX MIX, handled separately) and SAMPLER's four loop controls. */
+/* Per-algorithm K1-4 labels matching each engine's real DSP controls (Plaits K1=timbre, K2=morph, K3=harmonics,
+ * K4=AUX; Sampler loop points; Ringy resonator controls with dynamic FM/Sympath overrides via sel_k_label). */
 static const char *const SEL_K_LABELS[N_OSC][4] = {
-    {"TIMBRE", "MORPH", "HARM", ""}, /* VIRT AN */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* WAVSHP */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* FM */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* GRAIN */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* WAVTBL */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* STRING */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* SWARM */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* MODAL */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* ADDITIVE */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* CHORD */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* NOISE */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* PARTICLE */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* BASS DR */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* SNARE */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* HI-HAT */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* SPEECH */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* VA VCF */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* PH DIST */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* TERRAIN */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* STR MCH */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* CHIPTUNE */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 1 */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 2 */
-    {"TIMBRE", "MORPH", "HARM", ""}, /* SIX-OP 3 */
-    {"START", "L.START", "L.END", "XFADE"}, /* SAMPLER */
-    {"STRUCT", "BRIGHT", "DAMP", "POS"}, /* RINGS */
+    {"WAVE 1",  "WAVE 2",  "DETUNE",  ""}, /* 0  VIRT AN */
+    {"FOLD",    "ASYM",    "SHAPE",   ""}, /* 1  WAVSHP */
+    {"INDEX",   "FDBK",    "RATIO",   ""}, /* 2  FM */
+    {"FORMNT",  "WIDTH",   "RATIO",   ""}, /* 3  GRAIN */
+    {"ROW",     "COL",     "BANK",    ""}, /* 4  WAVTBL */
+    {"BRIGHT",  "DECAY",   "INHARM",  ""}, /* 5  STRING */
+    {"RATE",    "SHAPE",   "SPREAD",  ""}, /* 6  SWARM */
+    {"BRIGHT",  "DECAY",   "MATRL",   ""}, /* 7  MODAL */
+    {"CENTR",   "TILT",    "BUMPS",   ""}, /* 8  ADDITIVE */
+    {"INVERT",  "VOICE",   "CHORD",   ""}, /* 9  CHORD */
+    {"CLOCK",   "RESO",    "FILTER",  ""}, /* 10 NOISE */
+    {"DENS",    "FILTER",  "SPREAD",  ""}, /* 11 PARTICLE */
+    {"BRIGHT",  "DECAY",   "ATTACK",  ""}, /* 12 BASS DR */
+    {"TONE",    "DECAY",   "SNAP",    ""}, /* 13 SNARE */
+    {"HPF",     "DECAY",   "NOISE",   ""}, /* 14 HI-HAT */
+    {"VOICE",   "WORD",    "BANK",    ""}, /* 15 SPEECH */
+    {"CUTOFF",  "WAVE",    "RESO",    ""}, /* 16 VA VCF */
+    {"DEPTH",   "ASYM",    "RATIO",   ""}, /* 17 PH DIST */
+    {"PATH",    "OFFSET",  "MAP",     ""}, /* 18 TERRAIN */
+    {"FILTER",  "REGIST",  "CHORD",   ""}, /* 19 STR MCH */
+    {"ARP",     "WAVE",    "CHORD",   ""}, /* 20 CHIPTUNE */
+    {"BRIGHT",  "ENV",     "PATCH",   ""}, /* 21 SIX-OP 1 */
+    {"BRIGHT",  "ENV",     "PATCH",   ""}, /* 22 SIX-OP 2 */
+    {"BRIGHT",  "ENV",     "PATCH",   ""}, /* 23 SIX-OP 3 */
+    {"START",   "L.START", "L.END",   "XFADE"}, /* 24 SAMPLER */
+    {"STRUCT",  "BRIGHT",  "DAMP",    "POS"},   /* 25 RINGY */
 };
+
+static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
+{
+    if (algo == OSC_RINGS) {
+        if (rm == RINGS_MODEL_FM) return col == 0 ? "RATIO" : (col == 3 ? "FDBK" : SEL_K_LABELS[algo][col]);
+        if (rm == RINGS_MODEL_SYMPATHETIC && col == 0) return "CHORD";
+    }
+    return SEL_K_LABELS[algo][col];
+}
 
 static int input_sel(uint32_t k, int32_t e)
 {
@@ -1502,7 +1511,7 @@ static int input_sel(uint32_t k, int32_t e)
         patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
         if (k == EN_K4) patch.osc_aux_mix = patch.osc_k[3];
         voice_apply_osc_k(voices, &patch);
-        touch_param(SEL_K_LABELS[patch.osc_algo][k - EN_K1]);
+        touch_param(sel_k_label(patch.osc_algo, patch.rings_model, (int32_t)(k - EN_K1)));
         sel_preview_dirty = 1;
         return 1;
     }
@@ -4332,10 +4341,251 @@ static void draw_sel_sampler(void)
 
 static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, float env, int live, float phase, int orb_slot);
 
+static void fmt_time(char *t, float sec);
+static void fmt_hz_short(char *t, float hz);
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static float sel_exp2f(float x) { return fm_exp2f(x); }
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void sel_pfx_int(char *t, const char *pfx, int32_t n, const char *sfx)
+{
+    int32_t l = 0;
+    if (pfx) { while (pfx[l]) { t[l] = pfx[l]; l++; } }
+    itoa_dec(n, t + l);
+    if (sfx) str_append(t, sfx);
+}
+
+static void fmt_ratio_x(char *t, float r)
+{
+    int32_t c = (int32_t)(r * 100.0f + 0.5f);
+    char f[4];
+    if (c < 1000 && (c % 10) != 0) {
+        itoa_dec(c / 100, t); str_append(t, ".");
+        if ((c % 100) < 10) str_append(t, "0");
+        itoa_dec(c % 100, f); str_append(t, f);
+    } else {
+        int32_t d = (c + 5) / 10;
+        itoa_dec(d / 10, t);
+        if (d % 10) { str_append(t, "."); itoa_dec(d % 10, f); str_append(t, f); }
+    }
+    str_append(t, "x");
+}
+
+static void fmt_st_signed(char *t, float st, const char *zero_str)
+{
+    int32_t s = (int32_t)(st >= 0.0f ? st + 0.5f : st - 0.5f);
+    if (s == 0 && zero_str) { str_copy(t, zero_str, 12); return; }
+    sel_pfx_int(t, s > 0 ? "+" : 0, s, "st");
+}
+
+static float plaits_va_detune_st(float k)
+{
+    static const float IV[5] = {0.0f, 7.01f, 12.01f, 19.01f, 24.01f};
+    float d = fm_clampf(2.05f * k - 1.025f, -1.0f, 1.0f);
+    float s = d < 0.0f ? -1.0f : 1.0f;
+    float x = d * s * 3.9999f;
+    int ix = (int)x;
+    float f = x - (float)ix;
+    f = f * f * (3.0f - 2.0f * f);
+    f = f * f * (3.0f - 2.0f * f);
+    return (IV[ix] + (IV[ix + 1] - IV[ix]) * f) * s;
+}
+
+enum {
+    KF_PCT, KF_BPCT, KF_RATIO, KF_HZ, KF_INT, KF_ENUM,
+    KF_VA_W, KF_VA_DET, KF_ST24, KF_ST48, KF_CHORD_V, KF_NOISE_Q,
+    KF_PART_F, KF_STR_FLT, KF_CHIP_ARP, KF_SWARM_SH
+};
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
+{
+    /* Packed NUL-separated enum lists indexed by arg (KF_ENUM); bit 7 of arg = bipolar dial */
+    static const char *const ENUMS[12] = {
+        "TRI\0SLOPE\0SQR\0WAVE",              /* 0 (4): WAVSHP SHAPE */
+        "BEAM\0TUBE\0DRUM\0BOWL",             /* 1 (4): MODAL MATRL */
+        "LP\0BP\0HP",                         /* 2 (3): NOISE FILTER */
+        "SNAP\0FM\0DRIVE",                    /* 3 (3): BASS DR ATTACK */
+        "BODY\0BAL\0WIRE",                    /* 4 (3): SNARE SNAP */
+        "METAL\0MIX\0NOISE",                  /* 5 (3): HI-HAT NOISE */
+        "FORMNT\0SAM\0COLOR\0NUM\0ABC\0NATO\0SYNTH", /* 6 (7): SPEECH BANK */
+        "SUB\0SAW\0SQR\0PW",                  /* 7 (4): VA VCF WAVE */
+        "8'\0" "8'+4'\0" "4'\0FULL\0SQR",     /* 8 (5): STR MCH REGIST */
+        "PW25\0SQR\0SAW\0TRI\0NOIS",          /* 9 (5): CHIPTUNE WAVE */
+        "SLOW\0NORM\0FAST",                   /* 10 (3): SIX-OP ENV */
+        "OCT\0" "5TH\0SUS4\0MIN\0m7\0m9\0m11\0" "6/9\0M9\0M7\0MAJ", /* 11 (11): CHORD */
+    };
+    static const uint8_t ENUM_N[12] = {4, 4, 3, 3, 3, 3, 7, 4, 5, 5, 3, 11};
+    /* Exponential Hz readouts: base_hz * 2^(scale * v) */
+    static const float HZ_SPEC[5][2] = {
+        {32.703f, 7.0f},     /* 0: GRAIN FORMNT (MIDI 24..108) */
+        {2.0f,    7.5f},     /* 1: SWARM RATE */
+        {16.352f, 9.6667f},  /* 2: NOISE CLOCK (MIDI 12..128) */
+        {261.63f, 5.0f},     /* 3: HI-HAT HPF (MIDI 60..120) */
+        {65.406f, 10.0f},    /* 4: VA VCF CUTOFF (261.63 * 2^((v-0.2)*10)) */
+    };
+    /* Linear integer/stepped readouts: pfx + (lo + round(v * span)) + sfx */
+    static const struct { const char *pfx, *sfx; uint8_t lo, span, flags; } INT_SPEC[9] = {
+        {0,      0,     1,  7, 1}, /* 0: WAVTBL ROW/COL (1..8) */
+        {"BNK ", 0,     1,  3, 1}, /* 1: WAVTBL BANK (BNK 1..4) */
+        {0,      " PK", 1,  5, 1}, /* 2: ADDITIVE BUMPS (1..6 PK) */
+        {"INV ", 0,     1, 15, 1}, /* 3: CHORD INVERT (INV 1..16) */
+        {"#",    0,     1, 15, 1}, /* 4: SPEECH WORD (#1..#16) */
+        {0,      "%",  50, 49, 0}, /* 5: PH DIST ASYM (50..99%) */
+        {0,      "%",  10, 90, 0}, /* 6: TERRAIN PATH (10..100%) */
+        {"MAP ", 0,     1,  7, 1}, /* 7: TERRAIN MAP (MAP 1..8) */
+        {"#",    0,     1, 31, 2}, /* 8: SIX-OP PATCH (#01..#32) */
+    };
+    static const uint8_t FMT[24][3] = {
+        {KF_VA_W,   KF_VA_W,    KF_VA_DET}, /* 0  VIRT AN */
+        {KF_PCT,    KF_BPCT,    KF_ENUM},   /* 1  WAVSHP */
+        {KF_PCT,    KF_BPCT,    KF_RATIO},  /* 2  FM */
+        {KF_HZ,     KF_PCT,     KF_ST24},   /* 3  GRAIN */
+        {KF_INT,    KF_INT,     KF_INT},    /* 4  WAVTBL */
+        {KF_PCT,    KF_PCT,     KF_PCT},    /* 5  STRING */
+        {KF_HZ,     KF_SWARM_SH,KF_PCT},    /* 6  SWARM */
+        {KF_PCT,    KF_PCT,     KF_ENUM},   /* 7  MODAL */
+        {KF_PCT,    KF_PCT,     KF_INT},    /* 8  ADDITIVE */
+        {KF_INT,    KF_CHORD_V, KF_ENUM},   /* 9  CHORD */
+        {KF_HZ,     KF_NOISE_Q, KF_ENUM},   /* 10 NOISE */
+        {KF_PCT,    KF_PART_F,  KF_ST48},   /* 11 PARTICLE */
+        {KF_PCT,    KF_PCT,     KF_ENUM},   /* 12 BASS DR */
+        {KF_PCT,    KF_PCT,     KF_ENUM},   /* 13 SNARE */
+        {KF_HZ,     KF_PCT,     KF_ENUM},   /* 14 HI-HAT */
+        {KF_BPCT,   KF_INT,     KF_ENUM},   /* 15 SPEECH */
+        {KF_HZ,     KF_ENUM,    KF_PCT},    /* 16 VA VCF */
+        {KF_PCT,    KF_INT,     KF_RATIO},  /* 17 PH DIST */
+        {KF_INT,    KF_BPCT,    KF_INT},    /* 18 TERRAIN */
+        {KF_STR_FLT,KF_ENUM,    KF_ENUM},   /* 19 STR MCH */
+        {KF_CHIP_ARP,KF_ENUM,   KF_ENUM},   /* 20 CHIPTUNE */
+        {KF_BPCT,   KF_ENUM,    KF_INT},    /* 21 SIX-OP 1 */
+        {KF_BPCT,   KF_ENUM,    KF_INT},    /* 22 SIX-OP 2 */
+        {KF_BPCT,   KF_ENUM,    KF_INT},    /* 23 SIX-OP 3 */
+    };
+    static const uint8_t ARG[24][3] = {
+        {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0},
+        {0, 0, 1}, {0, 0, 0}, {1, 0, 0}, {0, 0, 1},
+        {0, 0, 2}, {3, 0, 11}, {2, 0, 2}, {0, 0, 0},
+        {0, 0, 3}, {0, 0, 4}, {3, 0, 5}, {0, 4, 6},
+        {4, 7, 0}, {0, 5, 0}, {6, 0, 7}, {0, 8, 11},
+        {0, 9, 11}, {0, 10 | 0x80, 8}, {0, 10 | 0x80, 8}, {0, 10 | 0x80, 8},
+    };
+    const char *lbl = sel_k_label(algo, rm, col);
+    const char *txt = 0;
+    int bp = 0;
+    char t[14];
+    uint8_t fmt = KF_PCT, arg = 0;
+    t[0] = 0;
+
+    if (algo == OSC_SAMPLER) {
+        const uint8_t *bank = sampler_active_bank();
+        const sampler_inst_t *inst = sampler_bank_inst(bank, patch.sampler_inst);
+        const sampler_zone_t *z = (inst && inst->zone_count)
+                                ? sampler_bank_zone(bank, inst->zone_first + inst->zone_count / 2u) : 0;
+        if (col == 3 && v < 0.005f) txt = "OFF";
+        else if (z && z->sample_rate) {
+            float dur_s = (float)z->num_frames / (float)z->sample_rate;
+            fmt_time(t, (col == 3) ? (dur_s * 0.25f * v) : (dur_s * v));
+            txt = t;
+        }
+    } else if (algo == OSC_RINGS) {
+        if (col == 0 && rm == RINGS_MODEL_FM) fmt = KF_RATIO;
+        else if (col == 0 && rm == RINGS_MODEL_SYMPATHETIC) { fmt = KF_ENUM; arg = 11; }
+        else if (col == 2 && v >= 0.995f) txt = "INF";
+        else if (col == 3 && rm == RINGS_MODEL_FM) fmt = KF_BPCT;
+    } else if (algo < 24u && col < 3) {
+        fmt = FMT[algo][col];
+        arg = ARG[algo][col];
+    }
+
+    if (!txt) switch (fmt) {
+    case KF_BPCT: knob_bipolar_pct(col, lbl, v * 2.0f - 1.0f); return;
+    case KF_RATIO: fmt_ratio_x(t, plaits_fm_ratio(v)); txt = t; break;
+    case KF_HZ: fmt_hz_short(t, HZ_SPEC[arg][0] * sel_exp2f(HZ_SPEC[arg][1] * v)); txt = t; break;
+    case KF_INT: {
+        int fl = INT_SPEC[arg].flags;
+        int32_t n;
+        if (fl == 2) {
+            int idx = clampi((int)(v * 1.02f * 32.0f), 0, 31) + 1;
+            t[0] = '#'; t[1] = (char)('0' + idx / 10); t[2] = (char)('0' + idx % 10); t[3] = 0;
+        } else {
+            n = (int32_t)INT_SPEC[arg].lo + (fl ? clampi((int)(v * ((float)INT_SPEC[arg].span + 0.99f)), 0, INT_SPEC[arg].span)
+                                                : (int32_t)(v * (float)INT_SPEC[arg].span + 0.5f));
+            sel_pfx_int(t, INT_SPEC[arg].pfx, n, INT_SPEC[arg].sfx);
+        }
+        txt = t;
+        break;
+    }
+    case KF_ENUM: {
+        uint8_t ei = arg & 0x7Fu;
+        int n = ENUM_N[ei], idx = clampi((int)(v * ((float)n - 0.01f)), 0, n - 1);
+        const char *p = ENUMS[ei];
+        bp = (arg & 0x80u) != 0u;
+        while (idx-- > 0) { while (*p) p++; p++; }
+        txt = p;
+        break;
+    }
+    case KF_VA_W:
+        if (v < 0.08f) txt = "SAW";
+        else if (v < 0.62f) { sel_pfx_int(t, "SW ", (int32_t)(v * 150.0f + 0.5f), "%"); txt = t; }
+        else if (v < 0.70f) txt = "SQR";
+        else { sel_pfx_int(t, "PW ", 50 + (int32_t)((v - 0.66f) * 140.0f), "%"); txt = t; }
+        break;
+    case KF_VA_DET: fmt_st_signed(t, plaits_va_detune_st(v), "UNI"); txt = t; bp = 1; break;
+    case KF_ST24:   fmt_st_signed(t, -24.0f + 48.0f * v, "0st"); txt = t; bp = 1; break;
+    case KF_ST48:   sel_pfx_int(t, 0, (int32_t)(48.0f * v * v + 0.5f), "st"); txt = t; break;
+    case KF_CHORD_V:
+        if (v < 0.50f) sel_pfx_int(t, "ORG ", 1 + clampi((int)(v * 7.99f), 0, 3), 0);
+        else sel_pfx_int(t, "WT ", 1 + clampi((int)((v - 0.50f) * 15.99f), 0, 7), 0);
+        txt = t;
+        break;
+    case KF_NOISE_Q: {
+        int32_t d = (int32_t)(5.0f * sel_exp2f(v * 6.0f) + 0.5f);
+        sel_pfx_int(t, "Q ", d / 10, 0);
+        if (d < 100) { char f[4]; str_append(t, "."); itoa_dec(d % 10, f); str_append(t, f); }
+        txt = t;
+        break;
+    }
+    case KF_PART_F:
+        if (v < 0.50f) sel_pfx_int(t, "AP ", (int32_t)((1.0f - v * 2.0f) * 100.0f + 0.5f), "%");
+        else sel_pfx_int(t, "Q ", 1 + (int32_t)(sel_exp2f((v - 0.5f) * 10.0f) + 0.5f), 0);
+        txt = t;
+        break;
+    case KF_STR_FLT:
+        if (v < 0.46f) { sel_pfx_int(t, "LP ", (int32_t)((0.5f - v) * 200.0f + 0.5f), "%"); txt = t; }
+        else if (v <= 0.54f) txt = "FLAT";
+        else { sel_pfx_int(t, "HP ", (int32_t)((v - 0.5f) * 200.0f + 0.5f), "%"); txt = t; }
+        bp = 1;
+        break;
+    case KF_CHIP_ARP: {
+        static const char *const CD[4] = {"UP ", "DN ", "UD ", "RN "};
+        int p = clampi((int)(v * 11.99f), 0, 11);
+        sel_pfx_int(t, CD[p / 3], 1 + (p % 3), 0);
+        txt = t;
+        break;
+    }
+    case KF_SWARM_SH:
+        if (v < 0.10f) txt = "SINE";
+        else if (v > 0.90f) txt = "SAW";
+        break;
+    default: break;
+    }
+    if (txt) knob_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, lbl, bp ? v * 2.0f - 1.0f : v, txt, bp);
+    else knob_pct(col, lbl, v);
+}
+
 static void draw_sel_screen(void)
 {
     int32_t i;
     uint8_t eff_plaits = sel_eff_plaits_algo();
+    uint8_t eff_rm = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
     int algo_shifted = osc_is_plaits(patch.osc_algo) && eff_plaits != patch.osc_algo;
     if (patch.osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
@@ -4354,10 +4604,11 @@ static void draw_sel_screen(void)
                 cv_text(232 - text_w(&FONT_XS, inst->name), 22, &FONT_XS, inst->name, CR_GREEN);
         }
     } else if (patch.osc_algo == OSC_RINGS) {
-        uint8_t base_rm = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
+        uint8_t base_rm = eff_rm;
         uint8_t rm = sel_eff_rings_model();
         const char *mname = RINGS_MODEL_NAMES[rm];
         float frac = (float)base_rm / (float)(N_RINGS_MODEL - 1);
+        eff_rm = rm;
         select_knob("MODEL", frac, mname);
         algo_knob("MODEL", frac, mname);
         if (patch.sel_viz == 0u) {
@@ -4406,14 +4657,22 @@ static void draw_sel_screen(void)
     } else {
         title(OSC_NAMES[patch.osc_algo]);
     }
+    /* SIX-OP 1/2/3: display the real 10-char DX7 patch name from Flash right under the title */
+    if (eff_plaits >= OSC_PLAITS_SIX_OP_1 && eff_plaits <= OSC_PLAITS_SIX_OP_3 && osc_is_plaits(patch.osc_algo)) {
+        char dx[12];
+        float eff_h = fm_clampf(patch.osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
+        plaits_sixop_patch_name(eff_plaits - OSC_PLAITS_SIX_OP_1, eff_h, dx);
+        if (dx[0]) cv_text(232 - text_w(&FONT_XS, dx), 22, &FONT_XS, dx, CR_WHITE);
+    }
     for (i = 0; i < 4; i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
-            knob_pct(i, SEL_K_LABELS[patch.osc_algo][i], patch.osc_k[i]);
+            draw_sel_knob(patch.osc_algo, eff_rm, i, patch.osc_k[i]);
             if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, patch.osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)));
         }
     /* Plaits: K4 is its AUX MIX (osc_aux_mix; the LFO's OSC K4 too, voice.c) */
     if (osc_is_plaits(patch.osc_algo)) {
-        knob_pct(3, "AUX", patch.osc_aux_mix);
+        if (patch.osc_aux_mix < 0.005f) knob(3, "AUX", 0.0f, "OFF");
+        else knob_pct(3, "AUX", patch.osc_aux_mix);
         if (lfo_mods(LFODEST_OSCK4)) mod_dot(3, patch.osc_aux_mix + mod_now(LFODEST_OSCK4));
     }
 }

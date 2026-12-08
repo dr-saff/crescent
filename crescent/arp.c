@@ -114,7 +114,7 @@ int arp_is_holding(const arp_t *a)
     return 0;
 }
 
-static int held_has(const arp_t *a, int8_t note)
+static ARP_MINSIZE int held_has(const arp_t *a, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++)
@@ -122,7 +122,7 @@ static int held_has(const arp_t *a, int8_t note)
     return 0;
 }
 
-static void held_add(arp_t *a, int8_t note)
+static ARP_MINSIZE void held_add(arp_t *a, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++)
@@ -131,7 +131,7 @@ static void held_add(arp_t *a, int8_t note)
         if (a->held[i] == NOTE_NONE) { a->held[i] = note; a->held_n++; return; }
 }
 
-static void held_remove(arp_t *a, int8_t note)
+static ARP_MINSIZE void held_remove(arp_t *a, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++)
@@ -147,14 +147,14 @@ void arp_held_add(arp_t *a, int8_t note)
 
 void arp_held_remove(arp_t *a, int8_t note) { held_remove(a, note); }
 
-static void held_clear(arp_t *a)
+static ARP_MINSIZE void held_clear(arp_t *a)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++) a->held[i] = NOTE_NONE;
     a->held_n = 0;
 }
 
-void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note)
+ARP_MINSIZE void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note)
 {
     int i;
     held_remove(a, note);
@@ -210,7 +210,7 @@ ARP_MINSIZE void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, in
     }
 }
 
-static void phys_add(arp_t *a, int8_t note)
+static ARP_MINSIZE void phys_add(arp_t *a, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++)
@@ -219,7 +219,7 @@ static void phys_add(arp_t *a, int8_t note)
         if (a->phys[i] == NOTE_NONE) { a->phys[i] = note; a->phys_n++; return; }
 }
 
-static void phys_remove(arp_t *a, int8_t note)
+static ARP_MINSIZE void phys_remove(arp_t *a, int8_t note)
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++)
@@ -227,7 +227,7 @@ static void phys_remove(arp_t *a, int8_t note)
 }
 
 /* Sync held[] to match currently pressed physical/MIDI keys (used when disabling hold or switching modes). */
-static void held_sync_to_phys(arp_t *a)
+static ARP_MINSIZE void held_sync_to_phys(arp_t *a)
 {
     int i;
     held_clear(a);
@@ -236,7 +236,7 @@ static void held_sync_to_phys(arp_t *a)
 }
 
 /* held[], compacted and sorted ascending, into out[]; returns the count. */
-static int held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
+static ARP_MINSIZE int held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
 {
     int i, j, n = 0;
     for (i = 0; i < ARP_MAX_HELD; i++)
@@ -289,7 +289,7 @@ void arp_hold_set(arp_t *a, uint8_t on)
         held_sync_to_phys(a);
 }
 
-static void arp_note_in_ex(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms, int allow_toggle)
+static ARP_MINSIZE void arp_note_in_ex(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms, int allow_toggle)
 {
     int hold_active;
     if (a->mode == ARP_DISABLED) {
@@ -420,7 +420,7 @@ static int16_t rt_parent[RT_MAX_NODES];
 
 static ARP_NOINLINE float rt_randf(uint32_t *rng) { return (float)(tm__xorshift32(rng) & 0xFFFFFFu) * (1.0f / 16777216.0f); }
 
-static ARP_NOINLINE void rt_seed_point(const rt_topology_t *t, uint32_t *rng, float *px, float *py)
+static ARP_NOINLINE ARP_MINSIZE void rt_seed_point(const rt_topology_t *t, uint32_t *rng, float *px, float *py)
 {
     int tries;
     for (tries = 0; tries < 60; tries++) {

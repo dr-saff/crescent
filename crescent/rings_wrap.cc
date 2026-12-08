@@ -178,7 +178,17 @@ struct RingsFx {
 
 static_assert(sizeof(RingsFx) <= 96000u, "RingsFx exceeds fx_slot_t.mem (96,000 B)");
 
-static void fx_init_model(RingsFx *fx, int model)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define RW_MINSIZE __attribute__((minsize))
+#else
+#define RW_MINSIZE
+#endif
+#else
+#define RW_MINSIZE
+#endif
+
+static RW_MINSIZE void fx_init_model(RingsFx *fx, int model)
 {
     static const float kLfoHz[kFxSympathStrings] = { 0.5f, 0.4f, 0.35f, 0.23f, 0.211f, 0.171f };
     if (model < 0 || model >= N_RINGS_MODEL) model = RINGS_MODEL_MODAL;
@@ -216,7 +226,7 @@ static void fx_init_model(RingsFx *fx, int model)
 
 }  // namespace
 
-extern "C" void rings_voice_init(void *storage, int model)
+extern "C" RW_MINSIZE void rings_voice_init(void *storage, int model)
 {
     RingsVoice *v = static_cast<RingsVoice *>(storage);
     std::memset(v, 0, sizeof(RingsVoice));
@@ -231,7 +241,7 @@ extern "C" void rings_voice_init(void *storage, int model)
     voice_init_model(v, model);
 }
 
-extern "C" void rings_voice_set_model(void *storage, int model)
+extern "C" RW_MINSIZE void rings_voice_set_model(void *storage, int model)
 {
     RingsVoice *v = static_cast<RingsVoice *>(storage);
     if (model < 0 || model >= N_RINGS_MODEL) model = RINGS_MODEL_MODAL;
@@ -244,7 +254,7 @@ extern "C" void rings_voice_set_model(void *storage, int model)
     }
 }
 
-extern "C" void rings_voice_note_on(void *storage, float note, float vel)
+extern "C" RW_MINSIZE void rings_voice_note_on(void *storage, float note, float vel)
 {
     RingsVoice *v = static_cast<RingsVoice *>(storage);
     if (v->magic != kVoiceMagic) rings_voice_init(storage, RINGS_MODEL_MODAL);

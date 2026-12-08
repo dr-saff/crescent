@@ -29,7 +29,16 @@ typedef struct {
 
 #define ENV_SHAPE_K 4.0f
 
-static inline void envelope_adsr_init(envelope_adsr_t *e)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define ENV_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef ENV_MINSIZE
+#define ENV_MINSIZE
+#endif
+
+static inline ENV_MINSIZE void envelope_adsr_init(envelope_adsr_t *e)
 {
     e->attack_inc = e->decay_inc = e->release_inc = 0.0f;
     e->sustain_level = 1.0f;
@@ -46,7 +55,7 @@ static inline void envelope_adsr_init(envelope_adsr_t *e)
 
 /* SELECT on ENV (crescent/app.c): a continuous exponential<->linear<->logarithmic shaper, not a discrete
  * choice (an earlier round had this as a 2-way LINEAR/EXPONENTIAL toggle; replaced per the user's own steer). */
-static inline void envelope_adsr_set_shape(envelope_adsr_t *e, float shape01)
+static inline ENV_MINSIZE void envelope_adsr_set_shape(envelope_adsr_t *e, float shape01)
 {
     shape01 = fm_clampf(shape01, 0.0f, 1.0f);
     if (fm_fabsf(shape01 - e->shape01) < 1e-6f && (e->shape_linear || e->shape_p > 0.0f))
