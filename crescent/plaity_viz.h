@@ -1233,16 +1233,18 @@ static void pv_particle(const pv_ctx_t *p)
 }
 
 /* =================================================== 12. PLAITY BASS DR === */
-/* Picked Style B: Footless Opaque 3/4 Cylinder + Front Vibrating Skin Only + Kick Impact Edge Blur */
+/* Footless Opaque 3/4 Cylinder + Modal A Pure Ghost Blur (no particles) & Strike Highlight */
 static void pv_bass_dr(const pv_ctx_t *p)
 {
     enum { N_BACK = 20, N_RIM = 32 };
     float rx = 30.0f + p->k3 * 14.0f, ry = rx * 1.10f, depth = 30.0f + p->k2 * 44.0f;
     float fx = 128.0f + depth * 0.30f, bx = fx - depth, cy = 76.0f;
     float flex = p->hit * (2.5f + p->k1 * 4.0f);
-    float fuzz = p->hit * (3.2f + p->k1 * 2.0f);
+    float fuzz = p->hit * (4.2f + p->k1 * 2.0f);
     int16_t backX[N_BACK + 1], backY[N_BACK + 1], silX[N_BACK + 3], silY[N_BACK + 3];
     int16_t rimX[N_RIM], rimY[N_RIM];
+    int16_t topSX[2], topSY[2], botSX[2], botSY[2];
+    uint16_t silCol, rimCol;
     int i;
 
     for (i = 0; i <= N_BACK; i++) {
@@ -1252,25 +1254,35 @@ static void pv_bass_dr(const pv_ctx_t *p)
     }
     silX[N_BACK + 1] = (int16_t)pv_irnd(fx); silY[N_BACK + 1] = (int16_t)pv_irnd(cy - ry);
     silX[N_BACK + 2] = (int16_t)pv_irnd(fx); silY[N_BACK + 2] = (int16_t)pv_irnd(cy + ry);
+    topSX[0] = (int16_t)pv_irnd(bx); topSY[0] = (int16_t)pv_irnd(cy - ry);
+    topSX[1] = (int16_t)pv_irnd(fx); topSY[1] = topSY[0];
+    botSX[0] = (int16_t)pv_irnd(bx); botSY[0] = (int16_t)pv_irnd(cy + ry);
+    botSX[1] = (int16_t)pv_irnd(fx); botSY[1] = botSY[0];
     for (i = 0; i < N_RIM; i++) {
         float a = (float)i * (FM_TWO_PI / (float)N_RIM);
         rimX[i] = (int16_t)pv_irnd(fx + pv_cos(a) * (rx + 2.5f));
         rimY[i] = (int16_t)pv_irnd(cy + pv_sin(a) * (ry + 2.5f));
     }
 
-    /* Kick impact mechanical edge blur on back rim & front hoop */
-    if (fuzz > 0.35f) {
-        int grn = (p->k4 > 0.35f), hot = (p->hit > 0.30f);
-        pv_blur_poly(backX, backY, N_BACK + 1, 0, p->t + 0.5f, fuzz * 0.65f, 2, grn, hot);
-        pv_blur_poly(rimX, rimY, N_RIM, 1, p->t, fuzz, hot ? 3 : 2, grn, hot);
+    /* 1. Pure Ghost Blur (zero particles) behind shell silhouettes, back rim & front hoop */
+    if (fuzz > 0.30f) {
+        int layers = p->hit > 0.20f ? 4 : 3;
+        int grn = (p->k4 > 0.35f), hot = (p->hit > 0.35f);
+        pv_blur_poly_ex(topSX, topSY, 2, 0, p->t, fuzz, layers, grn, hot, 0);
+        pv_blur_poly_ex(botSX, botSY, 2, 0, p->t + 0.4f, fuzz, layers, grn, hot, 0);
+        pv_blur_poly_ex(backX, backY, N_BACK + 1, 0, p->t + 0.8f, fuzz * 0.8f, layers - 1, 0, hot, 0);
+        pv_blur_poly_ex(rimX, rimY, N_RIM, 1, p->t, fuzz, layers, grn, hot, 0);
     }
 
-    /* Opaque cylinder silhouette (NEVER drawing the hidden right half of the back disk, no feet!) */
+    /* 2. Opaque cylinder silhouette (pure black hidden-line occlusion, no feet) */
+    silCol = p->hit > 0.42f ? PV_Y : PV_YD;
+    rimCol = (p->hit > 0.30f || p->k1 > 0.78f) ? PV_W_C
+           : ((p->k4 > 0.35f && p->hit > 0.15f) ? PV_G : PV_Y);
     pv_fill_poly(silX, silY, N_BACK + 3, PV_BG, PV_BG);
-    pv_poly(backX, backY, N_BACK + 1, PV_YD, 0);
-    pv_poly_off(backX + 1, backY + 1, N_BACK - 1, 5, 0, PV_D, 0);
-    pv_linef(bx, cy - ry, fx, cy - ry, PV_Y);
-    pv_linef(bx, cy + ry, fx, cy + ry, PV_Y);
+    pv_poly(backX, backY, N_BACK + 1, silCol, 0);
+    pv_poly_off(backX + 1, backY + 1, N_BACK - 1, 5, 0, p->hit > 0.20f ? PV_YD : PV_D, 0);
+    pv_line(topSX[0], topSY[0], topSX[1], topSY[1], silCol);
+    pv_line(botSX[0], botSY[0], botSX[1], botSY[1], silCol);
 
     /* Longitudinal tension rods & cylindrical lugs following the curved shell wall */
     for (i = -2; i <= 2; i++) {
@@ -1278,15 +1290,18 @@ static void pv_bass_dr(const pv_ctx_t *p)
         float ly = cy + pv_sin(a) * ry;
         float xC = pv_cos(a) * rx;
         float xStart = bx + xC + 5.0f, xEnd = fx + xC - 2.0f;
-        pv_linef(xStart, ly, xEnd, ly, (i == 0) ? PV_GR : PV_YD);
+        uint16_t rodCol = (i == 0) ? (p->hit > 0.45f ? PV_Y : PV_GR) : (p->hit > 0.45f ? PV_Y : PV_YD);
+        pv_linef(xStart, ly, xEnd, ly, rodCol);
         pv_rect(pv_irnd(xStart + 2.0f), pv_irnd(ly) - 2, 5, 4, PV_D);
         pv_rect(pv_irnd(xEnd - 8.0f), pv_irnd(ly) - 2, 6, 4, PV_GR);
     }
 
-    /* Front drum hoop & crisp opaque dark batter skin */
-    pv_poly(rimX, rimY, N_RIM, PV_Y, 1);
+    /* 3. Front drum hoop & crisp opaque dark batter skin with Modal A strike highlight */
+    pv_poly(rimX, rimY, N_RIM, rimCol, 1);
     pv_ell(fx, cy, rx, ry, PV_BG, 1);
-    pv_ell(fx, cy, rx, ry, p->hit > 0.3f ? PV_W_C : PV_Y, 0);
+    pv_ell(fx, cy, rx, ry, rimCol, 0);
+    if (p->hit > 0.52f)
+        pv_ell(fx, cy, rx * 0.94f, ry * 0.94f, p->k4 > 0.35f ? PV_G : PV_Y, 0);
     for (i = 0; i < 8; i++) {
         float a = (float)i * (FM_PI * 0.25f);
         pv_circ(fx + pv_cos(a) * (rx + 1.0f), cy + pv_sin(a) * (ry + 1.0f), 1.8f, PV_W_C, 1);
@@ -1305,7 +1320,7 @@ static void pv_bass_dr(const pv_ctx_t *p)
                 rxp[i] = (int16_t)pv_irnd(cxW + pv_cos(a) * rx * ring1);
                 ryp[i] = (int16_t)pv_irnd(cy + pv_sin(a) * ry * ring1);
             }
-            pv_blur_poly(rxp, ryp, 24, 1, p->t * 1.1f, fuzz * 0.55f, 2, p->k4 > 0.35f, p->hit > 0.30f);
+            pv_blur_poly_ex(rxp, ryp, 24, 1, p->t * 1.1f, fuzz * 0.55f, 2, p->k4 > 0.35f, p->hit > 0.30f, 0);
         }
         pv_ell(cxW, cy, rx * ring1, ry * ring1, p->k4 > 0.35f ? PV_G : (p->hit > 0.35f ? PV_W_C : PV_Y), 0);
         pv_ell(cxW, cy, rx * ring2, ry * ring2, p->hit > 0.20f ? PV_Y : PV_YD, 0);
