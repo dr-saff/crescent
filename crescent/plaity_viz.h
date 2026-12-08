@@ -958,8 +958,8 @@ static void pv_modal(const pv_ctx_t *p)
     const uint16_t *mpal = MPAL[bt];
     float sz = 0.62f + p->k2 * 0.50f; /* DECAY -> physical size: compact block (0%) .. full-canvas resonator (100%) */
     float pivot, yaw, roll;
-    float energy = (0.14f + p->k2 * 0.50f) * (0.22f + p->hit * 1.55f);
-    float fuzz = energy * (4.8f + br * 2.2f);
+    float energy = p->hit * (0.35f + p->k2 * 0.65f);
+    float fuzz = energy * (5.2f + br * 2.2f);
     int n_mer = 1 + bt * 2;
     int n_hoops = 2 + (int)(br * 4.5f);
     int16_t rimX[N_RIM], rimY[N_RIM];
