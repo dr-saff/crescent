@@ -1421,17 +1421,18 @@ static void pv_noise(const pv_ctx_t *p)
 /* ================================================== 11. PLAITY PARTICLE === */
 static void pv_particle(const pv_ctx_t *p)
 {
-    /* k1=light beams & angle, k2=no rain->deluge (integrated tk[1]), k3=no ripples->concentric rings, k4=green glints */
-    int nBeams = (p->k1 < 0.08f) ? 0 : (1 + pv_irnd(p->k1 * 6.0f));
-    float tilt = pv_lerp(-40.0f, 84.0f, p->k1);
-    float rainBase = 0.14f * p->t + 0.28f * p->tk[1];
-    int n = 2 + pv_irnd(p->k2 * 32.0f);
+    /* k1 (DENS)=rain density/speed/streaks (integrated tk[0]), k2 (FILTER)=light beams & angle,
+     * k3 (SPREAD)=no ripples->concentric rings, k4 (AUX)=green glints */
+    int nBeams = (p->k2 < 0.08f) ? 0 : (1 + pv_irnd(p->k2 * 6.0f));
+    float tilt = pv_lerp(-40.0f, 84.0f, p->k2);
+    float rainBase = 0.14f * p->t + 0.28f * p->tk[0];
+    int n = 2 + pv_irnd(p->k1 * 32.0f);
     int r, i, k;
     for (r = 0; r < nBeams; r++) {
         float u = (nBeams == 1) ? 0.5f : ((float)r / (float)(nBeams - 1));
         int32_t x0 = pv_irnd(24.0f + u * 192.0f - tilt * 0.35f);
         int32_t x1 = x0 + pv_irnd(tilt);
-        int32_t hw = 2 + pv_irnd(p->k1 * 3.0f);
+        int32_t hw = 2 + pv_irnd(p->k2 * 3.0f);
         uint16_t bCol = (p->age < 0.22f && r == (int)(p->atk % (uint32_t)nBeams)) ? PV_YF : PV_RAY;
         for (k = -hw; k <= hw; k++) pv_line(x0 + k, 0, x1 + k, 126, bCol);
     }
@@ -1444,11 +1445,11 @@ static void pv_particle(const pv_ctx_t *p)
         int isG = (p->k4 > 0.22f && (i % (p->k4 > 0.65f ? 3 : 5)) == 0);
         if (ph < 0.58f) {
             float u = ph * (1.0f / 0.58f);
-            float mx = pv_lerp(tx, hx, u) + pv_cos(p->t * 1.4f + (float)i) * (2.5f * (1.0f - p->k2 * 0.6f));
+            float mx = pv_lerp(tx, hx, u) + pv_cos(p->t * 1.4f + (float)i) * (2.5f * (1.0f - p->k1 * 0.6f));
             float my = pv_lerp(4.0f, hy, u);
-            float streak = 1.5f + p->k2 * 6.5f;
+            float streak = 1.5f + p->k1 * 6.5f;
             float sx = mx - tilt * (streak / 115.0f), sy = my - streak;
-            pv_linef(sx, sy, mx, my, isG ? PV_G : (p->k2 > 0.5f ? PV_W_C : PV_YD));
+            pv_linef(sx, sy, mx, my, isG ? PV_G : (p->k1 > 0.5f ? PV_W_C : PV_YD));
             pv_psetf(mx, my, isG ? PV_G : PV_W_C);
         } else if (p->k3 >= 0.08f) {
             float rp = (ph - 0.58f) * (1.0f / 0.42f);
@@ -1465,7 +1466,7 @@ static void pv_particle(const pv_ctx_t *p)
     }
     /* Note-triggered splash burst: fresh raindrops strike & launch expanding puddle rings on each note */
     if (p->age < 0.75f) {
-        int nb = 3 + pv_irnd(p->k2 * 3.0f);
+        int nb = 3 + pv_irnd(p->k1 * 3.0f);
         for (i = 0; i < nb; i++) {
             float sAge = p->age - (float)i * 0.045f;
             if (sAge >= 0.0f && sAge < 0.58f) {
