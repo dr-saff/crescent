@@ -610,17 +610,18 @@ static PV_NOINLINE float pv_wt_at(const pv_ctx_t *p, float u, int r, int act)
 
 static void pv_wavtbl(const pv_ctx_t *p)
 {
+    const float wy = PV_CY - 12.0f;
     int actR = pv_irnd(p->k1 * 7.0f), r, i;
     pv_p3_t dot = {PV_CX, PV_CY, 0.0f, 1.0f};
     for (r = 0; r < 8; r++) {
         float z = ((float)r - 3.5f) * 16.0f;
         int isAct = (r == actR);
-        int32_t baseY = pv_irnd(pv_proj3(-84.0f, 22.0f, z, PV_CX, PV_CY + 14.0f, 0.44f).y + 18.0f);
+        int32_t baseY = pv_irnd(pv_proj3(-84.0f, 22.0f, z, PV_CX, wy, 0.44f).y + 18.0f);
         int16_t xs[37], ys[37];
         uint16_t col = isAct ? PV_W_C : (r > actR ? PV_Y : PV_YD);
         for (i = 0; i <= 36; i++) {
             float u = (float)i * (1.0f / 36.0f);
-            pv_p3_t pr = pv_proj3(pv_lerp(-84.0f, 84.0f, u), 22.0f - pv_wt_at(p, u, r, isAct), z, PV_CX, PV_CY + 14.0f, 0.44f);
+            pv_p3_t pr = pv_proj3(pv_lerp(-84.0f, 84.0f, u), 22.0f - pv_wt_at(p, u, r, isAct), z, PV_CX, wy, 0.44f);
             xs[i] = (int16_t)pv_irnd(pr.x);
             ys[i] = (int16_t)pv_irnd(pr.y);
             if (i > 0) pv_occlude_seg(xs[i - 1], ys[i - 1], xs[i], ys[i], baseY);
@@ -630,7 +631,7 @@ static void pv_wavtbl(const pv_ctx_t *p)
         if (isAct) {
             for (i = 0; i <= 36; i++) ys[i]--;
             pv_poly(xs, ys, 37, col, 0);
-            dot = pv_proj3(pv_lerp(-84.0f, 84.0f, p->k2), 22.0f - pv_wt_at(p, p->k2, r, 1), z, PV_CX, PV_CY + 14.0f, 0.44f);
+            dot = pv_proj3(pv_lerp(-84.0f, 84.0f, p->k2), 22.0f - pv_wt_at(p, p->k2, r, 1), z, PV_CX, wy, 0.44f);
         }
     }
     pv_orb(dot.x, dot.y, 3.0f + p->hit * 0.8f, p->k4 > 0.3f ? PV_G : PV_Y, PV_YD, 1);

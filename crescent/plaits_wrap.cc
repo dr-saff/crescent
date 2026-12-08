@@ -109,6 +109,7 @@ Engine *alloc_engine(BufferAllocator *alloc)
 
 static inline float fast_soft_limit(float x)
 {
+    if (!(x == x)) return 0.0f;
     if (x < -3.0f) return -1.0f;
     if (x > 3.0f) return 1.0f;
     {

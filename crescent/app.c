@@ -1086,11 +1086,12 @@ static void midi_apply_pending(void)
     int8_t topo = midi_pending_rt_topo;
     if (osc >= 0) {
         uint8_t prev = patch.osc_algo;
+        uint8_t next = (uint8_t)osc;
         midi_pending_osc = -1;
-        patch.osc_algo = (uint8_t)osc;
-        if (osc_is_plaits(patch.osc_algo)) last_plaits_algo = patch.osc_algo;
-        osc_handle_sampler_transition(prev, patch.osc_algo);
-        voice_set_algo(voices, patch.osc_algo);
+        if (osc_is_plaits(next)) last_plaits_algo = next;
+        osc_handle_sampler_transition(prev, next);
+        voice_set_algo(voices, next);
+        patch.osc_algo = next;
         voice_apply_osc_k(voices, &patch);
         sel_preview_dirty = 1;
         ui_redraw = 1;
@@ -1440,10 +1441,11 @@ static int input_sel(uint32_t k, int32_t e)
         {
             uint8_t prev = patch.osc_algo;
             int32_t fam = step_enum(osc_family(prev), d, N_OSCFAM);
-            patch.osc_algo = (fam == OSCFAM_RINGY) ? OSC_RINGS
-                           : (fam == OSCFAM_SAMPLER ? OSC_SAMPLER : last_plaits_algo);
-            osc_handle_sampler_transition(prev, patch.osc_algo);
-            voice_set_algo(voices, patch.osc_algo);
+            uint8_t next = (fam == OSCFAM_RINGY) ? OSC_RINGS
+                         : (fam == OSCFAM_SAMPLER ? OSC_SAMPLER : last_plaits_algo);
+            osc_handle_sampler_transition(prev, next);
+            voice_set_algo(voices, next);
+            patch.osc_algo = next;
             voice_apply_osc_k(voices, &patch);
             sel_preview_dirty = 1;
             return 1;
@@ -1451,10 +1453,12 @@ static int input_sel(uint32_t k, int32_t e)
     }
     if (k == EN_ALGO && e && osc_is_plaits(patch.osc_algo)) {
         int32_t d = list_step_delta("PLAITY", LIST_PLAITY, e);
+        uint8_t next;
         if (!d) return 0;
-        patch.osc_algo = PLAITS_ORDER[step_enum(plaits_order_pos(patch.osc_algo), d, N_PLAITS_ALGOS)];
-        last_plaits_algo = patch.osc_algo;
-        voice_set_algo(voices, patch.osc_algo);
+        next = PLAITS_ORDER[step_enum(plaits_order_pos(patch.osc_algo), d, N_PLAITS_ALGOS)];
+        last_plaits_algo = next;
+        voice_set_algo(voices, next);
+        patch.osc_algo = next;
         voice_apply_osc_k(voices, &patch);
         sel_preview_dirty = 1;
         return 1;
@@ -2365,7 +2369,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         fx_job_patch = patch;
         fx_job_n = n;
         cpu2_cur = fx_cur;
-        cpu2_do_v3 = (uint8_t)(voices[3].note >= 0);
+        cpu2_do_v3 = (uint8_t)(voices[3].note >= 0 && !voices[3].engine_busy);
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
         if (!handed) cpu2_do_v3 = 0;
         t = plat_ticks24();
@@ -6325,7 +6329,7 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         /* OSC_RINGS STRING (orb_slot == 2) uses 1 dispersive rings::String; FX_RINGS STRING uses 2 stereo strings */
         int n_str = (rm == RINGS_MODEL_SYMPATHETIC) ? 6 : (orb_slot == 2 ? 1 : 2);
         int32_t span_y = (n_str == 6) ? 76 : (n_str == 2 ? 32 : 0);
-        int32_t y_top = cy - span_y / 2;
+        int32_t y_top = (rm == RINGS_MODEL_SYMPATHETIC ? cy + 12 : cy) - span_y / 2;
         /* TUNE shortens/lengthens the strings by sliding both bridge bars inward/outward along outer rails */
         int32_t inset = (int32_t)fm_floorf(tn * 46.0f + 0.5f);
         int32_t bx0 = x0 + inset, bx1 = x1 - inset, bw = bx1 - bx0;
