@@ -127,3 +127,19 @@ Scripted musical performances rendered frame-locked via `crescent_host` (audio +
 - **Open Questions / Manual Steps:**
   - Test `crescent-0.8.2.rfm1` on physical iOS/macOS RemoteFM1 to verify audio, UI, and touch responsiveness.
   - Submit listing request/PR to `Quixotic7/RemoteFM1FW` once verified.
+
+---
+
+## 3. Beyond Crescent 1.0 (`[RESEARCH / BRAINSTORM]`)
+
+Longer-horizon ideas to research and evaluate after `v1.0`. Ideas here may turn into standalone oscillators, existing-engine recipes, arpeggiators, FX, or Voice + FX hybrids depending on preliminary DSP and UX research.
+
+### [RESEARCH] 1. "Saffisms" — New Oscillator / Instrument Category (`OSCFAM_SAFFISMS`)
+A new top-level instrument category on `SEL` (alongside `PLAITY`, `RINGY`, and `SAMPLER`) housing original Dr. Saff sound-design engines, with preliminary feasibility and placement research tracked in **[`docs/SAFFISMS.md`](SAFFISMS.md)**.
+
+- **Idea #1 — `RAINS` (Hybrid Rainstick / Micro-Percussion / Bell Swarm):**
+  - Hybrid swarm, noise, and lightweight harmonic/resonant physical model of many small voices: morphs from an atonal cascading rainstick (noisy micro-clicks tumbling down a tube) to jingle bells / bell-tree / large shaken frames of tiny bells & micro-cymbals as drop tonality and release increase.
+  - **Proposed Controls:** Tonality of raindrops, release of raindrops, spread of tonality & release (allowing tonal bells and dry atonal clicks simultaneously), dynamic distribution (drizzle / rainstick cascades / shaken bursts), and stereo spread.
+  - **Dual Voice + FX Potential:** Like `RINGY` (`OSC_RINGS` + `FX_RINGS`), `RAINS` could also live as a stereo FX (`FX_RAINS`) — especially notable because Crescent's voice bus is currently mono while Core 2's FX slots are natively stereo (0 B extra static SRAM via `plaits_storage` / `fx_slot_t.mem.grain_buf`).
+  - See **[`docs/SAFFISMS.md`](SAFFISMS.md)** for full preliminary research (comparison with `PLAITY PARTICLE`/`SWARM`/`MODAL`, `RINGY`, and `RAINTREE`; CPU/SRAM feasibility; stereo-bus tradeoff; control mapping; and open design questions).
+
