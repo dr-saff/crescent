@@ -87,6 +87,49 @@ A hybrid **swarm, noise, and harmonic / resonant / lightweight physical model** 
 
 ---
 
+## Idea #2: Vegetal Growth / Cellular Automata Sequencer-Arp *(working name TBD)*
+
+### Concept
+An **organic sequencer / arpeggiator** driven by the **continuous growth of vegetal bodies** (mycelium, lichen, creeping vines, moss, slime mold, briars) — potentially powered by **cellular automata** (or lightweight morphogenetic / excitable-media rules).
+
+- **Character:** **Dissonant and wild by nature** — unapologetically feral, non-diatonic / microtonal, prone to clashing polyphonic clusters, tangled blooms, crowding, die-back, and runaway bursts rather than polite melodic arpeggios.
+- **Likely placement:** An **`ARP` screen** mode (alongside `ARP`, `TURING`, `RAINTREE`, `MARBLY`, `DRONE`) — a prime example of a Saffism that belongs in the sequencer/arp layer rather than (or in addition to) `SEL`.
+
+### Preliminary Research
+
+#### 1. Overlap with Existing Crescent Engines (and Gaps)
+| Existing feature | What it already does | Why it doesn't cover this idea |
+| --- | --- | --- |
+| **`ARP → RAINTREE`** | Grows a space-colonization branching tree (`rt_branches[160]`) and strikes branches with optional microtonal `BEND` | Tree geometry is **static** once grown; strikes stay largely anchored to held chord pitches and polite tree traversals rather than living, mutating, dissonant overgrowth |
+| **`ARP → TURING` / `MARBLY`** | 1D mutating shift register & Deja Vu Beta-distribution wheel | 1D, monophonic, rhythmically grid-bound, and diatonic to the held note pool |
+
+**Takeaway:** Clearly distinct from `RAINTREE` — where `RAINTREE` is a static tree struck by rain, this is a **living, continuously mutating vegetal organism** whose frontier growth, collisions, and decay directly generate wild, dissonant polyphony.
+
+#### 2. Hardware & DSP Feasibility on FM-1
+- **SRAM:** Very cheap. A 2D cellular grid (e.g. `16×16` to `32×24` cells at 1 byte/cell = `256–768 B`, or bit-packed `<128 B`) fits easily in `arp_t` — or can even **union** with `rt_branches[160]` (~5.8 KiB) if mutually exclusive `ARP` workspaces are shared (**0 B extra static SRAM**).
+- **CPU:** Stepping a 256–768 cell CA / excitable-medium rule once per musical subdivision or organic tick takes only microseconds on Core 1 (negligible audio CPU).
+- **Existing voice hooks:** `voice_note_on_bend(voices, note, cents, vel, now_ms)` already supports arbitrary per-note **microtonal cents**, velocity, and `voice_set_accent()` across up to `POLY = 4` simultaneous voices — ready-made for wild, clashing microtonal clusters.
+- **Candidate growth algorithms:**
+  - **Excitable / 3-state CA (Brian's Brain, Greenberg-Hastings, cyclic CA):** Never stalls statically; produces spiraling, colliding wave fronts where cell births/collisions trigger notes and local density drives microtonal clash & accent.
+  - **Nutrient-depleting vegetal / fungal growth (mycelium / lichen / vine tips):** Held keys drop "spores" or nutrients; tendrils fork, crowd, choke, and rot back, naturally producing boom-and-bust phrases and wild tangled chords.
+- **Visuals (240×240 TFT):** Strong match for Crescent's minimal palette — living pixel-crisp cellular blooms / creeping tendrils spreading across the screen, with active sporing frontier cells flashing mint/yellow as they fire notes.
+
+#### 3. Rough Candidate Controls (TBD)
+- `ALGORITHM`: Growth species / CA rule set (e.g. *Mycelium*, *Lichen*, *Briar*, *Slime Mold*, *Overgrowth*)
+- `K1`: **GROWTH / RATE** (generation speed / sprawl tempo)
+- `K2`: **WILD / CLASH** (held-note pull → chromatic/microtonal drift & dissonant interval spread)
+- `K3`: **MUTATE / SPORE** (spontaneous sprouting, branching aggression, rule chaos)
+- `K4`: **ROT / LIFESPAN** (cell decay, gate length, staccato thorns vs. tangled sustained clusters)
+- `SELECT`: **RESEED / OCTAVES** (or colony density / pitch field span)
+
+#### 4. Open Questions for Future Design Alignment
+1. **Pitch anchoring vs. wildness:** How much should held keys constrain pitch (e.g. spores centered on held notes that mutate outward into minor-2nds/tritones/microtones) vs. letting the organism roam completely free?
+2. **Lifecycle:** Self-sustaining excitable waves that evolve forever while notes are held, or boom-and-bust bloom/rot cycles that re-spore on fresh keypresses?
+3. **Pure `ARP` or also a modulator:** Should colony biomass / frontier energy also double as a wild organic modulation source (like `DRONE` or an `LFO` shape)?
+
+---
+
 ## Future Saffisms (Placeholder)
 
 *(Add additional ideas below as they emerge, using the same structure: Concept, Proposed Controls, Overlap with Existing Engines, DSP/Hardware Feasibility, and Open Questions.)*
+

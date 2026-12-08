@@ -142,4 +142,8 @@ A new top-level instrument category on `SEL` (alongside `PLAITY`, `RINGY`, and `
   - **Proposed Controls:** Tonality of raindrops, release of raindrops, spread of tonality & release (allowing tonal bells and dry atonal clicks simultaneously), dynamic distribution (drizzle / rainstick cascades / shaken bursts), and stereo spread.
   - **Dual Voice + FX Potential:** Like `RINGY` (`OSC_RINGS` + `FX_RINGS`), `RAINS` could also live as a stereo FX (`FX_RAINS`) — especially notable because Crescent's voice bus is currently mono while Core 2's FX slots are natively stereo (0 B extra static SRAM via `plaits_storage` / `fx_slot_t.mem.grain_buf`).
   - See **[`docs/SAFFISMS.md`](SAFFISMS.md)** for full preliminary research (comparison with `PLAITY PARTICLE`/`SWARM`/`MODAL`, `RINGY`, and `RAINTREE`; CPU/SRAM feasibility; stereo-bus tradeoff; control mapping; and open design questions).
+- **Idea #2 — Vegetal Growth / Cellular Automata Sequencer-Arp *(working name TBD)*:**
+  - Organic sequencer/arp driven by continuously growing/mutating vegetal bodies (mycelium, lichen, vines, excitable cellular automata) — **dissonant and wild by nature** (clashing microtonal clusters via `voice_note_on_bend()`, blooms, crowding, and die-back), likely living on the `ARP` screen.
+  - Very light on SRAM (`~256–768 B`, or `0 B` if unioned with `rt_branches`) and CPU; see **[`docs/SAFFISMS.md`](SAFFISMS.md)** for preliminary notes and open questions.
+
 
