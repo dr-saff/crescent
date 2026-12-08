@@ -30,7 +30,8 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 Full second stereo FX slot running in series after `FX` (FX1), defaulting to **Cloudy Reverb** (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Width). Turn `PRESET` to pick any algorithm from the full 12-mode FX suite — including **`NONE`** for zero-CPU bypass, **Tape Delay**, **Ring Mod**, and **Ringy** — with `ALGORITHM` for sub-modes / Pitch (`-24..+24 st`) and `OCT-` + `OCT+` for Freeze. *(Cloudy Spectral and Ringy FX can run in either `FX` or `HOME`, one slot at a time — enabling classic **Plaity → Ringy → Cloudy** chains.)*
 
 ### SEL — Oscillators (3 Instruments, 26 Engines)
-![Plaity Swarm oscillator](img/plaity.png)
+![Plaity Particle oscillator](img/plaity_particle.png)
+![Ringy Modal resonator](img/ringy_modal.png)
 
 `PRESET` picks the top-level instrument (**`PLAITY`**, **`RINGY`**, or **`SAMPLER`**); `ALGORITHM` (`KA`) selects the model, engine, or sample inside each instrument (remembering your last Plaity engine when switching between instruments):
 

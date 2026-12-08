@@ -7,15 +7,13 @@
 **Crescent** is a custom polyphonic synth firmware for the M-VAVE FM-1 built around a simple UI inspired by the OP-1 and Elektron boxes — one page per function, four knobs, no shift layer, no menu dive, and minimalistic live visuals. For sound it leans on Mutable Instruments Plaits (all 24 engines), Mutable Instruments Rings (**Ringy**), and a flash sampler, a self-oscillating filter with overdrive, and two stereo FX slots running Clouds, Ringy, Beads, Tape Delay, Ping Pong, Ring Mod, and Typhon-style distortion. On the sequencing side you get a 64-step chord sequencer feeding some slightly weird generative arps — a 64-step Turing Machine, a 64-step Marbles-style probability wheel, a Drone mode, and Raintree, which grows branching trees that rain down notes. By **Dr. Saff**.
 
 <p align="center">
-  <img src="docs/img/screen.png" width="180" alt="Crescent Home screen" style="image-rendering: pixelated;" />
-  <img src="docs/img/plaity.png" width="180" alt="Plaity Swarm oscillator" style="image-rendering: pixelated;" />
-  <img src="docs/img/raintree.png" width="180" alt="Raintree generative arpeggiator" style="image-rendering: pixelated;" />
-  <img src="docs/img/turing.png" width="180" alt="Turing shift-register arpeggiator" style="image-rendering: pixelated;" />
+  <img src="docs/img/screen.png" width="210" alt="Cloudy Reverb FX" style="image-rendering: pixelated;" />
+  <img src="docs/img/beady.png" width="210" alt="Beady granular delay FX" style="image-rendering: pixelated;" />
+  <img src="docs/img/raintree.png" width="210" alt="Raintree generative arpeggiator" style="image-rendering: pixelated;" />
   <br />
-  <img src="docs/img/marbly.png" width="180" alt="Marbly Deja Vu sequencer" style="image-rendering: pixelated;" />
-  <img src="docs/img/cloudy_granular.png" width="180" alt="Cloudy Granular FX" style="image-rendering: pixelated;" />
-  <img src="docs/img/cloudy_spectral.png" width="180" alt="Cloudy Spectral FX" style="image-rendering: pixelated;" />
-  <img src="docs/img/beady.png" width="180" alt="Beady granular delay FX" style="image-rendering: pixelated;" />
+  <img src="docs/img/marbly.png" width="210" alt="Marbly Deja Vu sequencer" style="image-rendering: pixelated;" />
+  <img src="docs/img/ringy_modal.png" width="210" alt="Ringy Modal resonator" style="image-rendering: pixelated;" />
+  <img src="docs/img/plaity_particle.png" width="210" alt="Plaity Particle oscillator" style="image-rendering: pixelated;" />
 </p>
 
 - **[Try Crescent in your browser](https://dr-saff.github.io/crescent/emu/)** — runs the real firmware compiled to WebAssembly, with audio.
