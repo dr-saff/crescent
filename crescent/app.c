@@ -570,6 +570,29 @@ static void perf_cap_on_enc(uint32_t role, int32_t delta, uint32_t now_ms);
 static void perf_cap_flush(uint32_t now_ms);
 static int  perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32_t rlen);
 
+/* Smooth anti-pop fade-out / mute hold / fade-in around unavoidable NOR 4 KiB sector erases (occupied preset
+ * overwrites or 1-in-32 save-log sector wraps). app_render() ramps down over ~5.8 ms before plat_data_erase()
+ * stalls XIP and ramps smoothly back up over ~11.6 ms afterward, eliminating digital DC clicks/stutter. */
+static volatile uint8_t flash_mute_req;
+static volatile uint8_t flash_audio_live;
+static float flash_mute_gain = 1.0f;
+
+static void flash_mute_begin(void)
+{
+    flash_mute_req = 1u;
+#if !defined(PLAT_HOST) && !defined(PLAT_WEB)
+    if (flash_audio_live) {
+        uint32_t t0 = plat_ms();
+        while (plat_ms() - t0 < 18u) { }
+    }
+#endif
+}
+
+static void flash_mute_end(void)
+{
+    flash_mute_req = 0u;
+}
+
 #include "preset.h"
 
 /* ----------------------------------------------------- PRESET Screen State & Controls --- */
@@ -2419,11 +2442,20 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         edit_cap_pos = wp;
     }
-    for (i = 0; i < n; i++) {
-        float s = fm_clampf(fx_wet[i] * gain, -1.0f, 1.0f);
-        float sr = fm_clampf(fx_dry[prev][i] * gain, -1.0f, 1.0f);
-        lr[2 * i] = (int32_t)(s * 8000000.0f);
-        lr[2 * i + 1] = (int32_t)(sr * 8000000.0f); /* stereo (DC blocker ran on Core 2 in fx_process_block) */
+    flash_audio_live = 1u;
+    {
+        float mg = flash_mute_gain;
+        float mstep = flash_mute_req ? -(1.0f / 256.0f) : (mg < 1.0f ? (1.0f / 512.0f) : 0.0f);
+        for (i = 0; i < n; i++) {
+            float g = gain;
+            if (mstep != 0.0f) {
+                mg = fm_clampf(mg + mstep, 0.0f, 1.0f);
+                g *= mg;
+            }
+            lr[2 * i] = (int32_t)(fm_clampf(fx_wet[i] * g, -1.0f, 1.0f) * 8000000.0f);
+            lr[2 * i + 1] = (int32_t)(fm_clampf(fx_dry[prev][i] * g, -1.0f, 1.0f) * 8000000.0f); /* stereo (DC blocker ran on Core 2) */
+        }
+        flash_mute_gain = mg;
     }
     fx_cur = (uint8_t)prev;
     {   /* budget: n samples at 44.1 kHz, in ticks. FX: its own core's share when it has one */

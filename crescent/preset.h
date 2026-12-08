@@ -594,46 +594,73 @@ static void preset_boot_recover(void)
     }
 }
 
-/* Rewrites one 1024-byte slot (`new_slot` == NULL clears it to 0xFF) via power-safe journal 0xFB000. */
+/* Programs non-0xFF 256-byte pages of a 1024-byte slot into an already-erased range.
+ * Writes pages 3..1 first and page 0 (containing magic + CRC) last for power-loss safety. */
+static int preset_write_slot_pages(uint32_t dst, const uint8_t *slot)
+{
+    int p;
+    for (p = (int)PRESET_SLOT_SZ - 256; p >= 0; p -= 256) {
+        uint32_t i, all_ff = 1u;
+        for (i = 0u; i < 256u; i++) if (slot[p + (int)i] != 0xFFu) { all_ff = 0u; break; }
+        if (!all_ff && plat_data_write(dst + (uint32_t)p, slot + p, 256u) != 0) return -1;
+    }
+    return 0;
+}
+
+/* Rewrites one 1024-byte slot (`new_slot` == NULL clears it to 0xFF) via power-safe journal 0xFB000.
+ * Empty (0xFF) slots program in place with zero sector erases (glitch-free); occupied slots fade audio smoothly. */
 static int preset_write_slot_raw(uint8_t idx, const uint8_t *new_slot)
 {
-    uint32_t sec_idx, sub, target_sec, k;
+    uint32_t sec_idx, sub, target_sec, slot_addr, k;
     preset_jrn_t j;
     const uint8_t *jd;
+    int rc = -1;
     if (idx >= PRESET_COUNT) return -1;
     sec_idx = (uint32_t)idx / PRESET_PER_SEC;
     sub = (uint32_t)idx % PRESET_PER_SEC;
     target_sec = PRESET_BASE + sec_idx * 0x1000u;
+    slot_addr = target_sec + sub * PRESET_SLOT_SZ;
 
-    /* 1. Stage updated 3-slot sector (0x000..0xBFF) into journal 0xFB000 */
-    if (plat_data_erase(PRESET_JOURNAL_SEC) != 0) return -1;
+    if (save_log_range_erased(slot_addr, PRESET_SLOT_SZ)) {
+        const uint8_t *rd;
+        uint32_t i;
+        if (!new_slot) return 0;
+        if (preset_write_slot_pages(slot_addr, new_slot) != 0) return -1;
+        rd = plat_data(slot_addr);
+        if (!rd) return -1;
+        for (i = 0u; i < PRESET_SLOT_SZ; i++) if (rd[i] != new_slot[i]) return -1;
+        return 0;
+    }
+
+    flash_mute_begin();
+
+    /* 1. Stage updated 3-slot sector (0x000..0xBFF) into journal 0xFB000 (skip erase if already 0xFF) */
+    if (!save_log_range_erased(PRESET_JOURNAL_SEC, 4096u) && plat_data_erase(PRESET_JOURNAL_SEC) != 0) goto out;
     for (k = 0u; k < PRESET_PER_SEC; k++) {
         uint32_t off = k * PRESET_SLOT_SZ;
         if (k == sub) {
-            if (new_slot) {
-                uint32_t p;
-                for (p = 0u; p < PRESET_SLOT_SZ; p += 256u)
-                    if (plat_data_write(PRESET_JOURNAL_SEC + off + p, new_slot + p, 256u) != 0) return -1;
-            }
+            if (new_slot && preset_write_slot_pages(PRESET_JOURNAL_SEC + off, new_slot) != 0) goto out;
         } else {
-            if (preset_copy_flash_range(PRESET_JOURNAL_SEC + off, target_sec + off, PRESET_SLOT_SZ) != 0)
-                return -1;
+            if (preset_copy_flash_range(PRESET_JOURNAL_SEC + off, target_sec + off, PRESET_SLOT_SZ) != 0) goto out;
         }
     }
     jd = plat_data(PRESET_JOURNAL_SEC);
-    if (!jd) return -1;
+    if (!jd) goto out;
     j.magic = PRESET_JRN_MAGIC;
     j.target_sec = target_sec;
     j.crc = save_crc32(jd, PRESET_JRN_OFF);
     j.inv_target = ~target_sec;
-    if (plat_data_write(PRESET_JOURNAL_SEC + PRESET_JRN_OFF, &j, sizeof j) != 0) return -1;
+    if (plat_data_write(PRESET_JOURNAL_SEC + PRESET_JRN_OFF, &j, sizeof j) != 0) goto out;
 
-    /* 2. Erase target sector, copy from journal, verify, then clear journal */
-    if (plat_data_erase(target_sec) != 0) return -1;
-    if (preset_copy_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) return -1;
-    if (preset_verify_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) return -1;
+    /* 2. Erase target sector, copy from journal, verify, then clear journal while still smoothly muted */
+    if (plat_data_erase(target_sec) != 0) goto out;
+    if (preset_copy_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) goto out;
+    if (preset_verify_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) goto out;
     plat_data_erase(PRESET_JOURNAL_SEC);
-    return 0;
+    rc = 0;
+out:
+    flash_mute_end();
+    return rc;
 }
 
 static int preset_slot_read_hdr(uint8_t idx, preset_hdr_t *h)
@@ -1025,9 +1052,13 @@ static int save_log_save(void)
         }
     }
     if (!found) {
+        int erc;
         target_sec = (save_log_sec + 1u) % SAVE_LOG_NSEC;
         target_slot = 0u;
-        if (plat_data_erase(SAVE_LOG_SECS[target_sec]) != 0) return -1;
+        flash_mute_begin();
+        erc = plat_data_erase(SAVE_LOG_SECS[target_sec]);
+        flash_mute_end();
+        if (erc != 0) return -1;
 #ifdef PLAT_HOST
         dbg_save_erases++;
 #endif
