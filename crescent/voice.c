@@ -38,14 +38,14 @@ const uint8_t PLAITS_ORDER[N_PLAITS_ALGOS] = {
     OSC_PLAITS_WAVESHAPING, OSC_PLAITS_WAVETABLE
 };
 
-int32_t plaits_order_pos(uint8_t algo)
+V_MINSIZE int32_t plaits_order_pos(uint8_t algo)
 {
     int32_t i;
     for (i = 0; i < N_PLAITS_ALGOS; i++) if (PLAITS_ORDER[i] == algo) return i;
     return 0;
 }
 
-int voice_max_poly(int osc_algo)
+V_MINSIZE int voice_max_poly(int osc_algo)
 {
     if (osc_algo == OSC_PLAITS_STRING || osc_algo == OSC_PLAITS_MODAL ||
         osc_algo == OSC_PLAITS_BASS_DRUM || osc_algo == OSC_PLAITS_SNARE_DRUM ||
@@ -58,13 +58,13 @@ int voice_max_poly(int osc_algo)
 static float porta_amt = 0.0f;
 static float last_played_note = -1.0f;
 
-float voice_porta_time_s(float p01)
+V_MINSIZE float voice_porta_time_s(float p01)
 {
     if (p01 <= 0.001f) return 0.0f;
     return 0.005f * fm_exp2f(fm_clampf(p01, 0.0f, 1.0f) * 8.23f); /* ~5 ms .. ~1.50 s */
 }
 
-void voice_apply_portamento(const patch_t *p)
+V_MINSIZE void voice_apply_portamento(const patch_t *p)
 {
     porta_amt = fm_clampf(p->portamento, 0.0f, 1.0f);
 }
@@ -263,11 +263,11 @@ static int8_t mono_cur = NOTE_NONE;
 static float mono_vel = 1.0f;
 /* the accent the next note-on or glide takes (voice_set_accent: TURING sets it around its own, else 0) */
 static float next_accent;
-void voice_set_accent(float a) { next_accent = fm_clampf(a, 0.0f, 1.0f); }
+V_MINSIZE void voice_set_accent(float a) { next_accent = fm_clampf(a, 0.0f, 1.0f); }
 
-static int mono_voices(void) { return vmode == VMODE_MONO ? 1 : vmode == VMODE_UNI2 ? 2 : 3; }
+static V_MINSIZE int mono_voices(void) { return vmode == VMODE_MONO ? 1 : vmode == VMODE_UNI2 ? 2 : 3; }
 
-static void mono_stack_remove(int8_t note)
+static V_MINSIZE void mono_stack_remove(int8_t note)
 {
     int i, j = 0;
     for (i = 0; i < mono_n; i++)
@@ -275,7 +275,7 @@ static void mono_stack_remove(int8_t note)
     mono_n = (uint8_t)j;
 }
 
-static void mono_stack_push(int8_t note)
+static V_MINSIZE void mono_stack_push(int8_t note)
 {
     mono_stack_remove(note);
     if (mono_n == MONO_STACK) { int i; for (i = 1; i < MONO_STACK; i++) mono_stack[i - 1] = mono_stack[i]; mono_n--; }
@@ -334,13 +334,13 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
     mono_vel = vel;
 }
 
-void voice_set_mode(voice_t v[POLY], uint8_t mode)
+V_MINSIZE void voice_set_mode(voice_t v[POLY], uint8_t mode)
 {
     voice_all_off(v);
     vmode = (uint8_t)(mode < N_VMODE ? mode : VMODE_POLY);
 }
 
-int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms)
+V_MINSIZE int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms)
 {
     return voice_note_on_bend(v, note, 0.0f, velocity01, now_ms);
 }

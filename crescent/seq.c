@@ -121,7 +121,7 @@ uint8_t seq_target_step(const seq_t *s)
     return s->edit_step;
 }
 
-void seq_set_mode(seq_t *s, uint8_t mode)
+SEQ_MINSIZE void seq_set_mode(seq_t *s, uint8_t mode)
 {
     s->mode = mode % N_SEQMODE;
     if (s->mode != SEQ_STEP) {
@@ -130,7 +130,7 @@ void seq_set_mode(seq_t *s, uint8_t mode)
     }
 }
 
-void seq_set_length(seq_t *s, uint8_t length)
+SEQ_MINSIZE void seq_set_length(seq_t *s, uint8_t length)
 {
     if (length < 2) length = 2;
     if (length > NSTEPS) length = NSTEPS;
@@ -139,7 +139,7 @@ void seq_set_length(seq_t *s, uint8_t length)
     if (s->playhead >= length) s->playhead = 0;
 }
 
-void seq_set_edit_step(seq_t *s, int delta)
+SEQ_MINSIZE void seq_set_edit_step(seq_t *s, int delta)
 {
     int base = (s->running && !s->edit_pinned) ? (int)s->playhead : (int)s->edit_step;
     int v = base + delta;
@@ -436,7 +436,7 @@ SEQ_MINSIZE void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note,
     seq_live_hold_event(s, a, v, note, on, HOLD_NOTE, now_ms);
 }
 
-void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
+SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 {
     s->running = on ? 1 : 0;
     s->edit_pinned = 0;
@@ -451,7 +451,7 @@ void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
     }
 }
 
-void seq_toggle_rec(seq_t *s)
+SEQ_MINSIZE void seq_toggle_rec(seq_t *s)
 {
     s->recording = (uint8_t)!s->recording;
     if (!s->recording) s->edit_pinned = 0;

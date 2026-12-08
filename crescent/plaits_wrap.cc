@@ -212,12 +212,12 @@ extern "C" PW_MINSIZE void plaits_voice_set_engine(void *storage, int engine)
     v->active->LoadUserData(user_data);
 }
 
-extern "C" int plaits_voice_get_engine(const void *storage)
+extern "C" PW_MINSIZE int plaits_voice_get_engine(const void *storage)
 {
     return static_cast<const Voice *>(storage)->active_type;
 }
 
-extern "C" void plaits_voice_note_on(void *storage, float note)
+extern "C" PW_MINSIZE void plaits_voice_note_on(void *storage, float note)
 {
     Voice *v = static_cast<Voice *>(storage);
     v->note = note + kTuneOffset;
@@ -226,18 +226,18 @@ extern "C" void plaits_voice_note_on(void *storage, float note)
     v->arp_samples = 0u;
 }
 
-extern "C" void plaits_voice_set_note(void *storage, float note)
+extern "C" PW_MINSIZE void plaits_voice_set_note(void *storage, float note)
 {
     static_cast<Voice *>(storage)->note = note + kTuneOffset;
 }
 
-extern "C" void plaits_voice_note_off(void *storage)
+extern "C" PW_MINSIZE void plaits_voice_note_off(void *storage)
 {
     Voice *v = static_cast<Voice *>(storage);
     v->gate = 0;
 }
 
-extern "C" void plaits_voice_set_params(void *storage, float timbre01, float morph01, float harmonics01)
+extern "C" PW_MINSIZE void plaits_voice_set_params(void *storage, float timbre01, float morph01, float harmonics01)
 {
     Voice *v = static_cast<Voice *>(storage);
     v->timbre = timbre01;
@@ -245,7 +245,7 @@ extern "C" void plaits_voice_set_params(void *storage, float timbre01, float mor
     v->harmonics = harmonics01;
 }
 
-extern "C" void plaits_voice_set_tempo(float bpm)
+extern "C" PW_MINSIZE void plaits_voice_set_tempo(float bpm)
 {
     g_plaits_tempo_bpm = (bpm >= 20.0f && bpm <= 300.0f) ? bpm : 120.0f;
 }

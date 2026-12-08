@@ -3243,6 +3243,12 @@ static void draw_raintree(void)
     const float root_x = 120.0f, root_y = is_scrub ? 158.0f : 203.0f;
     const float room_x = 104.0f, room_y = is_scrub ? 120.0f : 165.0f; /* trunks rise between knobs; low scrub sits above */
     float max_y = 0.05f, max_x = 0.05f, scale, dt;
+    float eff_centre = fm_clampf(arp.rt_centre + mod_now(LFODEST_ARPK2), 0.0f, 1.0f);
+    float eff_spread = fm_clampf(arp.rt_spread + mod_now(LFODEST_ARPK3), 0.0f, 1.0f);
+    float sel_half = eff_spread * 0.5f < 0.07f ? 0.07f : eff_spread * 0.5f;
+    float yspan = arp.rt_yhi - arp.rt_ylo > 1e-3f ? (arp.rt_yhi - arp.rt_ylo) : 1.0f;
+    float z_lo = arp.rt_ylo + fm_clampf(eff_centre - sel_half, 0.0f, 1.0f) * yspan;
+    float z_hi = arp.rt_ylo + fm_clampf(eff_centre + sel_half, 0.0f, 1.0f) * yspan;
     uint32_t now_ms = plat_ms();
     int i, any_sway = 0, n_live = arp.rt_n_live < arp.rt_n_branches ? arp.rt_n_live : arp.rt_n_branches;
 
@@ -3293,6 +3299,7 @@ static void draw_raintree(void)
         float acc = -(omega * omega) * rt_ang[i] - c_damp * rt_vel[i];
         float parent_ang, local_scale, ang, sx0, sy0, sx1, sy1, dx, dy, ca, sa;
         float exc = b->excitation;
+        int in_zone = (b->y_pos >= z_lo && b->y_pos <= z_hi);
         uint16_t color;
 
         rt_vel[i] += acc * dt;
@@ -3326,7 +3333,8 @@ static void draw_raintree(void)
         else if (exc > 0.76f) color = CR_WHITE;
         else if (exc > 0.30f) color = CR_GREEN;
         else if (exc > 0.14f) color = CR_GREEN_DIM;
-        else color = b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM;
+        else if (in_zone) color = b->thickness > 0.35f ? CR_YELLOW : RGB(180, 128, 0);
+        else color = b->thickness > 0.35f ? CR_YELLOW_DIM : C_DIM;
 
         cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
         if (b->thickness > 0.35f || exc > 0.42f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);

@@ -717,7 +717,7 @@ static float fx_grain_cloud_wet(fx_slot_t *s, float k0, float k2, float tex, uin
 /* Beady: K1 TIME (hybrid SYNC < noon, FREE >= noon), K2 SIZE (fully clockwise = delay mode), K3 DENSITY (bipolar),
  * K4 FEEDBACK, ALGORITHM PITCH, OCT- + OCT+ FREEZE. */
 FX_MINSIZE float fx_beads_time_s(float k1, float bpm) { return fx_hybrid_time_s(k1, bpm, 0.010f, 1.080f); }
-float fx_beads_size_s(float k2) { return 0.03f * fm_exp2f(k2 / FX_BEADS_DELAY_K * 5.15f); } /* 30 ms .. ~1.06 s */
+FX_MINSIZE float fx_beads_size_s(float k2) { return 0.03f * fm_exp2f(k2 / FX_BEADS_DELAY_K * 5.15f); } /* 30 ms .. ~1.06 s */
 
 static float fx_grain_beads_wet(fx_slot_t *s, float k1, float k2, float k3, uint8_t freeze,
                                 float back, float size_s, float rate_hz, float pitch, float in)
@@ -819,7 +819,7 @@ static inline int fx_dest_slot1(uint8_t d)
     }
 }
 
-static FX_NOINLINE void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
+static FX_NOINLINE FX_MINSIZE void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
                          int *is_hp, float *tone_a, float *d_drive,
                          float *crush_step, float *crush_levels, float *crush_gain)
 {
