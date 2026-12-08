@@ -6278,7 +6278,6 @@ static void draw_fx_cloud(int slot)
     const uint8_t frozen = fx_slot_freeze(slot);
     const int32_t span = (FX_VIZ_X1 - FX_VIZ_X0) - 28;
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2 - 2;
-    const int32_t rail_y = FX_VIZ_Y1 - 2;
     float pos01 = fx_slot_k_eff(slot, 0);
     float size01 = fx_slot_k_eff(slot, 1);
     float dens_k = fx_slot_k_eff(slot, 2);
@@ -6293,36 +6292,31 @@ static void draw_fx_cloud(int slot)
     int grains_audible = env_wet > 0.0f && mix > 0.01f && dens >= 0.04f;
     int32_t pos_x = FX_VIZ_X0 + 14 + (int32_t)fm_floorf(pos01 * (float)span + 0.5f);
     int32_t i, m;
-    float rx = 14.0f + size01 * 42.0f;
-    float ry = (8.0f + soft * 14.0f) * (0.75f + 0.25f * size01) * FX_VS;
-
-    /* POSITION anchor dot (bright green when sound enters or grains play, dim at rest; no bottom line) */
-    for (i = -1; i <= 1; i++) {
-        uint16_t pc = (env_in > 0.0f || grains_audible) ? CR_GREEN : CR_GREEN_DIM;
-        fx_pset(pos_x + i, rail_y - 1, pc);
-        fx_pset(pos_x + i, rail_y, pc);
-        fx_pset(pos_x + i, rail_y + 1, pc);
-    }
+    float rx = 26.0f + size01 * 48.0f;
+    float ry = (15.0f + soft * 18.0f) * (0.80f + 0.25f * size01) * FX_VS;
 
     /* Cloud body + diffuser haze (>75% TEXTURE): yellow = dry incoming audio, green/mint = wet FX mix.
-     * Turning SELECT (MIX) visibly shifts both the cloud's tint and density between dry yellow and wet green. */
+     * Turning TEXTURE toward 100% (DIFF) expands the cloud far past the screen edges and behind the knobs. */
     {
-        int32_t n_haze = 40 + (int32_t)(dens * 44.0f + diff * 120.0f + mix * 38.0f);
+        int32_t n_haze = 76 + (int32_t)(dens * 56.0f + diff * 240.0f + mix * 48.0f);
+        int32_t ymax = FX_VIZ_Y1 + (int32_t)(diff * (float)(239 - FX_VIZ_Y1));
         float swell = 1.0f + 0.22f * env_in + 0.14f * mix;
-        float spread_x = (rx * 1.45f + diff * 64.0f) * swell;
-        float spread_y = (ry * (is_rnd ? 1.55f : 1.05f) + diff * 15.0f * FX_VS) * swell;
+        float spread_x = (rx * 1.55f + diff * 220.0f) * swell;
+        float spread_y = (ry * (is_rnd ? 1.50f : 1.15f) + diff * 105.0f * FX_VS) * swell;
         for (m = 0; m < n_haze; m++) {
             uint32_t seed = (uint32_t)(m * 29 + 11);
             float nx = (fx_hashf(seed) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 1u) * soft;
             float ny = (fx_hashf(seed + 2u) * 2.0f - 1.0f) * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
             float spd = 1.4f + fx_hashf((uint32_t)(m * 17 + 3)) * 3.8f;
             float morph = fx_in_phase[slot] * spd;
-            float ox = nx * spread_x + fm_sinf(morph * 0.36f + (float)m) * (4.0f + 4.5f * diff);
-            float oy = ny * spread_y + fm_cosf(morph * 0.26f + (float)m * 0.7f) * (2.5f + 3.0f * diff);
+            float ox = nx * spread_x + fm_sinf(morph * 0.36f + (float)m) * (4.0f + 5.5f * diff);
+            float oy = ny * spread_y + fm_cosf(morph * 0.26f + (float)m * 0.7f) * (2.5f + 4.0f * diff);
             float d2 = nx * nx + ny * ny;
             float wet_roll = fx_hashf(seed + 5u);
             int is_wet = frozen ? 1 : (wet_roll < mix);
+            int32_t px = pos_x + (int32_t)ox, py = cy + (int32_t)oy;
             uint16_t col;
+            if ((uint32_t)px >= 240u || py < FX_VIZ_Y0 || py > ymax) continue;
             if (is_wet) {
                 if (d2 < 0.24f && (mix > 0.35f || env_wet > 0.08f || frozen)) col = CR_GREEN;
                 else if (d2 < 0.56f) col = (m % 3 == 0 && mix > 0.65f) ? CR_GREEN : CR_GREEN_DIM;
@@ -6332,7 +6326,7 @@ static void draw_fx_cloud(int slot)
                 else if (d2 < 0.52f) col = (m % 3 == 0 && diff > 0.15f) ? CR_YELLOW : CR_YELLOW_DIM;
                 else col = (m % 3 == 0) ? C_DIM : CR_YELLOW_DIM;
             }
-            fx_pset(pos_x + (int32_t)ox, cy + (int32_t)oy, col);
+            cv_pset(px, py, col);
         }
     }
 
