@@ -6568,7 +6568,6 @@ static void draw_fx_pingpong(int slot)
     int live = fs->env_wet > 0.004f;
     int32_t now = live ? (int32_t)(fx_wet_phase[slot] / (time_s > 0.01f ? time_s : 0.01f)) % 8 : -1, k;
     float a = 1.0f;
-    cv_line(FX_VIZ_X0, cy, FX_VIZ_X1, cy, C_LINE);
     cv_line(120, cy - hmax, 120, cy + hmax, C_LINE); /* the dry, in the middle */
     for (k = 1; k <= 8; k++) {
         int side = (k & 1) ? -1 : 1;                  /* odd echoes left, even right (at full WIDTH) */
