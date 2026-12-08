@@ -94,7 +94,10 @@ struct Voice {
     float note, timbre, morph, harmonics;
     int trigger_pending; // 1: the next Render() call reports a rising edge (a fresh note-on)
     int gate;
+    uint32_t arp_samples; // sample accumulator for ChiptuneEngine's internal tempo-synced arpeggiator
 };
+
+static float g_plaits_tempo_bpm = 120.0f;
 
 static_assert(sizeof(Voice) <= PLAITS_VOICE_BYTES, "PLAITS_VOICE_BYTES: too small for Voice");
 
@@ -220,6 +223,7 @@ extern "C" void plaits_voice_note_on(void *storage, float note)
     v->note = note + kTuneOffset;
     v->gate = 1;
     v->trigger_pending = 1;
+    v->arp_samples = 0u;
 }
 
 extern "C" void plaits_voice_set_note(void *storage, float note)
@@ -241,6 +245,11 @@ extern "C" void plaits_voice_set_params(void *storage, float timbre01, float mor
     v->harmonics = harmonics01;
 }
 
+extern "C" void plaits_voice_set_tempo(float bpm)
+{
+    g_plaits_tempo_bpm = (bpm >= 20.0f && bpm <= 300.0f) ? bpm : 120.0f;
+}
+
 extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float aux_mix01)
 {
     Voice *v = static_cast<Voice *>(storage);
@@ -253,6 +262,17 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
     // gates immediately on block 0.
     p.trigger = (v->trigger_pending ? TRIGGER_RISING_EDGE : TRIGGER_LOW) |
                 (v->gate ? TRIGGER_HIGH : TRIGGER_LOW);
+    // ChiptuneEngine's clocked arpeggiator only steps on TRIGGER_RISING_EDGE; auto-clock it on 1/32nd steps
+    // locked to Crescent's master tempo so held notes produce a true NES/C64 chiptune arpeggio.
+    if (v->active_type == PLAITS_CHIPTUNE && !v->trigger_pending) {
+        uint32_t step = (uint32_t)((44100.0f * 60.0f) / (g_plaits_tempo_bpm * 8.0f));
+        if (step < 512u) step = 512u;
+        v->arp_samples += n;
+        if (v->arp_samples >= step) {
+            v->arp_samples -= step;
+            p.trigger |= TRIGGER_RISING_EDGE;
+        }
+    }
     p.note = v->note;
     p.timbre = v->timbre;
     p.morph = v->morph;

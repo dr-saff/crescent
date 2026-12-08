@@ -4655,7 +4655,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         "FORMNT\0SAM\0COLOR\0NUM\0ABC\0NATO\0SYNTH", /* 6 (7): SPEECH BANK */
         "SUB\0SAW\0SQR\0PW",                  /* 7 (4): VA VCF WAVE */
         "8'\0" "8'+4'\0" "4'\0FULL\0SQR",     /* 8 (5): STR MCH REGIST */
-        "PW25\0SQR\0SAW\0TRI\0NOIS",          /* 9 (5): CHIPTUNE WAVE */
+        "PW10\0PW25\0SQR\0SYNC2\0SYNC5",       /* 9 (5): CHIPTUNE WAVE (SuperSquare PW -> hard-sync) */
         "SLOW\0NORM\0FAST",                   /* 10 (3): SIX-OP ENV */
         "OCT\0" "5TH\0SUS4\0MIN\0m7\0m9\0m11\0" "6/9\0M9\0M7\0MAJ", /* 11 (11): CHORD */
     };
@@ -4712,7 +4712,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         {0, 0, 2}, {3, 0, 11}, {2, 0, 2}, {0, 0, 0},
         {0, 0, 3}, {0, 0, 4}, {3, 0, 5}, {0, 4, 6},
         {4, 7, 0}, {0, 5, 0}, {6, 0, 7}, {0, 8, 11},
-        {0, 9, 11}, {0, 10 | 0x80, 8}, {0, 10 | 0x80, 8}, {0, 10 | 0x80, 8},
+        {0, 9 | 0x80, 11}, {0, 10 | 0x80, 8}, {0, 10 | 0x80, 8}, {0, 10 | 0x80, 8},
     };
     const char *lbl = sel_k_label(algo, rm, col);
     const char *txt = 0;
@@ -4804,7 +4804,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
     case KF_CHIP_ARP: {
         static const char *const CD[4] = {"UP ", "DN ", "UD ", "RN "};
         int p = clampi((int)(v * 11.99f), 0, 11);
-        sel_pfx_int(t, CD[p / 3], 1 + (p % 3), 0);
+        sel_pfx_int(t, CD[p / 3], 1 << (p % 3), 0);
         txt = t;
         break;
     }

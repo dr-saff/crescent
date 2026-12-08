@@ -606,6 +606,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     uint32_t s;
 
     if (n == 0u) return;
+    if (plaits) plaits_voice_set_tempo(p->tempo_bpm);
     if (p->portamento > 0.001f) {
         float tau = voice_porta_time_s(p->portamento) * 0.35f;
         float dt = 8.0f / sr;

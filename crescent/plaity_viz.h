@@ -2194,7 +2194,9 @@ static void pv_str_mch(const pv_ctx_t *p)
 }
 
 /* ================================================== 20. PLAITY CHIPTUNE === */
-/* Transforming Arcade Invader (8 distinct 2-frame sprites across MORPH) + Twin-Channel 8-Bit Ground */
+/* Transforming Arcade Invader (K3 CHORD morphs across 8 iconic 2-frame sprites), live 8-step
+ * pixel arpeggio staircase (K1 ARP: UP/DN/UD/RN x 1/2/4 oct), exact SuperSquareOscillator
+ * PW-to-hard-sync waveform (K2 WAVE), and NES 16-step triangle bass (K4 AUX). */
 static void pv_chiptune(const pv_ctx_t *p)
 {
     static const uint16_t BODY[8][2][6] = {
@@ -2216,12 +2218,57 @@ static void pv_chiptune(const pv_ctx_t *p)
         { {0x525,0x3FE,0x7FF,0x7FF,0x5FD,0x4D9}, {0x154,0x3FE,0x7FF,0x7FF,0x3FE,0x252} }
     };
     static const uint16_t EYES[8] = {0x088, 0x088, 0x104, 0x088, 0x124, 0x088, 0x088, 0x124};
-    int step = ((int)pv_floor(p->t * 1.2f) + (int)p->atk) & 1, idx = (int)pv_floor(p->k2 * 8.0f), r, c, x, npt = 0;
-    int32_t x0 = pv_irnd(81.5f + pv_sin(p->t * 0.38f) * 24.0f), y0 = pv_irnd(27.0f - p->hit * 7.0f);
-    int16_t px[74], py1[74], py2[74];
-    float pw = 0.16f + p->k1 * 0.68f, f2 = 2.0f + pv_floor(p->k3 * 2.0f);
+    static const uint8_t RN_SEQ[8] = {1, 5, 2, 7, 0, 6, 3, 4};
+    /* K3 CHORD selects the arcade invader form (0..7) */
+    int idx = (int)pv_floor(p->k3 * 7.99f);
+    /* K1 ARP selects pattern (0..11): dir = UP/DN/UD/RN, octSpan = 1/2/4 octaves */
+    int arpPat = (int)pv_floor(p->k1 * 11.99f);
+    int arpDir, arpRng, curStep, step, r, c, x, npt = 0, i;
+    int32_t x0, y0;
+    int16_t px[112], py1[112], py2[112];
+    /* K2 WAVE exact SuperSquareOscillator slave ratio: PW (0..0.5) -> hard-sync 1x..5x (0.5..1.0) */
+    float shape = p->k2 * 0.995f;
+    float sRatio = (shape < 0.5f)
+                 ? (0.51f + 0.98f * shape)
+                 : (1.0f + 16.0f * (shape - 0.5f) * (shape - 0.5f));
     if (idx < 0) idx = 0;
     if (idx > 7) idx = 7;
+    if (arpPat < 0) arpPat = 0;
+    if (arpPat > 11) arpPat = 11;
+    arpDir = arpPat / 3;
+    arpRng = arpPat % 3; /* 0 -> 1 oct, 1 -> 2 oct, 2 -> 4 oct */
+    curStep = (int)pv_floor(p->t * (p->hit > 0.08f ? 14.0f : 3.5f)) & 7;
+    step = ((int)pv_floor(p->t * 1.4f) + (int)p->atk) & 1;
+
+    /* 1. Subtle retro 8-bit starfield backdrop + left-margin 8-step ARP pitch staircase */
+    for (i = 0; i < 10; i++) {
+        int32_t sx = 186 + (int32_t)(pv_hash(i * 19 + idx * 7) * 42.0f);
+        int32_t sy = 22 + (int32_t)(pv_hash(i * 31 + idx * 13) * 64.0f);
+        pv_rect(sx, sy, 2, 2, ((i & 3) == 0 && p->hit > 0.2f) ? PV_Y : PV_L);
+    }
+    {
+        float spanH = (arpRng == 0) ? 20.0f : ((arpRng == 1) ? 34.0f : 50.0f);
+        float baseY = 54.0f + spanH * 0.5f;
+        for (i = 0; i < 8; i++) {
+            float lvl;
+            int32_t ax = 12 + i * 6, ay;
+            if (arpDir == 0)      lvl = (float)i * (1.0f / 7.0f);               /* UP */
+            else if (arpDir == 1) lvl = (float)(7 - i) * (1.0f / 7.0f);         /* DN */
+            else if (arpDir == 2) lvl = (i < 4 ? (float)i : (float)(7 - i)) * (1.0f / 3.0f); /* UD */
+            else                  lvl = (float)RN_SEQ[i] * (1.0f / 7.0f);       /* RN */
+            ay = pv_irnd(baseY - lvl * spanH);
+            if (i == curStep) {
+                pv_rect(ax, ay - 1, 4, 4, p->hit > 0.12f ? PV_W_C : PV_Y);
+                pv_pset(ax + 1, ay + 4, PV_YD);
+            } else {
+                pv_rect(ax, ay, 4, 2, p->hit > 0.12f ? PV_YD : PV_D);
+            }
+        }
+    }
+
+    /* 2. Morphing Arcade Invader (K3 CHORD) centered cleanly between arp staircase & starfield */
+    x0 = pv_irnd(84.0f + pv_sin(p->t * 0.42f) * 14.0f);
+    y0 = pv_irnd(24.0f - p->hit * 7.0f);
     for (r = 0; r < 6; r++) {
         uint16_t row = BODY[idx][step][r], eye = (r == 2) ? EYES[idx] : 0u;
         for (c = 0; c < 11; c++) {
@@ -2232,34 +2279,39 @@ static void pv_chiptune(const pv_ctx_t *p)
                                     : ((r == 0 || p->age < 0.10f) ? PV_W_C : PV_Y));
         }
     }
-    /* Note-triggered 8-bit pixel laser bolt fired from the invader down to the square-wave ground */
+
+    /* 3. Note-triggered 8-bit pixel laser bolt fired down onto the SuperSquare wave ground */
     if (p->age < 0.44f) {
         float ph = p->age * (1.0f / 0.44f);
         int32_t bx = x0 + 38;
         if (ph < 0.72f) {
             float u = ph * (1.0f / 0.72f);
-            int32_t by = pv_irnd(pv_lerp((float)(y0 + 44), 108.0f, u));
+            int32_t by = pv_irnd(pv_lerp((float)(y0 + 44), 104.0f, u));
             pv_rect(bx - 1, by - 5, 3, 9, p->k4 > 0.35f ? PV_G : PV_W_C);
             pv_pset(bx, by - 7, PV_Y);
         } else {
             int32_t sp = pv_irnd((ph - 0.72f) * (1.0f / 0.28f) * 14.0f);
-            pv_rect(bx - sp - 2, 110, 3, 3, PV_W_C);
-            pv_rect(bx + sp,     110, 3, 3, PV_W_C);
-            pv_rect(bx - sp / 2, 105 - sp / 2, 2, 2, p->k4 > 0.35f ? PV_G : PV_Y);
-            pv_rect(bx + sp / 2, 105 - sp / 2, 2, 2, p->k4 > 0.35f ? PV_G : PV_Y);
+            pv_rect(bx - sp - 2, 108, 3, 3, PV_W_C);
+            pv_rect(bx + sp,     108, 3, 3, PV_W_C);
+            pv_rect(bx - sp / 2, 103 - sp / 2, 2, 2, p->k4 > 0.35f ? PV_G : PV_Y);
+            pv_rect(bx + sp / 2, 103 - sp / 2, 2, 2, p->k4 > 0.35f ? PV_G : PV_Y);
         }
     }
-    for (x = 12; x <= 228 && npt < 74; x += 3) {
-        float u = (float)x * (1.0f / 216.0f);
-        float ph1 = pv_frac(u * (2.0f + (float)idx * 0.45f) - p->t * 0.22f);
-        float ph2 = pv_frac(u * f2 - p->t * 0.16f);
-        float tri = pv_floor((fm_fabsf(ph2 * 4.0f - 2.0f) - 1.0f) * 3.0f + 0.5f) * (1.0f / 3.0f);
+
+    /* 4. Exact SuperSquareOscillator wave (K2 WAVE: PW10 -> PW25 -> SQR -> SYNC2 -> SYNC5)
+     *    + NES 16-step staircase triangle sub-bass (K4 AUX) */
+    for (x = 10; x <= 230 && npt < 111; x += 2) {
+        float u = (float)(x - 10) * (1.0f / 220.0f);
+        float mph = pv_frac(u * 2.0f - p->t * 0.24f);
+        float sph = pv_frac(mph * sRatio);
+        float ph2 = pv_frac(u * 2.0f - p->t * 0.16f);
+        float tri = pv_floor((fm_fabsf(ph2 * 4.0f - 2.0f) - 1.0f) * 4.0f + 0.5f) * 0.25f;
         px[npt] = (int16_t)x;
-        py1[npt] = (int16_t)(114 + (ph1 < pw ? -9 : 9));
-        py2[npt] = (int16_t)pv_irnd(136.0f + tri * 7.0f);
+        py1[npt] = (int16_t)(112 + (sph < 0.5f ? 10 : -10));
+        py2[npt] = (int16_t)pv_irnd(137.0f + tri * 8.0f);
         npt++;
     }
-    pv_poly(px, py2, npt, p->k4 > 0.35f ? PV_GD : PV_YD, 0);
+    pv_poly(px, py2, npt, p->k4 > 0.35f ? PV_G : (p->k4 > 0.05f ? PV_GD : PV_D), 0);
     pv_poly(px, py1, npt, (p->age > 0.26f && p->age < 0.46f) ? PV_W_C : PV_Y, 0);
 }
 

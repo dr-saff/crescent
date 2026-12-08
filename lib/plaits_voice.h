@@ -76,6 +76,8 @@ void plaits_voice_set_note(void *storage, float note);
 /* 0..1 each; mapped to Plaits' own timbre/morph/harmonics (EngineParameters), the three controls every engine
  * interprets in its own way -- the real Plaits "three main knobs". */
 void plaits_voice_set_params(void *storage, float timbre01, float morph01, float harmonics01);
+/* Master tempo in BPM used to auto-clock ChiptuneEngine's internal arpeggiator (1/32nd steps). */
+void plaits_voice_set_tempo(float bpm);
 
 /* Renders n (<= PLAITS_RENDER_BLOCK) mono samples into out, roughly -1..1. Every engine's Render() actually
  * produces two signals, `out` and a second `aux` one (e.g. Virtual Analog's two oscillators pre-crossfade,
