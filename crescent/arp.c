@@ -306,7 +306,7 @@ static const rt_topology_t RT_TOPO[N_RT_TOPOLOGY] = {
     /* shape               p0     p1     p2     p3    N    d_i    d_k    step    gx     gy   +-gx trunk  lean */
     {RT_SHAPE_ELLIPSE,   0.00f, 0.68f, 1.00f, 0.34f, 260, 0.30f, 0.05f, 0.035f, 0.00f,  0.05f, 0, 0.36f, 0.00f},
         /* Broad Oak: a short, stout trunk under a wide, low dome */
-    {RT_SHAPE_CONE,      0.15f, 1.05f, 0.48f, 0.02f, 240, 0.20f, 0.04f, 0.030f, 0.00f, -0.25f, 0, 1.00f, 0.00f},
+    {RT_SHAPE_CONE,      0.30f, 1.05f, 0.48f, 0.02f, 240, 0.20f, 0.04f, 0.030f, 0.00f, -0.25f, 0, 1.00f, 0.00f},
         /* Tall Conifer: a straight leader to the top, short side branches held level, wide low and narrow up */
     {RT_SHAPE_UMBRELLA,  0.74f, 0.80f, 0.18f, 0.05f, 260, 0.26f, 0.03f, 0.035f, 0.00f, -0.75f, 0, 0.58f, 0.00f},
         /* Weeping Willow: a dome, its outer branches hanging down in curtains to near the ground */

@@ -3303,8 +3303,9 @@ static void draw_raintree(void)
 {
     static float rt_buf[RT_MAX_BRANCHES]; /* holds cum_ang during draw pass, then rt_prop during decay pass */
     static float rt_tip_x[RT_MAX_BRANCHES], rt_tip_y[RT_MAX_BRANCHES];
-    const float root_x = 120.0f, root_y = 203.0f, room_x = 104.0f, room_y = 165.0f; /* the trunk from halfway down
-        * the knob row, the crown short of the top */
+    const int is_scrub = (arp.rt_topology % N_RT_TOPOLOGY) == RT_DESERT_SCRUB;
+    const float root_x = 120.0f, root_y = is_scrub ? 158.0f : 203.0f;
+    const float room_x = 104.0f, room_y = is_scrub ? 120.0f : 165.0f; /* trunks rise between knobs; low scrub sits above */
     float max_y = 0.05f, max_x = 0.05f, scale, dt;
     uint32_t now_ms = plat_ms();
     int i, any_sway = 0, n_live = arp.rt_n_live < arp.rt_n_branches ? arp.rt_n_live : arp.rt_n_branches;
