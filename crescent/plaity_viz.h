@@ -1723,20 +1723,34 @@ static void pv_str_mch(const pv_ctx_t *p)
 }
 
 /* ================================================== 20. PLAITY CHIPTUNE === */
-/* V4-C: Transforming Invader (Scout -> Boss -> Crowned Mothership) + Twin-Channel 8-Bit Ground */
+/* Transforming Arcade Invader (8 distinct 2-frame sprites across MORPH) + Twin-Channel 8-Bit Ground */
 static void pv_chiptune(const pv_ctx_t *p)
 {
-    static const uint16_t BODY[3][2][6] = {
+    static const uint16_t BODY[8][2][6] = {
+        /* 0: Squid Scout */
         { {0x0F8,0x1FC,0x3FE,0x1FC,0x0A8,0x104}, {0x0F8,0x1FC,0x3FE,0x1FC,0x124,0x202} },
+        /* 1: Classic Crab */
+        { {0x104,0x088,0x1FC,0x3FE,0x5FD,0x104}, {0x104,0x489,0x5FD,0x7FF,0x3FE,0x088} },
+        /* 2: Classic Octopus */
+        { {0x0F8,0x3FE,0x7FF,0x7FF,0x18C,0x252}, {0x0F8,0x3FE,0x7FF,0x7FF,0x306,0x4A9} },
+        /* 3: Winged Raider */
+        { {0x471,0x6FB,0x7FF,0x3FE,0x0F8,0x124}, {0x070,0x1FC,0x3FE,0x7FF,0x6FB,0x489} },
+        /* 4: Mystery UFO */
+        { {0x0F8,0x3FE,0x7FF,0x7FF,0x3FE,0x124}, {0x0F8,0x3FE,0x7FF,0x7FF,0x3FE,0x272} },
+        /* 5: Horned Boss */
         { {0x104,0x1FC,0x3FE,0x7FF,0x3FE,0x202}, {0x104,0x1FC,0x3FE,0x7FF,0x5FD,0x18C} },
-        { {0x0F8,0x3FE,0x7FF,0x7FF,0x3FE,0x18C}, {0x0F8,0x3FE,0x7FF,0x7FF,0x5FD,0x154} }
+        /* 6: Phantom Skull */
+        { {0x1FC,0x3FE,0x3FE,0x3FE,0x1FC,0x154}, {0x1FC,0x3FE,0x3FE,0x3FE,0x154,0x1FC} },
+        /* 7: Crowned Dreadnought */
+        { {0x525,0x3FE,0x7FF,0x7FF,0x5FD,0x4D9}, {0x154,0x3FE,0x7FF,0x7FF,0x3FE,0x252} }
     };
-    static const uint16_t EYES[3] = {0x088, 0x088, 0x124};
-    int step = ((int)pv_floor(p->t * 1.2f)) & 1, idx = (int)pv_floor(p->k2 * 3.0f), r, c, x, npt = 0;
+    static const uint16_t EYES[8] = {0x088, 0x088, 0x104, 0x088, 0x124, 0x088, 0x088, 0x124};
+    int step = ((int)pv_floor(p->t * 1.2f)) & 1, idx = (int)pv_floor(p->k2 * 8.0f), r, c, x, npt = 0;
     int32_t x0 = pv_irnd(81.5f + pv_sin(p->t * 0.38f) * 24.0f), y0 = pv_irnd(27.0f - p->hit * 4.0f);
     int16_t px[74], py1[74], py2[74];
     float pw = 0.16f + p->k1 * 0.68f, f2 = 2.0f + pv_floor(p->k3 * 2.0f);
-    if (idx > 2) idx = 2;
+    if (idx < 0) idx = 0;
+    if (idx > 7) idx = 7;
     for (r = 0; r < 6; r++) {
         uint16_t row = BODY[idx][step][r], eye = (r == 2) ? EYES[idx] : 0u;
         for (c = 0; c < 11; c++) {
@@ -1747,7 +1761,7 @@ static void pv_chiptune(const pv_ctx_t *p)
     }
     for (x = 12; x <= 228 && npt < 74; x += 3) {
         float u = (float)x * (1.0f / 216.0f);
-        float ph1 = pv_frac(u * (float)(2 + idx) - p->t * 0.22f);
+        float ph1 = pv_frac(u * (2.0f + (float)idx * 0.45f) - p->t * 0.22f);
         float ph2 = pv_frac(u * f2 - p->t * 0.16f);
         float tri = pv_floor((fm_fabsf(ph2 * 4.0f - 2.0f) - 1.0f) * 3.0f + 0.5f) * (1.0f / 3.0f);
         px[npt] = (int16_t)x;
