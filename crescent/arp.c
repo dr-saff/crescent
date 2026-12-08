@@ -1057,20 +1057,27 @@ static ARP_MINSIZE void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_
 
 static ARP_MINSIZE int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n, const mod_t *mod)
 {
-    uint8_t step;
-    int idx, dir, octs, note_i;
+    uint32_t total, step;
+    int idx, oct, dir, octs, note_i;
     if (n == 0) return NOTE_NONE;
     dir  = arp_mod_step((int)a->direction, mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f, 2.0f, 0, N_ARPDIR - 1);
     octs = arp_mod_step((int)a->octaves,   mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f, 2.0f, 1, 4);
-    step = a->step_idx++;
-    switch (dir) {
-    case ARPDIR_DOWN: idx = n - 1 - (int)(step % (uint8_t)n); break;
-    case ARPDIR_RANDOM: idx = (int)(tm__xorshift32(&a->tm.rng_state) % (uint32_t)n); break;
-    case ARPDIR_ASPLAYED: /* fall through: without separate press-order bookkeeping, as-played reads as up */
-    case ARPDIR_UP:
-    default: idx = (int)(step % (uint8_t)n); break;
+    total = (uint32_t)(n * octs);
+    step = (uint32_t)a->step_idx % total;
+    a->step_idx = (uint8_t)((step + 1u) % total);
+    if (dir == ARPDIR_RANDOM) {
+        step = tm__xorshift32(&a->tm.rng_state) % total;
+        idx = (int)(step % (uint32_t)n);
+        oct = (int)(step / (uint32_t)n);
+    } else if (dir == ARPDIR_DOWN) {
+        idx = n - 1 - (int)(step % (uint32_t)n);
+        oct = octs - 1 - (int)(step / (uint32_t)n);
+    } else {
+        /* ARPDIR_UP and ARPDIR_ASPLAYED */
+        idx = (int)(step % (uint32_t)n);
+        oct = (int)(step / (uint32_t)n);
     }
-    note_i = (int)sorted[idx] + 12 * (int)((step / (uint8_t)n) % (unsigned)octs);
+    note_i = (int)sorted[idx] + 12 * oct;
     while (note_i > 127) note_i -= 12;
     return (int8_t)note_i;
 }
