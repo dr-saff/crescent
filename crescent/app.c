@@ -2696,6 +2696,61 @@ static void knob_tm_prob(int32_t col, float p)
     }
 }
 
+/* Shared DEJA VU bipolar knob (ARP MARBLY, ARP DRONE, LFO MARBLES):
+ * FREE (0%) <- MUT 1..99% <- LOCK (noon) -> SHF 1..99% -> SHUFFLE (100%). */
+static void knob_deja_vu(int32_t col, float dv)
+{
+    char t[12];
+    dv = fm_clampf(dv, 0.0f, 1.0f);
+    if (marbles_is_locked(dv)) {
+        str_set(t, "LOCK");
+    } else if (dv < 0.01f) {
+        str_set(t, "FREE");
+    } else if (dv >= 0.99f) {
+        str_set(t, "SHUFFLE");
+    } else if (dv < MARBLES_LOCK_LO) {
+        float u = (MARBLES_LOCK_LO - dv) / MARBLES_LOCK_LO;
+        int32_t pct = clampi((int32_t)(u * u * 100.0f + 0.5f), 1, 99);
+        char n[8];
+        str_set(t, "MUT "); itoa_dec(pct, n); str_append(t, n); str_append(t, "%");
+    } else {
+        float u = (dv - MARBLES_LOCK_HI) / (1.0f - MARBLES_LOCK_HI);
+        int32_t pct = clampi((int32_t)(u * u * 100.0f + 0.5f), 1, 99);
+        char n[8];
+        str_set(t, "SHF "); itoa_dec(pct, n); str_append(t, n); str_append(t, "%");
+    }
+    knob_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, "DEJA VU", dv * 2.0f - 1.0f, t, 1);
+}
+
+/* Shared bipolar semitone offset knob (-24..+24 ST, noon = 0 ST): Marbly BIAS & Raintree CENTRE */
+static void knob_st_bipolar(int32_t col, const char *label, float v01)
+{
+    char t[12];
+    float v = fm_clampf(v01, 0.0f, 1.0f);
+    float st = (v - 0.5f) * 48.0f;
+    int32_t si = (int32_t)(st + (st >= 0.0f ? 0.5f : -0.5f));
+    if (si == 0) str_set(t, "0 ST");
+    else {
+        if (si > 0) { t[0] = '+'; itoa_dec(si, t + 1); }
+        else itoa_dec(si, t);
+        str_append(t, " ST");
+    }
+    knob_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, label, v * 2.0f - 1.0f, t, 1);
+}
+
+/* Shared semitone half-range spread knob (0..+-24 ST): Marbly SPREAD & Raintree SPREAD */
+static void knob_st_spread(int32_t col, const char *label, float v01)
+{
+    char t[12];
+    int32_t st = (int32_t)(fm_clampf(v01, 0.0f, 1.0f) * 24.0f + 0.5f);
+    if (st <= 0) str_set(t, "0 ST");
+    else {
+        char n[8];
+        str_set(t, "+-"); itoa_dec(st, n); str_append(t, n); str_append(t, " ST");
+    }
+    knob(col, label, v01, t);
+}
+
 static void knob_num_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, float lo, float hi,
                          const char *unit)
 {
@@ -4117,53 +4172,81 @@ static void draw_arp_screen(void)
             static const char *const RANGE_TXT[4] = {"1 OCT", "2 OCT", "3 OCT", "4 OCT"};
             knob_tm_prob(0, arp.tm.probability);
             if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, tm_prob_to_knob01(fm_clampf(arp.tm.probability + mod_now(LFODEST_ARPK1), 0.0f, 1.0f)));
-            knob_pct(1, "ACCENT", arp.tm_accent);
+            if (arp.tm_accent < 0.005f) knob(1, "ACCENT", 0.0f, "OFF");
+            else knob_pct(1, "ACCENT", arp.tm_accent);
             if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.tm_accent + mod_now(LFODEST_ARPK2));
-            knob_pct(2, "LEGATO", arp.tm_legato);
+            if (arp.tm_legato < 0.005f) knob(2, "LEGATO", 0.0f, "OFF");
+            else if (arp.tm_legato >= 0.995f) knob(2, "LEGATO", 1.0f, "ALL");
+            else knob_pct(2, "LEGATO", arp.tm_legato);
             if (lfo_mods(LFODEST_ARPK3)) mod_dot(2, arp.tm_legato + mod_now(LFODEST_ARPK3));
             knob(3, "RANGE", (float)(arp.tm_range - 1) / 3.0f, RANGE_TXT[(arp.tm_range - 1) & 3]);
             if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, (float)(arp.tm_range - 1) / 3.0f + mod_now(LFODEST_ARPK4) * (2.0f / 3.0f));
         }
     } else if (arp.mode == ARP_RAINTREE) {
+        char st[12], bt[12];
+        float hz = 0.25f * fm_exp2f(fm_clampf(arp.rt_speed, 0.0f, 1.0f) * 6.9f);
+        int32_t bend_c = (int32_t)(fm_clampf(arp.rt_bend, 0.0f, 1.0f) * 200.0f + 0.5f);
         draw_raintree(); /* first: the knobs and labels sit over the tree */
         select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         algo_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
-        knob_pct(0, "SPEED", arp.rt_speed);
+        if (hz < 0.995f) {
+            int32_t c = (int32_t)(hz * 100.0f + 0.5f);
+            char f[4];
+            str_set(st, "0."); f[0] = (char)('0' + (c / 10) % 10); f[1] = (char)('0' + c % 10); f[2] = 0;
+            str_append(st, f); str_append(st, "Hz");
+        } else if (hz < 9.95f) {
+            int32_t d = (int32_t)(hz * 10.0f + 0.5f);
+            char f[4];
+            itoa_dec(d / 10, st); str_append(st, "."); itoa_dec(d % 10, f); str_append(st, f); str_append(st, "Hz");
+        } else {
+            itoa_dec((int32_t)(hz + 0.5f), st); str_append(st, "Hz");
+        }
+        knob(0, "SPEED", arp.rt_speed, st);
         if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.rt_speed + mod_now(LFODEST_ARPK1));
-        knob_pct(1, "CENTRE", arp.rt_centre);
+        knob_st_bipolar(1, "CENTRE", arp.rt_centre);
         if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.rt_centre + mod_now(LFODEST_ARPK2));
-        knob_pct(2, "SPREAD", arp.rt_spread);
+        knob_st_spread(2, "SPREAD", arp.rt_spread);
         if (lfo_mods(LFODEST_ARPK3)) mod_dot(2, arp.rt_spread + mod_now(LFODEST_ARPK3));
-        knob_pct(3, "BEND", arp.rt_bend);
+        if (bend_c <= 0) str_set(bt, "OFF");
+        else { char n[8]; str_set(bt, "+-"); itoa_dec(bend_c, n); str_append(bt, n); str_append(bt, "c"); }
+        knob(3, "BEND", arp.rt_bend, bt);
         if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, arp.rt_bend + mod_now(LFODEST_ARPK4));
     } else if (arp.mode == ARP_MARBLES) {
-        char nt[8];
+        char nt[8], gt[12];
+        float g = fm_clampf(arp.mb.gates, 0.0f, 1.0f);
+        const char *tier = g < 0.12f ? " 1/2" : (g < 0.30f ? " 1/4" : (g < 0.46f ? " 1/8"
+                         : (g < 0.64f ? " x2" : (g < 0.76f ? " x3" : " x4"))));
         select_num("LENGTH", (float)(arp.mb.length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
         if (arp.mb.note_len) itoa_dec(arp.mb.note_len, nt);
         else str_set(nt, "SYNC");
         algo_knob("NOTES", (float)arp.mb.note_len / (float)MARBLES_MAX_LEN, nt);
         draw_marbles();
-        knob_pct(0, "GATES", arp.mb.gates);
+        itoa_dec((int32_t)(g * 100.0f + 0.5f), gt); str_append(gt, "%"); str_append(gt, tier);
+        knob(0, "GATES", g, gt);
         if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, arp.mb.gates + mod_now(LFODEST_ARPK1));
-        if (marbles_is_locked(arp.mb.deja_vu))
-            knob(1, "DEJA VU", arp.mb.deja_vu, "LOCK");
-        else
-            knob_pct(1, "DEJA VU", arp.mb.deja_vu);
+        knob_deja_vu(1, arp.mb.deja_vu);
         if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.mb.deja_vu + mod_now(LFODEST_ARPK2));
-        knob_pct(2, "BIAS", arp.mb.bias);
+        knob_st_bipolar(2, "BIAS", arp.mb.bias);
         if (lfo_mods(LFODEST_ARPK3)) mod_dot(2, arp.mb.bias + mod_now(LFODEST_ARPK3));
-        knob_pct(3, "SPREAD", arp.mb.spread);
+        knob_st_spread(3, "SPREAD", arp.mb.spread);
         if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, arp.mb.spread + mod_now(LFODEST_ARPK4));
     } else if (arp.mode == ARP_DRONE) {
+        uint32_t now = plat_ms();
         select_num("LENGTH", (float)(arp.dr_length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
+        if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until) &&
+            arp.dr_dest != LFODEST_NONE) {
+            char desc[28];
+            int active = lfodest_desc(arp.dr_dest, desc);
+            if (desc[0]) cv_text(8, 8, &FONT_XS, desc, active ? CR_GREEN : C_DIM);
+        }
         draw_drone();
         knob(0, "RATE", (float)arp.dr_div / (float)(N_LFODIV - 1), LFODIV_NAMES[arp.dr_div % N_LFODIV]);
         if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, (float)arp.dr_div / (float)(N_LFODIV - 1) + mod_now(LFODEST_ARPK1) * (3.0f / (float)(N_LFODIV - 1)));
-        if (marbles_is_locked(arp.dr_dejavu)) knob(1, "DEJA VU", arp.dr_dejavu, "LOCK");
-        else knob_pct(1, "DEJA VU", arp.dr_dejavu);
+        knob_deja_vu(1, arp.dr_dejavu);
         if (lfo_mods(LFODEST_ARPK2)) mod_dot(1, arp.dr_dejavu + mod_now(LFODEST_ARPK2));
         knob(2, "DEST", (float)arp.dr_dest / (float)(N_LFODEST - 1), LFODEST_NAMES[arp.dr_dest % N_LFODEST]);
-        knob_pct(3, "DEPTH", arp.dr_depth);
+        if (arp.dr_depth < 0.005f) knob(3, "DEPTH", 0.0f, "OFF");
+        else knob_pct(3, "DEPTH", arp.dr_depth);
         if (lfo_mods(LFODEST_ARPK4)) mod_dot(3, arp.dr_depth + mod_now(LFODEST_ARPK4));
     }
 }
@@ -5562,9 +5645,8 @@ static void draw_lfo_screen(void)
     } else if (sh == LFO_MARBLES) {
         draw_lfo_steps();
         knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
-        if (marbles_is_locked(patch.lfo_mb_dejavu)) knob(1, "DEJA VU", patch.lfo_mb_dejavu, "LOCK");
-        else knob_pct(1, "DEJA VU", patch.lfo_mb_dejavu);
-        knob_pct(2, "BIAS", patch.lfo_mb_bias);
+        knob_deja_vu(1, patch.lfo_mb_dejavu);
+        knob_bipolar_pct(2, "BIAS", patch.lfo_mb_bias * 2.0f - 1.0f);
         itoa_dec(patch.lfo_mb_length, t);
         algo_knob("LENGTH", (float)(patch.lfo_mb_length - 1) / (float)(MARBLES_MAX_LEN - 1), t);
     } else {
