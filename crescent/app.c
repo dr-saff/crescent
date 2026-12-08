@@ -1394,32 +1394,32 @@ static int input_arp(uint32_t k, int32_t e)
 /* Per-algorithm K1-4 labels matching each engine's real DSP controls (Plaits K1=timbre, K2=morph, K3=harmonics,
  * K4=AUX; Sampler loop points; Ringy resonator controls with dynamic FM/Sympath overrides via sel_k_label). */
 static const char *const SEL_K_LABELS[N_OSC][4] = {
-    {"WAVE 1",  "WAVE 2",  "DETUNE",  ""}, /* 0  VIRT AN */
-    {"FOLD",    "ASYM",    "SHAPE",   ""}, /* 1  WAVSHP */
-    {"INDEX",   "FDBK",    "RATIO",   ""}, /* 2  FM */
-    {"FORMNT",  "WIDTH",   "RATIO",   ""}, /* 3  GRAIN */
-    {"ROW",     "COL",     "BANK",    ""}, /* 4  WAVTBL */
-    {"BRIGHT",  "DECAY",   "INHARM",  ""}, /* 5  STRING */
-    {"RATE",    "SHAPE",   "SPREAD",  ""}, /* 6  SWARM */
-    {"BRIGHT",  "DECAY",   "MATRL",   ""}, /* 7  MODAL */
-    {"CENTR",   "TILT",    "BUMPS",   ""}, /* 8  ADDITIVE */
-    {"INVERT",  "VOICE",   "CHORD",   ""}, /* 9  CHORD */
-    {"CLOCK",   "RESO",    "FILTER",  ""}, /* 10 NOISE */
-    {"DENS",    "FILTER",  "SPREAD",  ""}, /* 11 PARTICLE */
-    {"BRIGHT",  "DECAY",   "ATTACK",  ""}, /* 12 BASS DR */
-    {"TONE",    "DECAY",   "SNAP",    ""}, /* 13 SNARE */
-    {"HPF",     "DECAY",   "NOISE",   ""}, /* 14 HI-HAT */
-    {"VOICE",   "WORD",    "BANK",    ""}, /* 15 SPEECH */
-    {"CUTOFF",  "WAVE",    "RESO",    ""}, /* 16 VA VCF */
-    {"DEPTH",   "ASYM",    "RATIO",   ""}, /* 17 PH DIST */
-    {"PATH",    "OFFSET",  "MAP",     ""}, /* 18 TERRAIN */
-    {"FILTER",  "REGIST",  "CHORD",   ""}, /* 19 STR MCH */
-    {"ARP",     "WAVE",    "CHORD",   ""}, /* 20 CHIPTUNE */
-    {"BRIGHT",  "ENV",     "PATCH",   ""}, /* 21 SIX-OP 1 */
-    {"BRIGHT",  "ENV",     "PATCH",   ""}, /* 22 SIX-OP 2 */
-    {"BRIGHT",  "ENV",     "PATCH",   ""}, /* 23 SIX-OP 3 */
-    {"START",   "L.START", "L.END",   "XFADE"}, /* 24 SAMPLER */
-    {"STRUCT",  "BRIGHT",  "DAMP",    "POS"},   /* 25 RINGY */
+    {"WAVE 1",  "WAVE 2",  "DETUNE",  "RAW"},    /* 0  VIRT AN */
+    {"FOLD",    "ASYM",    "SHAPE",   "SINE"},   /* 1  WAVSHP */
+    {"INDEX",   "FDBK",    "RATIO",   "SUB"},    /* 2  FM */
+    {"FORMNT",  "WIDTH",   "RATIO",   "VOSIM"},  /* 3  GRAIN */
+    {"ROW",     "COL",     "BANK",    "LO-FI"},  /* 4  WAVTBL */
+    {"BRIGHT",  "DECAY",   "INHARM",  "PLUCK"},  /* 5  STRING */
+    {"RATE",    "SHAPE",   "SPREAD",  "GRAINS"}, /* 6  SWARM */
+    {"BRIGHT",  "DECAY",   "MATRL",   "MALLET"}, /* 7  MODAL */
+    {"CENTR",   "TILT",    "BUMPS",   "ORGAN"},  /* 8  ADDITIVE */
+    {"INVERT",  "VOICE",   "CHORD",   "BASS"},   /* 9  CHORD */
+    {"CLOCK",   "RESO",    "FILTER",  "BANDS"},  /* 10 NOISE */
+    {"DENS",    "FILTER",  "SPREAD",  "DRY"},    /* 11 PARTICLE */
+    {"BRIGHT",  "DECAY",   "ATTACK",  "SYNTH"},  /* 12 BASS DR */
+    {"TONE",    "DECAY",   "SNAP",    "SYNTH"},  /* 13 SNARE */
+    {"HPF",     "DECAY",   "NOISE",   "RING"},   /* 14 HI-HAT */
+    {"VOICE",   "WORD",    "BANK",    "RAW"},    /* 15 SPEECH */
+    {"CUTOFF",  "WAVE",    "RESO",    "HPF"},    /* 16 VA VCF */
+    {"DEPTH",   "ASYM",    "RATIO",   "SINE"},   /* 17 PH DIST */
+    {"PATH",    "OFFSET",  "MAP",     "FOLD"},   /* 18 TERRAIN */
+    {"FILTER",  "REGIST",  "CHORD",   "CHORUS"}, /* 19 STR MCH */
+    {"ARP",     "WAVE",    "CHORD",   "BASS"},   /* 20 CHIPTUNE */
+    {"BRIGHT",  "ENV",     "PATCH",   "DRIVE"},  /* 21 SIX-OP 1 */
+    {"BRIGHT",  "ENV",     "PATCH",   "DRIVE"},  /* 22 SIX-OP 2 */
+    {"BRIGHT",  "ENV",     "PATCH",   "DRIVE"},  /* 23 SIX-OP 3 */
+    {"START",   "L.START", "L.END",   "XFADE"},  /* 24 SAMPLER */
+    {"STRUCT",  "BRIGHT",  "DAMP",    "POS"},    /* 25 RINGY */
 };
 
 static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
@@ -1489,7 +1489,7 @@ static int input_sel(uint32_t k, int32_t e)
     if (k == EN_K4 && e && osc_is_plaits(patch.osc_algo)) {
         patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
         patch.osc_k[3] = patch.osc_aux_mix;
-        touch_param("AUX MIX");
+        touch_param(SEL_K_LABELS[patch.osc_algo][3]);
         sel_preview_dirty = 1;
         return 1;
     }
@@ -2860,7 +2860,7 @@ static int lfodest_desc(uint8_t d, char *out)
     if (d == LFODEST_OSCK4) {
         str_set(out, fam);
         str_append(out, " ");
-        str_append(out, osc_is_plaits(patch.osc_algo) ? "AUX" : SEL_K_LABELS[patch.osc_algo][3]);
+        str_append(out, SEL_K_LABELS[patch.osc_algo][3]);
         return 1;
     }
     if (d == LFODEST_OSCKS) {
@@ -4254,6 +4254,7 @@ static int sel_noisy(int algo)
 static uint32_t sel_warmup_samples(int algo)
 {
     if (sel_noisy(algo)) return 24u;
+    if (algo == OSC_PLAITS_CHORD) return 480u;
     if (algo == OSC_PLAITS_MODAL || algo == OSC_PLAITS_STRING || algo == OSC_PLAITS_BASS_DRUM) return 48u;
     if (algo == OSC_PLAITS_SPEECH || (algo >= OSC_PLAITS_SIX_OP_1 && algo <= OSC_PLAITS_SIX_OP_3)) return 240u;
     return 72u; /* 3 Plaits blocks: enough for continuous oscillators to settle parameter smoothing */
@@ -4673,7 +4674,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         {0,      0,     1,  7, 1}, /* 0: WAVTBL ROW/COL (1..8) */
         {"BNK ", 0,     1,  3, 1}, /* 1: WAVTBL BANK (BNK 1..4) */
         {0,      " PK", 1,  5, 1}, /* 2: ADDITIVE BUMPS (1..6 PK) */
-        {"INV ", 0,     1, 15, 1}, /* 3: CHORD INVERT (INV 1..16) */
+        {"INV ", 0,     1, 19, 1}, /* 3: CHORD INVERT (INV 1..20) */
         {"#",    0,     1, 15, 1}, /* 4: SPEECH WORD (#1..#16) */
         {0,      "%",  50, 49, 0}, /* 5: PH DIST ASYM (50..99%) */
         {0,      "%",  10, 90, 0}, /* 6: TERRAIN PATH (10..100%) */
@@ -4905,15 +4906,16 @@ static void draw_sel_screen(void)
         if (patch.sel_viz == 0u && !ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms))
             cv_text(8, 6, &FONT_XS, pv_sixop_const_name(bank, eff_h), C_DIM);
     }
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < (osc_is_plaits(patch.osc_algo) ? 3 : 4); i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
             draw_sel_knob(patch.osc_algo, eff_rm, i, patch.osc_k[i]);
             if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, patch.osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)));
         }
-    /* Plaits: K4 is its AUX MIX (osc_aux_mix; the LFO's OSC K4 too, voice.c) */
+    /* Plaits: K4 is its named engine-specific secondary/aux blend (osc_aux_mix; LFO OSC K4 too, voice.c) */
     if (osc_is_plaits(patch.osc_algo)) {
-        if (patch.osc_aux_mix < 0.005f) knob(3, "AUX", 0.0f, "OFF");
-        else knob_pct(3, "AUX", patch.osc_aux_mix);
+        const char *al = SEL_K_LABELS[patch.osc_algo][3];
+        if (patch.osc_aux_mix < 0.005f) knob(3, al, 0.0f, "OFF");
+        else knob_pct(3, al, patch.osc_aux_mix);
         if (lfo_mods(LFODEST_OSCK4)) mod_dot(3, patch.osc_aux_mix + mod_now(LFODEST_OSCK4));
     }
 }

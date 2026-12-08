@@ -1261,25 +1261,61 @@ static void pv_additive(const pv_ctx_t *p)
 }
 
 /* ====================================================== 9. PLAITY CHORD === */
+/* Exact Plaits ChordBank 11-chord / 20-inversion 3-octave 3D keyboard transposed to the played
+ * MIDI note, with exact root/BASS highlight (K4) and the real ChordEngine waveform in the backdrop. */
 static void pv_chord(const pv_ctx_t *p)
 {
-    static const int8_t CHORDS[7][4] = {
-        {0,4,7,-1},{0,3,7,-1},{0,4,7,11},{0,3,7,10},{0,5,7,-1},{0,4,7,14},{0,3,7,14}
+    /* Exact semitone intervals from plaits/dsp/chords/chord_bank.cc (11 chords matching K3 CHORD) */
+    static const int8_t CHORDS[11][4] = {
+        {0, 0, 12, 12}, /* 0  OCT  */
+        {0, 7,  7, 12}, /* 1  5TH  */
+        {0, 5,  7, 12}, /* 2  SUS4 */
+        {0, 3,  7, 12}, /* 3  MIN  */
+        {0, 3,  7, 10}, /* 4  m7   */
+        {0, 3, 10, 14}, /* 5  m9   */
+        {0, 3, 10, 17}, /* 6  m11  */
+        {0, 2,  9, 16}, /* 7  6/9  */
+        {0, 4, 11, 14}, /* 8  M9   */
+        {0, 4,  7, 11}, /* 9  M7   */
+        {0, 4,  7, 12}, /* 10 MAJ  */
     };
     static const uint16_t BLK_MASK = 0x054Au; /* bits 1,3,6,8,10 = black keys */
-    /* HARM (k3) = chord type, TIMBRE (k1) = inversion, MORPH (k2) = waveform/registration spectrogram */
-    int ci = (int)pv_floor(p->k3 * 6.99f), inv = (int)pv_floor(p->k1 * 4.0f);
-    int notes[4], sn[4], nn = 0, i, j, s, wi, pass;
-    float noteX[24], arcPop = (p->age < 0.46f) ? pv_sin(p->age * (FM_PI / 0.46f)) * 7.5f : 0.0f;
-    int16_t sx[24], sy[24];
-    uint32_t mask = 0u;
+    int ci = (int)pv_floor(p->k3 * 10.99f);
+    float invF = p->k1 * 20.0f;
+    int invInt, rot, baseNote = (int)pv_irnd(p->note);
+    int midi[4], sn[4], nn = 0, rootKey = -1, minM = 200, maxM = -200, baseC = 48;
+    int i, j, s, wi, pass;
+    float noteX[36], arcPop = (p->age < 0.46f) ? pv_sin(p->age * (FM_PI / 0.46f)) * 7.0f : 0.0f;
+    uint64_t mask = 0ull;
+
     if (ci < 0) ci = 0;
-    if (ci > 6) ci = 6;
-    for (i = 0; i < 4; i++) if (CHORDS[ci][i] >= 0) {
-        int n = (CHORDS[ci][i] + (i < inv ? 12 : 0)) % 24;
-        notes[nn] = sn[nn] = n;
-        mask |= (1u << n);
-        nn++;
+    if (ci > 10) ci = 10;
+    if (invF > 19.999f) invF = 19.999f;
+    if (invF < 0.0f) invF = 0.0f;
+    invInt = (int)pv_floor(invF);
+    rot = invInt & 3;
+
+    /* Exact Plaits ChordBank::ComputeChordInversion pitch mapping (4 voices, octShift - 2) */
+    for (i = 0; i < 4; i++) {
+        int octShift = (3 + invInt - i) / 4;
+        int m = baseNote + (int)CHORDS[ci][i] + (octShift - 2) * 12;
+        if (i == rot && (invF - (float)invInt) >= 0.5f) m += 12;
+        midi[i] = m;
+        if (m < minM) minM = m;
+        if (m > maxM) maxM = m;
+    }
+    /* Keep the 3-octave window C-aligned (default C3..B5 = MIDI 48..83), shifting by octaves if needed */
+    while (maxM >= baseC + 36) baseC += 12;
+    while (minM < baseC) baseC -= 12;
+    for (i = 0; i < 4; i++) {
+        int k = midi[i] - baseC;
+        if (k < 0) k = 0;
+        if (k > 35) k = 35;
+        if (i == 0) rootKey = k;
+        if (!((mask >> k) & 1ull)) {
+            mask |= (1ull << k);
+            sn[nn++] = k;
+        }
     }
     for (i = 1; i < nn; i++) {
         int v = sn[i]; j = i - 1;
@@ -1287,78 +1323,76 @@ static void pv_chord(const pv_ctx_t *p)
         sn[j + 1] = v;
     }
     wi = 0;
-    for (s = 0; s < 24; s++) {
-        if (!((BLK_MASK >> (s % 12)) & 1u)) { noteX[s] = (float)(14 + wi * 15) + 7.5f; wi++; }
-        else noteX[s] = (float)(14 + wi * 15) - 0.5f;
+    for (s = 0; s < 36; s++) {
+        if (!((BLK_MASK >> (s % 12)) & 1u)) { noteX[s] = (float)(15 + wi * 10) + 4.5f; wi++; }
+        else noteX[s] = (float)(15 + wi * 10);
     }
-    /* Top spectrogram dramatically reshaped by MORPH (k2) and surged sharply on every note strike */
-    pv_dlinef(16.0f, 52.0f, 224.0f, 52.0f, PV_L);
-    for (i = 0; i < 24; i++) {
-        float u = (float)i * (1.0f / 23.0f);
-        float cutoff = 0.06f + p->k2 * 1.15f;
-        float roll = u <= cutoff ? 1.0f : pv_exp(-(u - cutoff) * 10.0f);
-        float shape = (p->k2 < 0.35f)
-                    ? pv_pow(1.0f - u + 1e-4f, 3.6f - p->k2 * 5.0f)
-                    : (p->k2 < 0.70f
-                        ? (0.45f + 0.55f * pv_sin(u * FM_PI * (2.5f + p->k2 * 5.0f) - p->t * 1.4f)) * roll
-                        : (0.60f + 0.40f * ((i & 1) ? 1.0f : (0.35f + 0.65f * pv_sin((float)i * 1.1f + p->t * 2.2f)))) * roll);
-        float amp = fm_clampf(shape * (0.28f + p->k2 * 0.82f), 0.0f, 1.0f);
-        int32_t h = pv_irnd(1.0f + amp * (18.0f + p->hit * 18.0f));
-        int32_t x = pv_irnd(18.0f + (float)i * 8.9f), topY = 52 - h;
-        uint16_t barCol = h > 20 ? PV_Y : (h > 10 ? PV_YD : PV_D);
-        uint16_t capCol = ((i == 0 || (i % 6 == 0)) && p->k4 > 0.30f) ? PV_G : (h > 18 ? PV_W_C : (h > 7 ? PV_Y : PV_D));
-        sx[i] = (int16_t)x; sy[i] = (int16_t)topY;
-        if (h > 2) pv_line(x, 52, x, topY, barCol);
-        pv_rect(x - 1, topY - 1, 3, 2, capCol);
+
+    /* 1. Real ChordEngine audio waveform backdrop (from sel_preview, auto-scaled cleanly to y=8..54) */
+    {
+        float pk = 0.08f, sc;
+        int16_t wx[SEL_PREVIEW_N], wy[SEL_PREVIEW_N];
+        uint16_t wCol = (p->hit > 0.30f) ? PV_W_C
+                      : ((p->k4 > 0.35f) ? PV_GD : (p->hit > 0.08f ? PV_Y : PV_YD));
+        for (i = 0; i < SEL_PREVIEW_N; i++) {
+            float a = fm_fabsf(sel_preview[i]);
+            if (a > pk) pk = a;
+        }
+        sc = (15.0f + p->hit * 3.5f) / pk;
+        pv_dlinef(12.0f, 36.0f, 228.0f, 36.0f, PV_L);
+        for (i = 0; i < SEL_PREVIEW_N; i++) {
+            wx[i] = (int16_t)(12 + (i * 216) / (SEL_PREVIEW_N - 1));
+            wy[i] = (int16_t)pv_irnd(36.0f - sel_preview[i] * sc);
+        }
+        pv_poly(wx, wy, SEL_PREVIEW_N, wCol, 0);
     }
-    pv_poly(sx, sy, 24, (p->hit > 0.35f || p->k2 > 0.55f) ? PV_YD : PV_L, 0);
+
+    /* 2. Harmonic interval arcs connecting the actual sounding chord notes */
     for (i = 0; i < nn - 1; i++) {
         float x1 = noteX[sn[i]], x2 = noteX[sn[i + 1]], rx = fm_maxf(4.0f, fm_fabsf(x2 - x1) * 0.5f);
-        uint16_t aCol = (i == 0 && p->k4 > 0.35f) ? PV_G : (p->age < 0.18f ? PV_W_C : (p->hit > 0.12f ? PV_Y : PV_YD));
-        pv_ell((x1 + x2) * 0.5f, 82.0f, rx, fm_minf(28.0f, 7.0f + rx * 0.30f + p->hit * 5.0f + arcPop), aCol, 0);
+        uint16_t aCol = ((sn[i] == rootKey || sn[i + 1] == rootKey) && p->k4 > 0.25f) ? PV_G
+                      : (p->age < 0.18f ? PV_W_C : (p->hit > 0.12f ? PV_Y : PV_YD));
+        pv_ell((x1 + x2) * 0.5f, 82.0f, rx, fm_minf(26.0f, 6.0f + rx * 0.28f + p->hit * 4.5f + arcPop), aCol, 0);
     }
-    /* 3D physical synth keybed: wood end-cheeks, front rail, and bevelled 3D white/black keys */
+
+    /* 3. 3-octave (36-key, C..B x 3) 3D physical synth keybed: wood end-cheeks & bevelled 3D keys */
     pv_rect(8, 82, 224, 68, PV_BG);
     pv_fillbox(9, 82, 5, 65, PV_BG, PV_YD);
-    pv_fillbox(224, 82, 5, 65, PV_BG, PV_YD);
-    pv_line(14, 82, 224, 82, PV_D);
+    pv_fillbox(225, 82, 5, 65, PV_BG, PV_YD);
+    pv_line(14, 82, 225, 82, PV_D);
     for (pass = 0; pass < 2; pass++) {
         wi = 0;
-        for (s = 0; s < 24; s++) {
+        for (s = 0; s < 36; s++) {
             int blk = (int)((BLK_MASK >> (s % 12)) & 1u);
             if (!blk && pass == 1) { wi++; continue; }
             if (blk && pass == 0) continue;
             {
-                int on = (int)((mask >> s) & 1u), isG = (on && s == notes[0] && p->k4 > 0.25f);
+                int on = (int)((mask >> s) & 1ull);
+                int isG = (on && s == rootKey && p->k4 > 0.12f);
                 int32_t press = (on && p->hit > 0.15f) ? 3 : 0;
                 if (!blk) {
-                    int32_t x = 14 + wi * 15;
+                    int32_t x = 15 + wi * 10;
                     int32_t topH = 51 + press;
                     uint16_t edge = on ? (isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y)) : PV_D;
                     uint16_t lip  = on ? (isG ? PV_GD : PV_YD) : PV_L;
-                    /* Top horizontal key face */
-                    pv_fillbox(x, 84, 14, topH, on ? (isG ? PV_GF : PV_YF) : PV_BG, edge);
-                    /* 3D front vertical key lip (compresses down when key is pressed!) */
-                    pv_fillbox(x, 84 + topH - 1, 14, 9 - press, PV_BG, lip);
-                    if (on) pv_rect(x + 3, 128 + press, 8, 4, isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y));
+                    pv_fillbox(x, 84, 9, topH, on ? (isG ? PV_GF : PV_YF) : PV_BG, edge);
+                    pv_fillbox(x, 84 + topH - 1, 9, 9 - press, PV_BG, lip);
+                    if (on) pv_rect(x + 2, 128 + press, 5, 4, isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y));
                     wi++;
                 } else {
-                    int32_t bx = 14 + wi * 15 - 5;
+                    int32_t bx = 15 + wi * 10 - 3;
                     int32_t topH = 27 + press;
                     uint16_t fill = on ? (isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y)) : PV_BG;
-                    /* Right cast shadow on adjacent white key */
-                    pv_line(bx + 9, 86, bx + 9, 86 + topH + 4, PV_L);
-                    /* Raised 3D black key top face + sloped front bevel */
-                    pv_fillbox(bx, 84, 9, topH, fill, on ? PV_W_C : PV_GR);
-                    pv_fillbox(bx, 84 + topH - 1, 9, 7 - press, PV_BG, on ? (isG ? PV_GD : PV_YD) : PV_D);
-                    pv_line(bx + 1, 84 + topH + 1, bx + 7, 84 + topH + 1, on ? PV_YD : PV_L);
+                    pv_line(bx + 6, 86, bx + 6, 86 + topH + 3, PV_L);
+                    pv_fillbox(bx, 84, 6, topH, fill, on ? PV_W_C : PV_GR);
+                    pv_fillbox(bx, 84 + topH - 1, 6, 6 - press, PV_BG, on ? (isG ? PV_GD : PV_YD) : PV_D);
                 }
             }
         }
     }
     /* Front wooden keybed lip rail under the keys */
-    pv_fillbox(9, 143, 220, 4, PV_BG, PV_YD);
-    pv_line(10, 143, 228, 143, PV_Y);
+    pv_fillbox(9, 143, 221, 4, PV_BG, PV_YD);
+    pv_line(10, 143, 229, 143, PV_Y);
 }
 
 /* ===================================================== 10. PLAITY NOISE === */
@@ -2540,10 +2574,16 @@ static void draw_plaity_viz(int algo)
     else pv_hit_env *= (1.0f - fm_clampf(dt * 2.8f, 0.0f, 0.5f));
     if (pv_hit_env < 0.005f) pv_hit_env = 0.0f;
 
+    if (eng == PLAITS_CHORD) {
+        sel_preview_follow_mod(now);
+        if (sel_preview_dirty || sel_prev_algo != (uint8_t)algo) sel_render_preview();
+    }
     sel_osc_k_now(k);
     for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
-    sel_preview_dirty = 0;
-    sel_prev_at = now;
+    if (eng != PLAITS_CHORD) {
+        sel_preview_dirty = 0;
+        sel_prev_at = now;
+    }
 
     for (i = 0; i < 3; i++) {
         pv_tk[i] += dt * k[i];
