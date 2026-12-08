@@ -744,13 +744,13 @@ expect arp_mode 3
 wait 1550
 shot raintree_broad_oak.png
 
-# RAINTREE: SELECT now picks+regrows the topology (was PRESET); K1-4 (Speed/Centre/Spread/Bend) unchanged.
+# RAINTREE: ALGORITHM (KA) picks+regrows the topology (SELECT disabled); K1-4 (Speed/Centre/Spread/Bend) unchanged.
 # Screenshot a couple more topologies, crank Speed up (K1) for a fast test, hold a few notes, and confirm a
 # branch actually excites (visibly "vibrates") from a real note-fire.
-turn SELECT 2
+turn ALGO 2
 wait 1550
 shot raintree_tall_conifer.png
-turn SELECT 2
+turn ALGO 2
 wait 1550
 shot raintree_weeping_willow.png
 turn K1 10

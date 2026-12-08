@@ -77,7 +77,7 @@ Switching between active Arp modes preserves your currently held/latched notes; 
 
 - **`ARP`:** Classic arpeggiator with auto-scaled pitch display (`K1` Subdiv, `K2` Octaves, `K3` Gate, `K4` Direction, `SELECT` Hold).
 - **`TURING`:** 64-step mutating shift-register sequencer with an adaptive `4×4` / `8×4` / `8×8` bit grid (`SELECT` Length `1–64`, `K1` Prob with sub-1% sensitivity down to `0.1%` near `LOCK` and `x2 LOCK`, `K2` Accent, `K3` Legato, `K4` Range).
-- **`RAINTREE`:** Space-colonization branching tree arpeggiator (`K1` Speed, `K2` Centre, `K3` Spread, `K4` Bend, `SELECT` or `ALGORITHM` Topology).
+- **`RAINTREE`:** Space-colonization branching tree arpeggiator (`K1` Speed, `K2` Centre, `K3` Spread, `K4` Bend, `ALGORITHM` Topology).
 - **`MARBLY`:** 64-step Deja Vu cluster gates + Beta pitch shaper with a single continuous marble wheel that stretches into a conveyor belt for lengths `17–64` & chromatic intake display (`SELECT` Gate Length `1–64`, `ALGORITHM` Note Length — **`SYNC`** at `0` resets notes with gates every loop, or **`1–64`** for independent polyrhythmic note loops — `K1` Gates, `K2` Deja Vu with fine 1% resolution around the `LOCK` notch, `K3` Bias, `K4` Spread with fine low-end taper).
 - **`DRONE`:** Latches the latest held note/chord (up to 4 notes in Poly, 3 on capped engines) and runs a second 64-step Warbly/Marbly modulator (`SELECT` Length `1–64`, `K1` Rate, `K2` Deja Vu, `K3` Dest, `K4` Depth with fine low-end taper).
 

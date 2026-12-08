@@ -1327,13 +1327,6 @@ static int input_arp(uint32_t k, int32_t e)
             tm_set_length(&arp.tm, arp.tm_length);
             plat_unlock(f);
             touch_param("LENGTH");
-        } else if (arp.mode == ARP_RAINTREE) {
-            int32_t d = list_step_delta("TREE", LIST_RTTOPO, e);
-            if (d) {
-                int topo = step_enum(arp.rt_topology, d, N_RT_TOPOLOGY);
-                arp_raintree_grow(&arp, topo); /* a new tree from a fresh seed, every pick */
-                rt_grow_t0 = 0;
-            }
         } else if (arp.mode == ARP_MARBLES) {
             uint32_t f = plat_lock();
             marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)arp.mb.length + e, 1, MARBLES_MAX_LEN));
@@ -4235,7 +4228,6 @@ static void draw_arp_screen(void)
         float hz = 0.25f * fm_exp2f(fm_clampf(arp.rt_speed, 0.0f, 1.0f) * 6.9f);
         int32_t bend_c = (int32_t)(fm_clampf(arp.rt_bend, 0.0f, 1.0f) * 200.0f + 0.5f);
         draw_raintree(); /* first: the knobs and labels sit over the tree */
-        select_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         algo_knob("TREE", (float)arp.rt_topology / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         if (hz < 0.995f) {
             int32_t c = (int32_t)(hz * 100.0f + 0.5f);
