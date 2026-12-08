@@ -5804,18 +5804,10 @@ static void fmt_pitch_st_f(char *t, float st)
 static void draw_cloudy_tex_knob(int32_t col, float tex)
 {
     char t[16];
-    if (tex > 0.75f) {
-        itoa_dec((int32_t)((tex - 0.75f) * 400.0f + 0.5f), t);
-        str_append(t, "% DIFF");
-    } else if (tex < 0.35f) {
-        str_set(t, "LP ");
-        { char n[8]; itoa_dec((int32_t)(tex / 0.375f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
-    } else if (tex > 0.42f) {
-        str_set(t, "HP ");
-        { char n[8]; itoa_dec((int32_t)((tex - 0.375f) / 0.375f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
-    } else {
-        str_set(t, "FLAT");
-    }
+    if (tex > 0.75f) sel_pfx_int(t, 0, (int32_t)((tex - 0.75f) * 400.0f + 0.5f), "% DIFF");
+    else if (tex < 0.35f) sel_pfx_int(t, "LP ", (int32_t)(tex / 0.375f * 100.0f + 0.5f), "%");
+    else if (tex > 0.42f) sel_pfx_int(t, "HP ", (int32_t)((tex - 0.375f) / 0.375f * 100.0f + 0.5f), "%");
+    else str_set(t, "FLAT");
     knob(col, "TEXTURE", tex, t);
 }
 static void draw_cloudy_stretch_knobs(int slot)
@@ -5850,30 +5842,20 @@ static void draw_cloudy_spectral_knobs(int slot)
 {
     char t[16];
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
-    int32_t tex_slot = 1 + (int32_t)(k0 * 5.0f + 0.5f);
-    if (tex_slot > 6) tex_slot = 6;
-    str_set(t, "TEX ");
-    { char n[4]; itoa_dec(tex_slot, n); str_append(t, n); }
+    int32_t tex_slot = clampi(1 + (int32_t)(k0 * 5.0f + 0.5f), 1, 6);
+    sel_pfx_int(t, "TEX ", tex_slot, 0);
     knob(0, "POSITION", k0, t);
     {
         int32_t w = (int32_t)((k1 - 0.5f) * 200.0f);
         if (w > -5 && w < 5) str_set(t, "FLAT");
-        else { if (w > 0) { t[0] = '+'; itoa_dec(w, t + 1); } else itoa_dec(w, t); str_append(t, "%"); }
+        else sel_pfx_int(t, w > 0 ? "+" : 0, w, "%");
         knob(1, "WARP", k1, t);
     }
     knob_pct(2, "DENSITY", k2);
-    {
-        if (k3 < 0.48f) {
-            str_set(t, "Q ");
-            { char n[8]; itoa_dec((int32_t)((0.48f - k3) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
-        } else if (k3 > 0.52f) {
-            str_set(t, "F ");
-            { char n[8]; itoa_dec((int32_t)((k3 - 0.52f) / 0.48f * 100.0f + 0.5f), n); str_append(t, n); str_append(t, "%"); }
-        } else {
-            str_set(t, "CLEAN");
-        }
-        knob(3, "TEXTURE", k3, t);
-    }
+    if (k3 < 0.48f) sel_pfx_int(t, "Q ", (int32_t)((0.48f - k3) / 0.48f * 100.0f + 0.5f), "%");
+    else if (k3 > 0.52f) sel_pfx_int(t, "F ", (int32_t)((k3 - 0.52f) / 0.48f * 100.0f + 0.5f), "%");
+    else str_set(t, "CLEAN");
+    knob(3, "TEXTURE", k3, t);
 }
 
 static void fmt_hz_short(char *t, float hz)

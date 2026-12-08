@@ -945,11 +945,23 @@ static PV_NOINLINE void pv_modal_ring(const pv_modal_p_t *mp, float u, float rSc
 static void pv_modal(const pv_ctx_t *p)
 {
     enum { N_RIM = 36, M_SIL = 12, N_ARC = 20 };
+    /* BRIGHT luster tiers: [0]=matte dark (0..25%), [1]=satin bronze (25..72%), [2]=gleaming metal (72..100%)
+     * cols: fill, spec_mer, flank_mer, front_rib, mid_rib, sil/lip, rim */
+    static const uint16_t MPAL[3][7] = {
+        { RGB(10, 8, 5),   RGB(74, 74, 82), RGB(34, 34, 40), RGB(74, 74, 82), RGB(34, 34, 40), RGB(74, 74, 82), PV_YD  },
+        { PV_FILL,         PV_Y,            RGB(74, 74, 82), PV_Y,            RGB(74, 74, 82), PV_YD,           PV_Y   },
+        { RGB(38, 28, 12), PV_W_C,          PV_YD,           PV_W_C,          PV_YD,           PV_Y,            PV_W_C },
+    };
     pv_modal_p_t mp;
-    float sz = 1.00f + p->k1 * 0.12f;
+    float br = p->k1;
+    int bt = br > 0.72f ? 2 : (br > 0.25f ? 1 : 0);
+    const uint16_t *mpal = MPAL[bt];
+    float sz = 0.62f + p->k2 * 0.50f; /* DECAY -> physical size: compact block (0%) .. full-canvas resonator (100%) */
     float pivot, yaw, roll;
     float energy = (0.14f + p->k2 * 0.50f) * (0.22f + p->hit * 1.55f);
-    float fuzz = energy * (5.0f + p->k1 * 2.2f);
+    float fuzz = energy * (4.8f + br * 2.2f);
+    int n_mer = 1 + bt * 2;
+    int n_hoops = 2 + (int)(br * 4.5f);
     int16_t rimX[N_RIM], rimY[N_RIM];
     int16_t s1X[M_SIL + 1], s1Y[M_SIL + 1], s2X[M_SIL + 1], s2Y[M_SIL + 1];
     int16_t arcX[N_ARC + 1], arcY[N_ARC + 1];
@@ -1037,80 +1049,75 @@ static void pv_modal(const pv_ctx_t *p)
 
     /* 1. Pure Ghost Blur (zero particles) behind crisp hidden-line solid */
     {
+        int hit_hi = (p->hit > 0.35f), aux_on = (p->k4 > 0.35f);
         int layers = p->hit > 0.20f ? 4 : 3;
-        int grn = (p->k4 > 0.35f), hot = (p->hit > 0.35f);
-        pv_blur_poly_ex(s1X, s1Y, M_SIL + 1, 0, p->t, fuzz, layers, grn, hot, 0);
-        pv_blur_poly_ex(s2X, s2Y, M_SIL + 1, 0, p->t + 0.4f, fuzz, layers, grn, hot, 0);
+        int hot = (hit_hi || bt == 2);
+        pv_blur_poly_ex(s1X, s1Y, M_SIL + 1, 0, p->t, fuzz, layers, aux_on, hot, 0);
+        pv_blur_poly_ex(s2X, s2Y, M_SIL + 1, 0, p->t + 0.4f, fuzz, layers, aux_on, hot, 0);
         pv_blur_poly_ex(arcX, arcY, N_ARC + 1, 0, p->t + 0.8f, fuzz * 0.8f, layers - 1, 0, hot, 0);
-        pv_blur_poly_ex(rimX, rimY, N_RIM, 1, p->t, fuzz, layers, grn, hot, 0);
-    }
+        pv_blur_poly_ex(rimX, rimY, N_RIM, 1, p->t, fuzz, layers, aux_on, hot, 0);
 
-    /* 2. Opaque warm-dark sculpted body fill (exterior silhouette) */
-    for (j = 0; j <= M_SIL; j++) { bodyX[bn] = s1X[j]; bodyY[bn] = s1Y[j]; bn++; }
-    if (!revArc) {
-        for (j = 0; j <= N_ARC; j++) { bodyX[bn] = arcX[j]; bodyY[bn] = arcY[j]; bn++; }
-    } else {
-        for (j = N_ARC; j >= 0; j--) { bodyX[bn] = arcX[j]; bodyY[bn] = arcY[j]; bn++; }
-    }
-    for (j = M_SIL; j >= 0; j--) { bodyX[bn] = s2X[j]; bodyY[bn] = s2Y[j]; bn++; }
-    pv_fill_poly(bodyX, bodyY, bn, PV_FILL, PV_FILL);
-
-    /* 3. Longitudinal 3D surface meridians (wood grain / brushed brass flutes) along front hemisphere */
-    for (r = 1; r <= 3; r++) {
-        float th = mp.frontA + mp.frontSpan * ((float)r * 0.25f);
-        uint16_t mCol = (r == 2) ? (p->hit > 0.38f ? PV_YD : PV_D) : PV_L;
-        pv_p3_t prev = pv_modal_pt(&mp, 0.0f, th, 1.0f);
-        for (j = 1; j <= M_SIL; j++) {
-            pv_p3_t cur = pv_modal_pt(&mp, (float)j * (1.0f / (float)M_SIL), th, 1.0f);
-            pv_linef(prev.x, prev.y, cur.x, cur.y, mCol);
-            prev = cur;
+        /* 2. Opaque sculpted body fill (brightness shifts matte dark -> satin bronze -> warm sunlit brass) */
+        for (j = 0; j <= M_SIL; j++) { bodyX[bn] = s1X[j]; bodyY[bn] = s1Y[j]; bn++; }
+        if (!revArc) {
+            for (j = 0; j <= N_ARC; j++) { bodyX[bn] = arcX[j]; bodyY[bn] = arcY[j]; bn++; }
+        } else {
+            for (j = N_ARC; j >= 0; j--) { bodyX[bn] = arcX[j]; bodyY[bn] = arcY[j]; bn++; }
         }
-    }
+        for (j = M_SIL; j >= 0; j--) { bodyX[bn] = s2X[j]; bodyY[bn] = s2Y[j]; bn++; }
+        pv_fill_poly(bodyX, bodyY, bn, mpal[0], mpal[0]);
 
-    /* 4. Five exact silhouette-to-silhouette front contour hoops (zero back-face wrap) */
-    for (r = 1; r <= 5; r++) {
-        float u = (float)r * (1.0f / 6.0f);
-        uint16_t ribCol = (r == 1 && p->hit > 0.35f) ? PV_Y
-                        : (r <= 2 ? (p->hit > 0.18f ? PV_YD : PV_D)
-                                  : (r <= 4 ? PV_D : PV_L));
-        pv_modal_ring(&mp, u, 1.0f, ribCol, 1);
-    }
-
-    /* 5. Crisp solid edges, dark hollow mouth fill & thick bevelled physical wall lip */
-    {
-        uint16_t silCol = p->hit > 0.38f ? PV_Y : PV_YD;
-        uint16_t rCol = (p->hit > 0.28f || p->k1 > 0.80f) ? PV_W_C
-                      : ((p->k4 > 0.35f && p->hit > 0.14f) ? PV_G : PV_Y);
-        uint16_t lipCol = p->hit > 0.40f ? (p->k4 > 0.35f ? PV_G : PV_Y) : PV_YD;
-        pv_poly(s1X, s1Y, M_SIL + 1, silCol, 0);
-        pv_poly(s2X, s2Y, M_SIL + 1, silCol, 0);
-        pv_poly(arcX, arcY, N_ARC + 1, PV_D, 0);
-        pv_fill_poly(rimX, rimY, N_RIM, PV_BG, rCol);
-        pv_modal_ring(&mp, 0.0f, 0.92f, lipCol, 0);
-    }
-
-    /* 6. Material-specific interior acoustic detail (mouth-clipped for true 3D occlusion!) */
-    if (mp.u3 > 0.08f) {
-        /* Open hollow singing bowl: recessed lathe-turned interior rings visible inside the open mouth */
-        for (r = 1; r <= 3; r++)
-            pv_modal_ring(&mp, (float)r * 0.11f * mp.u3, 0.91f - (float)r * 0.04f,
-                          (r == 1 && p->hit > 0.35f) ? PV_YD : (r == 1 ? PV_D : PV_L), 2);
-    } else if (mp.u2 > 0.30f) {
-        /* Frame drum / membrane: concentric tensioned drumhead resonance rings pulsing with strike */
-        float pulse = p->hit * 0.045f;
-        for (r = 0; r < 3; r++) {
-            uint16_t c = r == 0 ? ((p->k4 > 0.35f) ? PV_GD : (p->hit > 0.35f ? PV_Y : PV_YD))
-                                : (r == 1 ? (p->hit > 0.35f ? PV_YD : PV_D) : PV_L);
-            pv_modal_ring(&mp, 0.0f, 0.74f - (float)r * 0.25f + pulse * (1.0f - (float)r * 0.3f), c, 0);
+        /* 3. Longitudinal 3D surface flutes & specular sheen streaks (density & luster driven by BRIGHT) */
+        for (r = 1; r <= n_mer; r++) {
+            float th = mp.frontA + mp.frontSpan * ((float)r / (float)(n_mer + 1));
+            uint16_t mCol = (r == bt + 1) ? ((bt == 1 && !hit_hi) ? PV_YD : mpal[1]) : mpal[2];
+            pv_p3_t prev = pv_modal_pt(&mp, 0.0f, th, 1.0f);
+            for (j = 1; j <= M_SIL; j++) {
+                pv_p3_t cur = pv_modal_pt(&mp, (float)j * (1.0f / (float)M_SIL), th, 1.0f);
+                pv_linef(prev.x, prev.y, cur.x, cur.y, mCol);
+                prev = cur;
+            }
         }
-    } else if (mp.u1 > 0.35f) {
-        /* Hollow resonator tube: recessed acoustic bore rings receding inside the open pipe mouth */
-        for (r = 1; r <= 3; r++)
-            pv_modal_ring(&mp, (float)r * 0.08f, 0.90f, r == 1 ? PV_D : PV_L, 2);
-    } else {
-        /* Solid marimba hardwood bar: concentric end-grain rings on the struck cross-section */
-        pv_modal_ring(&mp, 0.0f, 0.68f, PV_D, 0);
-        pv_modal_ring(&mp, 0.0f, 0.38f, PV_L, 0);
+
+        /* 4. Exact silhouette-to-silhouette front contour hoops (2 sparse matte -> 6 bright metallic ribs) */
+        for (r = 1; r <= n_hoops; r++) {
+            float u = (float)r / (float)(n_hoops + 1);
+            uint16_t ribCol = (r == 1 && hot) ? mpal[3]
+                            : (r <= 2 ? (layers == 4 ? PV_YD : mpal[4]) : (bt == 2 ? PV_D : PV_L));
+            pv_modal_ring(&mp, u, 1.0f, ribCol, 1);
+        }
+
+        /* 5. Crisp solid edges, dark hollow mouth fill & thick bevelled physical wall lip */
+        {
+            uint16_t silCol = hit_hi ? PV_Y : mpal[5];
+            uint16_t rCol = hit_hi ? PV_W_C : ((aux_on && layers == 4) ? PV_G : mpal[6]);
+            uint16_t lipCol = hit_hi ? (aux_on ? PV_G : mpal[3]) : mpal[5];
+            pv_poly(s1X, s1Y, M_SIL + 1, silCol, 0);
+            pv_poly(s2X, s2Y, M_SIL + 1, silCol, 0);
+            pv_poly(arcX, arcY, N_ARC + 1, bt == 2 ? PV_YD : PV_D, 0);
+            pv_fill_poly(rimX, rimY, N_RIM, PV_BG, rCol);
+            pv_modal_ring(&mp, 0.0f, 0.92f, lipCol, 0);
+        }
+
+        /* 6. Material-specific interior acoustic detail (mouth-clipped for true 3D occlusion!) */
+        if (mp.u3 > 0.08f) {
+            for (r = 1; r <= 3; r++)
+                pv_modal_ring(&mp, (float)r * 0.11f * mp.u3, 0.91f - (float)r * 0.04f,
+                              (r == 1 && hit_hi) ? PV_YD : (r == 1 ? PV_D : PV_L), 2);
+        } else if (mp.u2 > 0.30f) {
+            float pulse = p->hit * 0.045f;
+            for (r = 0; r < 3; r++) {
+                uint16_t c = r == 0 ? (aux_on ? PV_GD : (hit_hi ? PV_Y : PV_YD))
+                                    : (r == 1 ? (hit_hi ? PV_YD : PV_D) : PV_L);
+                pv_modal_ring(&mp, 0.0f, 0.74f - (float)r * 0.25f + pulse * (1.0f - (float)r * 0.3f), c, 0);
+            }
+        } else if (mp.u1 > 0.35f) {
+            for (r = 1; r <= 3; r++)
+                pv_modal_ring(&mp, (float)r * 0.08f, 0.90f, r == 1 ? PV_D : PV_L, 2);
+        } else {
+            pv_modal_ring(&mp, 0.0f, 0.68f, PV_D, 0);
+            pv_modal_ring(&mp, 0.0f, 0.38f, PV_L, 0);
+        }
     }
 }
 
