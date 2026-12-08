@@ -14,6 +14,15 @@ static ARP_NOINLINE float arp_log2f(float x) { return fm_log2f(x); }
 #define fm_exp2f arp_exp2f
 #define fm_log2f arp_log2f
 
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define ARP_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef ARP_MINSIZE
+#define ARP_MINSIZE
+#endif
+
 /* Quarter-note fractions for ARP's K1 (1/4, 1/8, 1/16, 1/8 triplet), stored as precomputed reciprocals
  * 1 / (qn * 60 * 44100) so arp_tick_sample uses one multiply and zero per-sample float divides. */
 static const float SUBDIV_INV_S[N_ARPSUBDIV] = {
@@ -23,7 +32,7 @@ static const float SUBDIV_INV_S[N_ARPSUBDIV] = {
     1.0f / ((1.0f / 3.0f) * 60.0f * 44100.0f)
 };
 
-void arp_init(arp_t *a)
+ARP_MINSIZE void arp_init(arp_t *a)
 {
     int i;
     a->mode = ARP_TURING;
@@ -74,7 +83,7 @@ static void drone_release(arp_t *a, voice_t v[POLY])
  * up to voice_max_poly() in POLY x4, else 1. A fresh press (or the sequencer's next step) replaces them; what
  * changes is retriggered, what stays keeps sounding. Its modulator is app.c's (drone_process). Checked every
  * 32 samples (0.7 ms). */
-static void arp_drone_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
+static ARP_NOINLINE ARP_MINSIZE void arp_drone_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
 {
     int8_t want[POLY];
     int n = p->voice_mode == VMODE_POLY ? voice_max_poly(p->osc_algo) : 1, k = 0, i, j;
@@ -175,7 +184,7 @@ void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note)
 
 /* Atomically replace the arp's held pool with a sequencer step's notes (empty step clears & silences cleanly
  * without resetting the arp's step clock/register groove across non-empty steps). */
-void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, int count)
+ARP_MINSIZE void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, int count)
 {
     int i;
     held_clear(a);
@@ -246,7 +255,7 @@ int arp_held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
     return held_sorted(a, out);
 }
 
-void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
+ARP_MINSIZE void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
 {
     int i;
     uint8_t prev = a->mode;
@@ -342,7 +351,7 @@ void arp_note_key(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_m
     arp_note_in_ex(a, v, note, on, now_ms, 1);
 }
 
-void arp_panic(arp_t *a, voice_t v[POLY])
+ARP_MINSIZE void arp_panic(arp_t *a, voice_t v[POLY])
 {
     int i;
     if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; }
@@ -445,7 +454,7 @@ static ARP_NOINLINE void rt_seed_point(const rt_topology_t *t, uint32_t *rng, fl
     *px = 0.0f; *py = (t->shape == RT_SHAPE_CONE) ? t->p0 : t->p1;
 }
 
-void arp_raintree_grow(arp_t *a, int topology)
+ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
 {
     const rt_topology_t *t = &RT_TOPO[topology % N_RT_TOPOLOGY];
     int n_points = t->n_points > RT_MAX_POINTS ? RT_MAX_POINTS : t->n_points;
@@ -597,7 +606,7 @@ static ARP_NOINLINE int rt_pick_weighted(arp_t *a, int live)
     return chosen;
 }
 
-static ARP_NOINLINE void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_ms,
+static ARP_NOINLINE ARP_MINSIZE void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_ms,
                            const int8_t *sorted, int n, int chosen, int live,
                            float ylo, float yhi, float speed_hz,
                            float eff_centre, float eff_spread, float eff_bend,
@@ -655,7 +664,7 @@ static ARP_NOINLINE void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_
     }
 }
 
-static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
+static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
 {
     int i, n, chosen = 0, live, topo;
     int8_t sorted[ARP_MAX_HELD];
@@ -909,7 +918,7 @@ static void marbles_preroll_next(marbles_t *m, float eff_gates, float eff_dejavu
     m->next_ready = 1;
 }
 
-static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_t sub_idx,
+static ARP_MINSIZE void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_t sub_idx,
                              float u_note, float gate_samples, uint32_t now_ms, const mod_t *mod)
 {
     marbles_t *m = &a->mb;
@@ -951,7 +960,7 @@ static void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step_pos, uint8_
     m->gate_samples_left = gate_samples;
 }
 
-static void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
+static ARP_NOINLINE ARP_MINSIZE void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
 {
     static const float MB_INV_STEP = 1.0f / (0.5f * 60.0f * 44100.0f); /* 1/8-note step reciprocal */
     marbles_t *m = &a->mb;
@@ -1156,7 +1165,7 @@ static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n, const mod_t 
     return (int8_t)note_i;
 }
 
-void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
+ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
 {
     float eff_gate;
     int eff_subdiv;

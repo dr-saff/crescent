@@ -331,11 +331,13 @@ static PV_NOINLINE void pv_draw_saw(float cx, float cy, float R, int teeth, floa
         px = x2; py = y2;
     }
     pv_line(px, py, fx, fy, col);
+    pv_circ(cx, cy, R * 0.78f, PV_L, 0);
     pv_circ(cx, cy, R * 0.68f, PV_YD, 0);
     for (i = 0; i < 4; i++) {
         float a = ang + (float)i * (FM_PI * 0.5f), ca = pv_cos(a), sa = pv_sin(a);
         pv_linef(cx + ca * R * 0.28f, cy + sa * R * 0.28f, cx + ca * R * 0.62f, cy + sa * R * 0.62f, PV_D);
     }
+    pv_circ(cx + 1.0f, cy + 1.0f, R * 0.22f, PV_L, 0);
     pv_circ(cx, cy, R * 0.22f, PV_YD, 1);
     pv_circ(cx, cy, R * 0.22f, hot ? PV_W_C : PV_Y, 0);
     pv_circ(cx, cy, R * 0.09f, PV_BG, 1);
@@ -343,16 +345,15 @@ static PV_NOINLINE void pv_draw_saw(float cx, float cy, float R, int teeth, floa
 
 static void pv_virt_an(const pv_ctx_t *p)
 {
-    const float woodY = 116.0f;
+    static const int16_t PLANK_X[4] = {24, 216, 228, 12};
+    static const int16_t PLANK_Y[4] = {110, 110, 121, 121};
+    const float woodY = 114.0f;
     float r[2], cy[2];
     static const float BX[2] = {60.0f, 180.0f};
     int i, ns;
     /* HARM (k3) scales secondary blade radius; TIMBRE (k1) & MORPH (k2) drive blade teeth, spin & bridge wave */
     r[0] = 28.0f + p->k1 * 7.0f + p->hit * 1.5f;
     r[1] = 16.0f + p->k3 * 22.0f + p->hit * 1.5f;
-    pv_rect(12, 132, 216, 6, PV_L);
-    pv_line(12, 132, 228, 132, PV_GR);
-    for (i = 20; i < 224; i += 14) pv_rect(i, 134, 4, 2, PV_D);
     for (i = 0; i < 2; i++) {
         int32_t iy;
         int teeth = (i ? 6 : 8) + pv_irnd(i ? (p->k3 * 14.0f + p->k1 * 6.0f) : (p->k1 * 14.0f));
@@ -370,11 +371,24 @@ static void pv_virt_an(const pv_ctx_t *p)
         }
         pv_draw_saw(BX[i], cy[i], r[i], teeth, tdepth, skew, ang, i ? PV_W_C : PV_Y, p->hit > 0.30f);
     }
-    pv_fillbox(14, 116, 212, 14, PV_BG, PV_GR);
-    for (i = 21; i < 226; i += 7) pv_line(i, 117, i, 128, PV_YF);
-    pv_line(14, 116, 226, 116, p->hit > 0.35f ? PV_Y : PV_YD);
-    pv_rect(58, 116, 4, 4, p->hit > 0.25f ? PV_W_C : PV_Y);
-    pv_rect(178, 116, 4, 4, p->k4 > 0.25f ? PV_G : (p->hit > 0.25f ? PV_W_C : PV_Y));
+    /* 3D perspective horizontal wood plank + recessed saw kerf grooves + bevelled workbench apron */
+    pv_fill_poly(PLANK_X, PLANK_Y, 4, PV_BG, PV_YD);
+    pv_line(20, 114, 220, 114, PV_YF);
+    pv_line(16, 118, 224, 118, PV_YF);
+    pv_fillbox(12, 121, 217, 10, PV_BG, PV_YD);
+    pv_line(12, 121, 228, 121, p->hit > 0.35f ? PV_W_C : PV_Y);
+    for (i = 21; i < 224; i += 10) pv_line(i, 123, i, 129, PV_YF);
+    pv_line(15, 125, 225, 125, PV_L);
+    pv_rect(10, 132, 220, 6, PV_L);
+    pv_line(10, 132, 230, 132, PV_GR);
+    for (i = 20; i < 224; i += 14) pv_rect(i, 134, 4, 2, PV_D);
+    /* Glowing saw kerf slots cutting into the 3D top deck */
+    pv_line(59, 111, 58, 119, p->hit > 0.25f ? PV_W_C : PV_Y);
+    pv_line(61, 111, 61, 119, PV_YD);
+    pv_rect(58, 117, 4, 4, p->hit > 0.25f ? PV_W_C : PV_Y);
+    pv_line(179, 111, 178, 119, p->k4 > 0.25f ? PV_G : (p->hit > 0.25f ? PV_W_C : PV_Y));
+    pv_line(181, 111, 181, 119, PV_YD);
+    pv_rect(178, 117, 4, 4, p->k4 > 0.25f ? PV_G : (p->hit > 0.25f ? PV_W_C : PV_Y));
     {
         float wx0 = BX[0] + r[0] * 0.42f, wx1 = BX[1] - r[1] * 0.42f;
         float pw = 0.08f + p->k1 * 0.84f; /* TIMBRE: bold pulse-width sweep */
@@ -458,19 +472,46 @@ static void pv_wavshp(const pv_ctx_t *p)
 /* ========================================================= 2. PLAITY FM === */
 static PV_NOINLINE void pv_dish(float x, float y, float dir, float tilt, float sc, uint16_t col, int hot, float *fx, float *fy)
 {
-    int16_t xs[15], ys[15];
+    int16_t xs[15], ys[15], rx[21], ry[21];
     int i;
     float ct = pv_cos(tilt), st = pv_sin(tilt);
-    pv_linef(x - dir * 2.0f, y + 4.0f, x - dir * 10.0f, y + 41.0f, PV_D);
-    pv_linef(x - dir * 2.0f, y + 4.0f, x + dir * 7.0f,  y + 41.0f, PV_D);
-    pv_linef(x - dir * 7.0f, y + 34.0f, x + dir * 4.0f, y + 34.0f, PV_L);
-    pv_rect(pv_irnd(x) - 9, pv_irnd(y) + 40, 18, 2, PV_GR);
+    float mcx = x + dir * (12.5f * sc * ct), mcy = y + (12.5f * sc * st);
+    /* 3D 3-leg tripod stand on elliptical pedestal pad */
+    pv_ell(x - dir * 1.0f, y + 41.0f, 13.0f, 3.2f, PV_BG, 1);
+    pv_ell(x - dir * 1.0f, y + 41.0f, 13.0f, 3.2f, PV_GR, 0);
+    pv_linef(x - dir * 2.0f, y + 4.0f, x - dir * 2.0f, y + 38.0f, PV_L); /* rear depth leg */
+    pv_linef(x - dir * 2.0f, y + 4.0f, x - dir * 11.0f, y + 41.0f, PV_D);
+    pv_linef(x - dir * 2.0f, y + 4.0f, x + dir * 8.0f,  y + 41.0f, PV_D);
+    pv_linef(x - dir * 8.0f, y + 33.0f, x + dir * 5.0f, y + 33.0f, PV_L);
+    /* Parabolic rear dish silhouette */
     for (i = -7; i <= 7; i++) {
         float u = (float)i * (1.0f / 7.0f), lx = u * u * 12.5f * sc, ly = u * 26.0f * sc;
         xs[i + 7] = (int16_t)pv_irnd(x + dir * (lx * ct - ly * st));
         ys[i + 7] = (int16_t)pv_irnd(y + (lx * st + ly * ct));
     }
     pv_poly(xs, ys, 15, col, 0);
+    /* 3D elliptical dish mouth aperture + recessed inner reflector ring */
+    for (i = 0; i <= 20; i++) {
+        float a = (float)i * (FM_TWO_PI * 0.05f);
+        float lx = pv_cos(a) * 5.2f * sc, ly = pv_sin(a) * 26.0f * sc;
+        rx[i] = (int16_t)pv_irnd(mcx + dir * (lx * ct - ly * st));
+        ry[i] = (int16_t)pv_irnd(mcy + (lx * st + ly * ct));
+    }
+    pv_poly(rx, ry, 21, PV_D, 0);
+    /* Front half of elliptical dish rim lit brightly for 3D depth */
+    pv_poly(rx, ry, 6, col, 0);
+    pv_poly(rx + 15, ry + 15, 6, col, 0);
+    /* Inner recessed parabolic ring */
+    {
+        float icx = x + dir * (5.2f * sc * ct), icy = y + (5.2f * sc * st);
+        for (i = 0; i <= 16; i++) {
+            float a = (float)i * (FM_TWO_PI * 0.0625f);
+            float lx = pv_cos(a) * 2.6f * sc, ly = pv_sin(a) * 14.0f * sc;
+            rx[i] = (int16_t)pv_irnd(icx + dir * (lx * ct - ly * st));
+            ry[i] = (int16_t)pv_irnd(icy + (lx * st + ly * ct));
+        }
+        pv_poly(rx, ry, 17, PV_L, 0);
+    }
     pv_poly(xs, ys, 5, hot ? PV_W_C : PV_Y, 0);
     *fx = x + dir * (17.7f * sc * ct);
     *fy = y + (17.7f * sc * st);
@@ -547,53 +588,80 @@ static void pv_fm(const pv_ctx_t *p)
 }
 
 /* ====================================================== 3. PLAITY GRAIN === */
+/* Real 3D Optical Blown-Glass Hourglass: turned elliptical wood/brass caps, 4 perspective pillars,
+ * curved glass specular highlights, 3D elliptical sand meniscuses, and note-triggered grain cascade. */
 static void pv_grain(const pv_ctx_t *p)
 {
-    /* MORPH (k2): neck/hole width (2.5..16 px) + grain stream width; HARM (k3): bottom liquid/sand pool level */
-    float neck = 2.5f + p->k2 * 13.5f;
-    float poolU = 0.92f - p->k3 * 0.44f; /* u along lower bulb (0=neck at y=80, 1=base at y=140) */
-    float poolY = pv_lerp(80.0f, 140.0f, poolU);
-    float poolW = pv_lerp(neck, 40.0f, pv_pow(poolU, 0.72f)) - 2.5f;
+    /* MORPH (k2): neck/hole width (3..15 px) + grain stream width; HARM (k3): bottom sand/liquid pool level */
+    float neck = 3.0f + p->k2 * 12.0f;
+    float poolU = 0.88f - p->k3 * 0.42f; /* u along lower bulb (0=neck at y=83, 1=base at y=135) */
+    float poolY = pv_lerp(83.0f, 135.0f, poolU);
+    float poolW = pv_lerp(neck, 37.0f, pv_pow(poolU, 0.72f)) - 2.5f;
+    float topU = 0.34f + p->k3 * 0.28f;
+    float topY = pv_lerp(31.0f, 83.0f, topU);
+    float topW = pv_lerp(37.0f, neck, pv_pow(topU, 1.38f)) - 2.0f;
     int i, d, n;
     int16_t sx[4], sy[4], px[4], py[4];
-    pv_fillbox(64, 16, 112, 5, PV_YD, PV_Y);
-    pv_fillbox(64, 140, 112, 5, PV_YD, PV_Y);
-    for (i = 0; i < 2; i++) {
-        int32_t bx = i ? 168 : 72;
-        pv_line(bx, 21, bx, 140, PV_GR);
-        pv_circ((float)bx, 80.0f, 2.8f, PV_YD, 1);
-        pv_circ((float)bx, 27.0f, 1.8f, PV_Y, 1);
-        pv_circ((float)bx, 134.0f, 1.8f, PV_Y, 1);
-    }
-    /* Upper sand fill & lower liquid/grain pool (strictly inside glass walls) */
-    {
-        float topU = 0.34f + p->k3 * 0.28f;
-        float topY = pv_lerp(21.0f, 80.0f, topU);
-        float topW = pv_lerp(40.0f, neck, pv_pow(topU, 1.4f)) - 2.0f;
-        sx[0] = (int16_t)pv_irnd(PV_CX - topW); sx[1] = (int16_t)pv_irnd(PV_CX + topW);
-        sx[2] = (int16_t)pv_irnd(PV_CX + neck * 0.85f); sx[3] = (int16_t)pv_irnd(PV_CX - neck * 0.85f);
-        sy[0] = sy[1] = (int16_t)pv_irnd(topY); sy[2] = sy[3] = 79;
-        pv_fill_poly(sx, sy, 4, PV_YF, PV_YD);
 
-        px[0] = (int16_t)pv_irnd(PV_CX - poolW); px[1] = (int16_t)pv_irnd(PV_CX + poolW);
-        px[2] = (int16_t)pv_irnd(PV_CX + 38.0f); px[3] = (int16_t)pv_irnd(PV_CX - 38.0f);
-        py[0] = py[1] = (int16_t)pv_irnd(poolY); py[2] = py[3] = 139;
-        pv_fill_poly(px, py, 4, PV_YF, p->hit > 0.30f ? PV_Y : PV_YD);
+    /* 1. Rear perspective brass pillars (dimmer, slightly inset for 3D depth) */
+    for (i = 0; i < 2; i++) {
+        int32_t bx = i ? 162 : 78;
+        pv_line(bx, 25, bx, 135, PV_D);
+        pv_circ((float)bx, 83.0f, 2.0f, PV_L, 1);
     }
-    /* Hourglass glass walls drawn over fill */
+
+    /* 2. Bottom 3D elliptical turned-wood/brass plinth */
+    pv_ell(PV_CX, 141.0f, 56.0f, 9.0f, PV_BG, 1);
+    pv_ell(PV_CX, 141.0f, 56.0f, 9.0f, PV_YD, 0);
+    pv_rect(64, 135, 113, 6, PV_BG);
+    pv_line(64, 135, 64, 141, PV_YD);
+    pv_line(176, 135, 176, 141, PV_YD);
+    pv_ell(PV_CX, 135.0f, 56.0f, 9.0f, PV_BG, 1);
+    pv_ell(PV_CX, 135.0f, 56.0f, 9.0f, p->hit > 0.35f ? PV_W_C : PV_Y, 0);
+    pv_ell(PV_CX, 135.0f, 38.0f, 6.0f, PV_D, 0); /* recessed glass seating ring */
+
+    /* 3. Upper sand funnel & lower sand/grain pool with 3D elliptical meniscuses */
+    sx[0] = (int16_t)pv_irnd(PV_CX - topW); sx[1] = (int16_t)pv_irnd(PV_CX + topW);
+    sx[2] = (int16_t)pv_irnd(PV_CX + neck * 0.85f); sx[3] = (int16_t)pv_irnd(PV_CX - neck * 0.85f);
+    sy[0] = sy[1] = (int16_t)pv_irnd(topY); sy[2] = sy[3] = 82;
+    pv_fill_poly(sx, sy, 4, PV_YF, PV_YD);
+    pv_ell(PV_CX, topY, topW, fm_maxf(2.2f, topW * 0.19f), PV_YF, 1);
+    pv_ell(PV_CX, topY, topW, fm_maxf(2.2f, topW * 0.19f), PV_YD, 0);
+    if (topW > 8.0f) pv_ell(PV_CX, topY, topW * 0.35f, fm_maxf(1.2f, topW * 0.08f), PV_Y, 0);
+
+    px[0] = (int16_t)pv_irnd(PV_CX - poolW); px[1] = (int16_t)pv_irnd(PV_CX + poolW);
+    px[2] = (int16_t)pv_irnd(PV_CX + 35.0f); px[3] = (int16_t)pv_irnd(PV_CX - 35.0f);
+    py[0] = py[1] = (int16_t)pv_irnd(poolY); py[2] = py[3] = 134;
+    pv_fill_poly(px, py, 4, PV_YF, PV_YD);
+    pv_ell(PV_CX, 134.0f, 35.0f, 5.5f, PV_YF, 1);
+    pv_ell(PV_CX, 134.0f, 35.0f, 5.5f, PV_YD, 0);
+    pv_ell(PV_CX, poolY, poolW, fm_maxf(2.5f, poolW * 0.20f), PV_YF, 1);
+    pv_ell(PV_CX, poolY, poolW, fm_maxf(2.5f, poolW * 0.20f), p->hit > 0.30f ? PV_W_C : PV_Y, 0);
+
+    /* 4. 3D blown-glass walls + curved left specular highlight + right rim sheen + waist ring */
     for (d = 0; d < 2; d++) {
-        int16_t xl[17], xr[17], yy[17];
+        int16_t xl[17], xr[17], yy[17], hx[13], hy[13];
         for (i = 0; i <= 16; i++) {
             float u = (float)i * 0.0625f;
-            float w = d ? pv_lerp(neck, 40.0f, pv_pow(u, 0.72f)) : pv_lerp(40.0f, neck, pv_pow(u, 1.4f));
+            float w = d ? pv_lerp(neck, 37.0f, pv_pow(u, 0.72f)) : pv_lerp(37.0f, neck, pv_pow(u, 1.38f));
             xl[i] = (int16_t)pv_irnd(PV_CX - w);
             xr[i] = (int16_t)pv_irnd(PV_CX + w);
-            yy[i] = (int16_t)pv_irnd(d ? pv_lerp(80.0f, 140.0f, u) : pv_lerp(21.0f, 80.0f, u));
+            yy[i] = (int16_t)pv_irnd(d ? pv_lerp(83.0f, 135.0f, u) : pv_lerp(31.0f, 83.0f, u));
         }
         pv_poly(xl, yy, 17, PV_GR, 0);
         pv_poly(xr, yy, 17, PV_GR, 0);
+        /* Curved specular glass highlight stripe inside left glass wall */
+        for (i = 0; i <= 12; i++) {
+            float u = 0.14f + (float)i * (0.72f / 12.0f);
+            float w = d ? pv_lerp(neck, 37.0f, pv_pow(u, 0.72f)) : pv_lerp(37.0f, neck, pv_pow(u, 1.38f));
+            hx[i] = (int16_t)pv_irnd(PV_CX - w + 4.0f);
+            hy[i] = (int16_t)pv_irnd(d ? pv_lerp(83.0f, 135.0f, u) : pv_lerp(31.0f, 83.0f, u));
+        }
+        pv_poly(hx, hy, 13, d ? PV_D : PV_W_C, 0);
     }
-    /* Subtle idle trickle + bright note-triggered grain cascade dropping from the neck on each note */
+    pv_ell(PV_CX, 83.0f, neck, fm_maxf(1.5f, neck * 0.26f), PV_D, 0);
+
+    /* 5. Subtle idle trickle + bright note-triggered grain cascade dropping from the neck on each note */
     n = 3 + pv_irnd(p->k2 * 6.0f);
     for (i = 0; i < n; i++) {
         float ph = pv_frac(0.22f * p->t + 0.16f * p->tk[0] + pv_hash(i * 19 + 5));
@@ -601,7 +669,7 @@ static void pv_grain(const pv_ctx_t *p)
         float maxS = poolW - 2.0f;
         if (sp > maxS) sp = maxS;
         if (sp < -maxS) sp = -maxS;
-        pv_orb(PV_CX + sp, pv_lerp(78.0f, poolY, ph), 1.2f,
+        pv_orb(PV_CX + sp, pv_lerp(82.0f, poolY, ph), 1.2f,
                (p->k4 > 0.35f && (i % 5) == 0) ? PV_GD : PV_YD, PV_YF, 0);
     }
     if (p->age < 0.78f) {
@@ -614,12 +682,12 @@ static void pv_grain(const pv_ctx_t *p)
                 float maxS = poolW - 2.0f;
                 if (sp > maxS) sp = maxS;
                 if (sp < -maxS) sp = -maxS;
-                pv_orb(PV_CX + sp, pv_lerp(78.0f, poolY, ph * ph), ph > 0.75f ? 2.0f : 1.5f,
+                pv_orb(PV_CX + sp, pv_lerp(82.0f, poolY, ph * ph), ph > 0.75f ? 2.0f : 1.5f,
                        (p->k4 > 0.35f && (i % 4) == 0) ? PV_G : (ph < 0.35f ? PV_W_C : PV_Y), PV_YD, 1);
             }
         }
     }
-    /* Resonant surface ripples triggered when the note grain cascade hits the lower pool */
+    /* Resonant 3D elliptical surface ripples triggered when the note grain cascade hits the lower pool */
     n = 2 + pv_irnd(p->k1 * 4.0f);
     for (i = 0; i < n; i++) {
         float rAge = p->age - 0.14f - (float)i * 0.08f;
@@ -627,12 +695,31 @@ static void pv_grain(const pv_ctx_t *p)
             float rp = rAge * (1.0f / 0.62f);
             float maxRx = poolW - 1.5f;
             float rx = 3.0f + rp * (maxRx - 3.0f);
-            float ry = 1.5f + rp * fm_minf(6.5f, (139.0f - poolY) * 0.36f + 1.5f);
+            float ry = 1.2f + rp * fm_minf(6.0f, poolW * 0.20f);
             if (rx > maxRx) rx = maxRx;
             if (rx > 2.5f)
                 pv_ell(PV_CX, poolY, rx, ry,
                        (i == 0 && p->k4 > 0.35f) ? PV_G : (rp < 0.32f ? PV_W_C : (rp < 0.68f ? PV_Y : PV_YD)), 0);
         }
+    }
+
+    /* 6. Top 3D elliptical turned-wood/brass crown cap (clears PLAITY GRAIN title) + front brass pillars */
+    pv_ell(PV_CX, 28.0f, 56.0f, 7.5f, PV_BG, 1);
+    pv_ell(PV_CX, 28.0f, 56.0f, 7.5f, PV_YD, 0);
+    pv_rect(64, 22, 113, 6, PV_BG);
+    pv_line(64, 22, 64, 28, PV_YD);
+    pv_line(176, 22, 176, 28, PV_YD);
+    pv_ell(PV_CX, 22.0f, 56.0f, 7.5f, PV_BG, 1);
+    pv_ell(PV_CX, 22.0f, 56.0f, 7.5f, PV_Y, 0);
+    pv_ell(PV_CX, 22.0f, 44.0f, 5.5f, PV_YD, 0);
+    for (i = 0; i < 2; i++) {
+        int32_t bx = i ? 169 : 71;
+        pv_line(bx, 30, bx, 138, PV_GR);
+        pv_line(bx + (i ? -1 : 1), 30, bx + (i ? -1 : 1), 138, PV_D);
+        pv_circ((float)bx, 83.0f, 2.8f, PV_YD, 1);
+        pv_pset(bx - 1, 82, PV_Y);
+        pv_circ((float)bx, 36.0f, 1.8f, PV_Y, 1);
+        pv_circ((float)bx, 132.0f, 1.8f, PV_Y, 1);
     }
 }
 
@@ -1008,27 +1095,46 @@ static void pv_additive(const pv_ctx_t *p)
     };
     int i, x;
     float hSc = 0.56f + p->k3 * 0.44f, flat = (1.0f - p->k3) * 0.16f;
-    /* Console & casework base */
-    pv_fillbox(24, 108, 192, 36, PV_BG, PV_D);
-    for (x = 32; x <= 74; x += 10) { pv_box(x, 114, 7, 24, PV_L); pv_box(x + 128, 114, 7, 24, PV_L); }
-    pv_fillbox(86, 108, 68, 36, PV_BG, PV_GR);
-    pv_ell(PV_CX, 115.0f, 11.0f, 6.0f, PV_YF, 1);
-    pv_fillbox(106, 112, 28, 8, PV_L, PV_YD);
-    pv_rect(94, 123, 52, 4, PV_W_C);
-    pv_rect(92, 128, 56, 4, PV_Y);
-    for (x = 95; x < 146; x += 4) { pv_pset(x + 2, 123, PV_BG); pv_pset(x, 128, PV_BG); }
-    /* Highlight pressed organ manual key on note played */
-    if (p->hit > 0.08f) {
-        int32_t kx = 94 + (((int32_t)pv_irnd(p->note) % 24) * 50) / 24;
-        pv_rect(kx, 128, 4, 4, p->k4 > 0.35f ? PV_G : PV_W_C);
-        pv_rect(kx + 1, 123, 3, 4, PV_Y);
+    /* 3D architectural organ casework base & terraced console */
+    {
+        static const int16_t WC_X[4] = {24, 216, 224, 16};
+        static const int16_t WC_Y[4] = {98, 98, 103, 103};
+        pv_fillbox(22, 108, 196, 36, PV_BG, PV_D);
+        for (x = 30; x <= 72; x += 10) {
+            pv_box(x, 114, 7, 24, PV_L); pv_line(x + 1, 115, x + 5, 115, PV_D);
+            pv_box(x + 130, 114, 7, 24, PV_L); pv_line(x + 131, 115, x + 135, 115, PV_D);
+        }
+        /* Recessed center console alcove with angled side cheeks */
+        pv_fillbox(84, 108, 72, 36, PV_BG, PV_GR);
+        pv_line(85, 109, 89, 115, PV_D); pv_line(155, 109, 151, 115, PV_D);
+        pv_line(89, 115, 89, 136, PV_L); pv_line(151, 115, 151, 136, PV_L);
+        pv_ell(PV_CX, 115.0f, 11.0f, 5.5f, PV_YF, 1);
+        pv_fillbox(106, 112, 28, 7, PV_L, PV_YD);
+        /* Terraced 3D dual manuals (upper narrower & recessed, lower wider with front vertical lip) */
+        pv_rect(94, 121, 52, 4, PV_W_C);
+        pv_line(94, 125, 145, 125, PV_D);
+        pv_rect(91, 127, 58, 4, PV_Y);
+        pv_line(91, 131, 148, 131, PV_YD);
+        pv_line(91, 132, 148, 132, PV_YF);
+        for (x = 95; x < 146; x += 4) { pv_pset(x + 2, 121, PV_BG); pv_pset(x, 127, PV_BG); }
+        /* Highlight pressed organ manual key on note played */
+        if (p->hit > 0.08f) {
+            int32_t kx = 93 + (((int32_t)pv_irnd(p->note) % 24) * 52) / 24;
+            pv_rect(kx, 127, 4, 4, p->k4 > 0.35f ? PV_G : PV_W_C);
+            pv_rect(kx + 1, 121, 3, 4, PV_Y);
+        }
+        for (i = 0; i < 3; i++) { pv_pset(87, 119 + i * 4, PV_Y); pv_pset(152, 119 + i * 4, PV_Y); }
+        /* 3D perspective pedalboard receding into footwell */
+        pv_line(98, 137, 142, 137, PV_GR);
+        pv_line(102, 137, 99, 144, PV_D); pv_line(138, 137, 141, 144, PV_D);
+        for (x = 107; x <= 133; x += 5) pv_line(x, 138, x + (x - 120) / 8, 143, PV_L);
+        /* 3D perspective windchest top deck & bevelled front cornice */
+        pv_fill_poly(WC_X, WC_Y, 4, PV_BG, PV_YD);
+        pv_fillbox(16, 103, 209, 5, PV_BG, PV_GR);
+        pv_line(16, 103, 224, 103, PV_Y);
+        pv_line(18, 105, 222, 105, PV_D);
+        pv_line(24, 88, 216, 88, PV_L);
     }
-    for (i = 0; i < 3; i++) { pv_pset(89, 120 + i * 4, PV_Y); pv_pset(150, 120 + i * 4, PV_Y); }
-    pv_line(102, 138, 138, 138, PV_GR); pv_line(106, 138, 106, 144, PV_D); pv_line(134, 138, 134, 144, PV_D);
-    /* Windchest cornice & subtle rear rackboard rail */
-    pv_fillbox(18, 102, 204, 6, PV_BG, PV_GR);
-    pv_line(20, 104, 220, 104, PV_D);
-    pv_line(24, 88, 216, 88, PV_L);
 
     for (i = 0; i < 17; i++) {
         float u = (float)i * (1.0f / 16.0f);
@@ -1038,7 +1144,7 @@ static void pv_additive(const pv_ctx_t *p)
         int32_t hw = pw / 2;
         int32_t xl = cx - hw, xr = cx + hw, w = xr - xl + 1;
         int32_t hh = pv_irnd(((float)PIPES[i].h * 0.01f + flat * 0.25f) * 90.0f * hSc);
-        int32_t mouthY = 102 - (int32_t)PIPES[i].f;
+        int32_t mouthY = 101 - (int32_t)PIPES[i].f;
         int32_t topY, toeHalf, mH, lipY;
         int isG = (p->k4 > 0.35f && (i == 1 || i == 8 || i == 15));
         uint16_t colWall = isG ? (en > 0.65f ? PV_G : PV_GD)
@@ -1046,15 +1152,15 @@ static void pv_additive(const pv_ctx_t *p)
         uint16_t colDim  = isG ? PV_GD : (en > 0.50f ? PV_YD : PV_D);
         uint16_t colSpec = isG ? PV_G  : (en > 0.58f ? PV_W_C : (en > 0.30f ? PV_Y : PV_YD));
         if (hh < 22) hh = 22;
-        topY = 102 - hh;
+        topY = 101 - hh;
         if (topY < 8) topY = 8;
 
         /* 1. Tapered conical foot down to windchest toe */
         toeHalf = hw / 4;
         if (toeHalf < 1) toeHalf = 1;
-        pv_line(xl, mouthY, cx - toeHalf, 102, colDim);
-        pv_line(xr, mouthY, cx + toeHalf, 102, colDim);
-        pv_line(cx - toeHalf, 102, cx + toeHalf, 102, PV_GR);
+        pv_line(xl, mouthY, cx - toeHalf, 101, colDim);
+        pv_line(xr, mouthY, cx + toeHalf, 101, colDim);
+        pv_line(cx - toeHalf, 101, cx + toeHalf, 101, PV_GR);
 
         /* 2. Cylindrical pipe body (pure black interior + walls + 3D specular highlight stripe) */
         if (w > 2 && mouthY > topY + 1)
@@ -1166,7 +1272,11 @@ static void pv_chord(const pv_ctx_t *p)
         uint16_t aCol = (i == 0 && p->k4 > 0.35f) ? PV_G : (p->age < 0.18f ? PV_W_C : (p->hit > 0.12f ? PV_Y : PV_YD));
         pv_ell((x1 + x2) * 0.5f, 82.0f, rx, fm_minf(28.0f, 7.0f + rx * 0.30f + p->hit * 5.0f + arcPop), aCol, 0);
     }
-    pv_rect(10, 82, 220, 62, PV_BG);
+    /* 3D physical synth keybed: wood end-cheeks, front rail, and bevelled 3D white/black keys */
+    pv_rect(8, 82, 224, 68, PV_BG);
+    pv_fillbox(9, 82, 5, 65, PV_BG, PV_YD);
+    pv_fillbox(224, 82, 5, 65, PV_BG, PV_YD);
+    pv_line(14, 82, 224, 82, PV_D);
     for (pass = 0; pass < 2; pass++) {
         wi = 0;
         for (s = 0; s < 24; s++) {
@@ -1175,19 +1285,35 @@ static void pv_chord(const pv_ctx_t *p)
             if (blk && pass == 0) continue;
             {
                 int on = (int)((mask >> s) & 1u), isG = (on && s == notes[0] && p->k4 > 0.25f);
-                int32_t press = (on && p->hit > 0.15f) ? 2 : 0;
+                int32_t press = (on && p->hit > 0.15f) ? 3 : 0;
                 if (!blk) {
                     int32_t x = 14 + wi * 15;
-                    pv_fillbox(x, 84 + press, 14, 58 - press, on ? (isG ? PV_GF : PV_YF) : PV_BG,
-                               on ? (isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y)) : PV_D);
-                    if (on) pv_rect(x + 3, 134, 8, 4, isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y));
+                    int32_t topH = 51 + press;
+                    uint16_t edge = on ? (isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y)) : PV_D;
+                    uint16_t lip  = on ? (isG ? PV_GD : PV_YD) : PV_L;
+                    /* Top horizontal key face */
+                    pv_fillbox(x, 84, 14, topH, on ? (isG ? PV_GF : PV_YF) : PV_BG, edge);
+                    /* 3D front vertical key lip (compresses down when key is pressed!) */
+                    pv_fillbox(x, 84 + topH - 1, 14, 9 - press, PV_BG, lip);
+                    if (on) pv_rect(x + 3, 128 + press, 8, 4, isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y));
                     wi++;
                 } else {
-                    pv_fillbox(14 + wi * 15 - 5, 84 + press, 9, 34 - press, on ? (isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y)) : PV_BG, on ? PV_W_C : PV_GR);
+                    int32_t bx = 14 + wi * 15 - 5;
+                    int32_t topH = 27 + press;
+                    uint16_t fill = on ? (isG ? PV_G : (p->hit > 0.30f ? PV_W_C : PV_Y)) : PV_BG;
+                    /* Right cast shadow on adjacent white key */
+                    pv_line(bx + 9, 86, bx + 9, 86 + topH + 4, PV_L);
+                    /* Raised 3D black key top face + sloped front bevel */
+                    pv_fillbox(bx, 84, 9, topH, fill, on ? PV_W_C : PV_GR);
+                    pv_fillbox(bx, 84 + topH - 1, 9, 7 - press, PV_BG, on ? (isG ? PV_GD : PV_YD) : PV_D);
+                    pv_line(bx + 1, 84 + topH + 1, bx + 7, 84 + topH + 1, on ? PV_YD : PV_L);
                 }
             }
         }
     }
+    /* Front wooden keybed lip rail under the keys */
+    pv_fillbox(9, 143, 220, 4, PV_BG, PV_YD);
+    pv_line(10, 143, 228, 143, PV_Y);
 }
 
 /* ===================================================== 10. PLAITY NOISE === */
@@ -1412,91 +1538,133 @@ static void pv_bass_dr(const pv_ctx_t *p)
 }
 
 /* ===================================================== 13. PLAITY SNARE === */
-/* Picked Style A: Hoop, Shell & Wire Edge Blur + note-triggered top-skin ripple waves */
+/* Real 3D Solid Beaded Snare Drum: flanged 3D counterhoops, horizontal shell bead, 6 perspective
+ * turret lugs & tension rods, Modal A pure ghost blur, underside snare wires & note-triggered waves. */
 static void pv_snare(const pv_ctx_t *p)
 {
-    enum { N_RIM = 32 };
-    float depth = 36.0f + p->k1 * 18.0f, topY = PV_CY - depth * 0.5f, botY = PV_CY + depth * 0.5f;
+    enum { N_RIM = 32, N_HALF = 16 };
+    float rx = 68.0f, ry = 19.0f;
+    float depth = 30.0f + p->k1 * 18.0f;
+    float topY = PV_CY - depth * 0.5f - 4.0f, botY = topY + depth;
+    float midY = (topY + botY) * 0.5f;
     float la = -0.85f + p->k3 * 1.15f;
     float wireBuzz = (p->k3 > 0.05f) ? ((0.9f + p->k3 * 4.5f) * (0.35f + p->hit * 1.35f)) : 0.0f;
     float fuzz = p->hit * (2.6f + p->k2 * 1.8f);
     int32_t it = pv_irnd(topY), ib = pv_irnd(botY);
-    int16_t topX[N_RIM], topYpts[N_RIM];
+    int16_t topX[N_RIM], topYpts[N_RIM], botFX[N_HALF + 1], botFY[N_HALF + 1];
+    int16_t shellX[N_HALF + 3], shellY[N_HALF + 3];
+    int16_t sLX[2] = {52, 52}, sLY[2], sRX[2] = {188, 188}, sRY[2];
+    uint16_t rimCol, silCol;
     int w, i, nRings;
 
+    sLY[0] = sRY[0] = (int16_t)it;
+    sLY[1] = sRY[1] = (int16_t)ib;
     for (i = 0; i < N_RIM; i++) {
         float a = (float)i * (FM_TWO_PI / (float)N_RIM);
-        topX[i] = (int16_t)pv_irnd(PV_CX + pv_cos(a) * 68.0f);
-        topYpts[i] = (int16_t)pv_irnd(topY + pv_sin(a) * 21.0f);
+        topX[i] = (int16_t)pv_irnd(PV_CX + pv_cos(a) * rx);
+        topYpts[i] = (int16_t)pv_irnd(topY + pv_sin(a) * ry);
     }
-
-    /* Hoop & cutaway shell edge blur on snare hit */
-    if (fuzz > 0.35f) {
-        int32_t ox = pv_irnd(pv_cos(p->t * 58.0f) * fuzz * 0.65f);
-        pv_blur_poly(topX, topYpts, N_RIM, 1, p->t, fuzz, p->hit > 0.30f ? 3 : 2, p->k4 > 0.35f, p->hit > 0.30f);
-        pv_line(52 + ox, it, 52 + ox, ib, PV_YF);
-        pv_line(188 - ox, it, 188 - ox, ib, PV_YF);
+    for (i = 0; i <= N_HALF; i++) {
+        float a = (float)i * (FM_PI / (float)N_HALF);
+        botFX[i] = shellX[i] = (int16_t)pv_irnd(PV_CX + pv_cos(a) * rx);
+        botFY[i] = shellY[i] = (int16_t)pv_irnd(botY + pv_sin(a) * ry);
     }
+    shellX[N_HALF + 1] = 52;  shellY[N_HALF + 1] = (int16_t)it;
+    shellX[N_HALF + 2] = 188; shellY[N_HALF + 2] = (int16_t)it;
 
-    /* Cutaway cylindrical shell + lugs */
-    pv_line(52, it, 52, ib, PV_GR); pv_line(188, it, 188, ib, PV_GR);
-    pv_line(72, it + 15, 72, ib + 12, PV_D); pv_line(168, it + 15, 168, ib + 12, PV_D);
-    pv_ell(PV_CX, botY, 68.0f, 21.0f, PV_GR, 0);
-    pv_fillbox(66, ib - 8, 7, 16, PV_YD, PV_Y);
-    pv_fillbox(167, ib - 8, 7, 16, PV_YD, PV_Y);
-
-    /* Active snare wire bed + opposite-phase motion-blur ghost wires */
+    /* 1. Underside vibrating coiled snare wire bed peeking cleanly beneath the resonant head */
     {
-        int16_t xs[25];
-        float envW[25], coil[25];
-        float coilAmp = 0.55f + p->k3 * 0.55f;
-        for (i = 0; i <= 24; i++) {
-            float u = (float)i * (1.0f / 24.0f);
-            xs[i] = (int16_t)pv_irnd(73.0f + u * 94.0f);
+        int16_t xs[21];
+        float envW[21], coil[21];
+        float coilAmp = 0.55f + p->k3 * 0.50f;
+        for (i = 0; i <= 20; i++) {
+            float u = (float)i * 0.05f;
+            xs[i] = (int16_t)pv_irnd(78.0f + u * 84.0f);
             envW[i] = pv_sin(u * FM_PI) * wireBuzz;
-            coil[i] = pv_sin(u * FM_TWO_PI * 12.0f) * coilAmp;
+            coil[i] = pv_sin(u * FM_TWO_PI * 10.0f) * coilAmp;
         }
-        for (w = 0; w < 10; w++) {
-            float wy = botY - 7.0f + (float)w * 1.55f;
-            int16_t ys[25], gy[25];
+        for (w = 0; w < 6; w++) {
+            float wy = botY + ry - 1.5f + (float)w * 1.45f;
+            int16_t ys[21], gy[21];
             uint16_t wCol = (p->k3 < 0.08f) ? PV_D
-                          : ((p->k4 > 0.35f && (w == 4 || w == 5)) ? PV_G
+                          : ((p->k4 > 0.35f && (w == 2 || w == 3)) ? PV_G
                           : ((p->hit > 0.30f || (p->k3 > 0.70f && (w & 1) == 0)) ? PV_W_C : (p->k3 > 0.35f ? PV_Y : PV_YD)));
-            float wPh = p->t * (36.0f + (float)w * 4.3f) + (float)w * 1.3f;
-            float wStep = FM_TWO_PI * (1.0f + p->k3 * 2.5f) * (1.0f / 24.0f);
-            for (i = 0; i <= 24; i++) {
+            float wPh = p->t * (38.0f + (float)w * 4.5f) + (float)w * 1.3f;
+            float wStep = FM_TWO_PI * (1.0f + p->k3 * 2.5f) * 0.05f;
+            for (i = 0; i <= 20; i++) {
                 float vib = pv_sin(wPh + (float)i * wStep) * envW[i];
                 ys[i] = (int16_t)pv_irnd(wy + coil[i] + vib);
                 gy[i] = (int16_t)pv_irnd(wy + coil[i] - vib * 0.85f);
             }
-            if (wireBuzz > 1.2f) pv_poly(xs, gy, 25, PV_YF, 0);
-            pv_poly(xs, ys, 25, wCol, 0);
+            if (wireBuzz > 1.2f) pv_poly(xs, gy, 21, PV_YF, 0);
+            pv_poly(xs, ys, 21, wCol, 0);
         }
     }
-    /* Throw-off strainer & lever */
-    pv_fillbox(186, 67, 7, 20, PV_L, PV_Y);
-    pv_linef(193.0f, PV_CY, 193.0f + pv_cos(la) * 17.0f, PV_CY + pv_sin(la) * 17.0f, PV_W_C);
-    /* Top batter head: crisp dark skin with bright rim */
-    pv_fill_poly(topX, topYpts, N_RIM, PV_BG, p->hit > 0.3f ? PV_W_C : PV_Y);
-    pv_ell(PV_CX, topY, 64.0f, 19.0f, PV_L, 0);
-    /* Head resonance waves: launched outward from center on each new note strike; MORPH (k2) scales count & decay */
+
+    /* 2. Modal A Pure Ghost Blur (zero particles) behind hoop & shell on strike */
+    if (fuzz > 0.35f) {
+        int layers = p->hit > 0.25f ? 3 : 2;
+        int grn = (p->k4 > 0.35f), hot = (p->hit > 0.30f);
+        pv_blur_poly_ex(sLX, sLY, 2, 0, p->t, fuzz * 0.85f, layers, grn, hot, 0);
+        pv_blur_poly_ex(sRX, sRY, 2, 0, p->t + 0.4f, fuzz * 0.85f, layers, grn, hot, 0);
+        pv_blur_poly_ex(botFX, botFY, N_HALF + 1, 0, p->t + 0.8f, fuzz * 0.75f, 2, 0, hot, 0);
+        pv_blur_poly_ex(topX, topYpts, N_RIM, 1, p->t, fuzz, layers, grn, hot, 0);
+    }
+
+    /* 3. Opaque 3D cylindrical snare shell + horizontal center bead + flanged bottom counterhoop */
+    silCol = p->hit > 0.40f ? PV_Y : PV_GR;
+    rimCol = (p->hit > 0.30f) ? PV_W_C : ((p->k4 > 0.35f && p->hit > 0.15f) ? PV_G : PV_Y);
+    pv_fill_poly(shellX, shellY, N_HALF + 3, PV_BG, PV_BG);
+    /* Horizontal spun-brass center shell bead & subtle upper/lower shell reflection arcs */
+    pv_poly_off(botFX, botFY, N_HALF + 1, 0, pv_irnd(midY - botY), p->hit > 0.35f ? PV_Y : PV_YD, 0);
+    pv_poly_off(botFX, botFY, N_HALF + 1, 0, pv_irnd(midY - botY) + 1, PV_YF, 0);
+    /* Flanged bottom counterhoop (double lip) */
+    pv_poly_off(botFX, botFY, N_HALF + 1, 0, -4, PV_D, 0);
+    pv_poly(botFX, botFY, N_HALF + 1, silCol, 0);
+    pv_line(52, it, 52, ib, silCol);
+    pv_line(188, it, 188, ib, silCol);
+
+    /* 4. 6 perspective turret lugs & chrome tension rods spaced naturally around the 3D shell */
+    for (i = 0; i < 6; i++) {
+        float a = 0.24f + (float)i * ((FM_PI - 0.48f) * 0.2f);
+        float ca = pv_cos(a), sa = pv_sin(a);
+        int32_t lx = pv_irnd(PV_CX + ca * (rx - 1.5f));
+        int32_t lyT = pv_irnd(topY + sa * ry);
+        int32_t lyB = pv_irnd(botY + sa * ry);
+        int32_t lyM = (lyT + lyB) / 2;
+        uint16_t rodCol = (sa > 0.72f) ? PV_GR : PV_D;
+        uint16_t lugCol = (sa > 0.72f) ? (p->hit > 0.35f ? PV_W_C : PV_Y) : PV_YD;
+        pv_line(lx, lyT + 2, lx, lyB - 2, rodCol);
+        pv_fillbox(lx - 2, lyM - 4, 5, 9, PV_BG, lugCol);
+        pv_pset(lx, lyM, PV_W_C);
+    }
+
+    /* 5. Sculpted side throw-off strainer & lever */
+    pv_fillbox(187, pv_irnd(midY) - 9, 6, 18, PV_BG, PV_Y);
+    pv_line(190, pv_irnd(midY) - 7, 190, pv_irnd(midY) + 7, PV_YD);
+    pv_linef(193.0f, midY, 193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, PV_W_C);
+    pv_circ(193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, 1.4f, PV_Y, 1);
+
+    /* 6. Flanged 3D top counterhoop + crisp opaque batter head skin + note-triggered ripple waves */
+    pv_poly_off(botFX, botFY, N_HALF + 1, 0, pv_irnd(topY - botY) + 4, PV_YD, 0);
+    pv_fill_poly(topX, topYpts, N_RIM, PV_BG, rimCol);
+    pv_ell(PV_CX, topY, rx - 3.5f, ry - 1.5f, p->hit > 0.45f ? PV_Y : PV_D, 0);
     nRings = 1 + pv_irnd(p->k2 * 3.0f);
     {
         float dur = 0.32f + p->k2 * 0.58f;
-        float maxSc = 0.42f + p->k2 * 0.50f;
+        float maxSc = 0.42f + p->k2 * 0.48f;
         for (i = 0; i < nRings; i++) {
             float age = p->age - (float)i * 0.075f;
             if (age >= 0.0f && age < dur) {
-                float ph = age / dur;
-                float ip = 1.0f - ph;
+                float ph = age / dur, ip = 1.0f - ph;
                 float sc = 0.08f + (1.0f - ip * ip) * maxSc;
                 uint16_t rCol = (i == 0 && p->k4 > 0.35f) ? PV_G
                               : (ph < 0.22f ? PV_W_C : (ph < 0.58f ? PV_Y : (ph < 0.84f ? PV_YD : PV_L)));
-                pv_ell(PV_CX, topY, 68.0f * sc, 21.0f * sc, rCol, 0);
+                pv_ell(PV_CX, topY, rx * sc, ry * sc, rCol, 0);
             }
         }
     }
-    if (p->hit > 0.15f) pv_ell(PV_CX, topY, 10.0f + p->k1 * 12.0f, 3.5f + p->k1 * 3.5f, PV_W_C, 0);
+    if (p->hit > 0.15f) pv_ell(PV_CX, topY, 10.0f + p->k1 * 12.0f, 3.2f + p->k1 * 3.2f, PV_W_C, 0);
 }
 
 /* ==================================================== 14. PLAITY HI-HAT === */
@@ -1571,12 +1739,26 @@ static void pv_speech(const pv_ctx_t *p)
     int i, j;
     jy[0] = (int16_t)pv_irnd(86.0f + jaw);
     jy[1] = (int16_t)pv_irnd(108.0f + jaw * 0.4f);
+    /* 3D elliptical neck collar base + sculpted head profile + cranial contour depth line */
+    pv_ell(83.0f, 144.0f, 34.0f, 5.5f, PV_BG, 1);
+    pv_ell(83.0f, 144.0f, 34.0f, 5.5f, PV_GR, 0);
+    pv_ell(83.0f, 144.0f, 26.0f, 3.5f, PV_D, 0);
     pv_poly(HX, HY, 11, PV_GR, 0); pv_poly(jx, jy, 4, PV_GR, 0);
-    /* Visor eye bar intensifies and widens slightly with HARM (voice bank / synth model) + note flash */
-    pv_rect(124 - pv_irnd(p->k3 * 4.0f), 48, 14 + pv_irnd(p->k3 * 7.0f), 2,
-            p->hit > 0.35f ? PV_W_C : (p->k3 > 0.65f ? PV_Y : PV_W_C));
-    if (p->k3 > 0.45f || p->hit > 0.25f)
-        pv_line(124 - pv_irnd(p->k3 * 4.0f), 51, 138, 51, p->hit > 0.35f ? PV_Y : PV_YD);
+    /* Subtle 3D cranial highlight curve + temple ear-cup transducer */
+    pv_line(56, 38, 84, 21, PV_D);
+    pv_line(84, 21, 120, 25, PV_D);
+    pv_ell(71.0f, 71.0f, 8.5f, 12.5f, PV_BG, 1);
+    pv_ell(71.0f, 71.0f, 8.5f, 12.5f, PV_D, 0);
+    pv_ell(72.0f, 71.0f, 4.5f, 7.0f, PV_YD, 0);
+    pv_pset(72, 71, p->hit > 0.30f ? PV_W_C : PV_Y);
+    /* Visor eye bar in bevelled 3D frame: intensifies & widens slightly with HARM + note flash */
+    {
+        int32_t vx = 124 - pv_irnd(p->k3 * 4.0f), vw = 14 + pv_irnd(p->k3 * 7.0f);
+        pv_box(vx - 1, 46, vw + 2, 7, PV_D);
+        pv_rect(vx, 48, vw, 2, p->hit > 0.35f ? PV_W_C : (p->k3 > 0.65f ? PV_Y : PV_W_C));
+        if (p->k3 > 0.45f || p->hit > 0.25f)
+            pv_line(vx, 51, vx + vw - 1, 51, p->hit > 0.35f ? PV_Y : PV_YD);
+    }
     /* Vocal tract formant ribs: HARM boosts resonant width, wave harmonics, and brightness */
     for (i = 0; i < 12; i++) {
         float u = (float)i * (1.0f / 11.0f), ang = pv_lerp(FM_PI, FM_PI * 1.5f, u);
@@ -1715,18 +1897,38 @@ static void pv_va_vcf(const pv_ctx_t *p)
 }
 
 /* =================================================== 17. PLAITY PH DIST === */
-/* V4-B: S-Bend Sliding Dual Prisms + Fringe Plate + Note-Triggered Optical Pulse */
-static PV_NOINLINE void pv_draw_prism(float cx, float cy, float ang, int inv, uint16_t edgeCol)
+/* Real 3D Extruded Optical Glass Prisms + Internal Refraction Sheen + 3D Fringe Receiver Slab */
+static PV_NOINLINE void pv_draw_prism(float cx, float cy, float ang, int inv, uint16_t edgeCol, int lit)
 {
-    int16_t xs[3], ys[3];
+    int16_t fx[3], fy[3], bx[3], by[3];
+    const int16_t dx = 9, dy = -6;
     float base = inv ? (FM_PI * 0.5f) : (-FM_PI * 0.5f);
     int k;
     for (k = 0; k < 3; k++) {
         float a = base + ang + (float)k * (FM_TWO_PI / 3.0f);
-        xs[k] = (int16_t)pv_irnd(cx + pv_cos(a) * 23.0f);
-        ys[k] = (int16_t)pv_irnd(cy + pv_sin(a) * 23.0f);
+        fx[k] = (int16_t)pv_irnd(cx + pv_cos(a) * 22.0f);
+        fy[k] = (int16_t)pv_irnd(cy + pv_sin(a) * 22.0f);
+        bx[k] = fx[k] + dx;
+        by[k] = fy[k] + dy;
     }
-    pv_fill_poly(xs, ys, 3, PV_FILL, edgeCol);
+    /* Rear glass face & 3D extrusion depth edges */
+    pv_fill_poly(bx, by, 3, PV_BG, PV_D);
+    for (k = 0; k < 3; k++) {
+        int k1 = (k + 1) % 3;
+        int16_t qx[4] = {fx[k], fx[k1], bx[k1], bx[k]};
+        int16_t qy[4] = {fy[k], fy[k1], by[k1], by[k]};
+        pv_fill_poly(qx, qy, 4, PV_BG, PV_D);
+    }
+    /* Front glass face: pure black glass interior + internal specular sheen & refraction caustic */
+    pv_fill_poly(fx, fy, 3, PV_BG, edgeCol);
+    pv_poly(bx, by, 3, PV_L, 1);
+    for (k = 0; k < 3; k++) pv_line(fx[k], fy[k], bx[k], by[k], lit ? PV_GR : PV_D);
+    pv_poly(fx, fy, 3, edgeCol, 1);
+    /* Crisp diagonal glass facet reflection glint & internal refracted light path */
+    pv_line((fx[0] * 3 + fx[1] * 2) / 5, (fy[0] * 3 + fy[1] * 2) / 5,
+            (fx[0] * 2 + fx[2] * 3) / 5, (fy[0] * 2 + fy[2] * 3) / 5, lit ? PV_W_C : PV_YD);
+    pv_line((fx[1] * 2 + fx[2]) / 3, (fy[1] * 2 + fy[2]) / 3,
+            (fx[0] + fx[2] * 2) / 3, (fy[0] + fy[2] * 2) / 3, PV_D);
 }
 
 static void pv_ph_dist(const pv_ctx_t *p)
@@ -1735,10 +1937,12 @@ static void pv_ph_dist(const pv_ctx_t *p)
     float tilt = (p->k1 - 0.5f) * 0.55f;
     float pulseU = (p->age < 0.56f) ? (p->age * (1.0f / 0.56f)) : -1.0f;
     int n = 3 + pv_irnd(p->k3 * 4.0f), i, y;
-    pv_linef(14.0f, p1y - 4.0f, 64.0f, p1y - 4.0f, (pulseU >= 0.0f && pulseU < 0.34f) ? PV_W_C : PV_Y);
+    int p1Lit = (pulseU >= 0.16f && pulseU < 0.42f);
+    int p2Lit = (pulseU >= 0.46f && pulseU < 0.72f);
+    pv_linef(12.0f, p1y - 4.0f, 64.0f, p1y - 4.0f, (pulseU >= 0.0f && pulseU < 0.34f) ? PV_W_C : PV_Y);
     if (pulseU >= 0.0f && pulseU < 0.30f) {
         float u = pulseU * (1.0f / 0.30f);
-        pv_orb(pv_lerp(16.0f, 66.0f, u), p1y - 4.0f, 2.6f, PV_W_C, PV_Y, 1);
+        pv_orb(pv_lerp(14.0f, 65.0f, u), p1y - 4.0f, 2.6f, PV_W_C, PV_Y, 1);
     }
     for (i = 0; i < n; i++) {
         float u = (float)i / (float)(n - 1) - 0.5f;
@@ -1748,23 +1952,32 @@ static void pv_ph_dist(const pv_ctx_t *p)
         int endLit = (pulseU >= 0.55f && pulseU < 1.0f);
         uint16_t baseCol = (i == n / 2 && p->k4 > 0.3f) ? PV_G : ((i & 1) == 0 ? PV_Y : PV_YD);
         pv_linef(86.0f, p1y + u * 8.0f, 134.0f, ym, midLit ? PV_W_C : baseCol);
-        pv_linef(154.0f, ym, 206.0f, ye, endLit ? PV_W_C : baseCol);
+        pv_linef(154.0f, ym, 203.0f, ye, endLit ? PV_W_C : baseCol);
         if (midLit && (i == 0 || i == n / 2 || i == n - 1)) {
             float m = (pulseU - 0.25f) * (1.0f / 0.40f);
             pv_psetf(pv_lerp(86.0f, 134.0f, m), pv_lerp(p1y + u * 8.0f, ym, m), PV_W_C);
         }
         if (endLit && (i == 0 || i == n / 2 || i == n - 1)) {
             float m = (pulseU - 0.55f) * (1.0f / 0.45f);
-            pv_psetf(pv_lerp(154.0f, 206.0f, m), pv_lerp(ym, ye, m), PV_W_C);
+            pv_psetf(pv_lerp(154.0f, 203.0f, m), pv_lerp(ym, ye, m), PV_W_C);
         }
     }
-    pv_draw_prism(76.0f, p1y, tilt, 1, (pulseU >= 0.16f && pulseU < 0.42f) ? PV_W_C : PV_GR);
-    pv_draw_prism(144.0f, p2y, -tilt, 0, (pulseU >= 0.46f && pulseU < 0.72f) ? PV_W_C : PV_GR);
-    pv_fillbox(206, 30, 18, 94, PV_BG, (pulseU >= 0.65f) ? PV_W_C : PV_GR);
+    pv_draw_prism(74.0f, p1y, tilt, 1, p1Lit ? PV_W_C : PV_GR, p1Lit);
+    pv_draw_prism(142.0f, p2y, -tilt, 0, p2Lit ? PV_W_C : PV_GR, p2Lit);
+    /* 3D bevelled optical fringe receiver glass block */
+    {
+        static const int16_t TOP_X[4] = {203, 221, 226, 208};
+        static const int16_t TOP_Y[4] = {30, 30, 26, 26};
+        static const int16_t SID_X[4] = {221, 226, 226, 221};
+        static const int16_t SID_Y[4] = {30, 26, 120, 124};
+        pv_fill_poly(TOP_X, TOP_Y, 4, PV_BG, PV_D);
+        pv_fill_poly(SID_X, SID_Y, 4, PV_BG, PV_D);
+    }
+    pv_fillbox(203, 30, 19, 95, PV_BG, (pulseU >= 0.65f) ? PV_W_C : PV_GR);
     for (y = 34; y <= 120; y += 3) {
         float v = pv_cos(((float)y - p2y) * (0.14f + p->k1 * 0.2f) + p->k2 * 4.0f - p->t * 1.1f) * 0.5f + 0.5f;
         float thresh = (pulseU >= 0.62f) ? 0.26f : 0.46f;
-        if (v > thresh) pv_line(209, y, 221, y, (v > 0.80f || pulseU >= 0.70f) ? (p->k4 > 0.35f ? PV_G : PV_W_C) : PV_Y);
+        if (v > thresh) pv_line(206, y, 218, y, (v > 0.80f || pulseU >= 0.70f) ? (p->k4 > 0.35f ? PV_G : PV_W_C) : PV_Y);
     }
 }
 

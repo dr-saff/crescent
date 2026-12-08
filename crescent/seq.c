@@ -2,6 +2,15 @@
  * Copyright (C) 2026 the Crescent project */
 #include "seq.h"
 
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define SEQ_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef SEQ_MINSIZE
+#define SEQ_MINSIZE
+#endif
+
 /* STEP's RATE in quarter notes: 1/16, 1/8, 1/4, 1/2, 1 bar, 2, 4, 8 bars (4/4) */
 const float SEQ_RATE_QN[N_SEQRATE] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f};
 const char *const SEQ_RATE_NAMES[N_SEQRATE] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
@@ -175,7 +184,7 @@ void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
     }
 }
 
-void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, int can_edit_step, uint32_t now_ms)
+SEQ_MINSIZE void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t phys_keys, int can_edit_step, uint32_t now_ms)
 {
     uint32_t prev_phys = s->held_keys_phys;
     s->held_keys_phys = phys_keys;
