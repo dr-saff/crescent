@@ -3058,31 +3058,19 @@ static void draw_hot_list(void)
 static void draw_seq_keys_viz(void)
 {
     static const uint8_t IS_BLK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
-    static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    const int32_t x0 = 10, ky = 66, kh = 54, bh = 33;
-    int32_t base = (octave <= -3) ? 17 : ((octave >= 3) ? 41 : 29); /* F1..G7 (44 white keys = 220 px) */
+    const int32_t x0 = 15, kw = 9, pitch = 10, kh = 44, bw = 7, bh = 27;
+    const int32_t row_y[2] = {42, 108};
+    /* Two stacked 3-octave rows (6 octaves = 72 semitones, 21 white keys/row at 10 px pitch):
+     * C1..B3 (top) + C4..B6 (bottom) for octaves -2..+1; shifts cleanly for extreme octaves -3, +2, +3. */
+    int32_t base = (octave <= -3) ? 12 : (octave == 2 ? 36 : (octave >= 3 ? 48 : 24));
     int32_t phys_lo = 53 + 12 * octave, phys_hi = phys_lo + NKEYS - 1;
     uint32_t held_bits[4] = {0, 0, 0, 0}, snd_bits[4] = {0, 0, 0, 0};
     const int8_t *src = arp.mode != ARP_DISABLED ? arp.held : seq.chord_notes;
-    int8_t sorted[ARP_MAX_HELD];
-    int32_t cov_x0 = -1, cov_x1 = -1;
-    int n_held = 0, i, wi, n;
-    char hdr[36];
-    int hp = 0;
+    int i, row, wi, n;
 
     for (i = 0; i < ARP_MAX_HELD; i++) {
         int8_t note = src[i];
-        if (note >= 0) {
-            held_bits[note >> 5] |= 1u << (note & 31);
-            sorted[n_held++] = note;
-        }
-    }
-    /* Sort held notes ascending for clean top-right note readout */
-    for (i = 1; i < n_held; i++) {
-        int8_t key = sorted[i];
-        int j = i - 1;
-        while (j >= 0 && sorted[j] > key) { sorted[j + 1] = sorted[j]; j--; }
-        sorted[j + 1] = key;
+        if (note >= 0) held_bits[note >> 5] |= 1u << (note & 31);
     }
     if (arp.mode == ARP_RAINTREE) {
         for (i = 0; i < RT_MAX_ACTIVE; i++) {
@@ -3099,101 +3087,86 @@ static void draw_seq_keys_viz(void)
         }
     }
 
-    /* Top-right subtitle under KEYS: held notes (up to 4 + "+N"), or subtle hint when empty */
-    if (n_held > 0) {
-        int show = n_held > 4 ? 4 : n_held;
-        for (i = 0; i < show; i++) {
-            const char *nm = NN[sorted[i] % 12];
-            int oct_n = sorted[i] / 12 - 1;
-            if (hp) hdr[hp++] = ' ';
-            while (*nm && hp < 30) hdr[hp++] = *nm++;
-            if (oct_n >= 0 && oct_n <= 9 && hp < 30) hdr[hp++] = (char)('0' + oct_n);
-        }
-        if (n_held > 4 && hp < 31) {
-            hdr[hp++] = ' '; hdr[hp++] = '+';
-            hdr[hp++] = (char)('0' + (n_held - 4));
-        }
-        hdr[hp] = 0;
-        cv_text(232 - text_w(&FONT_XS, hdr), 22, &FONT_XS, hdr, CR_YELLOW);
-    } else {
-        static const char *const HINT[N_HOLDMODE] = {"MOMENTARY", "TAP TO HOLD", "HOLD CHORD"};
-        const char *h = HINT[seq.hold_mode % N_HOLDMODE];
-        cv_text(232 - text_w(&FONT_XS, h), 22, &FONT_XS, h, C_DIM);
-    }
-
-    /* Pass 1: 44 white keys (F..G across 6+ octaves, 5 px pitch = 4 px key + 1 px gap) */
-    wi = 0;
-    for (n = base; n <= base + 74; n++) {
-        int32_t kx;
-        int in_cov, is_h, is_s;
-        if (IS_BLK[n % 12]) continue;
-        kx = x0 + wi * 5;
-        in_cov = (n >= phys_lo && n <= phys_hi);
-        if (in_cov) {
-            if (cov_x0 < 0) cov_x0 = kx;
-            cov_x1 = kx + 3;
-        }
-        is_h = (n >= 0 && n < 128) && ((held_bits[n >> 5] & (1u << (n & 31))) != 0u);
-        is_s = (n >= 0 && n < 128) && ((snd_bits[n >> 5] & (1u << (n & 31))) != 0u);
-        if (is_s) {
-            cv_rect(kx, ky, 4, kh, CR_GREEN);
-        } else if (is_h) {
-            cv_rect(kx, ky, 4, kh, CR_YELLOW);
-        } else if (in_cov) {
-            outline(kx, ky, 4, kh, RGB(120, 114, 102));
-            cv_line(kx, ky + kh - 1, kx + 3, ky + kh - 1, CR_WHITE);
-        } else {
-            outline(kx, ky, 4, kh, RGB(42, 38, 32));
-        }
-        /* Subtle octave labels (C2..C7) under each C white key */
-        if ((n % 12) == 0) {
-            int oct_n = n / 12 - 1;
-            char cl[3];
-            cl[0] = 'C'; cl[1] = (char)('0' + (oct_n < 0 ? 0 : oct_n)); cl[2] = 0;
-            cv_text(kx - 2, ky + kh + 10, &FONT_T, cl, oct_n == 4 ? CR_WHITE : C_DIM);
-        }
-        wi++;
-    }
-
-    /* Pass 2: black keys drawn cleanly over white-key gaps */
-    wi = 0;
-    for (n = base; n <= base + 74; n++) {
-        int32_t bx;
-        int in_cov, is_h, is_s;
-        if (!IS_BLK[n % 12]) { wi++; continue; }
-        bx = x0 + wi * 5 - 2;
-        in_cov = (n >= phys_lo && n <= phys_hi);
-        is_h = (n >= 0 && n < 128) && ((held_bits[n >> 5] & (1u << (n & 31))) != 0u);
-        is_s = (n >= 0 && n < 128) && ((snd_bits[n >> 5] & (1u << (n & 31))) != 0u);
-        cv_rect(bx - 1, ky, 5, bh + 1, C_BLACK);
-        if (is_s) {
-            cv_rect(bx, ky, 3, bh, CR_GREEN);
-        } else if (is_h) {
-            cv_rect(bx, ky, 3, bh, CR_YELLOW);
-        } else if (in_cov) {
-            cv_rect(bx, ky, 3, bh, RGB(102, 96, 86));
-            cv_line(bx + 1, ky + 1, bx + 1, ky + bh - 2, C_BLACK);
-        } else {
-            cv_rect(bx, ky, 3, bh, RGB(36, 32, 26));
-        }
-    }
-
-    /* OP-1 style physical keyboard coverage bracket + range label (e.g. F3-G5) */
-    if (cov_x0 >= 0 && cov_x1 > cov_x0) {
+    /* Compact physical keyboard range indicator under KEYS title (e.g. F3-G5) */
+    {
         char rng[8];
         int o_lo = phys_lo / 12 - 1, o_hi = phys_hi / 12 - 1;
-        int32_t rw, rx;
-        cv_line(cov_x0, ky - 7, cov_x1, ky - 7, CR_WHITE);
-        cv_line(cov_x0, ky - 7, cov_x0, ky - 3, CR_WHITE);
-        cv_line(cov_x1, ky - 7, cov_x1, ky - 3, CR_WHITE);
-        cv_line(cov_x0, ky + kh + 4, cov_x1, ky + kh + 4, CR_WHITE);
-        cv_line(cov_x0, ky + kh + 1, cov_x0, ky + kh + 4, CR_WHITE);
-        cv_line(cov_x1, ky + kh + 1, cov_x1, ky + kh + 4, CR_WHITE);
         rng[0] = 'F'; rng[1] = (char)('0' + clampi(o_lo, 0, 9));
         rng[2] = '-'; rng[3] = 'G'; rng[4] = (char)('0' + clampi(o_hi, 0, 9)); rng[5] = 0;
-        rw = text_w(&FONT_T, rng);
-        rx = clampi((cov_x0 + cov_x1 - rw) / 2, 8, 232 - rw);
-        cv_text(rx, ky - 20, &FONT_T, rng, CR_WHITE);
+        cv_text(232 - text_w(&FONT_XS, rng), 21, &FONT_XS, rng, C_GRAY);
+    }
+
+    for (row = 0; row < 2; row++) {
+        int32_t rbase = base + row * 36;
+        int32_t ky = row_y[row];
+        int32_t cov_x0 = -1, cov_x1 = -1;
+
+        /* Pass 1: 21 white keys (3 full octaves, 9 px wide + 1 px gap) */
+        wi = 0;
+        for (n = rbase; n < rbase + 36; n++) {
+            int32_t kx;
+            int in_cov, is_h, is_s;
+            if (IS_BLK[n % 12]) continue;
+            kx = x0 + wi * pitch;
+            in_cov = (n >= phys_lo && n <= phys_hi);
+            if (in_cov) {
+                if (cov_x0 < 0) cov_x0 = kx;
+                cov_x1 = kx + kw - 1;
+            }
+            is_h = (n >= 0 && n < 128) && ((held_bits[n >> 5] & (1u << (n & 31))) != 0u);
+            is_s = (n >= 0 && n < 128) && ((snd_bits[n >> 5] & (1u << (n & 31))) != 0u);
+            if (is_s) {
+                cv_rect(kx, ky, kw, kh, CR_GREEN);
+            } else if (is_h) {
+                cv_rect(kx, ky, kw, kh, CR_YELLOW);
+            } else if (in_cov) {
+                outline(kx, ky, kw, kh, RGB(126, 120, 108));
+                cv_line(kx, ky + kh - 1, kx + kw - 1, ky + kh - 1, CR_WHITE);
+            } else {
+                outline(kx, ky, kw, kh, RGB(44, 40, 34));
+            }
+            /* Octave labels (C1..C6) under each C white key */
+            if ((n % 12) == 0) {
+                int oct_n = n / 12 - 1;
+                char cl[3];
+                cl[0] = 'C'; cl[1] = (char)('0' + (oct_n < 0 ? 0 : oct_n)); cl[2] = 0;
+                cv_text(kx, ky + kh + 6, &FONT_T, cl, oct_n == 4 ? CR_WHITE : C_DIM);
+            }
+            wi++;
+        }
+
+        /* Pass 2: black keys drawn cleanly across white-key seams */
+        wi = 0;
+        for (n = rbase; n < rbase + 36; n++) {
+            int32_t bx;
+            int in_cov, is_h, is_s;
+            if (!IS_BLK[n % 12]) { wi++; continue; }
+            bx = x0 + wi * pitch - (bw / 2) - 1;
+            in_cov = (n >= phys_lo && n <= phys_hi);
+            is_h = (n >= 0 && n < 128) && ((held_bits[n >> 5] & (1u << (n & 31))) != 0u);
+            is_s = (n >= 0 && n < 128) && ((snd_bits[n >> 5] & (1u << (n & 31))) != 0u);
+            cv_rect(bx - 1, ky, bw + 2, bh + 1, C_BLACK);
+            if (is_s) {
+                cv_rect(bx, ky, bw, bh, CR_GREEN);
+            } else if (is_h) {
+                cv_rect(bx, ky, bw, bh, CR_YELLOW);
+            } else if (in_cov) {
+                outline(bx, ky, bw, bh, RGB(114, 108, 96));
+                cv_rect(bx + 1, ky + 1, bw - 2, bh - 2, RGB(24, 22, 18));
+            } else {
+                cv_rect(bx, ky, bw, bh, RGB(36, 32, 26));
+            }
+        }
+
+        /* Physical keyboard coverage bracket on this row */
+        if (cov_x0 >= 0 && cov_x1 > cov_x0) {
+            cv_line(cov_x0, ky - 5, cov_x1, ky - 5, CR_WHITE);
+            cv_line(cov_x0, ky - 5, cov_x0, ky - 2, CR_WHITE);
+            cv_line(cov_x1, ky - 5, cov_x1, ky - 2, CR_WHITE);
+            cv_line(cov_x0, ky + kh + 3, cov_x1, ky + kh + 3, CR_WHITE);
+            cv_line(cov_x0, ky + kh + 1, cov_x0, ky + kh + 3, CR_WHITE);
+            cv_line(cov_x1, ky + kh + 1, cov_x1, ky + kh + 3, CR_WHITE);
+        }
     }
 }
 
