@@ -565,55 +565,16 @@ static inline void voice_gate_step(voice_t *vv, float a_rise, float a_fall, floa
     *flt_out = vv->gate_flt;
 }
 
-void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float sample_rate, float *out, uint32_t n,
-                        const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
+static V_NOINLINE V_MINSIZE int voice_block_prep(voice_t v[POLY], int v0, int v1, const patch_t *p, float sr,
+                                                 int plaits, int osc_mod, int osc_algo_mod, int env_mod,
+                                                 const float *lfo_buf, uint8_t lfo_dest, float dr0, uint8_t dr_dest,
+                                                 uint8_t *want_inst_out)
 {
-    int i, j;
-    int plaits = osc_is_plaits(p->osc_algo);
-    int osc_mod = osc_k_dest(lfo_dest) || osc_k_dest(dr_dest);
-    int osc_algo_mod = (lfo_dest == LFODEST_OSCKA || dr_dest == LFODEST_OSCKA ||
-                        (!plaits && (lfo_dest == LFODEST_OSCKS || dr_dest == LFODEST_OSCKS)));
-    int env_mod = env_dest(lfo_dest) || env_dest(dr_dest);
-    int any_vmod = voice_mod_dest(lfo_dest) || voice_mod_dest(dr_dest);
-    int is_gate = (p->env_mode == ENVMODE_GATE);
-    int active_mask = 0;
-    float dd = (n && voice_mod_dest(dr_dest)) ? (dr1 - dr0) / (float)n : 0.0f;
-    float sr = sample_rate > 1.0f ? sample_rate : 44100.0f;
-    float base_cutoff = p->filter_cutoff_hz;
-    float base_reso = p->filter_reso;
-    float base_drive = p->filter_drive;
-    float base_pre_gain = 1.0f + 4.5f * base_drive;
-    float base_pre_asym = 0.16f * base_drive;
-    float base_pre_dc = base_drive > 0.0f ? filter_fast_tanh(base_pre_asym) : 0.0f;
-    float base_post_gain = base_drive > 0.0f ? fm_exp2f(base_drive * 4.5f) : 1.0f;
-    float base_post_asym = 0.28f * base_drive;
-    float base_post_dc = base_drive > 0.0f ? filter_fast_tanh(base_post_asym) : 0.0f;
-    float base_post_norm = (1.0f + 0.35f * base_drive) / (1.0f + base_post_dc);
-    float base_kt = p->filter_keytrack;
-    float base_env_amt = p->filter_env_amt;
-    float base_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);
-    float base_g_fall = fm_clampf(p->gate_fall, 0.015f, 4.0f);
-    float base_g_hold = fm_clampf(p->gate_hold, 0.0f, 1.0f);
-    float base_g_ring = fm_clampf(p->gate_ring, 0.0f, 1.0f);
-    float base_a_rise = fm_clampf(3.22f / (base_g_rise * sr + 3.22f), 1e-5f, 0.95f);
-    float base_a_fall = fm_clampf(3.0f / (base_g_fall * sr + 3.0f), 1e-6f, 0.5f);
-    float porta_alpha = 1.0f;
-    uint8_t ftype = p->filter_type;
+    int i, active_mask = 0;
     int algo = p->osc_algo;
     int want_eng = plaits ? osc_to_plaits_engine(algo) : 0;
     int want_rm = p->rings_model < N_RINGS_MODEL ? (int)p->rings_model : RINGS_MODEL_MODAL;
     uint8_t want_inst = p->sampler_inst;
-    uint32_t s;
-
-    if (n == 0u) return;
-    if (plaits) plaits_voice_set_tempo(p->tempo_bpm);
-    if (p->portamento > 0.001f) {
-        float tau = voice_porta_time_s(p->portamento) * 0.35f;
-        float dt = 8.0f / sr;
-        porta_alpha = fm_clampf(dt / (tau + dt), 0.0001f, 1.0f);
-    }
-    if (v0 < 0) v0 = 0;
-    if (v1 > POLY) v1 = POLY;
 
     if (osc_algo_mod) {
         mod_t m0;
@@ -678,6 +639,60 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
             }
         }
     }
+    *want_inst_out = want_inst;
+    return active_mask;
+}
+
+void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float sample_rate, float *out, uint32_t n,
+                        const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
+{
+    int i, j;
+    int plaits = osc_is_plaits(p->osc_algo);
+    int osc_mod = osc_k_dest(lfo_dest) || osc_k_dest(dr_dest);
+    int osc_algo_mod = (lfo_dest == LFODEST_OSCKA || dr_dest == LFODEST_OSCKA ||
+                        (!plaits && (lfo_dest == LFODEST_OSCKS || dr_dest == LFODEST_OSCKS)));
+    int env_mod = env_dest(lfo_dest) || env_dest(dr_dest);
+    int any_vmod = voice_mod_dest(lfo_dest) || voice_mod_dest(dr_dest);
+    int is_gate = (p->env_mode == ENVMODE_GATE);
+    int active_mask = 0;
+    float dd = (n && voice_mod_dest(dr_dest)) ? (dr1 - dr0) / (float)n : 0.0f;
+    float sr = sample_rate > 1.0f ? sample_rate : 44100.0f;
+    float base_cutoff = p->filter_cutoff_hz;
+    float base_reso = p->filter_reso;
+    float base_drive = p->filter_drive;
+    float base_pre_gain = 1.0f + 4.5f * base_drive;
+    float base_pre_asym = 0.16f * base_drive;
+    float base_pre_dc = base_drive > 0.0f ? filter_fast_tanh(base_pre_asym) : 0.0f;
+    float base_post_gain = base_drive > 0.0f ? fm_exp2f(base_drive * 4.5f) : 1.0f;
+    float base_post_asym = 0.28f * base_drive;
+    float base_post_dc = base_drive > 0.0f ? filter_fast_tanh(base_post_asym) : 0.0f;
+    float base_post_norm = (1.0f + 0.35f * base_drive) / (1.0f + base_post_dc);
+    float base_kt = p->filter_keytrack;
+    float base_env_amt = p->filter_env_amt;
+    float base_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);
+    float base_g_fall = fm_clampf(p->gate_fall, 0.015f, 4.0f);
+    float base_g_hold = fm_clampf(p->gate_hold, 0.0f, 1.0f);
+    float base_g_ring = fm_clampf(p->gate_ring, 0.0f, 1.0f);
+    float base_a_rise = fm_clampf(3.22f / (base_g_rise * sr + 3.22f), 1e-5f, 0.95f);
+    float base_a_fall = fm_clampf(3.0f / (base_g_fall * sr + 3.0f), 1e-6f, 0.5f);
+    float porta_alpha = 1.0f;
+    uint8_t ftype = p->filter_type;
+    int algo = p->osc_algo;
+    uint8_t want_inst = p->sampler_inst;
+    uint32_t s;
+
+    if (n == 0u) return;
+    if (plaits) plaits_voice_set_tempo(p->tempo_bpm);
+    if (p->portamento > 0.001f) {
+        float tau = voice_porta_time_s(p->portamento) * 0.35f;
+        float dt = 8.0f / sr;
+        porta_alpha = fm_clampf(dt / (tau + dt), 0.0001f, 1.0f);
+    }
+    if (v0 < 0) v0 = 0;
+    if (v1 > POLY) v1 = POLY;
+
+    active_mask = voice_block_prep(v, v0, v1, p, sr, plaits, osc_mod, osc_algo_mod, env_mod,
+                                   lfo_buf, lfo_dest, dr0, dr_dest, &want_inst);
     if (!active_mask) {
         for (s = 0; s < n; s++) out[s] = 0.0f;
         return;

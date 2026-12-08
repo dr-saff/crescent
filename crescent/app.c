@@ -4715,6 +4715,57 @@ enum {
     KF_PART_F, KF_STR_FLT, KF_CHIP_ARP, KF_SWARM_SH
 };
 
+/* Exact Plaity Speech bank & word mapping mirroring SpeechEngine::Render (speech_engine.cc:67-120) and
+ * LPCSpeechSynthWordBank::GetWordBoundaries (lpc_speech_synth_controller.h:120):
+ *   bank -3 FORMNT | -2 SAM | -1 LPC phonemes | 0 COLOR (7) | 1 NUM (11) | 2 ABC (26) | 3 NATO (26) | 4 SYNTH (22) */
+static int speech_bank_from_h(float h)
+{
+    float g = fm_clampf(h, 0.0f, 1.0f) * 6.0f;
+    if (g <= 2.0f) return g < 0.5f ? -3 : (g < 1.5f ? -2 : -1);
+    return (int)clampi((int32_t)((g - 2.0f) * 1.65f), 0, 5) - 1;
+}
+
+static const char *speech_bank_name(int bank)
+{
+    static const char *const B[8] = {"FORMNT", "SAM", "LPC", "COLOR", "NUM", "ABC", "NATO", "SYNTH"};
+    return B[clampi(bank + 3, 0, 7)];
+}
+
+static void speech_word_info(int bank, float m, char *out, int *wi_out, int *nw_out)
+{
+    static const uint8_t NW[5] = {7, 11, 26, 26, 22};
+    static const char *const W[4] = {
+        "RED\0ORANGE\0YELLOW\0GREEN\0BLUE\0INDIGO\0VIOLET",
+        "ZERO\0ONE\0TWO\0THREE\0FOUR\0FIVE\0SIX\0SEVEN\0EIGHT\0NINE\0TEN",
+        "ALPHA\0BRAVO\0CHARLIE\0DELTA\0ECHO\0FOXTROT\0GOLF\0HOTEL\0INDIA\0JULIET\0KILO\0LIMA\0MIKE\0"
+        "NOVEMBER\0OSCAR\0PAPA\0QUEBEC\0ROMEO\0SIERRA\0TANGO\0UNIFORM\0VICTOR\0WHISKEY\0XRAY\0YANKEE\0ZULU",
+        "ANALOG\0CIRCUIT\0CLOCK\0CONTROL\0DIGITAL\0ELECTRONIC\0FILTER\0FREQUENCY\0GENERATOR\0INSTRUMENT\0"
+        "KNOB\0MACHINE\0MODULAR\0MODULATOR\0OPERATOR\0OSCILLATOR\0PATCH\0SEQUENCER\0SYNTHESIZER\0VCA\0VOLTAGE\0WAVEFORM"
+    };
+    if (bank < 0 || bank >= 5) {
+        if (wi_out) *wi_out = 0;
+        if (nw_out) *nw_out = 0;
+        if (out) str_set(out, bank == -3 ? "FORMANT" : (bank == -2 ? "SAM" : "LPC PHONEME"));
+        return;
+    }
+    {
+        int nw = NW[bank];
+        int wi = (int)clampi((int32_t)(fm_clampf(m, 0.0f, 1.0f) * (float)nw), 0, nw - 1);
+        if (wi_out) *wi_out = wi;
+        if (nw_out) *nw_out = nw;
+        if (!out) return;
+        if (bank == 2) {
+            str_set(out, "LETTER A");
+            out[7] = (char)('A' + wi);
+        } else {
+            const char *p = W[bank < 2 ? bank : bank - 1];
+            int k = wi;
+            while (k-- > 0) { while (*p) p++; p++; }
+            str_set(out, p);
+        }
+    }
+}
+
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
@@ -4728,14 +4779,14 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         "SNAP\0FM\0DRIVE",                    /* 3 (3): BASS DR ATTACK */
         "BODY\0BAL\0WIRE",                    /* 4 (3): SNARE SNAP */
         "METAL\0MIX\0NOISE",                  /* 5 (3): HI-HAT NOISE */
-        "FORMNT\0SAM\0COLOR\0NUM\0ABC\0NATO\0SYNTH", /* 6 (7): SPEECH BANK */
+        "",                                   /* 6: unused (SPEECH BANK uses exact speech_bank_from_h) */
         "SUB\0SAW\0SQR\0PW",                  /* 7 (4): VA VCF WAVE */
         "8'\0" "8'+4'\0" "4'\0FULL\0SQR",     /* 8 (5): STR MCH REGIST */
         "PW10\0PW25\0SQR\0SYNC2\0SYNC5",       /* 9 (5): CHIPTUNE WAVE (SuperSquare PW -> hard-sync) */
         "SLOW\0NORM\0FAST",                   /* 10 (3): SIX-OP ENV */
         "OCT\0" "5TH\0SUS4\0MIN\0m7\0m9\0m11\0" "6/9\0M9\0M7\0MAJ", /* 11 (11): CHORD */
     };
-    static const uint8_t ENUM_N[12] = {4, 4, 3, 3, 3, 3, 7, 4, 5, 5, 3, 11};
+    static const uint8_t ENUM_N[12] = {4, 4, 3, 3, 3, 3, 1, 4, 5, 5, 3, 11};
     /* Exponential Hz readouts: base_hz * 2^(scale * v) */
     static const float HZ_SPEC[5][2] = {
         {32.703f, 7.0f},     /* 0: GRAIN FORMNT (MIDI 24..108) */
@@ -4750,7 +4801,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         {"BNK ", 0,     1,  3, 1}, /* 1: WAVTBL BANK (BNK 1..4) */
         {0,      " PK", 1,  5, 1}, /* 2: ADDITIVE BUMPS (1..6 PK) */
         {"INV ", 0,     1, 19, 1}, /* 3: CHORD INVERT (INV 1..20) */
-        {"#",    0,     1, 15, 1}, /* 4: SPEECH WORD (#1..#16) */
+        {"#",    0,     1, 15, 1}, /* 4: unused (SPEECH WORD uses per-bank count) */
         {0,      "%",  50, 49, 0}, /* 5: PH DIST ASYM (50..99%) */
         {0,      "%",  10, 90, 0}, /* 6: TERRAIN PATH (10..100%) */
         {"MAP ", 0,     1,  7, 1}, /* 7: TERRAIN MAP (MAP 1..8) */
@@ -4813,6 +4864,25 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         else if (col == 0 && rm == RINGS_MODEL_SYMPATHETIC) { fmt = KF_ENUM; arg = 11; }
         else if (col == 2 && v >= 0.995f) txt = "INF";
         else if (col == 3 && rm == RINGS_MODEL_FM) fmt = KF_BPCT;
+    } else if (algo == OSC_PLAITS_SPEECH && (col == 1 || col == 2)) {
+        if (col == 2) {
+            txt = speech_bank_name(speech_bank_from_h(v));
+        } else {
+            int sb = speech_bank_from_h(patch.osc_k[2]);
+            int wi = 0, nw = 0;
+            speech_word_info(sb, v, 0, &wi, &nw);
+            if (nw > 0) {
+                char nb[6];
+                itoa_dec((int32_t)(wi + 1), t);
+                str_append(t, "/");
+                itoa_dec((int32_t)nw, nb);
+                str_append(t, nb);
+                txt = t;
+            } else {
+                knob_pct(col, "VOWEL", v);
+                return;
+            }
+        }
     } else if (algo < 24u && col < 3) {
         fmt = FMT[algo][col];
         arg = ARG[algo][col];
@@ -4980,6 +5050,12 @@ static void draw_sel_screen(void)
         if (dx[0]) cv_text(232 - text_w(&FONT_XS, dx), 22, &FONT_XS, dx, CR_WHITE);
         if (patch.sel_viz == 0u && !ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms))
             cv_text(8, 6, &FONT_XS, pv_sixop_const_name(bank, eff_h), C_DIM);
+    } else if (eff_plaits == OSC_PLAITS_SPEECH && osc_is_plaits(patch.osc_algo)) {
+        char sw[16];
+        float eff_m = fm_clampf(patch.osc_k[1] + mod_now(LFODEST_OSCK2), 0.0f, 1.0f);
+        float eff_h = fm_clampf(patch.osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
+        speech_word_info(speech_bank_from_h(eff_h), eff_m, sw, 0, 0);
+        if (sw[0]) cv_text(232 - text_w(&FONT_XS, sw), 22, &FONT_XS, sw, CR_WHITE);
     }
     for (i = 0; i < (osc_is_plaits(patch.osc_algo) ? 3 : 4); i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
