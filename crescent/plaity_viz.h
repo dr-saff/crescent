@@ -420,7 +420,7 @@ static void pv_wavshp(const pv_ctx_t *p)
         int steps = l ? 32 : 96;
         int16_t xs[97], ys[97], ya[97];
         pv_box(pv_irnd(cx - hw), pv_irnd(cy - hh), pv_irnd(hw * 2.0f), pv_irnd(hh * 2.0f),
-               l == 0 ? PV_GR : (u < 0.45f ? PV_D : PV_L));
+               l == 0 ? PV_L : (u < 0.45f ? RGB(30, 27, 24) : RGB(18, 16, 14)));
         for (i = 0; i <= steps; i++) {
             float fu = (float)i / (float)steps;
             float ph = pv_frac(fu * 1.0f + p->t * 0.14f);
