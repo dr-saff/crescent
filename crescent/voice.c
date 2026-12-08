@@ -8,6 +8,14 @@
 #else
 #define V_NOINLINE
 #endif
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define V_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef V_MINSIZE
+#define V_MINSIZE
+#endif
 static V_NOINLINE float v_exp2f(float x) { return fm_exp2f(x); }
 static V_NOINLINE float v_log2f(float x) { return fm_log2f(x); }
 #define fm_exp2f v_exp2f
@@ -61,7 +69,7 @@ void voice_apply_portamento(const patch_t *p)
     porta_amt = fm_clampf(p->portamento, 0.0f, 1.0f);
 }
 
-void voice_init_all(voice_t v[POLY])
+V_MINSIZE void voice_init_all(voice_t v[POLY])
 {
     int i;
     cur_poly_cap = POLY;
@@ -122,7 +130,7 @@ void voice_set_rings_model(voice_t v[POLY], uint8_t model)
     for (i = 0; i < POLY; i++) v[i].engine_busy = 0;
 }
 
-void voice_set_algo(voice_t v[POLY], int algo)
+V_MINSIZE void voice_set_algo(voice_t v[POLY], int algo)
 {
     int i;
     /* Main loop, the audio ISR able to interrupt at any point: mark EVERY voice busy up front BEFORE changing
@@ -172,7 +180,7 @@ void voice_set_algo(voice_t v[POLY], int algo)
     for (i = 0; i < POLY; i++) v[i].engine_busy = 0;
 }
 
-void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
+V_MINSIZE void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
 {
     int i;
     for (i = 0; i < POLY; i++) {
@@ -203,7 +211,7 @@ void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
     }
 }
 
-void voice_apply_env_shape(voice_t v[POLY], const patch_t *p)
+V_MINSIZE void voice_apply_env_shape(voice_t v[POLY], const patch_t *p)
 {
     int i;
     for (i = 0; i < POLY; i++) envelope_adsr_set_shape(&v[i].env, p->env_shape);
@@ -276,7 +284,7 @@ static void mono_stack_push(int8_t note)
 
 /* Every unison voice to `note`: a fresh attack, or (retrigger 0) a glide that keeps the envelopes going. Detuned
  * symmetrically, and scaled down so 2 or 3 voices land near one voice's level. */
-static void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int retrigger, uint32_t now_ms)
+static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int retrigger, uint32_t now_ms)
 {
     static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-7.0f, 7.0f, 0.0f}, {-11.0f, 0.0f, 11.0f}};
     static const float GAIN[3] = {1.0f, 0.71f, 0.58f};
@@ -342,7 +350,7 @@ int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_m
  * oscillators directly rather than as an outgoing MIDI Pitch Bend message, per docs/ALPHA.md). Note identity
  * (voice stealing, voice_note_off's matching, key tracking) stays the nearest integer semitone; only the
  * oscillators' actual frequency sees the offset. */
-int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
+V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
 {
     int i, free_i = -1, oldest_i = 0, lim = cur_poly_cap <= POLY ? (int)cur_poly_cap : POLY;
     uint32_t oldest_age = 0xFFFFFFFFu;
@@ -410,7 +418,7 @@ void voice_note_off(voice_t v[POLY], int8_t note)
         }
 }
 
-int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01)
+V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01)
 {
     int i;
     if (vmode != VMODE_POLY) {

@@ -8,12 +8,20 @@
 #else
 #define FX_NOINLINE
 #endif
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define FX_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef FX_MINSIZE
+#define FX_MINSIZE
+#endif
 static FX_NOINLINE float fx_exp2f(float x) { return fm_exp2f(x); }
 static FX_NOINLINE float fx_log2f(float x) { return fm_log2f(x); }
 #define fm_exp2f fx_exp2f
 #define fm_log2f fx_log2f
 
-static FX_NOINLINE void fx_slot_init(fx_slot_t *s)
+static FX_NOINLINE FX_MINSIZE void fx_slot_init(fx_slot_t *s)
 {
     int i, j;
     for (j = 0; j < FX_GRAIN_BUF_LEN; j++) s->mem.grain_buf[j] = 0;
@@ -730,7 +738,7 @@ static inline void fx_env_step(float *env, float mag, float atk, float rel)
     *env = e;
 }
 
-static FX_NOINLINE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, float k0, float bpm)
+static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, float k0, float bpm)
 {
     if (algo == s->last_algo) return;
     if (algo == FX_REVERB) {

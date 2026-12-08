@@ -2214,44 +2214,59 @@ static PV_NOINLINE void pv_ring3(float ox, float oz, float r, float inc, float y
 /* 21. SIX-OP 1 — V4-C Hybrid: Coaxial Single-Sun Deep-Space Orrery */
 static void pv_six_op_1(const pv_ctx_t *p)
 {
-    pv_node_t ops[6];
+    pv_node_t ops[8];
     int g, k, idx = 0;
+    uint16_t auxCol = p->k4 > 0.35f ? PV_G : PV_GD;
     for (g = 0; g < 2; g++) {
         float r = g ? 74.0f : 48.0f;
         float inc = (g ? -0.26f : 0.22f) + (p->k1 - 0.5f) * 0.24f;
         float yaw = p->t * (g ? -0.06f : 0.08f) + p->k3 * 1.6f;
-        uint16_t rCol = (p->hit > 0.35f && !g) ? PV_Y : (g ? PV_D : PV_YD);
+        uint16_t rCol = (p->hit > 0.35f && !g) ? PV_Y : ((g && p->k4 > 0.22f) ? auxCol : (g ? PV_D : PV_YD));
         pv_ring3(0.0f, 0.0f, r, inc, yaw, 0.28f, rCol);
         for (k = 0; k < 3; k++) {
             float a = p->t * (g ? -0.11f : 0.16f) + (float)k * (FM_TWO_PI / 3.0f) + (float)g * 0.5f;
+            int isG = (g && p->k4 > (0.16f + (float)k * 0.24f));
             pv_set_node(&ops[idx++], pv_ring_pt(0.0f, 0.0f, r, a, inc, yaw, 0.28f),
-                        (g ? 2.9f : 3.8f) + p->hit * 0.6f, (g && k == 0 && p->k4 > 0.35f) ? PV_G : (g ? PV_W_C : PV_Y), p->hit > 0.35f);
+                        (g ? 2.9f : 3.8f) + p->hit * 0.6f, isG ? PV_G : (g ? PV_W_C : PV_Y), p->hit > 0.35f);
+        }
+    }
+    /* K4 (AUX): expanding inclined mint-green auxiliary ring + twin orbiting aux moons */
+    if (p->k4 > 0.06f) {
+        float ar = 14.0f + p->k4 * 52.0f;
+        float aInc = 0.58f - p->k4 * 0.22f, aYaw = -p->t * 0.12f - p->k3 * 1.2f;
+        pv_ring3(0.0f, 0.0f, ar, aInc, aYaw, 0.28f, auxCol);
+        for (k = 0; k < 2; k++) {
+            float a = p->t * 0.22f + (float)k * FM_PI;
+            pv_set_node(&ops[idx++], pv_ring_pt(0.0f, 0.0f, ar, a, aInc, aYaw, 0.28f),
+                        1.8f + p->k4 * 2.2f, PV_G, p->k4 > 0.55f);
         }
     }
     if (p->age < 0.55f) {
         float ph = p->age * (1.0f / 0.55f);
         pv_ring3(0.0f, 0.0f, 8.0f + ph * 68.0f, 0.22f + (p->k1 - 0.5f) * 0.24f, p->t * 0.08f + p->k3 * 1.6f, 0.28f,
-                 ph < 0.30f ? PV_W_C : (ph < 0.65f ? PV_Y : PV_YD));
+                 ph < 0.30f ? PV_W_C : (ph < 0.65f ? (p->k4 > 0.35f ? PV_G : PV_Y) : PV_YD));
     }
     for (k = 0; k < 3; k++) {
         int dst = (k + (int)pv_floor(p->k2 * 3.0f)) % 3;
-        pv_dlinef(ops[3 + k].pr.x, ops[3 + k].pr.y, ops[dst].pr.x, ops[dst].pr.y, p->hit > 0.35f ? PV_YD : PV_YF);
+        uint16_t tCol = p->k4 > 0.18f ? auxCol : (p->hit > 0.35f ? PV_YD : PV_YF);
+        pv_dlinef(ops[3 + k].pr.x, ops[3 + k].pr.y, ops[dst].pr.x, ops[dst].pr.y, tCol);
         if (p->age < 0.45f) {
             float u = p->age * (1.0f / 0.45f);
             pv_orb(pv_lerp(ops[3 + k].pr.x, ops[dst].pr.x, u), pv_lerp(ops[3 + k].pr.y, ops[dst].pr.y, u),
-                   1.8f, p->k4 > 0.35f ? PV_G : PV_W_C, PV_Y, 0);
+                   1.8f, p->k4 > 0.20f ? PV_G : PV_W_C, PV_Y, 0);
         }
     }
-    pv_orb(PV_CX, PV_CY, 4.4f + p->hit * 2.0f, PV_W_C, PV_Y, 1);
-    pv_sort_draw_nodes(ops, 6);
+    pv_orb(PV_CX, PV_CY, 4.4f + p->hit * 2.0f, p->k4 > 0.65f ? PV_G : PV_W_C, p->k4 > 0.25f ? PV_G : PV_Y, 1);
+    pv_sort_draw_nodes(ops, idx);
 }
 
 /* 22. SIX-OP 2 — Entangled Binary Dual-System Orrery (2 interlocking Six-Op 1 systems) */
 static void pv_six_op_2(const pv_ctx_t *p)
 {
-    float el = 0.30f + p->k3 * 0.14f, sep = 24.0f + (1.0f - p->k1) * 16.0f;
+    float el = 0.34f + p->k3 * 0.14f, sep = 24.0f + (1.0f - p->k1) * 16.0f;
     float bAng = p->t * 0.09f + p->k3 * 1.4f;
-    float incBase = 0.22f + (p->k2 - 0.5f) * 0.28f;
+    float incBase = 0.16f + (p->k2 - 0.5f) * 0.14f;
+    uint16_t auxCol = p->k4 > 0.35f ? PV_G : PV_GD;
     pv_node_t nd[8];
     pv_p3_t suns[2];
     int si, k, idx = 0;
@@ -2262,27 +2277,34 @@ static void pv_six_op_2(const pv_ctx_t *p)
         float inc = incBase * dir;
         float yaw = p->t * (si ? -0.07f : 0.07f) + p->k3 * 1.1f;
         uint16_t rCol = (p->age < 0.20f) ? (si ? PV_W_C : PV_Y)
-                      : ((si && p->k4 > 0.35f) ? PV_GD : (si ? PV_D : PV_YD));
+                      : ((si && p->k4 > 0.15f) ? auxCol : (si ? PV_D : PV_YD));
         pv_ring3(cx3, cz3, 46.0f, inc, yaw, el, rCol);
+        /* K4 (AUX): expanding inner mint-green aux halo ring around each binary sun */
+        if (p->k4 > 0.06f)
+            pv_ring3(cx3, cz3, 10.0f + p->k4 * 26.0f, -inc, -yaw, el, auxCol);
         suns[si] = pv_proj3(cx3, 0.0f, cz3, PV_CX, PV_CY, el);
-        pv_set_node(&nd[idx++], suns[si], 4.2f + p->hit * 1.8f,
-                    (si && p->k4 > 0.35f) ? PV_G : (si ? PV_W_C : PV_Y), p->hit > 0.30f);
+        pv_set_node(&nd[idx++], suns[si], 4.2f + p->hit * 1.8f + (si ? p->k4 * 1.1f : 0.0f),
+                    (si && p->k4 > 0.16f) ? PV_G : (si ? PV_W_C : PV_Y), p->hit > 0.30f || (si && p->k4 > 0.55f));
         for (k = 0; k < 3; k++) {
             float a = p->t * (si ? -0.14f : 0.16f) + (float)k * (FM_TWO_PI / 3.0f) + (float)si * 0.9f;
             pv_p3_t pr = pv_ring_pt(cx3, cz3, 46.0f, a, inc, yaw, el);
-            uint16_t oCol = (si && k == 0 && p->k4 > 0.35f) ? PV_G : ((k == 0) ? (si ? PV_Y : PV_W_C) : (si ? PV_W_C : PV_Y));
+            int isG = (si && p->k4 > (0.15f + (float)k * 0.25f));
+            uint16_t oCol = isG ? PV_G : ((k == 0) ? (si ? PV_Y : PV_W_C) : (si ? PV_W_C : PV_Y));
             pv_set_node(&nd[idx++], pr, 2.8f + p->hit * 0.5f, oCol, p->hit > 0.45f);
         }
     }
-    pv_dlinef(suns[0].x, suns[0].y, suns[1].x, suns[1].y, p->hit > 0.30f ? PV_W_C : (p->k4 > 0.35f ? PV_G : PV_YD));
-    pv_dlinef(nd[1].pr.x, nd[1].pr.y, nd[5].pr.x, nd[5].pr.y, p->hit > 0.35f ? PV_YD : PV_YF);
-    pv_dlinef(nd[2].pr.x, nd[2].pr.y, nd[6].pr.x, nd[6].pr.y, p->hit > 0.35f ? PV_YD : PV_YF);
+    /* Entanglement bridge & cross-system tethers glow mint-green with K4 (AUX) */
+    pv_linef(suns[0].x, suns[0].y, suns[1].x, suns[1].y, p->k4 > 0.16f ? auxCol : (p->hit > 0.30f ? PV_W_C : PV_YD));
+    if (p->k4 > 0.40f)
+        pv_dlinef(suns[0].x, suns[0].y - 2.0f, suns[1].x, suns[1].y - 2.0f, PV_G);
+    pv_dlinef(nd[1].pr.x, nd[1].pr.y, nd[5].pr.x, nd[5].pr.y, p->k4 > 0.22f ? auxCol : (p->hit > 0.35f ? PV_YD : PV_YF));
+    pv_dlinef(nd[2].pr.x, nd[2].pr.y, nd[6].pr.x, nd[6].pr.y, p->k4 > 0.22f ? auxCol : (p->hit > 0.35f ? PV_YD : PV_YF));
     if (p->age < 0.50f) {
         float u = p->age * (1.0f / 0.50f);
         if (p->atk & 1u) u = 1.0f - u;
-        pv_orb(pv_lerp(suns[0].x, suns[1].x, u), pv_lerp(suns[0].y, suns[1].y, u), 2.4f, p->k4 > 0.35f ? PV_G : PV_W_C, PV_Y, 1);
-        pv_orb(pv_lerp(nd[1].pr.x, nd[5].pr.x, u), pv_lerp(nd[1].pr.y, nd[5].pr.y, u), 1.6f, PV_Y, PV_YD, 0);
-        pv_orb(pv_lerp(nd[6].pr.x, nd[2].pr.x, u), pv_lerp(nd[6].pr.y, nd[2].pr.y, u), 1.6f, PV_W_C, PV_YD, 0);
+        pv_orb(pv_lerp(suns[0].x, suns[1].x, u), pv_lerp(suns[0].y, suns[1].y, u), 2.4f, p->k4 > 0.16f ? PV_G : PV_W_C, PV_Y, 1);
+        pv_orb(pv_lerp(nd[1].pr.x, nd[5].pr.x, u), pv_lerp(nd[1].pr.y, nd[5].pr.y, u), 1.6f, p->k4 > 0.28f ? PV_G : PV_Y, PV_YD, 0);
+        pv_orb(pv_lerp(nd[6].pr.x, nd[2].pr.x, u), pv_lerp(nd[6].pr.y, nd[2].pr.y, u), 1.6f, p->k4 > 0.28f ? PV_G : PV_W_C, PV_YD, 0);
     }
     pv_sort_draw_nodes(nd, 8);
 }
@@ -2291,20 +2313,33 @@ static void pv_six_op_2(const pv_ctx_t *p)
 static void pv_six_op_3(const pv_ctx_t *p)
 {
     float el = 0.34f + p->k3 * 0.12f, off = 18.0f + (1.0f - p->k1) * 16.0f, baseA = p->t * 0.08f + p->k3 * 1.2f;
+    uint16_t auxCol = p->k4 > 0.35f ? PV_G : PV_GD;
     pv_node_t nd[9];
+    pv_p3_t suns[3];
     int ri, k, idx = 0;
     for (ri = 0; ri < 3; ri++) {
         float ra = baseA + (float)ri * (FM_TWO_PI / 3.0f);
         float cx3 = pv_cos(ra) * off, cz3 = pv_sin(ra) * off;
+        int ringG = (ri == 2 && p->k4 > 0.16f) || (ri == 1 && p->k4 > 0.62f);
         uint16_t rCol = (p->age < 0.22f && ri == (int)(p->atk % 3u)) ? PV_W_C
-                      : (p->hit > 0.35f ? PV_Y : ((ri == 2 && p->k4 > 0.35f) ? PV_GD : (ri == 0 ? PV_YD : PV_D)));
+                      : (ringG ? auxCol : (p->hit > 0.35f ? PV_Y : (ri == 0 ? PV_YD : PV_D)));
         pv_ring3(cx3, cz3, 38.0f, 0.0f, 0.0f, el, rCol);
-        pv_set_node(&nd[idx++], pv_proj3(cx3, 0.0f, cz3, PV_CX, PV_CY, el), 3.6f + p->hit * 1.6f,
-                    (ri == 2 && p->k4 > 0.35f) ? PV_G : (ri == 0 ? PV_Y : PV_W_C), p->hit > 0.35f);
+        suns[ri] = pv_proj3(cx3, 0.0f, cz3, PV_CX, PV_CY, el);
+        pv_set_node(&nd[idx++], suns[ri], 3.6f + p->hit * 1.6f + (ringG ? p->k4 * 0.9f : 0.0f),
+                    ringG ? PV_G : (ri == 0 ? PV_Y : PV_W_C), p->hit > 0.35f || (ringG && p->k4 > 0.65f));
         for (k = 0; k < 2; k++) {
             float a = p->t * ((ri & 1) ? -0.14f : 0.16f) + (float)k * FM_PI + (float)ri * 1.1f;
+            int opG = (ri == 2 && p->k4 > (0.20f + (float)k * 0.30f)) || (ri == 1 && k == 0 && p->k4 > 0.72f);
             pv_set_node(&nd[idx++], pv_proj3(cx3 + pv_cos(a) * 38.0f, pv_sin(a) * (4.0f + p->k2 * 8.0f), cz3 + pv_sin(a) * 38.0f, PV_CX, PV_CY, el),
-                        2.7f + p->hit * 0.5f, (ri == 2 && k == 0 && p->k4 > 0.4f) ? PV_G : (k == 0 ? PV_W_C : PV_Y), p->hit > 0.45f);
+                        2.7f + p->hit * 0.5f, opG ? PV_G : (k == 0 ? PV_W_C : PV_Y), p->hit > 0.45f);
+        }
+    }
+    /* K4 (AUX): expanding mint-green outer triad ring + energized sun-to-sun coupling triangle */
+    if (p->k4 > 0.08f) {
+        pv_ring3(0.0f, 0.0f, 10.0f + p->k4 * (off + 30.0f), 0.0f, 0.0f, el, auxCol);
+        for (ri = 0; ri < 3; ri++) {
+            int r1 = (ri + 1) % 3;
+            pv_dlinef(suns[ri].x, suns[ri].y, suns[r1].x, suns[r1].y, auxCol);
         }
     }
     if (p->age < 0.55f) {
