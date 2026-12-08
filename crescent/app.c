@@ -7050,32 +7050,35 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
             uint16_t col_mid = is_green ? CR_GREEN_DIM : CR_YELLOW_DIM;
             uint16_t col_faint = is_green ? RGB(18, 44, 24) : RGB(46, 33, 0);
 
-            /* Outer standing-wave spindle envelope + 2 flickering inner ghost filaments */
-            if (live && amp > 0.55f) {
+            /* Single-pass standing-wave envelope -> spindle blur + cached razor-taut core */
+            {
+                int do_blur = (live && amp > 0.55f);
                 float osc_a = 0.88f + 0.12f * fm_sinf(phase * (64.0f + (float)s * 7.0f));
                 float osc_b = fm_sinf(phase * (53.0f + (float)s * 5.7f) + (float)s * 1.4f);
                 float osc_c = fm_cosf(phase * (71.0f + (float)s * 6.3f) + (float)s * 2.1f);
+                float core_osc = fm_sinf(phase * (82.0f + (float)s * 9.3f));
+                float core_harm = st > 0.55f ? harm : 1.0f;
                 int32_t px = bx0, pu1 = sy, pl1 = sy, pm1 = sy, pm2 = sy;
+                int16_t core_y[49];
                 for (i = 0; i <= 48; i++) {
                     int32_t x = bx0 + (i * bw) / 48;
                     float u = bw > 0 ? (float)(x - bx0) / (float)bw : 0.0f;
-                    float e = 0.0f;
-                    if (i > 0 && i < 48) {
-                        float dist_l = (float)(x - bx0);
-                        float dist_r = (float)(bx1 - x);
+                    float e = 0.0f, sin_uh = 0.0f;
+                    if (live && i > 0 && i < 48) {
+                        float dist_l = (float)(x - bx0), dist_r = (float)(bx1 - x);
                         float edge_d = dist_l < dist_r ? dist_l : dist_r;
                         float ramp_att = (pad_w > 0 && edge_d < (float)pad_w)
                             ? (0.34f + 0.66f * (edge_d / (float)pad_w)) : 1.0f;
                         float win = fm_sinf(u * FM_PI);
-                        float hw = fm_fabsf(fm_sinf(u * harm * FM_PI));
-                        e = amp * ramp_att * ((1.0f - over_mix * 0.65f) * win + over_mix * 0.65f * hw * win);
+                        sin_uh = fm_sinf(u * harm * FM_PI);
+                        e = amp * ramp_att * ((1.0f - over_mix * 0.65f) * win + over_mix * 0.65f * fm_fabsf(sin_uh) * win);
                     }
-                    {
-                        int32_t u1 = clampi(sy - (int32_t)fm_floorf(e * osc_a + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                        int32_t l1 = clampi(sy + (int32_t)fm_floorf(e * osc_a + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                        int32_t m1 = clampi(sy + (int32_t)fm_floorf(
-                            e * 0.62f * osc_b * (0.55f + 0.45f * fm_sinf(u * harm * FM_PI)) + 0.5f),
-                            FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                    if (do_blur) {
+                        int32_t de = (int32_t)fm_floorf(e * osc_a + 0.5f);
+                        int32_t u1 = clampi(sy - de, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        int32_t l1 = clampi(sy + de, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        int32_t m1 = clampi(sy + (int32_t)fm_floorf(e * 0.62f * osc_b * (0.55f + 0.45f * sin_uh) + 0.5f),
+                                            FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
                         int32_t m2 = clampi(sy - (int32_t)fm_floorf(
                             e * 0.52f * osc_c * (0.55f + 0.45f * fm_sinf(u * (harm + 1.0f) * FM_PI)) + 0.5f),
                             FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
@@ -7087,38 +7090,21 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                         }
                         px = x; pu1 = u1; pl1 = l1; pm1 = m1; pm2 = m2;
                     }
-                }
-            }
-
-            /* Razor-taut vibrating core drawn crisp on top of the spindle blur */
-            {
-                float core_osc = fm_sinf(phase * (82.0f + (float)s * 9.3f));
-                float core_harm = st > 0.55f ? harm : 1.0f;
-                int32_t cpx = bx0, cpy = sy;
-                for (i = 0; i <= 48; i++) {
-                    int32_t x = bx0 + (i * bw) / 48;
-                    float u = bw > 0 ? (float)(x - bx0) / (float)bw : 0.0f;
-                    float defl = 0.0f;
-                    if (live && i > 0 && i < 48) {
-                        float dist_l = (float)(x - bx0);
-                        float dist_r = (float)(bx1 - x);
-                        float edge_d = dist_l < dist_r ? dist_l : dist_r;
-                        float ramp_att = (pad_w > 0 && edge_d < (float)pad_w)
-                            ? (0.34f + 0.66f * (edge_d / (float)pad_w)) : 1.0f;
-                        float win = fm_sinf(u * FM_PI);
-                        float hw = fm_fabsf(fm_sinf(u * harm * FM_PI));
-                        float e = amp * ramp_att * ((1.0f - over_mix * 0.65f) * win + over_mix * 0.65f * hw * win);
-                        defl = e * 0.24f * core_osc * fm_sinf(u * FM_PI * core_harm);
-                    }
                     {
-                        int32_t y = clampi(sy + (int32_t)fm_floorf(defl + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                        if (i > 0) {
-                            if (gauge >= 2) cv_line(cpx, cpy + 1, x, y + 1, col_edge);
-                            if (gauge >= 3) cv_line(cpx, cpy - 1, x, y - 1, col_edge);
-                            cv_line(cpx, cpy, x, y, col);
-                            if (gauge >= 2 && (i & 3) == 0 && !live)
-                                fx_pset(x, y, br > 0.35f ? CR_WHITE : C_GRAY); /* taut wound-string sheen */
-                        }
+                        float defl = live ? (e * 0.24f * core_osc * fm_sinf(u * FM_PI * core_harm)) : 0.0f;
+                        core_y[i] = (int16_t)clampi(sy + (int32_t)fm_floorf(defl + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                    }
+                }
+                /* Razor-taut vibrating core drawn crisp on top of the spindle blur */
+                {
+                    int32_t cpx = bx0, cpy = core_y[0];
+                    for (i = 1; i <= 48; i++) {
+                        int32_t x = bx0 + (i * bw) / 48, y = core_y[i];
+                        if (gauge >= 2) cv_line(cpx, cpy + 1, x, y + 1, col_edge);
+                        if (gauge >= 3) cv_line(cpx, cpy - 1, x, y - 1, col_edge);
+                        cv_line(cpx, cpy, x, y, col);
+                        if (gauge >= 2 && (i & 3) == 0 && !live)
+                            fx_pset(x, y, br > 0.35f ? CR_WHITE : C_GRAY);
                         cpx = x; cpy = y;
                     }
                 }
