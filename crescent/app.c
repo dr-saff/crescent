@@ -459,7 +459,7 @@ static void outline(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
     cv_line(x + w - 1, y, x + w - 1, y + h - 1, c);
 }
 
-static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+static __attribute__((noinline)) int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* The ARP screen's settings, as SAVE keeps them: every algorithm's knobs, TURING's register (a locked
  * loop comes back as it was) and the TREE (a new one grows from it: each is grown from a fresh seed) */
@@ -2645,19 +2645,10 @@ static void knob_pct(int32_t col, const char *label, float value01)
 
 static void knob_bipolar_pct_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value_m11)
 {
-    char t[8], num[6];
+    char t[10];
     int32_t pct = (int32_t)(value_m11 * 100.0f + (value_m11 < 0.0f ? -0.5f : 0.5f));
-    if (pct > 0) {
-        t[0] = '+'; t[1] = 0;
-        itoa_dec(pct, num);
-        str_append(t, num);
-    } else if (pct < 0) {
-        t[0] = '-'; t[1] = 0;
-        itoa_dec(-pct, num);
-        str_append(t, num);
-    } else {
-        str_set(t, "0");
-    }
+    if (pct > 0) { t[0] = '+'; itoa_dec(pct, t + 1); }
+    else itoa_dec(pct, t);
     str_append(t, "%");
     knob_at_ex(cx, cy, r, label, value_m11, t, 1);
 }
@@ -2672,19 +2663,14 @@ static void knob_tm_prob(int32_t col, float p)
     if (p >= 1.0f) { knob(col, "PROB", 1.0f, "x2 LOCK"); return; }
     {
         char t[10], frac[4];
-        int32_t tenths = (int32_t)(p * 1000.0f + 0.5f);
-        if (tenths < 1) tenths = 1;
-        if (tenths > 999) tenths = 999;
+        int32_t tenths = clampi((int32_t)(p * 1000.0f + 0.5f), 1, 999);
         if (tenths < 100 || (tenths > 980 && (tenths % 10) != 0)) {
-            itoa_dec(tenths / 10, t);
-            str_append(t, ".");
-            itoa_dec(tenths % 10, frac);
-            str_append(t, frac);
-            str_append(t, "%");
+            itoa_dec(tenths / 10, t); str_append(t, ".");
+            itoa_dec(tenths % 10, frac); str_append(t, frac);
         } else {
             itoa_dec((tenths + 5) / 10, t);
-            str_append(t, "%");
         }
+        str_append(t, "%");
         knob(col, "PROB", tm_prob_to_knob01(p), t);
     }
 }
@@ -2695,22 +2681,17 @@ static void knob_deja_vu(int32_t col, float dv)
 {
     char t[12];
     dv = fm_clampf(dv, 0.0f, 1.0f);
-    if (marbles_is_locked(dv)) {
-        str_set(t, "LOCK");
-    } else if (dv < 0.01f) {
-        str_set(t, "FREE");
-    } else if (dv >= 0.99f) {
-        str_set(t, "SHUFFLE");
-    } else if (dv < MARBLES_LOCK_LO) {
-        float u = (MARBLES_LOCK_LO - dv) / MARBLES_LOCK_LO;
+    if (marbles_is_locked(dv)) str_set(t, "LOCK");
+    else if (dv < 0.01f) str_set(t, "FREE");
+    else if (dv >= 0.99f) str_set(t, "SHUFFLE");
+    else {
+        int is_mut = (dv < MARBLES_LOCK_LO);
+        float u = is_mut ? (MARBLES_LOCK_LO - dv) / MARBLES_LOCK_LO
+                         : (dv - MARBLES_LOCK_HI) / (1.0f - MARBLES_LOCK_HI);
         int32_t pct = clampi((int32_t)(u * u * 100.0f + 0.5f), 1, 99);
-        char n[8];
-        str_set(t, "MUT "); itoa_dec(pct, n); str_append(t, n); str_append(t, "%");
-    } else {
-        float u = (dv - MARBLES_LOCK_HI) / (1.0f - MARBLES_LOCK_HI);
-        int32_t pct = clampi((int32_t)(u * u * 100.0f + 0.5f), 1, 99);
-        char n[8];
-        str_set(t, "SHF "); itoa_dec(pct, n); str_append(t, n); str_append(t, "%");
+        str_set(t, is_mut ? "MUT " : "SHF ");
+        itoa_dec(pct, t + 4);
+        str_append(t, "%");
     }
     knob_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, "DEJA VU", dv * 2.0f - 1.0f, t, 1);
 }
@@ -2722,12 +2703,9 @@ static void knob_st_bipolar(int32_t col, const char *label, float v01)
     float v = fm_clampf(v01, 0.0f, 1.0f);
     float st = (v - 0.5f) * 48.0f;
     int32_t si = (int32_t)(st + (st >= 0.0f ? 0.5f : -0.5f));
-    if (si == 0) str_set(t, "0 ST");
-    else {
-        if (si > 0) { t[0] = '+'; itoa_dec(si, t + 1); }
-        else itoa_dec(si, t);
-        str_append(t, " ST");
-    }
+    if (si > 0) { t[0] = '+'; itoa_dec(si, t + 1); }
+    else itoa_dec(si, t);
+    str_append(t, " ST");
     knob_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, label, v * 2.0f - 1.0f, t, 1);
 }
 
@@ -2736,11 +2714,9 @@ static void knob_st_spread(int32_t col, const char *label, float v01)
 {
     char t[12];
     int32_t st = (int32_t)(fm_clampf(v01, 0.0f, 1.0f) * 24.0f + 0.5f);
-    if (st <= 0) str_set(t, "0 ST");
-    else {
-        char n[8];
-        str_set(t, "+-"); itoa_dec(st, n); str_append(t, n); str_append(t, " ST");
-    }
+    if (st > 0) { t[0] = '+'; t[1] = '-'; itoa_dec(st, t + 2); }
+    else itoa_dec(0, t);
+    str_append(t, " ST");
     knob(col, label, v01, t);
 }
 
@@ -2748,13 +2724,8 @@ static void knob_num_at(int32_t cx, int32_t cy, int32_t r, const char *label, fl
                          const char *unit)
 {
     char t[16];
-    int32_t v = (int32_t)(lo + value01 * (hi - lo));
-    static const char DIG[] = "0123456789";
-    int32_t n = 0, neg = v < 0;
-    uint32_t u = (uint32_t)(neg ? -v : v);
-    char buf[12];
-    do { buf[n++] = DIG[u % 10u]; u /= 10u; } while (u && n < 10);
-    { int32_t j = 0; if (neg) t[j++] = '-'; while (n) t[j++] = buf[--n]; t[j] = 0; if (unit) { int32_t k2 = j; while (*unit) t[k2++] = *unit++; t[k2] = 0; } }
+    itoa_dec((int32_t)(lo + value01 * (hi - lo)), t);
+    if (unit) str_append(t, unit);
     knob_at(cx, cy, r, label, value01, t);
 }
 static void knob_num(int32_t col, const char *label, float value01, float lo, float hi, const char *unit)
@@ -7027,19 +6998,29 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         }
 
         /* Draw taut high-tension strings with Standing-Wave Spindle Blur (Style A):
-         * +/- harmonic spindle envelope + 2 flickering inner ghost strands + bright razor-taut core */
+         * In STRING mode, K1 STRUCT (rings_dispersion) explicitly reshapes the string:
+         *   <24% (-disp): slack/elastic bowed catenary sag (pitch-bend nonlinearity)
+         *   ~25% (0 disp): clean razor-taut straight harmonic string
+         *   >26% (+disp): 3D helical metallic coil windings + pinched multi-lobe inharmonic modes */
+        {
+            float disp = (rm == RINGS_MODEL_STRING)
+                ? (st < 0.24f ? (st - 0.24f) * 4.166f : (st > 0.26f ? (st - 0.26f) * 1.35135f : 0.0f))
+                : 0.0f;
+            float sag = (disp < -0.04f) ? (-disp * (n_str == 1 ? 7.5f : 4.5f)) : 0.0f;
+            int32_t coil_h = (disp > 0.06f) ? (int32_t)(1.5f + disp * (n_str == 1 ? 5.0f : 3.5f)) : 0;
+            int32_t coil_mask = disp > 0.60f ? 0 : 1;
         for (s = 0; s < n_str; s++) {
             int32_t sy = y_top + (n_str > 1 ? (s * span_y) / (n_str - 1) : 0);
             float g_f = (n_str == 6)
                 ? ((1.0f - br) * 1.4f + ((float)s / 5.0f) * (0.9f - 0.45f * br))
                 : ((1.0f - br) * 1.8f);
-            int32_t gauge = clampi(1 + (int32_t)fm_floorf(g_f + 0.5f), 1, 3);
+            int32_t gauge = clampi(1 + (int32_t)(g_f + 0.5f), 1, 3);
             float max_a = (n_str == 6) ? 7.5f : (n_str == 1 ? 13.5f : 10.5f);
             float amp = max_a * env * (0.30f + 0.70f * dp);
             float harm = (n_str == 6)
                 ? (1.0f + (float)((s + (int)(st * 4.9f)) % 4))
-                : (1.0f + fm_floorf(st * 4.2f));
-            float over_mix = 0.14f + 0.58f * st;
+                : (1.0f + (disp > 0.06f ? (float)(int)(1.0f + disp * 4.2f) : 0.0f));
+            float over_mix = (n_str == 6) ? (0.14f + 0.58f * st) : (disp > 0.06f ? (0.35f + 0.62f * disp) : 0.08f);
             int is_green = (n_str > 1 && (s & 1));
             uint16_t col = live
                 ? (is_green ? CR_GREEN : (env > 0.45f || br > 0.72f ? CR_WHITE : CR_YELLOW))
@@ -7057,29 +7038,31 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                 float osc_b = fm_sinf(phase * (53.0f + (float)s * 5.7f) + (float)s * 1.4f);
                 float osc_c = fm_cosf(phase * (71.0f + (float)s * 6.3f) + (float)s * 2.1f);
                 float core_osc = fm_sinf(phase * (82.0f + (float)s * 9.3f));
-                float core_harm = st > 0.55f ? harm : 1.0f;
+                float core_harm = (disp > 0.25f || (n_str == 6 && st > 0.55f)) ? harm : 1.0f;
                 int32_t px = bx0, pu1 = sy, pl1 = sy, pm1 = sy, pm2 = sy;
                 int16_t core_y[49];
                 for (i = 0; i <= 48; i++) {
                     int32_t x = bx0 + (i * bw) / 48;
                     float u = bw > 0 ? (float)(x - bx0) / (float)bw : 0.0f;
+                    float win = (i > 0 && i < 48) ? fm_sinf(u * FM_PI) : 0.0f;
+                    int32_t base_y = sy + (int32_t)(sag * win + 0.5f);
                     float e = 0.0f, sin_uh = 0.0f;
+                    if (sag > 0.6f && (i & 3) == 2) fx_pset(x, sy, C_DIM); /* straight tension reference */
                     if (live && i > 0 && i < 48) {
                         float dist_l = (float)(x - bx0), dist_r = (float)(bx1 - x);
                         float edge_d = dist_l < dist_r ? dist_l : dist_r;
                         float ramp_att = (pad_w > 0 && edge_d < (float)pad_w)
                             ? (0.34f + 0.66f * (edge_d / (float)pad_w)) : 1.0f;
-                        float win = fm_sinf(u * FM_PI);
                         sin_uh = fm_sinf(u * harm * FM_PI);
-                        e = amp * ramp_att * ((1.0f - over_mix * 0.65f) * win + over_mix * 0.65f * fm_fabsf(sin_uh) * win);
+                        e = amp * ramp_att * ((1.0f - over_mix * 0.80f) * win + over_mix * 0.80f * fm_fabsf(sin_uh) * win);
                     }
                     if (do_blur) {
-                        int32_t de = (int32_t)fm_floorf(e * osc_a + 0.5f);
-                        int32_t u1 = clampi(sy - de, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                        int32_t l1 = clampi(sy + de, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                        int32_t m1 = clampi(sy + (int32_t)fm_floorf(e * 0.62f * osc_b * (0.55f + 0.45f * sin_uh) + 0.5f),
+                        int32_t de = (int32_t)(e * osc_a + 0.5f);
+                        int32_t u1 = clampi(base_y - de, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        int32_t l1 = clampi(base_y + de, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        int32_t m1 = clampi(base_y + (int32_t)fm_floorf(e * 0.62f * osc_b * (0.55f + 0.45f * sin_uh) + 0.5f),
                                             FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                        int32_t m2 = clampi(sy - (int32_t)fm_floorf(
+                        int32_t m2 = clampi(base_y - (int32_t)fm_floorf(
                             e * 0.52f * osc_c * (0.55f + 0.45f * fm_sinf(u * (harm + 1.0f) * FM_PI)) + 0.5f),
                             FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
                         if (i > 0) {
@@ -7091,15 +7074,20 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                         px = x; pu1 = u1; pl1 = l1; pm1 = m1; pm2 = m2;
                     }
                     {
-                        float defl = live ? (e * 0.24f * core_osc * fm_sinf(u * FM_PI * core_harm)) : 0.0f;
-                        core_y[i] = (int16_t)clampi(sy + (int32_t)fm_floorf(defl + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+                        float defl = live ? (e * 0.26f * core_osc * fm_sinf(u * FM_PI * core_harm)) : 0.0f;
+                        core_y[i] = (int16_t)clampi(base_y + (int32_t)fm_floorf(defl + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
                     }
                 }
-                /* Razor-taut vibrating core drawn crisp on top of the spindle blur */
+                /* Razor-taut vibrating core + slanted helical metallic stiffness windings (+disp) */
                 {
                     int32_t cpx = bx0, cpy = core_y[0];
                     for (i = 1; i <= 48; i++) {
                         int32_t x = bx0 + (i * bw) / 48, y = core_y[i];
+                        if (coil_h > 0 && i > 1 && i < 47 && (i & coil_mask) == 0) {
+                            int32_t ch = (i & 1) ? coil_h : (coil_h > 2 ? coil_h - 1 : coil_h);
+                            cv_line(x - 1, y - ch, x + 1, y + ch, col_edge);
+                            fx_pset(x - 1, y - ch, live ? CR_WHITE : C_GRAY);
+                        }
                         if (gauge >= 2) cv_line(cpx, cpy + 1, x, y + 1, col_edge);
                         if (gauge >= 3) cv_line(cpx, cpy - 1, x, y - 1, col_edge);
                         cv_line(cpx, cpy, x, y, col);
@@ -7109,6 +7097,7 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                     }
                 }
             }
+        }
         }
 
         /* Carved wooden sliding bridges + ivory saddle ridges + brass string hitch pins */
@@ -7197,11 +7186,7 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                 if (pass == 1) {
                     int32_t halo_r = 6 + pv_irnd((0.3f * dp + 0.7f * env) * 4.5f);
                     uint16_t halo_c = live ? CR_GREEN_DIM : (br > 0.35f ? CR_YELLOW_DIM : C_LINE);
-                    for (i = 0; i < 24; i++) {
-                        float a = FM_TWO_PI * (float)i / 24.0f;
-                        fx_pset(cx + pv_irnd((float)halo_r * pv_cos(a)),
-                                ocy + pv_irnd((float)halo_r * pv_sin(a)), halo_c);
-                    }
+                    pv_circ((float)cx, (float)(ocy - PV_Y0), (float)halo_r, halo_c, 0);
                     cv_rect(cx - 3, ocy - 2, 7, 5, live ? CR_YELLOW : CR_YELLOW_DIM);
                     cv_rect(cx - 2, ocy - 3, 5, 7, live ? CR_YELLOW : CR_YELLOW_DIM);
                     cv_rect(cx - 1, ocy - 1, 3, 3, live ? CR_WHITE : CR_YELLOW);
@@ -7611,6 +7596,17 @@ static void draw_glo_about(void)
     cv_text(120 - text_w(&FONT_S, L1) / 2, 202, &FONT_S, L1, CR_WHITE);
     cv_text(120 - text_w(&FONT_XS, L2) / 2, 224, &FONT_XS, L2, CR_YELLOW);
 }
+static __attribute__((noinline)) void perf_cell(int32_t x, int32_t y, const char *lbl, const char *val, uint16_t col)
+{
+    cv_text(x, y, &FONT_XS, lbl, C_GRAY);
+    cv_text(x, y + 14, &FONT_S, val, col);
+}
+static __attribute__((noinline)) void perf_pct(int32_t x, int32_t y, const char *lbl, int32_t pct, uint16_t col)
+{
+    char t[12];
+    itoa_dec(pct, t); str_append(t, "%");
+    perf_cell(x, y, lbl, t, col);
+}
 static void draw_glo_perf(void)
 {
     static const char HEX[16] = "0123456789ABCDEF";
@@ -7626,32 +7622,19 @@ static void draw_glo_perf(void)
     }
     draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, (132 - CRESCENT_LOGO_H / 2) / 2);
     itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
-    cv_text(8, 136, &FONT_XS, "TEMPO", C_GRAY);
-    cv_text(8, 150, &FONT_S, t, CR_YELLOW);
-    cv_text(70, 136, &FONT_XS, "OCTAVE", C_GRAY);
+    perf_cell(8, 136, "TEMPO", t, CR_YELLOW);
     itoa_dec((int32_t)octave, t);
-    cv_text(70, 150, &FONT_S, t, CR_YELLOW);
-    cv_text(140, 136, &FONT_XS, "DIRTY", C_GRAY);
-    cv_text(140, 150, &FONT_S, patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
-    cv_text(8, 170, &FONT_XS, "AUDIO CPU", C_GRAY);
-    itoa_dec((int32_t)c, t); str_append(t, "%");
-    cv_text(8, 184, &FONT_S, t, c > 90u ? CR_RED : CR_YELLOW);
-    cv_text(70, 170, &FONT_XS, "PEAK", C_GRAY);
-    itoa_dec((int32_t)perf_cmax, t); str_append(t, "%");
-    cv_text(70, 184, &FONT_S, t, perf_cmax > 90u ? CR_RED : CR_YELLOW);
-    cv_text(140, 170, &FONT_XS, "LATE", C_GRAY);
+    perf_cell(70, 136, "OCTAVE", t, CR_YELLOW);
+    perf_cell(140, 136, "DIRTY", patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
+    perf_pct(8, 170, "AUDIO CPU", (int32_t)c, c > 90u ? CR_RED : CR_YELLOW);
+    perf_pct(70, 170, "PEAK", (int32_t)perf_cmax, perf_cmax > 90u ? CR_RED : CR_YELLOW);
     itoa_dec((int32_t)x, t);
-    cv_text(140, 184, &FONT_S, t, x ? CR_RED : C_DIM);
-    cv_text(8, 204, &FONT_XS, "VOICES", C_GRAY);
-    itoa_dec((int32_t)(prof_voice_q8 >> 8), t); str_append(t, "%");
-    cv_text(8, 218, &FONT_S, t, CR_YELLOW);
-    cv_text(70, 204, &FONT_XS, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX (1 CORE)", C_GRAY);
-    itoa_dec((int32_t)(prof_fx_q8 >> 8), t); str_append(t, "%");
-    cv_text(70, 218, &FONT_S, t, CR_YELLOW);
-    cv_text(140, 204, &FONT_XS, "BUILD", C_GRAY);
+    perf_cell(140, 170, "LATE", t, x ? CR_RED : C_DIM);
+    perf_pct(8, 204, "VOICES", (int32_t)(prof_voice_q8 >> 8), CR_YELLOW);
+    perf_pct(70, 204, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX (1 CORE)", (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
     for (bi = 0; bi < 8u; bi++) t[bi] = HEX[(FM1B_BUILD >> (28u - bi * 4u)) & 0xFu];
     t[8] = 0;
-    cv_text(140, 218, &FONT_S, t, CR_WHITE);
+    perf_cell(140, 204, "BUILD", t, CR_WHITE);
 }
 static void draw_glo_screen(void)
 {
