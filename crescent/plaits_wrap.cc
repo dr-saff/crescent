@@ -181,6 +181,7 @@ extern "C" void *memmove(void *dst, const void *src, size_t n)
     }
     return dst;
 }
+extern "C" PW_MINSIZE float powf(float x, float y) { return fm_powf(x, y); }
 #endif
 
 extern "C" PW_MINSIZE void plaits_voice_init(void *storage)

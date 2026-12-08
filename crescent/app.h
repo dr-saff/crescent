@@ -37,6 +37,9 @@ void app_say(const char *a, const char *b);
 #define APP_SYSEX
 int app_sysex(const uint8_t *p, uint32_t n);
 
+/* live battery divider ADC reading for % display and charging/low-battery status */
+#define APP_BATTERY_RAW
+
 /* the host simulator's checks (host/plat_host.c "expect") */
 #define APP_HOST_EXPECT
 int app_expect(const char *what, int *got);

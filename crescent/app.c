@@ -2791,16 +2791,70 @@ static void draw_ctl_popup(uint32_t now)
     }
 }
 
+/* Battery percentage from FM-1's 10-bit divider ADC (stock bar thresholds 531/561/591 sit at 25/50/75% of 500..620). */
+static int batt_pct_now(void)
+{
+    int32_t raw = plat_battery_raw();
+    if (raw <= 0) return -1;
+    return (int)clampi(((raw - 500) * 100 + 60) / 120, 0, 100);
+}
+
+/* Title-bar battery indicator mode: 0 hidden, 1 empty (<=15% on battery), 2 charging, 3 full while charging. */
+static int batt_title_mode(int *pct_out)
+{
+    static uint8_t low_latch;
+    int b = plat_battery();
+    int pct = batt_pct_now();
+    if (pct_out) *pct_out = pct;
+    if (b == 4) {
+        low_latch = 0;
+        return (pct >= 98) ? 3 : 2;
+    }
+    if (b >= 0 && pct >= 0) {
+        if (pct <= 15) low_latch = 1;
+        else if (pct > 17) low_latch = 0;
+        if (low_latch) return 1;
+    } else {
+        low_latch = 0;
+    }
+    return 0;
+}
+
+static void draw_batt_bolt(int32_t cx, int32_t cy, uint16_t col)
+{
+    cv_pset(cx + 1, cy - 3, col);
+    cv_rect(cx,     cy - 2, 2, 1, col);
+    cv_rect(cx - 1, cy - 1, 2, 1, col);
+    cv_rect(cx - 2, cy,     5, 1, col);
+    cv_rect(cx,     cy + 1, 2, 1, col);
+    cv_rect(cx - 1, cy + 2, 2, 1, col);
+    cv_pset(cx - 1, cy + 3, col);
+}
+
+static int draw_title_battery(void)
+{
+    int mode = batt_title_mode(0);
+    const int32_t x = 215, y = 9; /* 17x9 px (15x9 cell + 2x5 positive cap), centered on FONT_B title row */
+    uint16_t col;
+    if (!mode) return 0;
+    col = (mode == 1) ? CR_RED : (mode == 3 ? CR_GREEN : CR_YELLOW);
+    outline(x, y, 15, 9, col);
+    cv_rect(x + 15, y + 2, 2, 5, col);
+    if (mode == 2) draw_batt_bolt(x + 7, y + 4, CR_GREEN);
+    else if (mode == 3) cv_rect(x + 2, y + 2, 11, 5, CR_GREEN);
+    return 1;
+}
+
 /* Top-right: what PRESET has picked on this screen (MARBLES, SAWX, STEP...), or nothing on a screen without
- * one (HOME, ENV, EDIT) -- the screen's own name is not shown (the user's call). For PARAM_POPUP_MS after a knob
- * turn, the full name of that knob takes the place instead. */
-/* top right: the screen's algorithm, always (a touched knob's name no longer replaces it: every knob's name is under
- * it already, the widest, FEEDBACK, 50 px of a 58 px column) */
+ * one (HOME, ENV, EDIT) -- the screen's own name is not shown (the user's call). When the battery indicator is
+ * active (low <=15%, charging, or full while charging), it anchors at the top-right corner and the title shifts left. */
 static void title(const char *algo)
 {
+    int batt_on = draw_title_battery();
     if (algo && !(msg_until && plat_ms() < msg_until)) {
-        const felucca_font_t *f = text_w(&FONT_B, algo) > 224 ? &FONT_S : &FONT_B;
-        cv_text(232 - text_w(f, algo), 6, f, algo, CR_YELLOW);
+        int32_t rx = batt_on ? 209 : 232;
+        const felucca_font_t *f = text_w(&FONT_B, algo) > (rx - 8) ? &FONT_S : &FONT_B;
+        cv_text(rx - text_w(f, algo), 6, f, algo, CR_YELLOW);
     }
 }
 
@@ -7610,11 +7664,35 @@ static __attribute__((noinline)) void perf_pct(int32_t x, int32_t y, const char 
     itoa_dec(pct, t); str_append(t, "%");
     perf_cell(x, y, lbl, t, col);
 }
+static void draw_glo_battery(void)
+{
+    int pct = 0, mode = batt_title_mode(&pct);
+    int b = plat_battery();
+    int32_t cx = knob_col_cx(0), cy = KNOB_CY, r = KNOB_R;
+    int32_t bx = cx - 16, by = cy - 7;
+    uint16_t shell = (b == 4) ? CR_GREEN : (pct >= 0 && pct <= 15 ? CR_RED : (pct >= 0 ? CR_YELLOW : C_DIM));
+    uint16_t val_col = (b == 4) ? CR_GREEN : (pct >= 0 && pct <= 15 ? CR_RED : (pct >= 0 ? CR_WHITE : C_DIM));
+    char vt[12];
+    outline(bx, by, 30, 15, shell);
+    cv_rect(bx + 30, by + 4, 3, 7, shell);
+    if (pct > 0) {
+        int32_t fw = (pct * 26 + 50) / 100;
+        if (fw < 1) fw = 1;
+        cv_rect(bx + 2, by + 2, fw, 11, mode == 2 ? CR_GREEN_DIM : shell);
+    }
+    if (mode == 2) draw_batt_bolt(bx + 15, by + 7, CR_WHITE);
+    if (pct >= 0) { itoa_dec((int32_t)pct, vt); str_append(vt, "%"); }
+    else str_set(vt, "--");
+    cv_text(cx - text_w(&FONT_XS, "BATT") / 2, cy + r + 6, &FONT_XS, "BATT", C_GRAY);
+    cv_text(cx - text_w(&FONT_XS, vt) / 2, cy + r + 18, &FONT_XS, vt, val_col);
+}
 static void draw_glo_perf(void)
 {
     static const char HEX[16] = "0123456789ABCDEF";
     char t[16];
     uint32_t c = plat_cpu_pct(), x = plat_xruns(), bi;
+    int pct = 0, b = plat_battery();
+    batt_title_mode(&pct);
     if (c > perf_cmax) perf_cmax = c;
     title("PERF");
     if (APP_VERSION[0] >= '0' && APP_VERSION[0] <= '9') {
@@ -7627,8 +7705,10 @@ static void draw_glo_perf(void)
     itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
     perf_cell(8, 136, "TEMPO", t, CR_YELLOW);
     itoa_dec((int32_t)octave, t);
-    perf_cell(70, 136, "OCTAVE", t, CR_YELLOW);
-    perf_cell(140, 136, "DIRTY", patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
+    perf_cell(68, 136, "OCTAVE", t, CR_YELLOW);
+    perf_cell(128, 136, "DIRTY", patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
+    if (pct >= 0) perf_pct(184, 136, "BATT", (int32_t)pct, b == 4 ? CR_GREEN : (pct <= 15 ? CR_RED : CR_YELLOW));
+    else perf_cell(184, 136, "BATT", "--", C_DIM);
     perf_pct(8, 170, "AUDIO CPU", (int32_t)c, c > 90u ? CR_RED : CR_YELLOW);
     perf_pct(70, 170, "PEAK", (int32_t)perf_cmax, perf_cmax > 90u ? CR_RED : CR_YELLOW);
     itoa_dec((int32_t)x, t);
@@ -7644,8 +7724,8 @@ static void draw_glo_screen(void)
     char t[24];
     int i;
     float v;
-    title(0);
     if (glo_item == GLO_ABOUT) {
+        title(0);
         draw_glo_about();
         return;
     }
@@ -7661,20 +7741,22 @@ static void draw_glo_screen(void)
         cv_text(10, y + 1, &FONT_S, GLO_NAMES[i], on ? CR_YELLOW : CR_YELLOW_DIM);
         if (t[0]) cv_text(228 - text_w(&FONT_S, t), y + 1, &FONT_S, t, on ? CR_WHITE : C_GRAY);
     }
+    title(0);
+    draw_glo_battery();
     v = glo_value(glo_item, t);
     knob(3, GLO_NAMES[glo_item], v, t);
     if (glo_item == GLO_CLOCK) { /* the jack, live, whatever the source: what came in, and the tempo it makes */
-        int32_t y = 6 + N_GLOITEM * GLO_ROW_H + 2;
-        cv_text(8, y, &FONT_XS, "TRS PULSES", C_GRAY);
+        int32_t y = 6 + N_GLOITEM * GLO_ROW_H + 6;
+        cv_text(66, y, &FONT_XS, "TRS", C_GRAY);
         itoa_dec((int32_t)sync_seen, t);
-        cv_text(8, y + 12, &FONT_XS, t, CR_WHITE);
-        cv_text(70, y, &FONT_XS, "UART BYTES", C_GRAY);
+        cv_text(66, y + 12, &FONT_XS, t, CR_WHITE);
+        cv_text(122, y, &FONT_XS, "UART", C_GRAY);
         itoa_dec((int32_t)sync_bytes, t);
-        cv_text(70, y + 12, &FONT_XS, t, CR_WHITE);
-        cv_text(8, y + 26, &FONT_XS, "INTERVAL", C_GRAY);
+        cv_text(122, y + 12, &FONT_XS, t, CR_WHITE);
+        cv_text(66, y + 28, &FONT_XS, "INTERVAL", C_GRAY);
         if (sync_hz > 0.0f) { itoa_dec((int32_t)(1000.0f / sync_hz + 0.5f), t); str_append(t, " MS"); }
         else { t[0] = '-'; t[1] = 0; }
-        cv_text(70, y + 26, &FONT_XS, t, sync_hz > 0.0f ? CR_GREEN : C_GRAY);
+        cv_text(122, y + 28, &FONT_XS, t, sync_hz > 0.0f ? CR_GREEN : C_GRAY);
     }
 }
 
@@ -8064,6 +8146,15 @@ void app_frame(void)
         }
         if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
             if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }
+        }
+        {
+            static int8_t last_bm = -1, last_bp = -2;
+            int bp = -1, bm = batt_title_mode(&bp);
+            if (bm != (int)last_bm || (screen == SCR_GLO && bp != (int)last_bp)) {
+                last_bm = (int8_t)bm;
+                last_bp = (int8_t)bp;
+                event_anim = 1;
+            }
         }
 
         if (!(boot_splash_until && now < boot_splash_until)) {
