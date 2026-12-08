@@ -37,7 +37,7 @@
 
 typedef struct {
     float k1, k2, k3, k4;
-    float t, hit;
+    float t, hit, note;
     float tk[3]; /* integrated phase: integral(k[j] dt) so turning speed knobs never phase-jumps */
 } pv_ctx_t;
 
@@ -410,18 +410,18 @@ static void pv_wavshp(const pv_ctx_t *p)
         float u = (float)l / (float)layers, sc = 1.0f - u * 0.74f;
         float cx = pv_lerp(PV_CX, vx, u), cy = pv_lerp(PV_CY, vy, u);
         float hw = 96.0f * sc, hh = 58.0f * sc;
-        int steps = l ? 24 : 56;
-        int16_t xs[57], ys[57], ya[57];
+        int steps = l ? 32 : 96;
+        int16_t xs[97], ys[97], ya[97];
         pv_box(pv_irnd(cx - hw), pv_irnd(cy - hh), pv_irnd(hw * 2.0f), pv_irnd(hh * 2.0f),
                l == 0 ? PV_GR : (u < 0.45f ? PV_D : PV_L));
         for (i = 0; i <= steps; i++) {
             float fu = (float)i / (float)steps;
             float ph = pv_frac(fu * 1.0f + p->t * 0.14f);
-            float w = plaits_wavshp_sample(ph, p->k1, p->k2, p->k3, l == 0 ? p->k4 : 0.0f);
+            float w = plaits_wavshp_sample(ph, p->k1, p->k2, p->k3, l == 0 ? p->k4 : 0.0f, p->note);
             xs[i] = (int16_t)pv_irnd(cx + (fu * 2.0f - 1.0f) * hw * 0.90f);
             ys[i] = (int16_t)pv_irnd(cy - w * hh * (0.76f + p->hit * 0.10f));
             if (l == 0 && p->k4 > 0.08f) {
-                float wa = plaits_wavshp_sample(ph, p->k1, p->k2, p->k3, 1.0f);
+                float wa = plaits_wavshp_sample(ph, p->k1, p->k2, p->k3, 1.0f, p->note);
                 ya[i] = (int16_t)pv_irnd(cy - wa * hh * (0.45f + 0.35f * p->k4));
             }
         }
@@ -434,14 +434,14 @@ static void pv_wavshp(const pv_ctx_t *p)
     {
         float fu = pv_frac(p->t * 0.32f);
         float ph = pv_frac(fu + p->t * 0.14f);
-        float w = plaits_wavshp_sample(ph, p->k1, p->k2, p->k3, p->k4);
+        float w = plaits_wavshp_sample(ph, p->k1, p->k2, p->k3, p->k4, p->note);
         pv_orb(PV_CX + (fu * 2.0f - 1.0f) * 86.0f, PV_CY - w * 44.0f, 2.6f + p->hit * 1.2f,
                p->k4 > 0.25f ? PV_G : PV_W_C, PV_YD, 1);
     }
 }
 
 /* ========================================================= 2. PLAITY FM === */
-static PV_NOINLINE void pv_dish(float x, float y, float dir, float tilt, uint16_t col, int hot, float *fx, float *fy)
+static PV_NOINLINE void pv_dish(float x, float y, float dir, float tilt, float sc, uint16_t col, int hot, float *fx, float *fy)
 {
     int16_t xs[15], ys[15];
     int i;
@@ -451,14 +451,14 @@ static PV_NOINLINE void pv_dish(float x, float y, float dir, float tilt, uint16_
     pv_linef(x - dir * 7.0f, y + 34.0f, x + dir * 4.0f, y + 34.0f, PV_L);
     pv_rect(pv_irnd(x) - 9, pv_irnd(y) + 40, 18, 2, PV_GR);
     for (i = -7; i <= 7; i++) {
-        float u = (float)i * (1.0f / 7.0f), lx = u * u * 12.5f, ly = u * 26.0f;
+        float u = (float)i * (1.0f / 7.0f), lx = u * u * 12.5f * sc, ly = u * 26.0f * sc;
         xs[i + 7] = (int16_t)pv_irnd(x + dir * (lx * ct - ly * st));
         ys[i + 7] = (int16_t)pv_irnd(y + (lx * st + ly * ct));
     }
     pv_poly(xs, ys, 15, col, 0);
     pv_poly(xs, ys, 5, hot ? PV_W_C : PV_Y, 0);
-    *fx = x + dir * (17.7f * ct);
-    *fy = y + (17.7f * st);
+    *fx = x + dir * (17.7f * sc * ct);
+    *fy = y + (17.7f * sc * st);
     pv_linef(x, y, *fx, *fy, PV_W_C);
     pv_linef((float)xs[2], (float)ys[2], *fx, *fy, PV_D);
     pv_linef((float)xs[12], (float)ys[12], *fx, *fy, PV_D);
@@ -467,23 +467,55 @@ static PV_NOINLINE void pv_dish(float x, float y, float dir, float tilt, uint16_
 
 static void pv_fm(const pv_ctx_t *p)
 {
-    float tilt = (p->k3 - 0.5f) * 0.26f, fxL, fyL, fxR, fyR;
-    float twists = 1.5f + pv_floor(p->k2 * 5.0f) * 0.5f, amp = 8.0f + p->k1 * 25.0f + p->hit * 5.0f;
+    /* HARM (k3) = modulator/carrier frequency ratio (0.5x..6x), bold dish tilt & harmonic rings;
+     * TIMBRE (k1) = FM modulation index & beam amplitude; MORPH (k2) = bipolar phase/modulator feedback. */
+    float tilt = (p->k3 - 0.5f) * 0.72f, fxL, fyL, fxR, fyR;
+    float modSc = 0.78f + p->k3 * 0.42f;
+    float ratio = 0.5f * pv_pow(2.0f, p->k3 * 3.6f);
+    float carr = 1.0f + p->k3 * 2.2f;
+    float fmIdx = 0.25f + p->k1 * 3.8f + p->hit * 0.85f;
+    float fb = (p->k2 - 0.5f) * 2.0f;
+    float amp = 10.0f + p->k1 * 24.0f + p->hit * 5.0f;
+    float mPhase = 0.90f * p->t + 1.80f * p->tk[2];
+    float cPhase = 0.75f * p->t + 0.90f * p->tk[2];
+    int nRings = 1 + pv_irnd(p->k3 * 3.0f);
     int s, i;
-    pv_dish(24.0f, 76.0f, 1.0f, tilt, PV_Y, p->hit > 0.35f, &fxL, &fyL);
-    pv_dish(216.0f, 76.0f, -1.0f, -tilt, PV_W_C, p->hit > 0.35f, &fxR, &fyR);
+    pv_dish(24.0f, 76.0f, 1.0f, tilt, 1.0f, PV_Y, p->hit > 0.35f, &fxL, &fyL);
+    pv_dish(216.0f, 76.0f, -1.0f, -tilt, modSc, p->k3 > 0.65f ? PV_Y : PV_W_C, p->hit > 0.35f, &fxR, &fyR);
+    /* Harmonic ratio emission rings radiating from the right-hand modulator feedhorn */
+    for (i = 0; i < nRings; i++) {
+        float ph = pv_frac(0.55f * p->t + 1.1f * p->tk[2] + (float)i / (float)nRings);
+        float rr = 6.0f + ph * (12.0f + p->k3 * 26.0f);
+        uint16_t rc = ph < 0.35f ? (p->k3 > 0.55f ? PV_Y : PV_YD) : PV_YF;
+        pv_arc(fxR, fyR, rr, FM_PI - 0.65f + tilt, FM_PI + 0.65f + tilt, rc);
+    }
+    /* 3-strand true 2-op FM beam (73 points for crisp high-HARM metallic sidebands) */
     for (s = 0; s < 3; s++) {
         float ph = (float)s * (FM_TWO_PI / 3.0f);
-        uint16_t col = s == 0 ? (p->hit > 0.35f ? PV_W_C : PV_Y) : (s == 1 ? (p->k4 > 0.3f ? PV_G : PV_W_C) : PV_YD);
-        int16_t xs[41], ys[41];
-        for (i = 0; i <= 40; i++) {
-            float u = (float)i * 0.025f;
-            float mod = pv_sin(u * FM_TWO_PI * twists - p->t + ph)
-                      + p->k3 * 0.32f * pv_sin(u * FM_TWO_PI * twists * 2.0f + p->t * 0.65f);
+        uint16_t col = s == 0 ? (p->hit > 0.35f ? PV_W_C : PV_Y)
+                     : (s == 1 ? (p->k4 > 0.3f ? PV_G : PV_W_C) : PV_YD);
+        int16_t xs[73], ys[73];
+        for (i = 0; i <= 72; i++) {
+            float u = (float)i * (1.0f / 72.0f);
+            float mp = u * FM_TWO_PI * ratio - mPhase + (float)s * 0.35f;
+            float mSig = pv_sin(mp + (fb > 0.0f ? fb * 1.15f * pv_sin(mp) : 0.0f));
+            float cp = u * FM_TWO_PI * carr - cPhase + ph + fmIdx * mSig;
+            float wave = pv_sin(cp + (fb < 0.0f ? fb * 0.85f * pv_sin(cp) : 0.0f));
             xs[i] = (int16_t)pv_irnd(pv_lerp(fxL, fxR, u));
-            ys[i] = (int16_t)pv_irnd(pv_lerp(fyL, fyR, u) + mod * amp * pv_sin(u * FM_PI));
+            ys[i] = (int16_t)pv_irnd(pv_lerp(fyL, fyR, u) + wave * amp * pv_sin(u * FM_PI));
         }
-        pv_poly(xs, ys, 41, col, 0);
+        pv_poly(xs, ys, 73, col, 0);
+    }
+    /* Metallic sideband shimmer sparks at higher HARM ratios */
+    if (p->k3 > 0.45f) {
+        int nSp = 4 + pv_irnd((p->k3 - 0.45f) * 20.0f);
+        int32_t tick = (int32_t)pv_floor(p->t * 28.0f);
+        for (i = 0; i < nSp; i++) {
+            float u = 0.10f + pv_hash(i * 19 + tick) * 0.80f;
+            float env = pv_sin(u * FM_PI);
+            float sy = pv_lerp(fyL, fyR, u) + (pv_hash(i * 31 + tick * 3) * 2.0f - 1.0f) * amp * env;
+            pv_psetf(pv_lerp(fxL, fxR, u), sy, (i & 3) == 0 ? PV_W_C : PV_Y);
+        }
     }
     pv_line(12, 118, 228, 118, PV_L);
 }
@@ -1708,6 +1740,7 @@ static void pv_six_op_3(const pv_ctx_t *p)
 static float pv_anim_t;
 static float pv_tk[3];
 static float pv_hit_env;
+static float pv_last_note = 60.0f;
 static uint32_t pv_last_ms;
 static uint32_t pv_last_attacks;
 
@@ -1734,7 +1767,10 @@ static void draw_plaity_viz(int algo)
     for (i = 0; i < POLY; i++) {
         if (voices[i].note != NOTE_NONE) {
             float e = (patch.env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
-            if (e > env) env = e;
+            if (e > env) {
+                env = e;
+                pv_last_note = (float)voices[i].note;
+            }
         }
     }
     if (env > pv_hit_env) pv_hit_env = env;
@@ -1752,6 +1788,6 @@ static void draw_plaity_viz(int algo)
         p.tk[i] = pv_tk[i];
     }
     p.k1 = k[0]; p.k2 = k[1]; p.k3 = k[2]; p.k4 = k[3];
-    p.t = pv_anim_t; p.hit = pv_hit_env;
+    p.t = pv_anim_t; p.hit = pv_hit_env; p.note = pv_last_note;
     if (eng >= 0 && eng < 24) TBL[eng](&p);
 }

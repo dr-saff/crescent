@@ -279,14 +279,31 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
     }
 }
 
-extern "C" float plaits_wavshp_sample(float phase01, float timbre, float morph, float harm, float aux_mix)
+static inline float wavshp_tame(float f0, float harmonics, float order)
 {
-    // Exact WaveshapingEngine transfer: skewed triangle slope -> 4-table waveshaper (harm) -> wavefolder (timbre)
+    float f = f0 * harmonics;
+    float max_f = 0.5f / order;
+    float max_amt = 1.0f - (f - max_f) / (0.5f - max_f);
+    if (max_amt < 0.0f) max_amt = 0.0f;
+    if (max_amt > 1.0f) max_amt = 1.0f;
+    return max_amt * max_amt * max_amt;
+}
+
+extern "C" float plaits_wavshp_sample(float phase01, float timbre, float morph, float harm, float aux_mix, float note)
+{
+    // Exact WaveshapingEngine transfer including pitch-dependent Tame() anti-aliasing:
+    // skewed triangle slope -> 4-table waveshaper (tamed harm) -> wavefolder (tamed timbre)
     float ph = phase01 - fm_floorf(phase01);
+    float f0 = NoteToFrequency(note + kTuneOffset);
     float pw = morph * 0.45f + 0.5f;
+    float slope_est = 3.0f + fm_fabsf(morph - 0.5f) * 5.0f;
+    float shape_amt = fm_fabsf(harm - 0.5f) * 2.0f;
+    float shape_att = wavshp_tame(f0, slope_est, 16.0f);
+    float wf_att = wavshp_tame(f0, slope_est * (3.0f + shape_amt * shape_att * 5.0f), 12.0f);
+    float tamed_harm = 0.5f + (harm - 0.5f) * shape_att;
     float slope = (ph < pw) ? (2.0f * ph / pw - 1.0f) : (1.0f - 2.0f * (ph - pw) / (1.0f - pw));
     float tri = (ph < 0.5f) ? (4.0f * ph - 1.0f) : (3.0f - 4.0f * ph);
-    float shape = harm * 3.9999f;
+    float shape = tamed_harm * 3.9999f;
     int si = (int)shape;
     float sf = shape - (float)si;
     if (si < 0) si = 0;
@@ -299,7 +316,7 @@ extern "C" float plaits_wavshp_sample(float phase01, float timbre, float morph, 
     float x = ((float)t1[wi] + ((float)t1[wi + 1] - (float)t1[wi]) * wf) * (1.0f / 32768.0f);
     float y = ((float)t2[wi] + ((float)t2[wi + 1] - (float)t2[wi]) * wf) * (1.0f / 32768.0f);
     float mix = x + (y - x) * sf;
-    float wf_gain = 0.03f + 0.46f * timbre;
+    float wf_gain = 0.03f + 0.46f * timbre * wf_att;
     float idx = mix * wf_gain + 0.5f;
     if (idx < 0.0f) idx = 0.0f;
     if (idx > 0.999f) idx = 0.999f;
