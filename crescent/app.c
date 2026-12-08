@@ -5286,29 +5286,32 @@ static void draw_edit_response(float cutoff_hz)
     }
 }
 
-/* The filter's envelope as it acts right now: the loudest sounding voice's envelope value (0..1), or 0 when idle
- * so the filter curve rests at the knob's CUTOFF (+ LFO) when silent and sweeps live with notes. */
-static float edit_env_now(int *live)
+/* The live cutoff voice.c computes right now for the loudest active voice (ADSR/GATE + ENV AMT + LFO +
+ * KEY TRACK + ACCENT), or resting CUTOFF (+ LFO) when silent. Matches voice.c:810-815 exactly. */
+static float edit_live_cutoff_hz(int *live)
 {
-    float mx = 0.0f;
-    int i;
-    *live = 0;
-    for (i = 0; i < POLY; i++)
-        if (voices[i].note >= 0) {
-            float ev = patch.env_mode == ENVMODE_GATE ? voices[i].gate_flt : voices[i].env.value;
-            *live = 1;
-            if (ev > mx) mx = ev;
-        }
-    return *live ? mx : 0.0f;
-}
-
-/* The live cutoff voice.c computes right now (ADSR or GATE + ENV AMOUNT + LFO -> CUTOFF). */
-static float edit_cutoff_at(float env01)
-{
+    float mx = -1.0f, env01 = 0.0f, acc = 0.0f;
+    int note = 60, i;
     float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
     float env_amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV) +
                               (patch.env_mode == ENVMODE_GATE ? mod_now(LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
-    float cut = voice_filter_cutoff_hz(patch.env_mode, patch.filter_cutoff_hz, env_amt, env01, lfo_hz);
+    float cut;
+    *live = 0;
+    for (i = 0; i < POLY; i++) {
+        if (voices[i].note >= 0) {
+            float ev = patch.env_mode == ENVMODE_GATE ? voices[i].gate_flt : voices[i].env.value;
+            *live = 1;
+            if (ev > mx) { mx = ev; env01 = ev; note = voices[i].note; acc = voices[i].accent; }
+        }
+    }
+    cut = voice_filter_cutoff_hz(patch.env_mode, patch.filter_cutoff_hz, env_amt, env01, lfo_hz);
+    if (*live) {
+        float kt = fm_clampf(patch.filter_keytrack + mod_now(LFODEST_FLT_KEY), 0.0f, 1.0f);
+        if (kt > 0.001f)
+            cut += patch.filter_cutoff_hz * (fm_exp2f(kt * (float)(note - 60) * (1.0f / 12.0f)) - 1.0f);
+        if (acc > 0.0f)
+            cut = cut * (1.0f + 3.0f * acc * env01) + 4000.0f * acc * env01;
+    }
     return fm_clampf(cut, 20.0f, 18000.0f);
 }
 
@@ -5472,7 +5475,7 @@ static void draw_edit_screen(void)
     select_bipolar_pct("AMT", patch.filter_env_amt);
     {
         int live;
-        float cut = edit_cutoff_at(edit_env_now(&live));
+        float cut = edit_live_cutoff_hz(&live);
         draw_edit_spectrum(live);
         draw_edit_response(cut);
     }
@@ -8194,7 +8197,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_keytrack_pct")) *got = (int)(patch.filter_keytrack * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_env_amt_pct")) *got = (int)(patch.filter_env_amt * 100.0f + (patch.filter_env_amt < 0.0f ? -0.5f : 0.5f));
-    else if (!strcmp(what, "edit_live_cutoff_hz")) { int live = 0; *got = (int)(edit_cutoff_at(edit_env_now(&live)) + 0.5f); }
+    else if (!strcmp(what, "edit_live_cutoff_hz")) { int live = 0; *got = (int)(edit_live_cutoff_hz(&live) + 0.5f); }
     else if (!strcmp(what, "env_a_ms")) *got = (int)(patch.env_a * 1000.0f + 0.5f);
     else if (!strcmp(what, "env_d_ms")) *got = (int)(patch.env_d * 1000.0f + 0.5f);
     else if (!strcmp(what, "env_s_pct")) *got = (int)(patch.env_s * 100.0f + 0.5f);
