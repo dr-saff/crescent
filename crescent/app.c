@@ -3635,7 +3635,7 @@ static void mb_arc3(float cx, float wy, float cx_r, float rad, float a0, float a
         float a = a0 + (a1 - a0) * (float)i / (float)n;
         float sa = fm_sinf(a);
         int32_t px, py;
-        int skip = (skip_slot == 1 && (a < 0.14f || a > FM_TWO_PI - 0.14f || fm_fabsf(a) < 0.14f))
+        int skip = (skip_slot == 1 && (fm_fabsf(a) < 0.14f || fm_fabsf(a - FM_TWO_PI) < 0.14f))
                 || (skip_slot == 2 && a > 0.5f * FM_PI - 0.26f && a < 0.5f * FM_PI + 0.26f);
         if (skip) { has = 0; continue; }
         mb_proj(cx + rad * fm_cosf(a), wy + rad * sa, cx_r, wy, &px, &py);
@@ -3696,13 +3696,15 @@ static void draw_marbles(void)
     static uint8_t mb_viz_inited, mb_viz_last_len;
     const float FLIGHT_LEAD = 0.72f;
     const float HALF_PI = 0.5f * FM_PI;
-    const int32_t wy = 84, r_in = 13, DRUM_H = 10, HUB_H = 4;
-    const int32_t px_l = 212, px_r = 225, py_top = 28, py_bot = 156;
+    const int32_t wy = 84, r_in = 13, DRUM_H = 10, HUB_H = 4, KB_H = 8;
+    const int32_t py_top = 28, py_bot = 150;
     const int32_t iy0 = py_top + 1, iy1 = py_bot, ih = iy1 - iy0;
-    const int32_t tile_x = px_l + 1, tile_w = (px_r - px_l) - 1;
     const uint16_t COL_WHITE_KEY = RGB(116, 112, 104); /* warm neutral grey matching Crescent palette */
     const uint16_t COL_WHITE_HI  = RGB(144, 140, 130); /* subtle 3D key-top catchlight */
-    const uint16_t COL_WALL_DARK = RGB(36, 34, 28);    /* subtle 3D right/top housing wall */
+    const uint16_t COL_BLACK_KEY = RGB(24, 23, 20);    /* subtle raised dark key top */
+    const uint16_t COL_WALL_DARK = RGB(36, 34, 28);    /* subtle 3D chassis side/front wall */
+#define MB_KB_XL(y_) (120 + (int32_t)fm_floorf(82.0f * (1.0f + ((float)(y_) - (float)wy) * 0.0022f) + 0.5f))
+#define MB_KB_XR(y_) (120 + (int32_t)fm_floorf(98.0f * (1.0f + ((float)(y_) - (float)wy) * 0.0022f) + 0.5f))
     const marbles_t *m = &arp.mb;
     uint8_t L = m->length ? m->length : 1u;
     uint32_t now_ms = plat_ms();
@@ -3971,7 +3973,7 @@ static void draw_marbles(void)
 
         /* 4. Flying marbles launched from 3 o'clock straight to the target note tile (only when notes can play) */
         if (can_launch) {
-            int32_t sx = wx + R + 3, sy = wy;
+            int32_t sx = wx + R + 5, sy = wy;
             uint8_t sub;
             for (sub = m->cur_sub_idx; sub < m->cur_subdiv && sub < 4u; sub++) {
                 float tl = (float)sub / (float)m->cur_subdiv - arp.clock_phase;
@@ -3985,7 +3987,7 @@ static void draw_marbles(void)
                     yb = iy1 - ((tn - vis_lo) * ih) / n_semi;
                     yt = iy1 - ((tn + 1 - vis_lo) * ih) / n_semi;
                     ymid = (yt + yb) / 2;
-                    draw_marbles_flight(sx, sy, px_l - 2, ymid, t);
+                    draw_marbles_flight(sx, sy, MB_KB_XL(ymid) - 3, ymid, t);
                     any_flying = 1;
                 }
             }
@@ -4004,7 +4006,7 @@ static void draw_marbles(void)
                         yb = iy1 - ((tn - vis_lo) * ih) / n_semi;
                         yt = iy1 - ((tn + 1 - vis_lo) * ih) / n_semi;
                         ymid = (yt + yb) / 2;
-                        draw_marbles_flight(sx, sy, px_l - 2, ymid, t);
+                        draw_marbles_flight(sx, sy, MB_KB_XL(ymid) - 3, ymid, t);
                         any_flying = 1;
                     }
                 }
@@ -4012,89 +4014,134 @@ static void draw_marbles(void)
         }
     }
 
-    /* 3D 3 o'clock launch spout (top & bottom lips + underside flange thickness; lights green on launch) */
+    /* 3D 3 o'clock launch spout projected on the wheel's exact perspective:
+     * back upper lip, dark open chute interior, bright front lip, and solid vertical front flange wall. */
     {
+        const int32_t SPOUT_H = 6;
         uint16_t lc = any_flying ? CR_GREEN : CR_WHITE;
+        uint16_t lb = any_flying ? CR_GREEN_DIM : C_GRAY;
         uint16_t ld = any_flying ? CR_GREEN_DIM : C_DIM;
-        cv_line(wx + R - 1, wy - 5, wx + R + 5, wy - 3, lc);
-        cv_line(wx + R - 1, wy + 5, wx + R + 5, wy + 3, lc);
-        cv_line(wx + R - 1, wy + 8, wx + R + 5, wy + 6, ld);
-        cv_line(wx + R + 5, wy + 3, wx + R + 5, wy + 6, ld);
+        int32_t t0x, t0y, t1x, t1y, b0x, b0y, b1x, b1y, d;
+        mb_proj(cx_r_f + R_f - 1.5f, (float)wy - 6.0f, cx_r_f, (float)wy, &t0x, &t0y);
+        mb_proj(cx_r_f + R_f + 6.5f, (float)wy - 3.2f, cx_r_f, (float)wy, &t1x, &t1y);
+        mb_proj(cx_r_f + R_f - 1.5f, (float)wy + 6.0f, cx_r_f, (float)wy, &b0x, &b0y);
+        mb_proj(cx_r_f + R_f + 6.5f, (float)wy + 3.2f, cx_r_f, (float)wy, &b1x, &b1y);
+        /* Solid front-facing outer wall of the spout (hanging down by SPOUT_H, matching the drum skirt) */
+        for (d = 1; d < SPOUT_H; d++)
+            cv_line(b0x, b0y + d, b1x, b1y + d, COL_WALL_DARK);
+        /* Inner chute back wall & muzzle opening */
+        cv_line(t0x, t0y + 1, t1x, t1y + 1, C_BLACK);
+        cv_line(t1x, t1y, t1x, t1y + 3, ld); /* subtle far-side muzzle vertical rim */
+        cv_line(t0x, t0y, t1x, t1y, lb);     /* back upper lip */
+        cv_line(b0x, b0y, b1x, b1y, lc);     /* bright front lower lip */
+        cv_line(b0x, b0y + SPOUT_H, b1x, b1y + SPOUT_H, ld); /* underside edge */
+        cv_line(b1x, b1y, b1x, b1y + SPOUT_H, ld);           /* front muzzle vertical edge */
+        cv_line(b0x, b0y, b0x, b0y + SPOUT_H, ld);           /* drum join vertical seam */
     }
 
-    /* 5. Right-side 3D-bevelled scrolling chromatic note column: top & right chassis thickness + tactile key tiles;
-     *    transient hits flash green; held-pool notes get a left-facing intake mouth matching the launch spout. */
+    /* 5. Right-side 3D perspective scrolling chromatic keyboard matching the wheel's front-top table camera:
+     *    receding trapezoidal keybed, solid left side wall & front bottom skirt (+KB_H), tactile key tiles,
+     *    transient green hit flashes, and 3D left-facing intake mouths matching the launch spout. */
     {
-        int32_t d;
-        for (d = 1; d <= 3; d++) {
-            cv_line(px_l + d, py_top - d, px_r + d, py_top - d, d == 3 ? C_DIM : COL_WALL_DARK);
-            cv_line(px_r + d, py_top - d, px_r + d, py_bot - d, d == 3 ? C_DIM : COL_WALL_DARK);
+        int32_t xl_top = MB_KB_XL(py_top), xr_top = MB_KB_XR(py_top);
+        int32_t xl_bot = MB_KB_XL(py_bot), xr_bot = MB_KB_XR(py_bot);
+        int32_t y, d;
+        /* Solid front-bottom chassis skirt wall (+KB_H) */
+        for (d = 1; d < KB_H; d++)
+            cv_line(xl_bot, py_bot + d, xr_bot, py_bot + d, COL_WALL_DARK);
+        /* Solid left-facing inner chassis wall (exact parallelogram between slanted left edge and +KB_H drop) */
+        for (y = py_top + 1; y < py_bot + KB_H; y++) {
+            int32_t x_a = (y <= py_top + KB_H) ? xl_top : MB_KB_XL(y - KB_H);
+            int32_t x_b = (y <= py_bot) ? MB_KB_XL(y) : xl_bot;
+            if (x_a < x_b) cv_line(x_a, y, x_b, y, COL_WALL_DARK);
         }
-        cv_line(px_l, py_top, px_l + 3, py_top - 3, C_DIM);
-        cv_line(px_r, py_top, px_r + 3, py_top - 3, C_DIM);
-        cv_line(px_r, py_bot, px_r + 3, py_bot - 3, C_DIM);
-    }
-    outline(px_l, py_top, px_r - px_l + 1, py_bot - py_top + 1, C_GRAY);
-    for (i = vis_lo; i <= vis_hi; i++) {
-        int pc = i % 12;
-        int black = IS_BLACK[pc];
-        int in_pool = (n_held > 0) && ((pool_bits[i >> 5] & (1u << (i & 31))) != 0u);
-        int in_tgt = (i >= tgt_lo && i <= tgt_hi);
-        int32_t yb = iy1 - ((i - vis_lo) * ih) / n_semi;
-        int32_t yt = iy1 - ((i + 1 - vis_lo) * ih) / n_semi;
-        int32_t kh = yb - yt;
-        int32_t fh = kh >= 3 ? kh - 1 : kh;
-        int32_t ymid;
-        uint32_t best_dt = 9999u;
-        uint8_t h;
-        int sounding, hit_hot, hit_glow;
-        uint16_t col;
+        /* Left-side wall outline + front-bottom skirt outline */
+        cv_line(xl_top, py_top, xl_top, py_top + KB_H, C_DIM);
+        cv_line(xl_top, py_top + KB_H, xl_bot, py_bot + KB_H, C_DIM);
+        cv_line(xl_bot, py_bot, xl_bot, py_bot + KB_H, C_DIM);
+        cv_line(xr_bot, py_bot, xr_bot, py_bot + KB_H, C_DIM);
+        cv_line(xl_bot, py_bot + KB_H, xr_bot, py_bot + KB_H, C_DIM);
 
-        if (kh < 1) kh = 1;
-        if (fh < 1) fh = 1;
-        ymid = yt + fh / 2;
-        if (n_held > 0) {
-            for (h = 0; h < MARBLES_HIT_HIST; h++) {
-                if (m->hit_notes[h] == (int8_t)i && m->hit_times[h] != 0u) {
-                    uint32_t dt = now_ms - m->hit_times[h];
-                    if (dt < best_dt) best_dt = dt;
+        /* Top keybed surface: fill black interior first, then draw trapezoidal chromatic tiles */
+        for (y = py_top + 1; y < py_bot; y++)
+            cv_line(MB_KB_XL(y) + 1, y, MB_KB_XR(y) - 1, y, C_BLACK);
+
+        for (i = vis_lo; i <= vis_hi; i++) {
+            int pc = i % 12;
+            int black = IS_BLACK[pc];
+            int in_pool = (n_held > 0) && ((pool_bits[i >> 5] & (1u << (i & 31))) != 0u);
+            int in_tgt = (i >= tgt_lo && i <= tgt_hi);
+            int32_t yb = iy1 - ((i - vis_lo) * ih) / n_semi;
+            int32_t yt = iy1 - ((i + 1 - vis_lo) * ih) / n_semi;
+            int32_t kh = yb - yt;
+            int32_t fh = kh >= 3 ? kh - 1 : kh;
+            int32_t ymid, xm_l, xm_r;
+            uint32_t best_dt = 9999u;
+            uint8_t h;
+            int sounding, hit_hot, hit_glow;
+            uint16_t col;
+
+            if (kh < 1) kh = 1;
+            if (fh < 1) fh = 1;
+            ymid = yt + fh / 2;
+            if (n_held > 0) {
+                for (h = 0; h < MARBLES_HIT_HIST; h++) {
+                    if (m->hit_notes[h] == (int8_t)i && m->hit_times[h] != 0u) {
+                        uint32_t dt = now_ms - m->hit_times[h];
+                        if (dt < best_dt) best_dt = dt;
+                    }
                 }
             }
-        }
-        sounding = (n_held > 0 && arp.gate_open && arp.sounding_note == (int8_t)i);
-        hit_hot = sounding || (best_dt < 220u);
-        hit_glow = (best_dt < 380u);
+            sounding = (n_held > 0 && arp.gate_open && arp.sounding_note == (int8_t)i);
+            hit_hot = sounding || (best_dt < 220u);
+            hit_glow = (best_dt < 380u);
 
-        col = hit_hot ? CR_GREEN
-            : hit_glow ? CR_GREEN_DIM
-            : black ? C_BLACK
-            : COL_WHITE_KEY;
-        if (col != C_BLACK) {
-            cv_rect(tile_x, yt, tile_w, fh, col);
-            if (!hit_hot && !hit_glow && fh >= 3)
-                cv_line(tile_x, yt, tile_x + tile_w - 1, yt, COL_WHITE_HI);
-        }
-
-        /* Intake mouth on the left edge for notes in the active held pool */
-        if (in_pool) {
-            uint16_t mc = hit_hot ? CR_GREEN
-                        : hit_glow ? CR_GREEN_DIM
-                        : in_tgt ? CR_YELLOW
-                        : CR_YELLOW_DIM;
-            if (kh >= 5) {
-                cv_line(px_l - 5, ymid - 2, px_l - 1, ymid - 1, mc);
-                cv_line(px_l - 5, ymid + 2, px_l - 1, ymid + 1, mc);
-                cv_pset(px_l, ymid, hit_hot ? CR_GREEN : C_BLACK); /* open intake slot in the frame */
-            } else {
-                cv_line(px_l - 4, ymid - 1, px_l - 1, ymid, mc);
-                cv_line(px_l - 4, ymid + 1, px_l - 1, ymid, mc);
+            col = hit_hot ? CR_GREEN
+                : hit_glow ? CR_GREEN_DIM
+                : black ? COL_BLACK_KEY
+                : COL_WHITE_KEY;
+            for (y = yt; y < yt + fh; y++) {
+                int32_t xl = MB_KB_XL(y) + 1;
+                int32_t xr = MB_KB_XR(y) - 1;
+                uint16_t rc = col;
+                if (!hit_hot && !hit_glow && y == yt && fh >= 3)
+                    rc = black ? C_LINE : COL_WHITE_HI;
+                if (xl <= xr) cv_line(xl, y, xr, y, rc);
             }
+
+            /* 3D Intake mouth on the slanted left edge for notes in the active held pool */
+            xm_l = MB_KB_XL(ymid);
+            xm_r = MB_KB_XR(ymid);
+            if (in_pool) {
+                uint16_t mc = hit_hot ? CR_GREEN
+                            : hit_glow ? CR_GREEN_DIM
+                            : in_tgt ? CR_YELLOW
+                            : CR_YELLOW_DIM;
+                uint16_t md = hit_hot ? CR_GREEN_DIM : C_DIM;
+                if (kh >= 5) {
+                    cv_line(xm_l - 5, ymid - 2, xm_l - 1, ymid - 1, mc);
+                    cv_line(xm_l - 5, ymid + 2, xm_l - 1, ymid + 1, mc);
+                    cv_line(xm_l - 5, ymid + 4, xm_l - 1, ymid + 3, md); /* 3D underside lip */
+                    cv_pset(xm_l, ymid, hit_hot ? CR_GREEN : C_BLACK);
+                } else {
+                    cv_line(xm_l - 4, ymid - 1, xm_l - 1, ymid, mc);
+                    cv_line(xm_l - 4, ymid + 1, xm_l - 1, ymid, mc);
+                }
+            }
+
+            /* Subtle octave-C tick along the slanted right edge */
+            if (pc == 0)
+                cv_line(xm_r + 2, ymid, xm_r + 4, ymid, C_GRAY);
         }
 
-        /* Subtle octave-C tick on the right edge (clear of the 3D right wall) */
-        if (pc == 0)
-            cv_line(px_r + 5, ymid, px_r + 6, ymid, C_GRAY);
+        /* Crisp perspective frame around the keybed top surface (back edge dim, front edge bright) */
+        cv_line(xl_top, py_top, xr_top, py_top, C_DIM);
+        cv_line(xl_top, py_top, xl_bot, py_bot, C_GRAY);
+        cv_line(xr_top, py_top, xr_bot, py_bot, C_GRAY);
+        cv_line(xl_bot, py_bot, xr_bot, py_bot, CR_WHITE);
     }
+#undef MB_KB_XL
+#undef MB_KB_XR
 }
 
 /* DRONE: the notes it holds (big, in the middle) over its modulator's steps, as the LFO's MARBLES draws them */
