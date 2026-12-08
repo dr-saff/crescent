@@ -3,6 +3,16 @@
 #include "voice.h"
 #include "fastmath.h"
 
+#if defined(__GNUC__) || defined(__clang__)
+#define V_NOINLINE __attribute__((noinline))
+#else
+#define V_NOINLINE
+#endif
+static V_NOINLINE float v_exp2f(float x) { return fm_exp2f(x); }
+static V_NOINLINE float v_log2f(float x) { return fm_log2f(x); }
+#define fm_exp2f v_exp2f
+#define fm_log2f v_log2f
+
 uint32_t voice_attacks;
 static uint8_t cur_poly_cap = POLY;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
@@ -603,7 +613,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
 
     for (i = v0; i < v1; i++) {
         if (!env_mod && v[i].env_was_mod) {
-            envelope_adsr_set(&v[i].env, p->env_a, p->env_d, p->env_s, p->env_r, sample_rate);
+            envelope_adsr_set(&v[i].env, p->env_a, p->env_d, p->env_s, p->env_r, sr);
             envelope_adsr_set_shape(&v[i].env, p->env_shape);
             v[i].env_was_mod = 0;
         }
@@ -721,7 +731,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 else if (algo == OSC_RINGS)
                     rings_voice_set_note(vv->plaits_storage.bytes, vv->pitch_cur);
                 else if (algo == OSC_SAMPLER)
-                    osc_sampler_set_pitch(&vv->sampler, vv->pitch_cur, sample_rate);
+                    osc_sampler_set_pitch(&vv->sampler, vv->pitch_cur, sr);
             }
 
             if (do_filter && env_mod && !is_gate) {
@@ -733,7 +743,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                     eshp = fm_clampf(p->env_shape + mod_at(&m, LFODEST_ENV_SHP), 0.0f, 1.0f);
                     env_ready = 1;
                 }
-                envelope_adsr_set(&vv->env, ea, ed, es, er, sample_rate);
+                envelope_adsr_set(&vv->env, ea, ed, es, er, sr);
                 envelope_adsr_set_shape(&vv->env, eshp);
                 vv->env_was_mod = 1;
             }
@@ -781,7 +791,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                     /* Subtle organic Buchla vactrol knock/resonance bloom at low filter RESO */
                     f_reso = fm_clampf(f_reso + 0.18f * eff_g_ring * fm_fabsf(eff_env_amt) * (1.0f - f_reso), 0.0f, 0.85f);
                 }
-                filter_multi_set(&vv->filter, ftype, cutoff, f_reso, sample_rate);
+                filter_multi_set(&vv->filter, ftype, cutoff, f_reso, sr);
             }
             filtered = filter_multi_process(&vv->filter, raw);
             if (eff_drive > 0.0f || vv->accent > 0.0f) {

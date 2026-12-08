@@ -381,7 +381,25 @@ static void patch_apply_loaded(int n)
         patch.fx2_algo = FX_REVERB; /* One-slot exclusivity invariant */
     {
         int fi;
-        for (fi = 0; fi < 4; fi++) patch.fx_k[fi] = fm_clampf(patch.fx_k[fi], 0.0f, 1.0f);
+        for (fi = 0; fi < 4; fi++) {
+            patch.osc_k[fi] = fm_clampf(patch.osc_k[fi], 0.0f, 1.0f);
+            patch.fx_k[fi] = fm_clampf(patch.fx_k[fi], 0.0f, 1.0f);
+        }
+        patch.osc_aux_mix = fm_clampf(patch.osc_aux_mix, 0.0f, 1.0f);
+        patch.tempo_bpm = fm_clampf(patch.tempo_bpm, 20.0f, 300.0f);
+        patch.env_a = fm_clampf(patch.env_a, 0.001f, 4.0f);
+        patch.env_d = fm_clampf(patch.env_d, 0.001f, 4.0f);
+        patch.env_s = fm_clampf(patch.env_s, 0.0f, 1.0f);
+        patch.env_r = fm_clampf(patch.env_r, 0.001f, 4.0f);
+        patch.env_shape = fm_clampf(patch.env_shape, 0.0f, 1.0f);
+        patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz, 0.02f, 20.0f);
+        patch.lfo_depth = fm_clampf(patch.lfo_depth, 0.0f, 1.0f);
+        patch.lfo_asr_attack = fm_clampf(patch.lfo_asr_attack, 0.005f, 4.0f);
+        patch.lfo_asr_sustain = fm_clampf(patch.lfo_asr_sustain, 0.0f, 4.0f);
+        patch.lfo_asr_release = fm_clampf(patch.lfo_asr_release, 0.005f, 4.0f);
+        patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz, 20.0f, 18000.0f);
+        patch.filter_drive = fm_clampf(patch.filter_drive, 0.0f, 1.0f);
+        patch.filter_keytrack = fm_clampf(patch.filter_keytrack, 0.0f, 1.0f);
         patch.fx_mix = fm_clampf(patch.fx_mix, 0.0f, 1.0f);
         patch.reverb_send = fm_clampf(patch.reverb_send, 0.0f, 1.0f);
         patch.fx_width = fm_clampf(patch.fx_width, 0.0f, 1.0f);
@@ -2069,6 +2087,14 @@ static void input(void)
         int fx2_frz = patch.fx2_freeze && fx_has_pitch_freeze(patch.fx2_algo);
         uint32_t freeze_leds = ((screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) ? fx2_frz : (fx1_frz || fx2_frz))
                              ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
+        uint32_t oct_lit = 0u, oct_mid = 0u;
+        if (octave != 0) {
+            uint32_t ob = octave < 0 ? (1u << B_OCTDN) : (1u << B_OCTUP);
+            int ao = octave < 0 ? -octave : octave;
+            if (ao == 1) oct_mid = ob;
+            else if (ao == 2) oct_lit = ob;
+            else { if (((now / 180u) & 1u) == 0u) oct_lit = ob; else oct_mid = ob; }
+        }
         uint32_t save_mid = (screen != SCR_PRESET && patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
         int rec_active = (seq.mode == SEQ_STEP && seq.recording);
         int editing_other_step = rec_active && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
@@ -2081,7 +2107,7 @@ static void input(void)
         uint32_t play_bit = 1u << B_PLAY;
         uint32_t rec_led = rec_active ? rec_bit : 0u;
         uint32_t play_on = ((btn & play_bit) || seq.running) ? LED_PLAY_GREEN : 0u;
-        uint32_t lit_btn = (btn & ~(rec_bit | play_bit)) | page_led | freeze_leds | rec_led | play_on;
+        uint32_t lit_btn = (btn & ~(rec_bit | play_bit)) | page_led | freeze_leds | oct_lit | rec_led | play_on;
         uint32_t dim_btn = (((1u << NB) - 1u) & ~(lit_btn | rec_bit | play_bit))
                          | (play_on ? 0u : LED_PLAY_GREEN);
         uint32_t key_leds;
@@ -2100,7 +2126,7 @@ static void input(void)
         arp_led_prev = arp_keys;
         key_leds = (base_keys & ~arp_mid) | arp_lit;
         plat_lights(lit_btn, key_leds, dim_btn, 0u, 2);
-        plat_lights_mid(save_mid, arp_mid);
+        plat_lights_mid(save_mid | oct_mid, arp_mid);
 #ifdef PLAT_HOST
         dbg_lit_btn = lit_btn;
         dbg_dim_btn = dim_btn;
@@ -2306,6 +2332,20 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     arp_active = (arp.mode != ARP_DISABLED);
     fx_dr_dest[fx_cur] = dr_dest;
 
+    if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD ||
+        patch.fx_algo == FX_RINGS || patch.fx2_algo == FX_RINGS) {
+        int vi, best_note = NOTE_NONE;
+        uint32_t best_age = 0u;
+        for (vi = 0; vi < POLY; vi++) {
+            if (voices[vi].note != NOTE_NONE && voices[vi].gate_on &&
+                (best_note == NOTE_NONE || voices[vi].age >= best_age)) {
+                best_note = voices[vi].note;
+                best_age = voices[vi].age;
+            }
+        }
+        if (best_note != NOTE_NONE) fx_set_track_note(&fx, best_note);
+    }
+
     if (!seq_active && !arp_active) {
         float dr_v = 0.0f, lv = 0.0f;
         for (i = 0; i < n; i++) {
@@ -2338,19 +2378,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         fx_job_patch = patch;
         fx_job_n = n;
         cpu2_do_v3 = 0;
-        if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD ||
-            patch.fx_algo == FX_RINGS || patch.fx2_algo == FX_RINGS) {
-            int vi, best_note = NOTE_NONE;
-            uint32_t best_age = 0u;
-            for (vi = 0; vi < POLY; vi++) {
-                if (voices[vi].note != NOTE_NONE && voices[vi].gate_on &&
-                    (best_note == NOTE_NONE || voices[vi].age >= best_age)) {
-                    best_note = voices[vi].note;
-                    best_age = voices[vi].age;
-                }
-            }
-            if (best_note != NOTE_NONE) fx_set_track_note(&fx, best_note);
-        }
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
         while (off < n) {
             uint32_t sub = n - off;
@@ -2467,13 +2494,14 @@ static void dial_point(int32_t cx, int32_t cy, int32_t r, float deg, int32_t *x,
 static void dial(int32_t cx, int32_t cy, int32_t r, float value01)
 {
     int32_t i, steps = 40;
-    float cur_deg = DIAL_START_DEG + DIAL_SWEEP_DEG * fm_clampf(value01, 0.0f, 1.0f);
+    float v = fm_clampf(value01, 0.0f, 1.0f);
+    float cur_deg = DIAL_START_DEG + DIAL_SWEEP_DEG * v;
     for (i = 0; i <= steps; i++) {
         int32_t x, y;
         dial_point(cx, cy, r, DIAL_START_DEG + DIAL_SWEEP_DEG * (float)i / (float)steps, &x, &y);
         cv_pset(x, y, C_LINE);
     }
-    steps = 1 + (int32_t)(DIAL_SWEEP_DEG * value01 / 6.0f);
+    steps = 1 + (int32_t)(DIAL_SWEEP_DEG * v / 6.0f);
     for (i = 0; i <= steps; i++) {
         int32_t x, y;
         dial_point(cx, cy, r, DIAL_START_DEG + (cur_deg - DIAL_START_DEG) * (float)i / (float)steps, &x, &y);
@@ -3986,6 +4014,8 @@ static void sel_render_preview(void)
             for (i = 0; i < SEL_PREVIEW_N; i++) sel_preview[i] = raw[trig + (uint32_t)i];
         }
         plaits_voice_note_off(pv->plaits_storage.bytes);
+        if (plaits_voice_get_engine(pv->plaits_storage.bytes) != osc_to_plaits_engine(patch.osc_algo))
+            plaits_voice_set_engine(pv->plaits_storage.bytes, osc_to_plaits_engine(patch.osc_algo));
         plaits_voice_set_params(pv->plaits_storage.bytes, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
         f = plat_lock();
         pv->note = NOTE_NONE;
@@ -4030,6 +4060,8 @@ static void sel_render_preview(void)
                 if (raw[done - 1u] <= 0.0f && raw[done] > 0.0f) { trig = done; break; }
             }
             for (i = 0; i < SEL_PREVIEW_N; i++) sel_preview[i] = raw[trig + (uint32_t)i];
+            if (eff_rm != patch.rings_model)
+                rings_voice_set_model(pv->plaits_storage.bytes, patch.rings_model);
             rings_voice_set_params(pv->plaits_storage.bytes,
                                    patch.osc_k[0], patch.osc_k[1], patch.osc_k[2], patch.osc_k[3]);
         }

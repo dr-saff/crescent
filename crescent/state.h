@@ -210,6 +210,7 @@ typedef struct {
     int16_t rt_cursor;         /* RAINTREE: last struck branch index for topology-aware climbs/cascades/bolts */
     uint8_t rt_burst_rem;      /* RAINTREE: remaining strikes in a cascade/burst/grace phrase */
     uint8_t rt_dir;            /* RAINTREE: per-topology traversal phase/side flag */
+    float rt_ylo, rt_yhi;      /* RAINTREE: cached min/max branch y_pos computed once at grow-time */
 
     int8_t held[ARP_MAX_HELD]; /* active/latched pitch pool from SEQ/MIDI (NOTE_NONE: unused slots) */
     uint8_t held_n;

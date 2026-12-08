@@ -471,7 +471,7 @@ static void pv_fm(const pv_ctx_t *p)
      * TIMBRE (k1) = FM modulation index & beam amplitude; MORPH (k2) = bipolar phase/modulator feedback. */
     float tilt = (p->k3 - 0.5f) * 0.72f, fxL, fyL, fxR, fyR;
     float modSc = 0.78f + p->k3 * 0.42f;
-    float ratio = 0.5f * pv_pow(2.0f, p->k3 * 3.6f);
+    float ratio = 0.5f * fm_exp2f(p->k3 * 3.6f);
     float carr = 1.0f + p->k3 * 2.2f;
     float fmIdx = 0.25f + p->k1 * 3.8f + p->hit * 0.85f;
     float fb = (p->k2 - 0.5f) * 2.0f;
@@ -479,6 +479,8 @@ static void pv_fm(const pv_ctx_t *p)
     float mPhase = 0.90f * p->t + 1.80f * p->tk[2];
     float cPhase = 0.75f * p->t + 0.90f * p->tk[2];
     int nRings = 1 + pv_irnd(p->k3 * 3.0f);
+    int16_t xs[73];
+    float win[73], by[73];
     int s, i;
     pv_dish(24.0f, 76.0f, 1.0f, tilt, 1.0f, PV_Y, p->hit > 0.35f, &fxL, &fyL);
     pv_dish(216.0f, 76.0f, -1.0f, -tilt, modSc, p->k3 > 0.65f ? PV_Y : PV_W_C, p->hit > 0.35f, &fxR, &fyR);
@@ -489,20 +491,25 @@ static void pv_fm(const pv_ctx_t *p)
         uint16_t rc = ph < 0.35f ? (p->k3 > 0.55f ? PV_Y : PV_YD) : PV_YF;
         pv_arc(fxR, fyR, rr, FM_PI - 0.65f + tilt, FM_PI + 0.65f + tilt, rc);
     }
+    for (i = 0; i <= 72; i++) {
+        float u = (float)i * (1.0f / 72.0f);
+        xs[i] = (int16_t)pv_irnd(pv_lerp(fxL, fxR, u));
+        by[i] = pv_lerp(fyL, fyR, u);
+        win[i] = amp * pv_sin(u * FM_PI);
+    }
     /* 3-strand true 2-op FM beam (73 points for crisp high-HARM metallic sidebands) */
     for (s = 0; s < 3; s++) {
         float ph = (float)s * (FM_TWO_PI / 3.0f);
         uint16_t col = s == 0 ? (p->hit > 0.35f ? PV_W_C : PV_Y)
                      : (s == 1 ? (p->k4 > 0.3f ? PV_G : PV_W_C) : PV_YD);
-        int16_t xs[73], ys[73];
+        int16_t ys[73];
         for (i = 0; i <= 72; i++) {
             float u = (float)i * (1.0f / 72.0f);
             float mp = u * FM_TWO_PI * ratio - mPhase + (float)s * 0.35f;
             float mSig = pv_sin(mp + (fb > 0.0f ? fb * 1.15f * pv_sin(mp) : 0.0f));
             float cp = u * FM_TWO_PI * carr - cPhase + ph + fmIdx * mSig;
             float wave = pv_sin(cp + (fb < 0.0f ? fb * 0.85f * pv_sin(cp) : 0.0f));
-            xs[i] = (int16_t)pv_irnd(pv_lerp(fxL, fxR, u));
-            ys[i] = (int16_t)pv_irnd(pv_lerp(fyL, fyR, u) + wave * amp * pv_sin(u * FM_PI));
+            ys[i] = (int16_t)pv_irnd(by[i] + wave * win[i]);
         }
         pv_poly(xs, ys, 73, col, 0);
     }
@@ -922,7 +929,7 @@ static void pv_additive(const pv_ctx_t *p)
 {
     int i, x;
     float hSc = 0.56f + p->k3 * 0.44f, flat = (1.0f - p->k3) * 0.16f;
-    pv_fillbox(24, 108, 192, 36, PV_FILL, PV_D);
+    pv_fillbox(24, 108, 192, 36, PV_BG, PV_D);
     for (x = 32; x <= 74; x += 10) { pv_box(x, 114, 7, 24, PV_L); pv_box(x + 128, 114, 7, 24, PV_L); }
     pv_fillbox(86, 108, 68, 36, PV_BG, PV_GR);
     pv_circ(PV_CX, 116.0f, 11.0f, PV_YF, 1);
@@ -948,7 +955,7 @@ static void pv_additive(const pv_ctx_t *p)
         if (h < 16) h = 16;
         topY = 102 - h;
         pv_line(ix, 102, ix - pw / 2, 92, PV_D); pv_line(ix, 102, ix + pw / 2, 92, PV_D);
-        pv_fillbox(ix - pw / 2, topY, pw, 92 - topY, en > 0.65f ? PV_YF : PV_FILL, col);
+        pv_fillbox(ix - pw / 2, topY, pw, 92 - topY, en > 0.65f ? PV_YF : PV_BG, col);
         pv_line(ix - pw / 2 + 1, 92, ix + pw / 2 - 1, 92, en > 0.55f ? PV_W_C : PV_Y);
     }
 }
@@ -1020,7 +1027,7 @@ static void pv_chord(const pv_ctx_t *p)
                 int on = (int)((mask >> s) & 1u), isG = (on && s == notes[0] && p->k4 > 0.25f);
                 if (!blk) {
                     int32_t x = 14 + wi * 15;
-                    pv_fillbox(x, 84, 14, 58, on ? (isG ? PV_GF : PV_YF) : PV_FILL,
+                    pv_fillbox(x, 84, 14, 58, on ? (isG ? PV_GF : PV_YF) : PV_BG,
                                on ? (isG ? PV_G : (p->hit > 0.35f ? PV_W_C : PV_Y)) : PV_D);
                     if (on) pv_rect(x + 3, 134, 8, 4, isG ? PV_G : PV_Y);
                     wi++;
@@ -1167,7 +1174,7 @@ static void pv_bass_dr(const pv_ctx_t *p)
     }
 
     /* Opaque cylinder silhouette (NEVER drawing the hidden right half of the back disk, no feet!) */
-    pv_fill_poly(silX, silY, N_BACK + 3, PV_FILL, PV_FILL);
+    pv_fill_poly(silX, silY, N_BACK + 3, PV_BG, PV_BG);
     pv_poly(backX, backY, N_BACK + 1, PV_YD, 0);
     pv_poly_off(backX + 1, backY + 1, N_BACK - 1, 5, 0, PV_D, 0);
     pv_linef(bx, cy - ry, fx, cy - ry, PV_Y);
@@ -1251,23 +1258,32 @@ static void pv_snare(const pv_ctx_t *p)
     pv_fillbox(167, ib - 8, 7, 16, PV_YD, PV_Y);
 
     /* Active snare wire bed + opposite-phase motion-blur ghost wires */
-    for (w = 0; w < 10; w++) {
-        float wy = botY - 7.0f + (float)w * 1.55f;
-        int16_t xs[25], ys[25], gy[25];
-        uint16_t wCol = (p->k3 < 0.08f) ? PV_D
-                      : ((p->k4 > 0.35f && (w == 4 || w == 5)) ? PV_G
-                      : ((p->hit > 0.30f || (p->k3 > 0.70f && (w & 1) == 0)) ? PV_W_C : (p->k3 > 0.35f ? PV_Y : PV_YD)));
+    {
+        int16_t xs[25];
+        float envW[25], coil[25];
+        float coilAmp = 0.55f + p->k3 * 0.55f;
         for (i = 0; i <= 24; i++) {
             float u = (float)i * (1.0f / 24.0f);
-            float envW = pv_sin(u * FM_PI);
-            float vib = pv_sin(p->t * (36.0f + (float)w * 4.3f) + u * FM_TWO_PI * (1.0f + p->k3 * 2.5f) + (float)w * 1.3f);
-            float coil = pv_sin(u * FM_TWO_PI * 12.0f) * (0.55f + p->k3 * 0.55f);
             xs[i] = (int16_t)pv_irnd(73.0f + u * 94.0f);
-            ys[i] = (int16_t)pv_irnd(wy + coil + envW * vib * wireBuzz);
-            gy[i] = (int16_t)pv_irnd(wy + coil - envW * vib * wireBuzz * 0.85f);
+            envW[i] = pv_sin(u * FM_PI) * wireBuzz;
+            coil[i] = pv_sin(u * FM_TWO_PI * 12.0f) * coilAmp;
         }
-        if (wireBuzz > 1.2f) pv_poly(xs, gy, 25, PV_YF, 0);
-        pv_poly(xs, ys, 25, wCol, 0);
+        for (w = 0; w < 10; w++) {
+            float wy = botY - 7.0f + (float)w * 1.55f;
+            int16_t ys[25], gy[25];
+            uint16_t wCol = (p->k3 < 0.08f) ? PV_D
+                          : ((p->k4 > 0.35f && (w == 4 || w == 5)) ? PV_G
+                          : ((p->hit > 0.30f || (p->k3 > 0.70f && (w & 1) == 0)) ? PV_W_C : (p->k3 > 0.35f ? PV_Y : PV_YD)));
+            float wPh = p->t * (36.0f + (float)w * 4.3f) + (float)w * 1.3f;
+            float wStep = FM_TWO_PI * (1.0f + p->k3 * 2.5f) * (1.0f / 24.0f);
+            for (i = 0; i <= 24; i++) {
+                float vib = pv_sin(wPh + (float)i * wStep) * envW[i];
+                ys[i] = (int16_t)pv_irnd(wy + coil[i] + vib);
+                gy[i] = (int16_t)pv_irnd(wy + coil[i] - vib * 0.85f);
+            }
+            if (wireBuzz > 1.2f) pv_poly(xs, gy, 25, PV_YF, 0);
+            pv_poly(xs, ys, 25, wCol, 0);
+        }
     }
     /* Throw-off strainer & lever */
     pv_fillbox(186, 67, 7, 20, PV_L, PV_Y);
@@ -1500,7 +1516,14 @@ static PV_NOINLINE float pv_terr_elev(const pv_ctx_t *p, float x, float z)
 static void pv_terrain(const pv_ctx_t *p)
 {
     float rad = 22.0f + p->k1 * 44.0f, ox = (p->k2 - 0.5f) * 34.0f;
+    float cz[36], qx[36], qy[36];
     int iz, ix, s;
+    for (s = 0; s < 36; s++) {
+        float a = (float)s * (FM_TWO_PI / 36.0f);
+        float rx = ox + pv_cos(a) * rad, rz = pv_sin(a) * rad;
+        pv_p3_t q = pv_proj3(rx, pv_terr_elev(p, rx, rz) + 21.0f, rz, PV_CX, PV_CY + 14.0f, 0.42f);
+        cz[s] = rz; qx[s] = q.x; qy[s] = q.y;
+    }
     for (iz = 0; iz < 12; iz++) {
         float z = pv_lerp(-82.0f, 82.0f, (float)iz * (1.0f / 11.0f));
         float zNext = z + (164.0f / 11.0f);
@@ -1514,14 +1537,10 @@ static void pv_terrain(const pv_ctx_t *p)
         }
         pv_poly(xs, ys, 23, (iz & 1) ? PV_D : PV_YD, 0);
         for (s = 0; s < 36; s++) {
-            float a0 = (float)s * (FM_TWO_PI / 36.0f), a1 = a0 + (FM_TWO_PI / 36.0f);
-            float x0 = ox + pv_cos(a0) * rad, z0 = pv_sin(a0) * rad;
-            float x1 = ox + pv_cos(a1) * rad, z1 = pv_sin(a1) * rad, zm = (z0 + z1) * 0.5f;
-            if (zm >= z - 8.0f && zm <= zNext + 8.0f) {
-                pv_p3_t q0 = pv_proj3(x0, pv_terr_elev(p, x0, z0) + 21.0f, z0, PV_CX, PV_CY + 14.0f, 0.42f);
-                pv_p3_t q1 = pv_proj3(x1, pv_terr_elev(p, x1, z1) + 21.0f, z1, PV_CX, PV_CY + 14.0f, 0.42f);
-                pv_linef(q0.x, q0.y, q1.x, q1.y, PV_Y);
-            }
+            int s1 = (s + 1 == 36) ? 0 : (s + 1);
+            float zm = (cz[s] + cz[s1]) * 0.5f;
+            if (zm >= z - 8.0f && zm <= zNext + 8.0f)
+                pv_linef(qx[s], qy[s], qx[s1], qy[s1], PV_Y);
         }
     }
     {

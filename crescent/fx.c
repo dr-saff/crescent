@@ -3,7 +3,17 @@
 #include "fx.h"
 #include "fastmath.h"
 
-static void fx_slot_init(fx_slot_t *s)
+#if defined(__GNUC__) || defined(__clang__)
+#define FX_NOINLINE __attribute__((noinline))
+#else
+#define FX_NOINLINE
+#endif
+static FX_NOINLINE float fx_exp2f(float x) { return fm_exp2f(x); }
+static FX_NOINLINE float fx_log2f(float x) { return fm_log2f(x); }
+#define fm_exp2f fx_exp2f
+#define fm_log2f fx_log2f
+
+static FX_NOINLINE void fx_slot_init(fx_slot_t *s)
 {
     int i, j;
     for (j = 0; j < FX_GRAIN_BUF_LEN; j++) s->mem.grain_buf[j] = 0;
@@ -249,7 +259,7 @@ int fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2)
     }
 }
 
-static float fx_distort_ch(fx_slot_t *s, int ch, uint8_t dt, float d_drive, float level, float mix,
+static FX_NOINLINE float fx_distort_ch(fx_slot_t *s, int ch, uint8_t dt, float d_drive, float level, float mix,
                            int is_hp, float tone_a, float crush_step, float crush_levels, float crush_gain, float in)
 {
     float x = in, wet;
@@ -325,7 +335,7 @@ static int16_t fx_pp_sat(float x)
     x = x * (27.0f + x * x) / (27.0f + 9.0f * x * x); /* tanh, near enough */
     return (int16_t)(x * 32767.0f);
 }
-static void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
+static FX_NOINLINE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
                         float dry_l, float dry_r, float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     int16_t *bl = s->mem.grain_buf, *br = s->mem.grain_buf + FX_PP_LEN;
@@ -429,7 +439,7 @@ static inline float fx_tape_crunch(float x, float drive, float wear)
     }
     return sat / (1.0f + 0.70f * (drive - 1.0f));
 }
-static void fx_td_prep(uint8_t td_sync, float k0, float k1, float k2, float k3, float tempo_bpm,
+static FX_NOINLINE void fx_td_prep(uint8_t td_sync, float k0, float k1, float k2, float k3, float tempo_bpm,
                        float *target, float *fb_gain, float *fb_drive, float *wear_out,
                        float *c_lp, float *c_hp)
 {
@@ -447,7 +457,7 @@ static void fx_td_prep(uint8_t td_sync, float k0, float k1, float k2, float k3, 
     /* 1-pole HP removes rumble below 50% and sweeps up to ~2.1 kHz airy/radio tape past 50% */
     *c_hp = 0.005f + 0.29f * hp_tilt * hp_tilt + 0.014f * wear;
 }
-static void fx_tape_delay(fx_slot_t *s, float target, float fb_gain, float fb_drive, float wear,
+static FX_NOINLINE void fx_tape_delay(fx_slot_t *s, float target, float fb_gain, float fb_drive, float wear,
                           float c_lp, float c_hp, float mix, float dry_l, float dry_r, float in_m,
                           float *l_out, float *r_out, float *wet_aud)
 {
@@ -720,7 +730,7 @@ static inline void fx_env_step(float *env, float mag, float atk, float rel)
     *env = e;
 }
 
-static void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, float k0, float bpm)
+static FX_NOINLINE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t algo, uint8_t sub_mode, float k0, float bpm)
 {
     if (algo == s->last_algo) return;
     if (algo == FX_REVERB) {
@@ -795,7 +805,7 @@ static inline int fx_dest_slot1(uint8_t d)
     }
 }
 
-static void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
+static FX_NOINLINE void fx_dist_prep(uint8_t dt, float k0, float k2, float k3,
                          int *is_hp, float *tone_a, float *d_drive,
                          float *crush_step, float *crush_levels, float *crush_gain)
 {
@@ -1054,7 +1064,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                             if (dt >= N_DIST) dt = N_DIST - 1;
                             cur_dist = (uint8_t)dt;
                         } else {
-                            cur_dist = base_dist;
+                            cur_dist = base_dist < N_DIST ? base_dist : DIST_SCURVE;
                         }
                         fx_dist_prep(cur_dist, cur_k[0], cur_k[2], cur_k[3],
                                      &d_hp, &d_tone_a, &d_drive, &d_cstep, &d_clevels, &d_cgain);
@@ -1192,16 +1202,28 @@ void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, flo
                                   p_in->fx_k, 1.0f, p_in->fx_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
                                   out_l, dry_and_r, 1,
                                   lfo, s0l == 4 ? -1 : s0l, dr0, dr1, s0d == 4 ? -1 : s0d, n);
+        } else if (fx1_algo == FX_NONE) {
+            fx->slot[0].last_algo = FX_NONE;
+            fx->slot[0].env_in = fx->slot[0].env_wet = 0.0f;
         } else {
-            for (i = 0; i < n; i += 8u) fx_env_step(&fx->slot[0].env_wet, 0.0f, 0.105f, 0.00112f);
+            for (i = 0; i < n; i += 8u) {
+                fx_env_step(&fx->slot[0].env_in, 0.0f, 0.16f, 0.0040f);
+                fx_env_step(&fx->slot[0].env_wet, 0.0f, 0.105f, 0.00112f);
+            }
         }
         if (run2) {
             fx_slot_process_block(&fx->slot[1], fx2_algo, p_in->fx2_dist_type, p_in->fx2_pitch, p_in->fx2_freeze,
                                   fx2_k, 1.0f, p_in->fx2_width, p_in->tempo_bpm, fx->rm_track_hz, fx->rm_track_note,
                                   fx->route_l, fx->route_r, 1,
                                   lfo, s1l == 4 ? -1 : s1l, dr0, dr1, s1d == 4 ? -1 : s1d, n);
+        } else if (fx2_algo == FX_NONE) {
+            fx->slot[1].last_algo = FX_NONE;
+            fx->slot[1].env_in = fx->slot[1].env_wet = 0.0f;
         } else {
-            for (i = 0; i < n; i += 8u) fx_env_step(&fx->slot[1].env_wet, 0.0f, 0.105f, 0.00112f);
+            for (i = 0; i < n; i += 8u) {
+                fx_env_step(&fx->slot[1].env_in, 0.0f, 0.16f, 0.0040f);
+                fx_env_step(&fx->slot[1].env_wet, 0.0f, 0.105f, 0.00112f);
+            }
         }
         for (i = 0; i < n; i++) {
             float m1 = 0.0f, m2 = 0.0f, dry_g, d = fx->route_dry[i];

@@ -4,6 +4,16 @@
 #include "fastmath.h"
 #include "plat.h"
 
+#if defined(__GNUC__) || defined(__clang__)
+#define ARP_NOINLINE __attribute__((noinline))
+#else
+#define ARP_NOINLINE
+#endif
+static ARP_NOINLINE float arp_exp2f(float x) { return fm_exp2f(x); }
+static ARP_NOINLINE float arp_log2f(float x) { return fm_log2f(x); }
+#define fm_exp2f arp_exp2f
+#define fm_log2f arp_log2f
+
 /* Quarter-note fractions for ARP's K1 (1/4, 1/8, 1/16, 1/8 triplet), stored as precomputed reciprocals
  * 1 / (qn * 60 * 44100) so arp_tick_sample uses one multiply and zero per-sample float divides. */
 static const float SUBDIV_INV_S[N_ARPSUBDIV] = {
@@ -399,12 +409,6 @@ static uint8_t rt_alive[RT_MAX_POINTS];
 static float rt_nx[RT_MAX_NODES], rt_ny[RT_MAX_NODES];
 static int16_t rt_parent[RT_MAX_NODES];
 
-#if defined(__GNUC__) || defined(__clang__)
-#define ARP_NOINLINE __attribute__((noinline))
-#else
-#define ARP_NOINLINE
-#endif
-
 static ARP_NOINLINE float rt_randf(uint32_t *rng) { return (float)(tm__xorshift32(rng) & 0xFFFFFFu) * (1.0f / 16777216.0f); }
 
 static ARP_NOINLINE void rt_seed_point(const rt_topology_t *t, uint32_t *rng, float *px, float *py)
@@ -446,7 +450,7 @@ void arp_raintree_grow(arp_t *a, int topology)
     const rt_topology_t *t = &RT_TOPO[topology % N_RT_TOPOLOGY];
     int n_points = t->n_points > RT_MAX_POINTS ? RT_MAX_POINTS : t->n_points;
     int n_nodes = 1, i, j, iter;
-    float max_len = 0.0f;
+    float ylo = 1e9f, yhi = -1e9f;
 
     uint32_t rng = a->rt_rng ^ (plat_ticks24() * 2654435761u); /* a fresh seed every time: a new tree each pick */
     int n_branches;
@@ -523,17 +527,14 @@ void arp_raintree_grow(arp_t *a, int topology)
     for (i = 1; i < n_nodes; i++) {
         rt_branch_t *b = &a->rt_branches[i - 1];
         int p = rt_parent[i];
-        float dx, dy;
         b->x0 = rt_nx[p]; b->y0 = rt_ny[p]; b->x1 = rt_nx[i]; b->y1 = rt_ny[i];
         b->x_pos = (b->x0 + b->x1) * 0.5f; b->y_pos = (b->y0 + b->y1) * 0.5f;
-        dx = b->x1 - b->x0; dy = b->y1 - b->y0;
-        b->length = fm_sqrtf(dx * dx + dy * dy);
-        if (b->length > max_len) max_len = b->length;
+        if (b->y_pos < ylo) ylo = b->y_pos;
+        if (b->y_pos > yhi) yhi = b->y_pos;
         b->excitation = 0.0f;
         a->rt_branch_parent[i - 1] = (int16_t)(p - 1);
     }
-    if (max_len > 0.0f)
-        for (i = 0; i < n_branches; i++) a->rt_branches[i].length /= max_len;
+    if (n_branches <= 0) { ylo = 0.0f; yhi = 1.0f; }
 
     /* pipe model thickness, tips to root: r_parent^n = sum(r_child^n), n = 2.2 (section 3). Every child has a
      * strictly greater node index than its parent (by construction, above), so one descending pass visits
@@ -541,16 +542,20 @@ void arp_raintree_grow(arp_t *a, int topology)
     {
         static float rp[RT_MAX_NODES];
         static uint8_t has_child[RT_MAX_NODES];
-        float max_r = 0.0f;
-        const float n_exp = 2.2f;
+        float max_r = 0.0f, inv_max_r;
+        const float inv_n_exp = 1.0f / 2.2f;
         for (i = 0; i < n_nodes; i++) { rp[i] = 0.0f; has_child[i] = 0; }
         for (i = 1; i < n_nodes; i++) has_child[rt_parent[i]] = 1;
         for (i = 1; i < n_nodes; i++) if (!has_child[i]) rp[i] = 1.0f; /* a tip's own base radius^n */
         for (i = n_nodes - 1; i >= 1; i--) if (rp[i] > 0.0f) rp[rt_parent[i]] += rp[i];
-        for (i = 1; i < n_nodes; i++) { float r = fm_powf(rp[i], 1.0f / n_exp); if (r > max_r) max_r = r; }
-        if (max_r <= 0.0f) max_r = 1.0f;
         for (i = 1; i < n_nodes; i++) {
-            float th = fm_powf(rp[i], 1.0f / n_exp) / max_r;
+            float r = rp[i] > 0.0f ? fm_powf(rp[i], inv_n_exp) : 0.0f;
+            rp[i] = r;
+            if (r > max_r) max_r = r;
+        }
+        inv_max_r = max_r > 0.0f ? (1.0f / max_r) : 1.0f;
+        for (i = 1; i < n_nodes; i++) {
+            float th = rp[i] * inv_max_r;
             a->rt_branches[i - 1].thickness = th;
             /* Structural length scale: thick boughs ring longer, fine outer twigs are crisper plucks */
             a->rt_branches[i - 1].length = 0.28f + 0.72f * th;
@@ -561,6 +566,8 @@ void arp_raintree_grow(arp_t *a, int topology)
         a->rt_n_branches = (uint8_t)n_branches;
         a->rt_n_live = 0;
         a->rt_topology = (uint8_t)(topology % N_RT_TOPOLOGY);
+        a->rt_ylo = ylo;
+        a->rt_yhi = yhi;
         a->rt_rng = rng;
         a->rt_cursor = -1;
         a->rt_burst_rem = 0;
@@ -627,7 +634,7 @@ static ARP_NOINLINE void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_
     if (slot < 0) {
         uint32_t oldest_deadline = a->rt_active[0].release_at_ms;
         for (i = 1; i < RT_MAX_ACTIVE; i++)
-            if (a->rt_active[i].release_at_ms < oldest_deadline) { oldest_deadline = a->rt_active[i].release_at_ms; oldest = i; }
+            if ((int32_t)(a->rt_active[i].release_at_ms - oldest_deadline) < 0) { oldest_deadline = a->rt_active[i].release_at_ms; oldest = i; }
         voice_note_off(v, a->rt_active[oldest].note);
         slot = oldest;
     }
@@ -654,11 +661,11 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
     int8_t sorted[ARP_MAX_HELD];
     float speed_hz, r, base_dt, next_dt;
     float eff_speed, eff_centre, eff_spread, eff_bend;
-    float ylo = 1.0f, yhi = 0.0f, yspan;
+    float ylo, yhi, yspan;
     float y_bias = 0.0f, gate_scale = 1.0f, vel_bias = 0.0f, bend_scale = 1.0f;
 
     for (i = 0; i < RT_MAX_ACTIVE; i++)
-        if (a->rt_active[i].note != NOTE_NONE && now_ms >= a->rt_active[i].release_at_ms) {
+        if (a->rt_active[i].note != NOTE_NONE && (int32_t)(now_ms - a->rt_active[i].release_at_ms) >= 0) {
             voice_note_off(v, a->rt_active[i].note);
             a->rt_active[i].note = NOTE_NONE;
         }
@@ -691,10 +698,8 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
     base_dt = -fm_logf(r) / speed_hz; /* base Poisson inter-onset */
     next_dt = base_dt;
 
-    for (i = 0; i < a->rt_n_branches; i++) {
-        if (a->rt_branches[i].y_pos < ylo) ylo = a->rt_branches[i].y_pos;
-        if (a->rt_branches[i].y_pos > yhi) yhi = a->rt_branches[i].y_pos;
-    }
+    ylo = a->rt_ylo;
+    yhi = a->rt_yhi;
     yspan = yhi - ylo > 1e-3f ? (yhi - ylo) : 1.0f;
     topo = a->rt_topology % N_RT_TOPOLOGY;
 
@@ -737,7 +742,7 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
             float y = a->rt_branches[i].y_pos;
             if (y >= want_min && y <= want_max) {
                 count++;
-                if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
             }
         }
         if (best < 0) best = rt_pick_weighted(a, live);
@@ -755,7 +760,7 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
             for (i = 0; i < live; i++) {
                 if (a->rt_branches[i].y_pos >= ylo + yspan * 0.68f) {
                     count++;
-                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                    if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
                 }
             }
             if (best < 0) best = rt_pick_weighted(a, live);
@@ -789,7 +794,7 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
             for (i = 0; i < live; i++) {
                 if (i != cur && (a->rt_branch_parent[i] == cur || a->rt_branch_parent[i] == par || i == par)) {
                     count++;
-                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                    if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
                 }
             }
             chosen = best >= 0 ? best : rt_pick_weighted(a, live);
@@ -816,7 +821,7 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
             for (i = 0; i < live; i++) {
                 if (a->rt_branches[i].y_pos <= ylo + yspan * 0.45f) {
                     count++;
-                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                    if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
                 }
             }
             chosen = best >= 0 ? best : 0;
@@ -829,7 +834,7 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
             for (i = cur + 1; i < live; i++) {
                 if (a->rt_branch_parent[i] == cur) {
                     count++;
-                    if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                    if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
                 }
             }
             if (best < 0) {
@@ -837,7 +842,7 @@ static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t n
                 for (i = 0; i < live; i++) {
                     if (i != cur && a->rt_branches[i].y_pos >= a->rt_branches[cur].y_pos - yspan * 0.15f) {
                         count++;
-                        if (best < 0 || rt_randf(&a->rt_rng) < (1.0f / (float)count)) best = i;
+                        if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
                     }
                 }
             }
@@ -1133,19 +1138,22 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
 
 static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n, const mod_t *mod)
 {
-    int idx, dir, octs;
+    uint8_t step;
+    int idx, dir, octs, note_i;
     if (n == 0) return NOTE_NONE;
     dir  = arp_mod_step((int)a->direction, mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f, 2.0f, 0, N_ARPDIR - 1);
     octs = arp_mod_step((int)a->octaves,   mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f, 2.0f, 1, 4);
+    step = a->step_idx++;
     switch (dir) {
-    case ARPDIR_DOWN: idx = n - 1 - (int)(a->step_idx % (uint8_t)n); break;
+    case ARPDIR_DOWN: idx = n - 1 - (int)(step % (uint8_t)n); break;
     case ARPDIR_RANDOM: idx = (int)(tm__xorshift32(&a->tm.rng_state) % (uint32_t)n); break;
     case ARPDIR_ASPLAYED: /* fall through: without separate press-order bookkeeping, as-played reads as up */
     case ARPDIR_UP:
-    default: idx = (int)(a->step_idx % (uint8_t)n); break;
+    default: idx = (int)(step % (uint8_t)n); break;
     }
-    a->step_idx++;
-    return (int8_t)(sorted[idx] + 12 * (int)(a->step_idx / (uint8_t)n % (unsigned)octs));
+    note_i = (int)sorted[idx] + 12 * (int)((step / (uint8_t)n) % (unsigned)octs);
+    while (note_i > 127) note_i -= 12;
+    return (int8_t)note_i;
 }
 
 void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
