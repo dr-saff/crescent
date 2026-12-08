@@ -399,9 +399,15 @@ static uint8_t rt_alive[RT_MAX_POINTS];
 static float rt_nx[RT_MAX_NODES], rt_ny[RT_MAX_NODES];
 static int16_t rt_parent[RT_MAX_NODES];
 
-static float rt_randf(uint32_t *rng) { return (float)(tm__xorshift32(rng) & 0xFFFFFFu) * (1.0f / 16777216.0f); }
+#if defined(__GNUC__) || defined(__clang__)
+#define ARP_NOINLINE __attribute__((noinline))
+#else
+#define ARP_NOINLINE
+#endif
 
-static void rt_seed_point(const rt_topology_t *t, uint32_t *rng, float *px, float *py)
+static ARP_NOINLINE float rt_randf(uint32_t *rng) { return (float)(tm__xorshift32(rng) & 0xFFFFFFu) * (1.0f / 16777216.0f); }
+
+static ARP_NOINLINE void rt_seed_point(const rt_topology_t *t, uint32_t *rng, float *px, float *py)
 {
     int tries;
     for (tries = 0; tries < 60; tries++) {
@@ -571,7 +577,7 @@ static int arp_mod_step(int base, float mv, float scale, int lo, int hi)
     return v;
 }
 
-static int rt_pick_weighted(arp_t *a, int live)
+static ARP_NOINLINE int rt_pick_weighted(arp_t *a, int live)
 {
     int i, chosen = 0;
     float total = 0.0f, r, acc = 0.0f;
@@ -584,7 +590,7 @@ static int rt_pick_weighted(arp_t *a, int live)
     return chosen;
 }
 
-static void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_ms,
+static ARP_NOINLINE void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_ms,
                            const int8_t *sorted, int n, int chosen, int live,
                            float ylo, float yhi, float speed_hz,
                            float eff_centre, float eff_spread, float eff_bend,
@@ -642,7 +648,7 @@ static void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_ms,
     }
 }
 
-static void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
+static ARP_NOINLINE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
 {
     int i, n, chosen = 0, live, topo;
     int8_t sorted[ARP_MAX_HELD];
