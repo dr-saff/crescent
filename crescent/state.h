@@ -81,8 +81,6 @@ enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
 enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
-/* FX_TAPE_DELAY modes, picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type byte). */
-enum { TAPE_FREE, TAPE_SYNC, N_TAPE_MODE };
 /* FX_RING_MOD modes, picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type byte). */
 enum { RM_FREE, RM_TRACK, N_RM_MODE };
 /* EXTERNAL: MIDI clock (not followed yet); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a

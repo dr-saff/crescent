@@ -146,7 +146,7 @@ turn ALGO -9
 wait 30
 expect fx_pitch 0
 
-# --- 4. CLOUDY LOOPING DELAY (fx_algo 3): live pitched delay + frozen micro-looper ---
+# --- 4. CLOUDY LOOPING DELAY (fx_algo 3): hybrid SYNC/FREE pitched delay + frozen micro-looper ---
 turn PRESET 2
 wait 1100
 expect fx_algo 3
@@ -172,6 +172,13 @@ wait 400
 wavstop
 expect peak_db_max -0.2
 expect peak_db_min -40
+
+# Sweep K1 past noon into FREE ms range and verify audio & screenshot
+turn K1 50
+wait 300
+shot cloudy_loop_free.png
+turn K1 -50
+wait 100
 
 # Freeze into seamless micro-looper
 press OCT-

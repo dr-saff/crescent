@@ -54,6 +54,9 @@ void cloudy_fx_process_block(void *workspace, const cloudy_params_t *p, const fl
 /* Snapshot lightweight telemetry for the FX screen visualization (safe from main loop). */
 void cloudy_fx_viz(const void *workspace, int mode, cloudy_viz_t *out);
 
+/* Maximum live delay time in seconds for Cloudy Looping Delay (exact buffer capacity minus crossfade). */
+float cloudy_fx_loop_max_s(const void *workspace);
+
 #ifdef __cplusplus
 }
 #endif

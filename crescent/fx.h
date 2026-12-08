@@ -16,17 +16,17 @@ void fx_process_block(fx_state_t *fx, const patch_t *p, float *dry_and_r, float 
                       const float *lfo, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest, uint32_t n);
 /* in: one mono sample (the mixed voices). Returns L; writes R to *out_r. */
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, float *out_r); /* returns L */
-/* FX_PINGPONG's TIME: K1 picks a note value (at the tempo, up to the ring's 0.54 s) */
-#define FX_PP_N_TIMES 11
-extern const char *const FX_PP_TIME_NAMES[FX_PP_N_TIMES];
-int fx_pp_time_idx(float k1);
+/* Unified hybrid TIME knob for all 4 delay FX (Cloudy Looping Delay, Beady, Ping Pong, Tape Delay):
+ * before noon (< 0.495): tempo-synced subdivisions (1/32 .. 1/2), clamped to each buffer's max;
+ * at/after noon (>= 0.495): smooth exponential free delay time across [min_s .. max_s]. */
+#define FX_SYNC_N 11
+extern const char *const FX_SYNC_NAMES[FX_SYNC_N];
+int   fx_hybrid_is_sync(float k1);
+int   fx_hybrid_sync_idx(float k1);
+float fx_hybrid_time_s(float k1, float bpm, float min_s, float max_s);
 float fx_pp_time_s(float k1, float bpm);
-/* FX_TAPE_DELAY's TIME: FREE (30 ms .. 1000 ms) or SYNC (1/32 .. 1/1, up to 1.0 s) */
-#define FX_TD_N_TIMES 12
-extern const char *const FX_TD_TIME_NAMES[FX_TD_N_TIMES];
-int fx_td_time_idx(float k1);
-float fx_td_free_time_s(float k1);
-float fx_td_time_s(uint8_t sync_mode, float k1, float bpm);
+float fx_td_time_s(float k1, float bpm);
+float fx_td_drive(float k3);
 /* FX_RING_MOD: FREE (1 Hz .. 4096 Hz) or TRACK (0.25x .. 4.0x of last played MIDI note) */
 float fx_rm_free_hz(float k0);
 float fx_rm_track_ratio(float k0);
@@ -49,7 +49,7 @@ float fx_dist_tone_hz(float tone, int *is_hp); /* 0.0f = flat bypass; *is_hp=1 p
 float fx_reverb_diffuse(float k3);
 /* BEADY's knobs in their units (the FX screen shows them): K2 at FX_BEADS_DELAY_K and up is its delay mode */
 #define FX_BEADS_DELAY_K 0.97f
-float fx_beads_time_s(float k1);
+float fx_beads_time_s(float k1, float bpm);
 float fx_beads_size_s(float k2);
 float fx_density_hz(float k3);   /* BEADY's and CLOUDY GRANULAR's bipolar DENSITY: 0 at noon */
 float fx_cloud_size_s(float k2);

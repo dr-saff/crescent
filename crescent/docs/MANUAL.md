@@ -13,7 +13,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 | **`PRESET`** | Pick the active screen's mode or engine from a full-height menu (first click opens the menu without changing selection) |
 | **`K1`–`K4`** | Main performance knobs for the current screen |
 | **`SELECT`** | Hidden secondary dial (routing, mix, length, envelope shape, or list menu) — appears top-left while turning |
-| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Ringy Voice model, Distort mode, Tape Delay Free/Sync, Ring Mod Free/Track, Ringy FX model, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps length) — appears top-left while turning |
+| **`ALGORITHM`** | Hidden character dial (ENV Portamento, Ringy Voice model, Distort mode, Reverb/Ping Pong Width, Tape Delay Tone, Ring Mod Free/Track, Ringy FX model, Cloudy/Beady Pitch `-24..+24 st`, LFO Steps length) — appears top-left while turning |
 | **`OCT-` / `OCT+`** (single tap) | Shift keyboard octave (`-3..+3`, acts on release; visual feedback on the keys) |
 | **`OCT-` + `OCT+` together** | Toggle **FX Freeze** on the active FX slot (`FX` or `HOME`) without changing octave (lights both OCT LEDs while frozen) |
 | **`PLAY`** | Stops the arpeggiator and releases all held/latched notes & voices (toggles transport in `STEP` mode) |
@@ -89,17 +89,17 @@ Defaults to **`STEP`** (**64-step** polyphonic chord sequencer with stacked 1–
 ![Cloudy Spectral FX](img/cloudy_spectral.png)
 ![Beady FX](img/beady.png)
 
-Both `FX` (FX1) and `HOME` (FX2) share the same 12-algorithm stereo FX library (scrollable list). `SELECT` is `MIX` on every FX (with fine 0.5% stepping below 6%), and `K4` consistently holds `TONE` / `TEXTURE` across `DISTORT`, `BITCRUSH`, `PING PONG`, `TAPE DELAY`, `RING MOD`, and all 4 **Cloudy** modes. On all 4 **Cloudy** modes and **Beady**, `ALGORITHM` controls **`PITCH` (`-24..+24 st`)** and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.
+Both `FX` (FX1) and `HOME` (FX2) share the same 12-algorithm stereo FX library (scrollable list). `SELECT` is `MIX` on every FX (with fine 0.5% stepping below 6%), and `K4` holds `TONE` / `TEXTURE` across `DISTORT`, `BITCRUSH`, `PING PONG`, `RING MOD`, and all 4 **Cloudy** modes (`DIFFUSE` on `REVERB`, `DRIVE` on `TAPE DELAY`). All 4 delay FX (**`CLOUDY LOOPING DELAY`**, **`BEADY`**, **`PING PONG`**, **`TAPE DELAY`**) share a unified **hybrid `K1 TIME` knob**: before noon (`< 50%`) snaps to tempo-synced musical subdivisions (`1/32`–`1/2`), and at/after noon (`≥ 50%`) sweeps smooth free delay time (`ms`/`s`). On all 4 **Cloudy** modes and **Beady**, `ALGORITHM` controls **`PITCH` (`-24..+24 st`)** and pressing **`OCT-` + `OCT+` together** toggles **`FREEZE`**.
 
 - **`NONE`:** Clean zero-CPU bypass.
 - **`DISTORT`:** 6 extended-drive modes on `ALGORITHM` (`S-CURVE`, `HARD CLIP`, multi-fold `FOLDBACK`, `TRI CLIP`, `SHRED`, `BITCRUSH`), with `K1` `DRIVE` (`0–+39 dB`, fine low-end stepping), `K2` `LEVEL`, `K3` `BITS` (`BITCRUSH` only), and `K4` bipolar `TONE` (`LP / FLAT / HP`).
 - **`CLOUDY GRANULAR`:** 8-grain overlap-add texture granulator (`POSITION`, `SIZE`, `DENSITY`, `TEXTURE` `RECT/TRAP/SOFT/HANN` + diffuser past 75%).
 - **`CLOUDY STRETCH`:** WSOLA pitch-shifter / time-stretcher (`POSITION`, `SIZE`, `FEEDBACK`, `TEXTURE`).
-- **`CLOUDY LOOPING DELAY`:** Variable-speed tape & pitch-shifted delay (`TIME`, `SIZE`, `FEEDBACK`, `TEXTURE`); when frozen, turns into a seamless crossfaded micro-looper (`START`, `LENGTH`, `PITCH`).
+- **`CLOUDY LOOPING DELAY`:** Variable-speed tape & pitch-shifted delay (`TIME` hybrid `1/32–1/2` sync / `15–855 ms` free, `SIZE`, `FEEDBACK`, `TEXTURE`); when frozen, turns into a seamless crossfaded micro-looper (`START`, `LENGTH`, `PITCH`).
 - **`CLOUDY SPECTRAL`:** 22.05 kHz 1024-pt pipelined STFT phase vocoder (`POSITION` across 6 spectral textures, `WARP`, `DENSITY`, `TEXTURE` bin quantization/filtering; exclusive to one FX slot).
-- **`BEADY`:** Granular delay (`TIME`, `SIZE`, `DENSITY`, `FEEDBACK`; turn `SIZE` fully clockwise for pure tape delay).
-- **`PING PONG`:** Tempo-synced stereo ping-pong delay (`K1` `TIME`, `K2` `FEEDBACK`, `K4` `TONE` `LP Hz / OPEN`, `ALGORITHM` `WIDTH` `MONO–WIDE`).
-- **`TAPE DELAY`:** Gritty reel-to-reel stereo tape delay (`TIME` smoothly slewed for tape pitch-warble, `FEEDBACK` `0–110%` with asymmetric magnetic saturation/crunch & self-oscillation, `WEAR` combining wow/flutter, stereo oxide hiss, crackle, dropouts & feedback grit, `TONE` `LP / WARM / HP`; `ALGORITHM` switches `FREE` `30–1000 ms` vs tempo-`SYNC` `1/32–1/1`).
+- **`BEADY`:** Granular delay (`TIME` hybrid `1/32–1/2` sync / `10 ms–1.08 s` free, `SIZE`, `DENSITY`, `FEEDBACK`; turn `SIZE` fully clockwise for pure tape delay).
+- **`PING PONG`:** Stereo ping-pong delay (`K1` `TIME` hybrid `1/32–1/2` sync / `10–544 ms` free, `K2` `FEEDBACK`, `K4` `TONE` `LP Hz / OPEN`, `ALGORITHM` `WIDTH` `MONO–WIDE`).
+- **`TAPE DELAY`:** Gritty reel-to-reel stereo tape delay (`K1` `TIME` hybrid `1/32–1/2` sync / `25–1000 ms` free, smoothly slewed for tape pitch-warble; `K2` `FEEDBACK` `0–110%` with asymmetric magnetic saturation/crunch & self-oscillation; `K3` `WEAR` combining wow/flutter, stereo oxide hiss, crackle, dropouts & feedback grit; `K4` `DRIVE` `0–+22 dB` magnetic preamp & bias overdrive; `ALGORITHM` `TONE` `LP / WARM / HP`).
 - **`REVERB`:** Stereo Cloudy Reverb (`K1` `DECAY` `0.4s–INF`, `K2` `LO DAMP` `OFF / HP Hz`, `K3` `HI DAMP` `OPEN / LP Hz`, `K4` `DIFFUSE` `SPARSE / ROOM / HALL / CLOUD`, `ALGORITHM` `WIDTH` `MONO / STEREO / WIDE`).
 - **`RING MOD`:** Audio-rate stereo ring modulator & vintage diode-bridge waveshaper (`FREQ`/`RATIO`, `WAVE` `SINE / TRI / DIODE`, `SPREAD` `MONO / 0–180 DEG` stereo quadrature phase offset, `TONE` `LP Hz / OPEN`; `ALGORITHM` switches `FREE` `1 Hz – 4 kHz` vs MIDI note-`TRACK` `0.25×–4.0×` ratio).
 - **`RINGY`:** Stereo Mutable Instruments Rings resonator processor (`STRUCT`, `BRIGHT`, `DAMP`, `TUNE` `-24..+24 st` around the last played MIDI note with a `0 st` noon detent; `ALGORITHM` selects `MODAL`, `SYMPATH` 6-string Bryan Noll chord bank, `STRING` stereo dispersed strings, or `FM VOICE`; exclusive to one FX slot).

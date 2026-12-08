@@ -1,5 +1,5 @@
-# Gritty Tape Delay FX (FX_TAPE_DELAY = 9): FREE/SYNC time modes, wow/flutter/wear,
-# bounded self-oscillation at 110% feedback, dual-slot support, and SAVE+reboot persistence.
+# Gritty Tape Delay FX (FX_TAPE_DELAY = 9): hybrid SYNC/FREE K1 TIME, K4 DRIVE saturation,
+# KA TONE (LP/WARM/HP), wow/flutter/wear, bounded self-oscillation at 110% feedback, dual-slot & SAVE+reboot.
 wait 2200
 
 # Turn off default MARBLY arp and key hold so manual notes cleanly excite the tape loop
@@ -19,34 +19,40 @@ expect fx_algo 9
 shot fx_tape_delay_menu.png
 wait 1100
 
-# Set MIX 70% (from default 40%), TIME ~40%, FEEDBACK ~60%, WEAR ~55%, TONE ~60%
+# SYNC half (< noon): MIX 70%, TIME 25% (1/8 synced), FEEDBACK 60%, WEAR 55%, DRIVE 70% (+15dB), KA TONE dark LP
 turn SELECT 15
-turn K1 -10
+turn K1 -5
 turn K2 10
 turn K3 -15
+turn K4 10
+turn ALGO -12
+wait 30
+expect fx_width_pct 26
 wait 1100
 peakreset
 key 7 down
 wait 250
 key 7 up
 wait 1200
-shot fx_tape_delay.png
-expect peak_db_max -0.3
-expect peak_db_min -40
-
-# Switch to SYNC mode via ALGORITHM encoder and verify audio
-turn ALGO 1
-wait 30
-turn K1 20
-wait 1100
-peakreset
-tapkey 12
-wait 900
 shot fx_tape_delay_sync.png
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Push FEEDBACK to max (110%) + high WEAR (90%) and confirm bounded, finite self-oscillation
+# FREE half (>= noon): turn K1 past noon (75% -> ~158ms free), crank K4 DRIVE to 100% (+22dB), brighten KA TONE
+turn K1 50
+turn K4 30
+turn ALGO 24
+wait 30
+expect fx_width_pct 74
+wait 1100
+peakreset
+tapkey 12
+wait 900
+shot fx_tape_delay.png
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Push FEEDBACK to max (110%) + high WEAR (90%) + max DRIVE (100%) and confirm bounded, finite self-oscillation
 turn K2 100
 turn K3 60
 wait 30

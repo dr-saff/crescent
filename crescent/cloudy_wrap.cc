@@ -910,3 +910,16 @@ extern "C" CW_MINSIZE void cloudy_fx_viz(const void *workspace, int mode, cloudy
       break;
   }
 }
+
+extern "C" CW_MINSIZE float cloudy_fx_loop_max_s(const void *workspace) {
+  const void *base = reinterpret_cast<const void *>(align8(reinterpret_cast<uintptr_t>(workspace)));
+  const CloudyHeader *hdr = static_cast<const CloudyHeader *>(base);
+  if (hdr->magic == kCloudyMagic && hdr->mode == CLOUDY_MODE_LOOP) {
+    const LoopState *st = static_cast<const LoopState *>(base);
+    int32_t max_samp = st->audio_samples - 64;
+    if (max_samp > 64) {
+      return static_cast<float>(max_samp) * (1.0f / 44100.0f);
+    }
+  }
+  return 37700.0f / 44100.0f;
+}

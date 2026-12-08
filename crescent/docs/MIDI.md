@@ -82,7 +82,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **90** | FX1 `K2` | `0–127` → `0–100%` |
 | **92** | FX1 `K3` | `0–127` → `0–100%` |
 | **93** | FX1 `K4` | `0–127` → `0–100%` |
-| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
+| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Reverb/Ping Pong:** Width `0–127` (`MONO–WIDE`) · **Tape Delay:** Tone `0–127` (`LP–WARM–HP`) · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
 | **95** | FX1 Freeze (`OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
 
 ### FX2 (`HOME`, series after FX1; defaults to Reverb)
@@ -94,8 +94,8 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **96** | FX2 `K1` (Reverb Decay) | `0–127` → `0–100%` |
 | **97** | FX2 `K2` (Reverb Lo Damp) | `0–127` → `0–100%` |
 | **98** | FX2 `K3` (Reverb Hi Damp) | `0–127` → `0–100%` |
-| **99** | FX2 `K4` (Reverb Width) | `0–127` → `0–100%` |
-| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Tape Delay:** `0` Free, `1` Sync · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0–3` Model · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
+| **99** | FX2 `K4` (Reverb Diffuse) | `0–127` → `0–100%` |
+| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Reverb/Ping Pong:** Width `0–127` · **Tape Delay:** Tone `0–127` (`LP–WARM–HP`) · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0–3` Model · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
 | **113** | FX2 Freeze (`OCT-`+`OCT+` on `HOME`) | `0–63` OFF, `64–127` ON |
 
 ### Arpeggiator, Generative & Drone (`ARP`)
