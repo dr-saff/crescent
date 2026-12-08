@@ -5744,18 +5744,19 @@ static void density_knob(int slot)
     knob(2, "DENSITY", k2, t);
 }
 /* Shared hybrid TIME label for all 4 delay FX: synced note division before noon, free ms/s at/after noon */
-static void fmt_fx_hybrid_time(char *t, float k0, float time_s)
+static void knob_fx_hybrid_time(int32_t col, const char *lbl, float k0, float time_s)
 {
+    char t[16];
     if (fx_hybrid_is_sync(k0)) str_set(t, FX_SYNC_NAMES[fx_hybrid_sync_idx(k0)]);
     else fmt_time(t, time_s);
+    knob_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, lbl, k0 * 2.0f - 1.0f, t, 1);
 }
 /* BEADS' knobs in their units (fx.c): TIME (hybrid SYNC/FREE), SIZE (or DELAY), DENSITY (OFF / RND / REG), FEEDBACK */
 static void draw_beads_knobs(int slot)
 {
     char t[16];
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
-    fmt_fx_hybrid_time(t, k0, fx_beads_time_s(k0, patch.tempo_bpm));
-    knob(0, "TIME", k0, t);
+    knob_fx_hybrid_time(0, "TIME", k0, fx_beads_time_s(k0, patch.tempo_bpm));
     knob_pct(3, "FEEDBACK", k3);
     if (k1 >= FX_BEADS_DELAY_K) { /* delay mode: one tap at TIME, no grains */
         knob(1, "SIZE", 1.0f, "DELAY");
@@ -5833,9 +5834,8 @@ static void draw_cloudy_loop_knobs(int slot)
     const float max_s = cloudy_fx_loop_max_s(fx.slot[slot].mem.grain_buf);
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
     uint8_t frz = fx_slot_freeze(slot);
-    if (frz) fmt_time(t, k0 * max_s);
-    else fmt_fx_hybrid_time(t, k0, fx_hybrid_time_s(k0, patch.tempo_bpm, 0.015f, max_s));
-    knob(0, frz ? "START" : "TIME", k0, t);
+    if (frz) { fmt_time(t, k0 * max_s); knob(0, "START", k0, t); }
+    else knob_fx_hybrid_time(0, "TIME", k0, fx_hybrid_time_s(k0, patch.tempo_bpm, 0.015f, max_s));
     {
         float len_s = (0.01f + 0.99f * k1 * k1 * k1) * max_s;
         fmt_time(t, len_s);
@@ -6742,10 +6742,9 @@ static void draw_fx_tape_delay(int slot)
 static void draw_tape_delay_knobs(int slot)
 {
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k3 = fx_slot_k(slot, 3);
-    char t0[12], t1[12], t3[12];
+    char t1[12], t3[12];
     int32_t db;
-    fmt_fx_hybrid_time(t0, k0, fx_td_time_s(k0, patch.tempo_bpm));
-    knob(0, "TIME", k0, t0);
+    knob_fx_hybrid_time(0, "TIME", k0, fx_td_time_s(k0, patch.tempo_bpm));
     itoa_dec((int32_t)(fm_clampf(k1, 0.0f, 1.0f) * 110.0f + 0.5f), t1);
     str_append(t1, "%");
     knob(1, "FEEDBACK", k1, t1);
@@ -7440,8 +7439,7 @@ static void draw_pingpong_knobs(int slot)
 {
     char t[16];
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k3 = fx_slot_k(slot, 3);
-    fmt_fx_hybrid_time(t, k0, fx_pp_time_s(k0, patch.tempo_bpm));
-    knob(0, "TIME", k0, t);
+    knob_fx_hybrid_time(0, "TIME", k0, fx_pp_time_s(k0, patch.tempo_bpm));
     knob_pct(1, "FEEDBACK", k1);
     if (k3 >= 0.96f) str_set(t, "OPEN");
     else {

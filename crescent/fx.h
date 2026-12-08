@@ -16,9 +16,10 @@ void fx_process_block(fx_state_t *fx, const patch_t *p, float *dry_and_r, float 
                       const float *lfo, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest, uint32_t n);
 /* in: one mono sample (the mixed voices). Returns L; writes R to *out_r. */
 float fx_process(fx_state_t *fx, const patch_t *p, float in, float sample_rate, float *out_r); /* returns L */
-/* Unified hybrid TIME knob for all 4 delay FX (Cloudy Looping Delay, Beady, Ping Pong, Tape Delay):
- * before noon (< 0.495): tempo-synced subdivisions (1/32 .. 1/2), clamped to each buffer's max;
- * at/after noon (>= 0.495): smooth exponential free delay time across [min_s .. max_s]. */
+/* Unified hybrid TIME knob for all 4 delay FX (Cloudy Looping Delay, Beady, Ping Pong, Tape Delay),
+ * mirrored around noon so short delay times sit close to noon on both sides:
+ * before noon (< 0.495): tempo-synced subdivisions (1/2 at 7 o'clock down to 1/32 near noon), clamped to max_s;
+ * at/after noon (>= 0.495): smooth exponential free delay time from min_s at noon up to max_s at 5 o'clock. */
 #define FX_SYNC_N 11
 extern const char *const FX_SYNC_NAMES[FX_SYNC_N];
 int   fx_hybrid_is_sync(float k1);

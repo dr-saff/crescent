@@ -318,7 +318,7 @@ static const float FX_SYNC_QN[FX_SYNC_N] = {0.125f, 0.16667f, 0.25f, 0.33333f, 0
 FX_MINSIZE int fx_hybrid_is_sync(float k1) { return k1 < 0.495f; }
 FX_MINSIZE int fx_hybrid_sync_idx(float k1)
 {
-    int i = (int)(fm_clampf(k1 * (1.0f / 0.49f), 0.0f, 1.0f) * (float)(FX_SYNC_N - 1) + 0.5f);
+    int i = (int)((1.0f - fm_clampf(k1 * (1.0f / 0.49f), 0.0f, 1.0f)) * (float)(FX_SYNC_N - 1) + 0.5f);
     return i < 0 ? 0 : (i >= FX_SYNC_N ? FX_SYNC_N - 1 : i);
 }
 FX_MINSIZE float fx_hybrid_time_s(float k1, float bpm, float min_s, float max_s)
