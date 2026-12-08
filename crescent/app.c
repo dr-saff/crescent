@@ -5720,7 +5720,7 @@ static void draw_cloud_knobs(int slot)
 }
 static void fmt_pitch_st_f(char *t, float st)
 {
-    int32_t cents = (int32_t)fm_floorf(st * 100.0f + (st >= 0.0f ? 0.5f : -0.5f));
+    int32_t cents = (int32_t)(st * 100.0f + (st >= 0.0f ? 0.5f : -0.5f));
     if (cents == 0) { str_set(t, "0 ST"); return; }
     if (cents > -100 && cents < 100) {
         if (cents > 0) { t[0] = '+'; itoa_dec(cents, t + 1); }
@@ -5729,7 +5729,7 @@ static void fmt_pitch_st_f(char *t, float st)
         return;
     }
     {
-        int32_t si = (int32_t)fm_floorf(st + (st >= 0.0f ? 0.5f : -0.5f));
+        int32_t si = (int32_t)(st + (st >= 0.0f ? 0.5f : -0.5f));
         if (si > 0) { t[0] = '+'; itoa_dec(si, t + 1); }
         else itoa_dec(si, t);
         str_append(t, " ST");
