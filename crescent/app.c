@@ -3075,15 +3075,42 @@ static void rt_reveal_update(void)
     arp.rt_n_live = (uint8_t)((float)n * f);
 }
 
+static float rt_ang[RT_MAX_BRANCHES], rt_vel[RT_MAX_BRANCHES];
+static uint8_t rt_prev_exc[RT_MAX_BRANCHES];
+static uint32_t rt_sway_ms;
+static uint8_t rt_sway_active, rt_whip_dir;
+
+static void rt_sway_reset(void)
+{
+    int i;
+    for (i = 0; i < RT_MAX_BRANCHES; i++) {
+        rt_ang[i] = 0.0f;
+        rt_vel[i] = 0.0f;
+        rt_prev_exc[i] = 0u;
+    }
+    rt_sway_ms = 0u;
+    rt_sway_active = 0u;
+}
+
 static void draw_raintree(void)
 {
-    static float rt_prop[RT_MAX_BRANCHES];
+    static float rt_buf[RT_MAX_BRANCHES]; /* holds cum_ang during draw pass, then rt_prop during decay pass */
+    static float rt_tip_x[RT_MAX_BRANCHES], rt_tip_y[RT_MAX_BRANCHES];
     const float root_x = 120.0f, root_y = 203.0f, room_x = 104.0f, room_y = 165.0f; /* the trunk from halfway down
         * the knob row, the crown short of the top */
-    float max_y = 0.05f, max_x = 0.05f, scale;
-    float anim_t = (float)(plat_ms() % 60000u) * 0.001f;
-    uint32_t tick = (uint32_t)(plat_ms() / 20u);
-    int i, n_live = arp.rt_n_live < arp.rt_n_branches ? arp.rt_n_live : arp.rt_n_branches;
+    float max_y = 0.05f, max_x = 0.05f, scale, dt;
+    uint32_t now_ms = plat_ms();
+    int i, any_sway = 0, n_live = arp.rt_n_live < arp.rt_n_branches ? arp.rt_n_live : arp.rt_n_branches;
+
+    if (n_live == 0) {
+        rt_sway_reset();
+        return;
+    }
+    dt = rt_sway_ms ? (float)(now_ms - rt_sway_ms) * 0.001f : (1.0f / 30.0f);
+    if (dt < 0.004f) dt = 0.004f;
+    if (dt > 0.045f) dt = 0.045f;
+    rt_sway_ms = now_ms;
+
     /* growth stops at RT_MAX_BRANCHES, usually well before the crown reaches its topology's full extent: scale the
      * tree as grown (one scale for both axes, its shape kept) so it always fills the room it has */
     for (i = 0; i < arp.rt_n_branches; i++) {
@@ -3095,93 +3122,90 @@ static void draw_raintree(void)
     }
     scale = room_y / max_y < room_x / max_x ? room_y / max_y : room_x / max_x;
 
-    /* Pass 1: Style A mechanical vibration blur + edge fuzz underneath struck branches */
+    /* Pass 1: Detect freshly struck branches and apply wind-whip spring impulses to the limb and its twigs */
     for (i = 0; i < n_live; i++) {
         const rt_branch_t *b = &arp.rt_branches[i];
-        float exc = b->excitation;
-        if (exc <= 0.12f) continue;
-        {
-            float sx0 = root_x + b->x0 * scale, sy0 = root_y - b->y0 * scale;
-            float sx1 = root_x + b->x1 * scale, sy1 = root_y - b->y1 * scale;
-            float dx, dy, len, nx, ny, amp, osc1, osc2;
-            uint16_t c_faint, c_mid;
-            int f, n_fuzz;
-            if (sy0 > root_y) sy0 = root_y;
-            if (sy1 > root_y) sy1 = root_y;
-            dx = sx1 - sx0; dy = sy1 - sy0;
-            len = fm_sqrtf(dx * dx + dy * dy);
-            if (len < 1e-3f) len = 1.0f;
-            nx = -dy / len; ny = dx / len;
-            amp = exc * 3.1f;
-            osc1 = amp * (0.85f + 0.15f * fm_sinf(anim_t * (64.0f + (float)(i & 7) * 5.3f) + (float)i));
-            osc2 = amp * 0.48f * fm_cosf(anim_t * (49.0f + (float)(i & 3) * 4.7f) + (float)i * 0.7f);
-            c_faint = exc > 0.34f ? RGB(18, 44, 24) : RGB(46, 33, 0);
-            c_mid   = exc > 0.34f ? CR_GREEN_DIM    : CR_YELLOW_DIM;
-            /* Anchor near parent joint (0.25x at base, 1.0x at tip) so twig vibrates mechanically */
-            cv_line((int32_t)(sx0 + nx * osc1 * 0.25f), (int32_t)(sy0 + ny * osc1 * 0.25f),
-                    (int32_t)(sx1 + nx * osc1),         (int32_t)(sy1 + ny * osc1),         c_faint);
-            cv_line((int32_t)(sx0 - nx * osc1 * 0.25f), (int32_t)(sy0 - ny * osc1 * 0.25f),
-                    (int32_t)(sx1 - nx * osc1),         (int32_t)(sy1 - ny * osc1),         c_faint);
-            cv_line((int32_t)(sx0 + nx * osc2 * 0.25f), (int32_t)(sy0 + ny * osc2 * 0.25f),
-                    (int32_t)(sx1 + nx * osc2),         (int32_t)(sy1 + ny * osc2),         c_mid);
-            cv_line((int32_t)(sx0 - nx * osc2 * 0.25f), (int32_t)(sy0 - ny * osc2 * 0.25f),
-                    (int32_t)(sx1 - nx * osc2),         (int32_t)(sy1 - ny * osc2),         c_mid);
-            n_fuzz = exc > 0.45f ? 4 : 2;
-            for (f = 0; f < n_fuzz; f++) {
-                uint32_t h1 = ((uint32_t)i * 37u + (uint32_t)f * 19u + tick) * 2654435761u;
-                uint32_t h2 = ((uint32_t)i * 61u + (uint32_t)f * 29u + tick * 3u) * 2246822519u;
-                float u = 0.20f + (float)((h1 >> 8) & 0xFFFFu) * (0.80f / 65536.0f);
-                float r = ((float)((h2 >> 8) & 0xFFFFu) * (2.0f / 65536.0f) - 1.0f) * amp * (0.25f + 0.75f * u);
-                int32_t fx = (int32_t)(sx0 + dx * u + nx * r);
-                int32_t fy = (int32_t)(sy0 + dy * u + ny * r);
-                if (fx >= 2 && fx < 238 && fy >= 2 && fy <= (int32_t)root_y)
-                    cv_pset(fx, fy, (f == 0 && exc > 0.62f) ? CR_WHITE : c_mid);
-            }
+        if (b->excitation > 0.85f && rt_prev_exc[i] < 200u) {
+            const float amp_scale = 1.25f;
+            float sign = (b->x1 >= 0.0f ? 1.0f : -1.0f) * (((rt_whip_dir++) & 3u) == 0u ? -1.0f : 1.0f);
+            int16_t p = arp.rt_branch_parent[i];
+            int c;
+            rt_vel[i] += sign * 2.1f * (0.35f + 0.85f * (1.0f - b->thickness)) * amp_scale;
+            if (p >= 0 && p < n_live)
+                rt_vel[p] += sign * 1.15f * (0.22f + 0.65f * (1.0f - arp.rt_branches[p].thickness)) * amp_scale;
+            for (c = i + 1; c < n_live; c++)
+                if (arp.rt_branch_parent[c] == i)
+                    rt_vel[c] += sign * (1.45f + ((c & 1) ? 0.35f : -0.35f)) * amp_scale;
         }
     }
 
-    /* Pass 2: Crisp tree branches with restrained halfway-intensity strike highlight + tight core tremor */
-    for (i = 0; i < n_live; i++) { /* what has grown so far (rt_reveal_update) */
+    /* Pass 2: Step damped spring oscillators & draw connected kinematic tree (no blur, halfway green highlight) */
+    for (i = 0; i < n_live; i++) {
         rt_branch_t *b = &arp.rt_branches[i];
         int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
-        float sx0 = root_x + b->x0 * scale, sy0 = root_y - b->y0 * scale;
-        float sx1 = root_x + b->x1 * scale, sy1 = root_y - b->y1 * scale;
+        int16_t p = arp.rt_branch_parent[i];
+        float omega = 22.0f + (1.0f - b->thickness) * 12.0f;
+        float c_damp = 4.2f + b->thickness * 1.4f;
+        float acc = -(omega * omega) * rt_ang[i] - c_damp * rt_vel[i];
+        float parent_ang, local_scale, ang, sx0, sy0, sx1, sy1, dx, dy, ca, sa;
         float exc = b->excitation;
         uint16_t color;
+
+        rt_vel[i] += acc * dt;
+        rt_ang[i] = fm_clampf(rt_ang[i] + rt_vel[i] * dt, -0.26f, 0.26f);
+        if (fm_fabsf(rt_ang[i]) < 0.0015f && fm_fabsf(rt_vel[i]) < 0.015f) {
+            rt_ang[i] = 0.0f;
+            rt_vel[i] = 0.0f;
+        } else {
+            any_sway = 1;
+        }
+
+        parent_ang = (p >= 0 && p < n_live) ? rt_buf[p] : 0.0f;
+        local_scale = (p < 0) ? 0.12f : (0.55f + 0.45f * (1.0f - b->thickness));
+        ang = fm_clampf(parent_ang * 0.94f + rt_ang[i] * local_scale, -0.58f, 0.58f);
+        rt_buf[i] = ang;
+
+        sx0 = (p >= 0 && p < n_live) ? rt_tip_x[p] : (root_x + b->x0 * scale);
+        sy0 = (p >= 0 && p < n_live) ? rt_tip_y[p] : (root_y - b->y0 * scale);
         if (sy0 > root_y) sy0 = root_y; /* nothing under the ground: the knobs stay clear */
+        dx = (b->x1 - b->x0) * scale;
+        dy = -(b->y1 - b->y0) * scale;
+        ca = fm_cosf(ang);
+        sa = fm_sinf(ang);
+        sx1 = sx0 + dx * ca - dy * sa;
+        sy1 = sy0 + dx * sa + dy * ca;
         if (sy1 > root_y) sy1 = root_y;
+        rt_tip_x[i] = sx1;
+        rt_tip_y[i] = sy1;
+
         if (tip) color = CR_GREEN;
-        else if (exc > 0.78f) color = CR_WHITE;
-        else if (exc > 0.34f) color = CR_GREEN;
+        else if (exc > 0.76f) color = CR_WHITE;
+        else if (exc > 0.30f) color = CR_GREEN;
         else if (exc > 0.14f) color = CR_GREEN_DIM;
         else color = b->thickness > 0.35f ? CR_YELLOW : CR_YELLOW_DIM;
-        if (exc > 0.12f) { /* tight high-frequency core tremor perpendicular to the struck branch */
-            float dx = sx1 - sx0, dy = sy1 - sy0, len = fm_sqrtf(dx * dx + dy * dy);
-            float px, py, off;
-            if (len < 1e-3f) len = 1.0f;
-            px = -dy / len; py = dx / len;
-            off = fm_sinf(anim_t * (78.0f + (float)(i & 7) * 6.0f) + (float)i) * exc * 1.15f;
-            sx1 += px * off; sy1 += py * off;
-        }
-        cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
-        if (b->thickness > 0.35f || exc > 0.78f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
-        if (b->thickness > 0.7f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
-    }
 
-    /* Gentle 1-hop propagation & crisp decay (halfway between original single-branch flash and previous wide wave) */
-    for (i = 0; i < n_live; i++) rt_prop[i] = arp.rt_branches[i].excitation;
+        cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
+        if (b->thickness > 0.35f || exc > 0.42f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
+        if (b->thickness > 0.70f || exc > 0.80f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
+    }
+    rt_sway_active = (uint8_t)any_sway;
+
+    /* Pass 3: Gentle 1-hop propagation & crisp decay (halfway green highlight) */
+    for (i = 0; i < n_live; i++) rt_buf[i] = arp.rt_branches[i].excitation;
     for (i = 0; i < n_live; i++) {
         int16_t p = arp.rt_branch_parent[i];
         if (p >= 0 && p < n_live) {
-            float pe = arp.rt_branches[p].excitation * 0.42f;
-            float ce = arp.rt_branches[i].excitation * 0.42f;
-            if (pe > rt_prop[i]) rt_prop[i] = pe;
-            if (ce > rt_prop[p]) rt_prop[p] = ce;
+            float pe = arp.rt_branches[p].excitation * 0.46f;
+            float ce = arp.rt_branches[i].excitation * 0.46f;
+            if (pe > rt_buf[i]) rt_buf[i] = pe;
+            if (ce > rt_buf[p]) rt_buf[p] = ce;
         }
     }
     for (i = 0; i < n_live; i++) {
-        float e = rt_prop[i] * 0.86f;
-        arp.rt_branches[i].excitation = e > 0.03f ? e : 0.0f;
+        float e = rt_buf[i] * 0.88f;
+        if (e <= 0.03f) e = 0.0f;
+        arp.rt_branches[i].excitation = e;
+        rt_prev_exc[i] = (uint8_t)(e * 255.0f);
     }
 }
 
@@ -4896,8 +4920,8 @@ static float lfo_shape_value(float frac)
 }
 
 /* WARBLY / STEPS: the loop as a row of stepped levels that stay put, a green read head moving through them.
- * WARBLY (LFO_MARBLES) adds a damped sinusoidal warble ripple to the active step and immediate neighbors as the
- * playhead passes through each step. */
+ * WARBLY (LFO_MARBLES) keeps steps firmly anchored and applies a compact micro-blur halo + tight 1px hum
+ * around the active green step bar. */
 static void draw_lfo_steps(void)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
@@ -4908,7 +4932,7 @@ static void draw_lfo_steps(void)
     int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0;
     float amp = (float)(y1 - y0) / 2.0f;
     float w_phase = lfo_step_phase;
-    float w_amp = 3.5f + 5.0f * patch.lfo_depth;
+    uint32_t tick = (uint32_t)(plat_ms() / 20u);
     if (L < 1) L = 1;
     head = steps ? (uint8_t)(lfo_st_pos % L) : (uint8_t)(marbles_rseq_cell(&lfo_mb_seq, lfo_mb_seq.step) % L);
     cw = (x1 - x0) / L; if (cw > 28) cw = 28; if (cw < 2) cw = 2; /* across the width, centred */
@@ -4924,21 +4948,8 @@ static void draw_lfo_steps(void)
             lv = marbles_shape(marbles_rseq_slot(&lfo_mb_seq, sl), patch.lfo_depth, patch.lfo_mb_bias) * 2.0f - 1.0f;
         }
         y = cy - (int32_t)(lv * amp);
-        if (warbly) {
-            /* Circular step distance from playhead: active cell wobbles most, neighbors catch a soft decaying ripple */
-            int32_t d = (int32_t)j - (int32_t)head;
-            int32_t ad;
-            if (d > (int32_t)L / 2) d -= (int32_t)L;
-            if (d < -(int32_t)L / 2) d += (int32_t)L;
-            ad = d < 0 ? -d : d;
-            if (ad <= 2) {
-                float env = (1.0f - w_phase * 0.85f) * (ad == 0 ? 1.0f : (ad == 1 ? 0.52f : 0.24f));
-                float wob = fm_sinf(w_phase * 15.708f - (float)ad * 1.45f) * w_amp * env;
-                y += (int32_t)fm_floorf(wob + 0.5f);
-                if (y < y0 + 2) y = y0 + 2;
-                if (y > y1 - 2) y = y1 - 2;
-            }
-        }
+        if (y < y0 + 2) y = y0 + 2;
+        if (y > y1 - 2) y = y1 - 2;
         if (steps) { /* bars from the centre line, as a step sequencer's; K3's edit step marked on the centre line */
             int32_t top = y < cy ? y : cy, h = (y < cy ? cy - y : y - cy) + 1;
             if (j == head) cv_rect(x + 1, top, cw - 2, h, CR_GREEN);
@@ -4947,17 +4958,20 @@ static void draw_lfo_steps(void)
             continue;
         }
         if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
-        if (warbly && j == head && cw >= 6) {
-            /* Render the active WARBLY step bar as a gently rippling green wave across its cell */
-            int32_t k, lx = x, ly = y;
-            for (k = 1; k <= cw; k++) {
-                float f = (float)k / (float)cw;
-                int32_t wy_k = y + (int32_t)fm_floorf(fm_sinf(f * FM_TWO_PI + w_phase * 12.566f) * 2.2f * (1.0f - w_phase * 0.65f) + 0.5f);
-                cv_line(lx, ly - 1, x + k, wy_k - 1, CR_GREEN);
-                cv_line(lx, ly, x + k, wy_k, CR_GREEN);
-                cv_line(lx, ly + 1, x + k, wy_k + 1, CR_GREEN);
-                lx = x + k; ly = wy_k;
+        if (warbly && j == head) {
+            /* Compact micro-blur halo + tight 1px high-frequency hum on the anchored active step */
+            float hit = 1.0f - w_phase * 0.78f;
+            int32_t off = (int32_t)fm_floorf((1.5f + 2.4f * patch.lfo_depth) * hit + 0.5f);
+            int32_t hum = (hit > 0.25f && (tick & 1u)) ? ((tick & 2u) ? 1 : -1) : 0;
+            if (off >= 1) {
+                int32_t inner = off / 2;
+                if (inner < 1) inner = 1;
+                cv_line(x, y - 1 - off,   x + cw - 1, y - 1 - off,   RGB(20, 56, 30));
+                cv_line(x, y + 1 + off,   x + cw - 1, y + 1 + off,   RGB(20, 56, 30));
+                cv_line(x, y - 1 - inner, x + cw - 1, y - 1 - inner, CR_GREEN_DIM);
+                cv_line(x, y + 1 + inner, x + cw - 1, y + 1 + inner, CR_GREEN_DIM);
             }
+            cv_rect(x, y - 1 + hum, cw, 3, w_phase < 0.20f ? CR_WHITE : CR_GREEN);
         } else {
             cv_rect(x, y - 1, cw, 3, j == head ? CR_GREEN : CR_YELLOW);
         }
@@ -7332,6 +7346,7 @@ void app_frame(void)
         if (rt_shown && !rt_was_shown) {
             int bi;
             for (bi = 0; bi < arp.rt_n_branches; bi++) arp.rt_branches[bi].excitation = 0.0f;
+            rt_sway_reset();
         }
         rt_was_shown = rt_shown;
     }
@@ -7376,7 +7391,7 @@ void app_frame(void)
                 arp_anim = (arp.mb.started != 0 && arp.held_n > 0);
             } else if (arp.mode == ARP_RAINTREE) {
                 int bi;
-                arp_anim = arp.rt_n_live < arp.rt_n_branches;
+                arp_anim = arp.rt_n_live < arp.rt_n_branches || rt_sway_active;
                 for (bi = 0; !arp_anim && bi < arp.rt_n_live && bi < arp.rt_n_branches; bi++)
                     if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
             }

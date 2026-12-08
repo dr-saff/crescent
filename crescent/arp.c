@@ -643,15 +643,15 @@ static ARP_NOINLINE void rt_fire_branch(arp_t *a, voice_t v[POLY], uint32_t now_
     a->rt_active[slot].note = note;
     a->rt_active[slot].release_at_ms = now_ms + (uint32_t)gate_ms;
 
-    /* Struck branch flashes cleanly; immediate parent/children receive a restrained 0.42 glow (halfway intensity) */
+    /* Struck branch flashes cleanly; immediate parent/children receive a 0.52 halfway green highlight */
     b->excitation = 1.0f;
     {
         int16_t par = a->rt_branch_parent[chosen];
-        if (par >= 0 && par < live && a->rt_branches[par].excitation < 0.42f)
-            a->rt_branches[par].excitation = 0.42f;
+        if (par >= 0 && par < live && a->rt_branches[par].excitation < 0.52f)
+            a->rt_branches[par].excitation = 0.52f;
         for (i = chosen + 1; i < live; i++)
-            if (a->rt_branch_parent[i] == chosen && a->rt_branches[i].excitation < 0.42f)
-                a->rt_branches[i].excitation = 0.42f;
+            if (a->rt_branch_parent[i] == chosen && a->rt_branches[i].excitation < 0.52f)
+                a->rt_branches[i].excitation = 0.52f;
     }
 }
 
