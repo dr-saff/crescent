@@ -25,14 +25,40 @@ uint32_t plat_buttons(void)
 uint32_t plat_keys(void) { return (fm1_in.notes | remote.keys | mirror_in_keys()) & ((1u << NKEYS) - 1u); }
 static uint32_t plat_remote_keys(void) { return remote.keys; }
 
+/* Hardware quadrature anti-aliasing guard: if a violent flick crosses 3 bunched states inside one scan frame
+ * (+3 mod 4 == -1), fm1__frame() briefly counts backwards. While an encoder is actively spinning fast in one
+ * direction (>= 3 rapid steps <= 35 ms apart), suppress sudden opposite-sign glitches within 55 ms; normal
+ * turns and intentional reversals have zero lag. */
+static uint32_t enc_hw_ms[NE];
+static int8_t enc_hw_dir[NE];
+static uint8_t enc_hw_fast[NE];
+
 int32_t plat_enc(int role)
 {
-    int32_t r;
+    int32_t r, hw;
     if (role < 0 || role >= NE)
         return 0;
     r = remote.enc[role];
     remote.enc[role] = 0;
-    r += fm1_enc_take(panel.enc[role]) * panel.dir[role] + mirror_in_enc(role);
+    hw = fm1_enc_take(panel.enc[role]) * panel.dir[role];
+    if (hw) {
+        uint32_t now = fm1_ms;
+        uint32_t dt = now - enc_hw_ms[role];
+        int8_t dir = hw > 0 ? 1 : -1;
+        uint32_t mag = (uint32_t)(hw > 0 ? hw : -hw);
+        if (dir == enc_hw_dir[role]) {
+            uint32_t f = dt <= 35u ? (uint32_t)enc_hw_fast[role] + mag : mag;
+            enc_hw_fast[role] = (uint8_t)(f > 10u ? 10u : f);
+            enc_hw_ms[role] = now;
+        } else if (enc_hw_dir[role] && enc_hw_fast[role] >= 3u && dt < 55u) {
+            hw = 0;
+        } else {
+            enc_hw_dir[role] = dir;
+            enc_hw_fast[role] = (uint8_t)(mag > 10u ? 10u : mag);
+            enc_hw_ms[role] = now;
+        }
+    }
+    r += hw + mirror_in_enc(role);
     if (r)
         mirror_enc(role, r);                     /* (the mirror's input reports show the turns) */
     return r;
