@@ -1838,27 +1838,37 @@ static void pv_six_op_1(const pv_ctx_t *p)
     pv_sort_draw_nodes(ops, 6);
 }
 
-/* 22. SIX-OP 2 — V4-B Calm Binary Dual-Sun Relay Orrery */
+/* 22. SIX-OP 2 — Entangled Binary Dual-System Orrery (2 interlocking Six-Op 1 systems) */
 static void pv_six_op_2(const pv_ctx_t *p)
 {
-    float el = 0.30f + p->k3 * 0.16f, sep = 22.0f + p->k1 * 22.0f, bAng = p->t * 0.13f + p->k3 * 1.5f;
-    pv_p3_t s1 = pv_proj3( pv_cos(bAng) * sep, 0.0f,  pv_sin(bAng) * sep, PV_CX, PV_CY, el);
-    pv_p3_t s2 = pv_proj3(-pv_cos(bAng) * sep, 0.0f, -pv_sin(bAng) * sep, PV_CX, PV_CY, el);
-    pv_node_t nd[6];
-    int i;
-    pv_ring3(0.0f, 0.0f, 76.0f, 0.0f, 0.0f, el, PV_L);
-    pv_linef(s1.x, s1.y, s2.x, s2.y, p->k4 > 0.35f ? PV_G : PV_YD);
-    pv_set_node(&nd[0], s1, 5.2f + p->hit * 1.4f, PV_Y, p->hit > 0.35f);
-    pv_set_node(&nd[1], s2, 5.2f + p->hit * 1.4f, PV_W_C, p->hit > 0.35f);
-    for (i = 0; i < 4; i++) {
-        float r = (i & 1) ? 76.0f : 52.0f;
-        float a = p->t * (0.1f + (float)i * 0.025f) * ((i & 1) ? -1.0f : 1.0f) + (float)i * 1.57f;
-        pv_p3_t pr = pv_proj3(pv_cos(a) * r, pv_sin(a * 2.0f) * (6.0f + p->k2 * 10.0f), pv_sin(a) * r, PV_CX, PV_CY, el);
-        pv_p3_t tgt = (i & 1) ? s2 : s1;
-        pv_dlinef(pr.x, pr.y, tgt.x, tgt.y, PV_YF);
-        pv_set_node(&nd[2 + i], pr, 2.8f, (i == 3 && p->k4 > 0.4f) ? PV_G : PV_GR, 0);
+    float el = 0.30f + p->k3 * 0.14f, sep = 24.0f + (1.0f - p->k1) * 16.0f;
+    float bAng = p->t * 0.09f + p->k3 * 1.4f;
+    float incBase = 0.22f + (p->k2 - 0.5f) * 0.28f;
+    pv_node_t nd[8];
+    pv_p3_t suns[2];
+    int si, k, idx = 0;
+
+    for (si = 0; si < 2; si++) {
+        float dir = si ? -1.0f : 1.0f;
+        float cx3 = pv_cos(bAng) * sep * dir, cz3 = pv_sin(bAng) * sep * dir;
+        float inc = incBase * dir;
+        float yaw = p->t * (si ? -0.07f : 0.07f) + p->k3 * 1.1f;
+        uint16_t rCol = (si && p->k4 > 0.35f) ? PV_GD : (si ? PV_D : PV_YD);
+        pv_ring3(cx3, cz3, 46.0f, inc, yaw, el, rCol);
+        suns[si] = pv_proj3(cx3, 0.0f, cz3, PV_CX, PV_CY, el);
+        pv_set_node(&nd[idx++], suns[si], 4.2f + p->hit * 1.3f,
+                    (si && p->k4 > 0.35f) ? PV_G : (si ? PV_W_C : PV_Y), p->hit > 0.35f);
+        for (k = 0; k < 3; k++) {
+            float a = p->t * (si ? -0.14f : 0.16f) + (float)k * (FM_TWO_PI / 3.0f) + (float)si * 0.9f;
+            pv_p3_t pr = pv_ring_pt(cx3, cz3, 46.0f, a, inc, yaw, el);
+            uint16_t oCol = (si && k == 0 && p->k4 > 0.35f) ? PV_G : ((k == 0) ? (si ? PV_Y : PV_W_C) : (si ? PV_W_C : PV_Y));
+            pv_set_node(&nd[idx++], pr, 2.8f, oCol, 0);
+        }
     }
-    pv_sort_draw_nodes(nd, 6);
+    pv_dlinef(suns[0].x, suns[0].y, suns[1].x, suns[1].y, p->k4 > 0.35f ? PV_G : PV_YD);
+    pv_dlinef(nd[1].pr.x, nd[1].pr.y, nd[5].pr.x, nd[5].pr.y, PV_YF);
+    pv_dlinef(nd[2].pr.x, nd[2].pr.y, nd[6].pr.x, nd[6].pr.y, PV_YF);
+    pv_sort_draw_nodes(nd, 8);
 }
 
 /* 23. SIX-OP 3 — V4-A Tri-Ring Trefoil Venn Orrery */
