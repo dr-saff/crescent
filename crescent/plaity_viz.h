@@ -1975,7 +1975,7 @@ static void pv_ph_dist(const pv_ctx_t *p)
     }
     pv_fillbox(203, 30, 19, 95, PV_BG, (pulseU >= 0.65f) ? PV_W_C : PV_GR);
     for (y = 34; y <= 120; y += 3) {
-        float v = pv_cos(((float)y - p2y) * (0.14f + p->k1 * 0.2f) + p->k2 * 4.0f - p->t * 1.1f) * 0.5f + 0.5f;
+        float v = pv_cos(((float)y - (p2y - tilt * 14.0f)) * (0.14f + p->k1 * 0.24f) + p->k2 * 4.0f + p->k3 * 2.5f) * 0.5f + 0.5f;
         float thresh = (pulseU >= 0.62f) ? 0.26f : 0.46f;
         if (v > thresh) pv_line(206, y, 218, y, (v > 0.80f || pulseU >= 0.70f) ? (p->k4 > 0.35f ? PV_G : PV_W_C) : PV_Y);
     }
