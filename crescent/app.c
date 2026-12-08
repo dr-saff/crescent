@@ -1953,20 +1953,22 @@ static void input(void)
         uint32_t bit = 1u << k;
         if ((keys & bit) && !(ui_keys & bit)) { live_keys |= bit; handle_key(k, 1, live_keys, now); }
     }
-    {   /* OCT- + OCT+ pressed together toggles FX Freeze without shifting octave; single OCT taps shift silently on release.
-         * Targets FX2 when on HOME with a freeze-capable FX2 algorithm; otherwise targets FX1. */
+    {   /* OCT- + OCT+ pressed together toggles FREEZE strictly for the current FX screen's effect when it supports
+         * freeze (SCR_FX -> FX1, SCR_HOME -> FX2); ignored on other screens or non-freeze effects. Single OCT taps
+         * shift octave silently on release. */
         uint32_t oct_both = (1u << B_OCTDN) | (1u << B_OCTUP);
         if ((btn & oct_both) == oct_both) {
             if (!oct_chord_used) {
                 oct_chord_used = 1;
-                if (screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) {
-                    patch.fx2_freeze = (uint8_t)(!patch.fx2_freeze);
-                    app_say("FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
-                } else {
+                if (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo)) {
                     patch.fx_freeze = (uint8_t)(!patch.fx_freeze);
                     app_say("FREEZE", patch.fx_freeze ? "ON" : "OFF");
+                    ui_redraw = 1;
+                } else if (screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) {
+                    patch.fx2_freeze = (uint8_t)(!patch.fx2_freeze);
+                    app_say("FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
+                    ui_redraw = 1;
                 }
-                ui_redraw = 1;
             }
         } else {
             if (!oct_chord_used) {
