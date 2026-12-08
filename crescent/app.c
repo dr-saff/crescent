@@ -6946,9 +6946,85 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         if (pad_w > (bw - 20) / 2) pad_w = (bw - 20) / 2;
         if (pad_w < 0) pad_w = 0;
 
-        /* Subtle outer instrument rails showing how far the bridges have slid with TUNE */
-        cv_line(x0, y_top - rail_pad, x1, y_top - rail_pad, C_DIM);
-        cv_line(x0, y_top + span_y + rail_pad, x1, y_top + span_y + rail_pad, C_DIM);
+        /* Physical wooden acoustic soundbox casing (recessed soundboard + soundhole rosette + wood frame rails) */
+        {
+            const uint16_t COL_WOOD_IN   = RGB(26, 17, 8);
+            const uint16_t COL_WOOD_GRN  = RGB(36, 24, 11);
+            const uint16_t COL_WOOD_DARK = RGB(56, 37, 16);
+            const uint16_t COL_WOOD_MID  = RGB(94, 64, 28);
+            const uint16_t COL_WOOD_HI   = RGB(144, 102, 46);
+            const uint16_t COL_FELT_BG   = RGB(58, 48, 36);
+            const uint16_t COL_FELT_HI   = RGB(92, 78, 58);
+            const uint16_t COL_FELT_RIM  = RGB(138, 120, 92);
+            int32_t box_x0 = x0 - 4, box_x1 = x1 + 4, bw_box = box_x1 - box_x0 + 1;
+            int32_t box_y0 = y_top - rail_pad - 4, box_y1 = y_top + span_y + rail_pad + 4, bh_box = box_y1 - box_y0 + 1;
+            int32_t in_y0 = box_y0 + 5, in_y1 = box_y1 - 5;
+            int32_t y_mid = (in_y0 + in_y1) / 2;
+            int32_t hole_r = (n_str == 6) ? 19 : 13;
+            int32_t ro = hole_r + 3, r0_2 = hole_r * hole_r, r1_2 = (hole_r + 1) * (hole_r + 1);
+            int32_t r2_2 = (hole_r + 2) * (hole_r + 2), r3_2 = ro * ro;
+            int32_t yy, xx;
+
+            /* 1. Hardwood outer frame + recessed soundboard interior + horizontal spruce wood grain */
+            cv_rect(box_x0, box_y0, bw_box, bh_box, COL_WOOD_DARK);
+            cv_rect(box_x0 + 4, in_y0, bw_box - 8, in_y1 - in_y0 + 1, COL_WOOD_IN);
+            for (yy = in_y0 + 3; yy < in_y1; yy += 5)
+                cv_line(box_x0 + 5, yy, box_x1 - 5, yy, COL_WOOD_GRN);
+
+            /* 2. Circular acoustic soundhole + inlaid triple-ring rosette (pure integer, gap-free) */
+            for (yy = -ro; yy <= ro; yy++) {
+                for (xx = -ro; xx <= ro; xx++) {
+                    int32_t d2 = xx * xx + yy * yy;
+                    if (d2 <= r3_2)
+                        fx_pset(cx + xx, y_mid + yy,
+                                d2 < r0_2 ? C_BLACK :
+                                d2 < r1_2 ? COL_WOOD_HI :
+                                d2 < r2_2 ? COL_WOOD_DARK : COL_WOOD_MID);
+                }
+            }
+
+            /* 3. Frame bevels, wood beam highlights & recessed bridge slide tracks */
+            cv_line(box_x0 + 1, box_y0 + 1, box_x1 - 1, box_y0 + 1, COL_WOOD_MID);
+            cv_line(box_x0 + 1, box_y1 - 3, box_x1 - 1, box_y1 - 3, COL_WOOD_MID);
+            cv_line(x0, box_y0 + 3, x1, box_y0 + 3, C_BLACK);
+            cv_line(x0, box_y1 - 2, x1, box_y1 - 2, C_BLACK);
+            outline(box_x0, box_y0, bw_box, bh_box, COL_WOOD_HI);
+            cv_line(box_x0, box_y1, box_x1, box_y1, RGB(32, 21, 9));
+            cv_line(box_x1, box_y0, box_x1, box_y1, RGB(32, 21, 9));
+            outline(box_x0 + 4, in_y0 - 1, bw_box - 8, (in_y1 - in_y0) + 3, COL_WOOD_MID);
+
+            /* 4. Plush rounded felt damper cushions sliding inward from both bridges (drawn under strings) */
+            if (pad_w > 3) {
+                int32_t py0 = in_y0 + 2, py1 = in_y1 - 2, ph = py1 - py0 + 1;
+                int32_t side;
+                for (side = 0; side < 2; side++) {
+                    int32_t px0 = side ? bx1 - pad_w : bx0 + 2;
+                    int32_t px1 = side ? bx1 - 2 : bx0 + pad_w;
+                    int32_t pw = px1 - px0 + 1;
+                    int32_t in_x = side ? px0 : px1;
+                    int32_t dir = side ? 1 : -1;
+                    int32_t rx0 = px0 + (side ? 2 : 0), rx1 = px1 - (side ? 0 : 2);
+                    if (pw < 3) continue;
+                    /* Drop shadow on soundboard beside the cushion face */
+                    cv_line(in_x - dir, py0 + 2, in_x - dir, py1 - 1, C_BLACK);
+                    /* Rounded pillow body (inner corners bevelled by 2 px) */
+                    cv_rect(px0, py0 + 2, pw, ph - 4, COL_FELT_BG);
+                    cv_rect(rx0, py0, pw - 2, ph, COL_FELT_BG);
+                    /* Plush bevel highlight & quilted felt tufting dots */
+                    cv_line(in_x + dir, py0 + 2, in_x + dir, py1 - 2, COL_FELT_HI);
+                    cv_line(rx0, py0 + 1, rx1, py0 + 1, COL_FELT_HI);
+                    for (yy = py0 + 4; yy <= py1 - 4; yy += 5)
+                        for (xx = px0 + 3 + ((yy & 1) ? 2 : 0); xx <= px1 - 3; xx += 5)
+                            fx_pset(xx, yy, COL_FELT_HI);
+                    /* Soft rounded cushion outline */
+                    cv_line(rx0, py0, rx1, py0, COL_FELT_RIM);
+                    cv_line(rx0, py1, rx1, py1, COL_FELT_HI);
+                    cv_line(in_x, py0 + 2, in_x, py1 - 2, COL_FELT_RIM);
+                    fx_pset(in_x + dir, py0 + 1, COL_FELT_RIM);
+                    fx_pset(in_x + dir, py1 - 1, COL_FELT_HI);
+                }
+            }
+        }
 
         /* Draw taut high-tension strings with Standing-Wave Spindle Blur (Style A):
          * +/- harmonic spindle envelope + 2 flickering inner ghost strands + bright razor-taut core */
@@ -7049,37 +7125,23 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
             }
         }
 
-        /* Transparent wireframe damping ramps at both ends (no solid fill: string ends remain visible underneath) */
-        if (pad_w > 3) {
-            int32_t py0 = y_top - rail_pad + 3, py1 = y_top + span_y + rail_pad - 3;
-            int32_t lx0 = bx0 + 2, lx1 = bx0 + pad_w;
-            int32_t rx1 = bx1 - 2, rx0 = bx1 - pad_w;
-            int32_t hx;
-            /* Left transparent ramp wedge: outer vertical frame + tapered top/bottom edges + subtle translucent ticks */
-            cv_line(lx0, py0, lx1, py0 + 4, CR_YELLOW_DIM);
-            cv_line(lx0, py1, lx1, py1 - 4, CR_YELLOW_DIM);
-            cv_line(lx1, py0 + 4, lx1, py1 - 4, C_GRAY);
-            /* Right transparent ramp wedge */
-            cv_line(rx1, py0, rx0, py0 + 4, CR_YELLOW_DIM);
-            cv_line(rx1, py1, rx0, py1 - 4, CR_YELLOW_DIM);
-            cv_line(rx0, py0 + 4, rx0, py1 - 4, C_GRAY);
-            /* Light translucent hatching ticks only along top/bottom lips so string center stays crystal clear */
-            for (hx = 4; hx < pad_w - 3; hx += 5) {
-                int32_t inset_y = (hx * 4) / pad_w;
-                cv_line(lx0 + hx, py0 + inset_y, lx0 + hx, py0 + inset_y + 3, C_DIM);
-                cv_line(lx0 + hx, py1 - inset_y - 3, lx0 + hx, py1 - inset_y, C_DIM);
-                cv_line(rx1 - hx, py0 + inset_y, rx1 - hx, py0 + inset_y + 3, C_DIM);
-                cv_line(rx1 - hx, py1 - inset_y - 3, rx1 - hx, py1 - inset_y, C_DIM);
+        /* Carved wooden sliding bridges + ivory saddle ridges + brass string hitch pins */
+        {
+            const uint16_t COL_BRG_WOOD = RGB(106, 72, 32);
+            const uint16_t COL_BRG_DARK = RGB(48, 30, 12);
+            int32_t by0 = y_top - rail_pad, bh = span_y + rail_pad * 2 + 1, side;
+            for (side = 0; side < 2; side++) {
+                int32_t rx = side ? bx1 - 1 : bx0 - 3;
+                cv_rect(rx, by0, 5, bh, COL_BRG_WOOD);
+                cv_line(side ? rx + 4 : rx, by0, side ? rx + 4 : rx, by0 + bh - 1, COL_BRG_DARK);
+                cv_line(side ? rx : rx + 4, by0, side ? rx : rx + 4, by0 + bh - 1, C_GRAY);
             }
-        }
-
-        /* Sliding left & right bridge bars + nut pins */
-        cv_rect(bx0 - 1, y_top - rail_pad, 2, span_y + rail_pad * 2 + 1, C_GRAY);
-        cv_rect(bx1, y_top - rail_pad, 2, span_y + rail_pad * 2 + 1, C_GRAY);
-        for (s = 0; s < n_str; s++) {
-            int32_t sy = y_top + (n_str > 1 ? (s * span_y) / (n_str - 1) : 0);
-            cv_rect(bx0 - 2, sy - 1, 3, 3, live ? CR_WHITE : C_GRAY);
-            cv_rect(bx1, sy - 1, 3, 3, live ? CR_WHITE : C_GRAY);
+            for (s = 0; s < n_str; s++) {
+                int32_t sy = y_top + (n_str > 1 ? (s * span_y) / (n_str - 1) : 0);
+                uint16_t pin = live ? CR_WHITE : CR_YELLOW;
+                cv_rect(bx0 - 2, sy - 1, 3, 3, pin);
+                cv_rect(bx1, sy - 1, 3, 3, pin);
+            }
         }
     } else {
         /* MODAL / FM VOICE: wide flat-perspective 3D planetary rings around a central sun:
