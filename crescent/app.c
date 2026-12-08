@@ -5818,59 +5818,19 @@ static void draw_fx_beads(int slot)
     }
     u_time = 0.12f + wire_len * 0.76f;
 
-    /* Draw the sinuous wire spine in 72 smooth segments with Plucked Wire Motion Blur (Style A) */
+    /* Draw the sinuous wire spine in 72 smooth segments */
     {
-        float blur_amp = env_in > 0.05f ? env_in * (4.5f + size01 * 4.5f) : 0.0f;
-        uint16_t wcol = env_in > 0.05f ? CR_WHITE : (mix > 0.12f ? C_DIM : C_LINE);
-        if (blur_amp > 0.50f) {
-            const uint16_t col_faint = RGB(46, 33, 0);
-            int32_t pu1 = 0, pl1 = 0, pg3 = 0, pbx = 0;
-            uint32_t tick = (uint32_t)fm_floorf(fx_in_phase[slot] * 24.0f);
-            for (i = 0; i <= 48; i++) {
-                float u = (float)i / 48.0f;
-                float env_u = fm_sinf(u * FM_PI);
-                int32_t bx, by;
-                beads_wire_pt(u, wire_len, fb, fx_in_phase[slot], 0.0f, &bx, &by);
-                {
-                    float e = blur_amp * env_u;
-                    int32_t u1 = clampi(by + (int32_t)fm_floorf(e * 0.90f + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                    int32_t l1 = clampi(by - (int32_t)fm_floorf(e * 0.90f + 0.5f), FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                    int32_t g3 = clampi(by + (int32_t)fm_floorf(
-                        fm_cosf(u * FM_TWO_PI - fx_in_phase[slot] * 14.0f) * e * 0.70f + 0.5f),
-                        FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                    if (i > 0) {
-                        cv_line(pbx, pu1, bx, u1, col_faint);
-                        cv_line(pbx, pl1, bx, l1, col_faint);
-                        cv_line(pbx, pg3, bx, g3, CR_YELLOW_DIM);
-                    }
-                    pbx = bx; pu1 = u1; pl1 = l1; pg3 = g3;
-                }
-            }
-            /* Shimmer fuzz specks inside the pluck envelope */
-            for (i = 0; i < 24; i++) {
-                uint32_t h1 = ((uint32_t)i * 23u + tick) * 2654435761u;
-                uint32_t h2 = ((uint32_t)i * 41u + tick * 3u) * 2246822519u;
-                float u = 0.06f + (float)((h1 >> 8) & 0xFFFFu) * (0.88f / 65536.0f);
-                float r = (float)((h2 >> 8) & 0xFFFFu) * (2.0f / 65536.0f) - 1.0f;
-                int32_t bx, by, sy;
-                beads_wire_pt(u, wire_len, fb, fx_in_phase[slot], 0.0f, &bx, &by);
-                sy = clampi(by + (int32_t)fm_floorf(r * blur_amp * fm_sinf(u * FM_PI) + 0.5f),
-                            FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
-                fx_pset(bx, sy, (i & 3) == 0 ? CR_WHITE : CR_YELLOW_DIM);
-            }
-        }
+        uint16_t wcol = env_in > 0.05f ? C_GRAY : (mix > 0.12f ? C_DIM : C_LINE);
         for (i = 0; i <= 72; i++) {
             int32_t x, y;
-            beads_wire_pt((float)i / 72.0f, wire_len, fb, fx_in_phase[slot],
-                          blur_amp > 0.50f ? env_in * 0.28f : env_in, &x, &y);
-            y = clampi(y, FX_VIZ_Y0 + 1, FX_VIZ_Y1 - 2);
+            beads_wire_pt((float)i / 72.0f, wire_len, fb, fx_in_phase[slot], env_in, &x, &y);
             if (i > 0) cv_line(px, py, x, y, wcol);
             px = x; py = y;
         }
         /* End-cap ticks at u = 0 and u = 1 */
-        beads_wire_pt(0.0f, wire_len, fb, fx_in_phase[slot], 0.0f, &px, &py);
+        beads_wire_pt(0.0f, wire_len, fb, fx_in_phase[slot], env_in, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
-        beads_wire_pt(1.0f, wire_len, fb, fx_in_phase[slot], 0.0f, &px, &py);
+        beads_wire_pt(1.0f, wire_len, fb, fx_in_phase[slot], env_in, &px, &py);
         cv_line(px, py - 2, px, py + 2, C_GRAY);
     }
 
