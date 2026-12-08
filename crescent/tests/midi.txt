@@ -219,24 +219,30 @@ expect fx_algo 1
 expect fx2_algo 7
 
 # 8. Arp / Generative / Drone CCs (102..107 = 0x66..0x6B)
-# ARP mode (1)
+# ARP mode (1) + OP-1 rhythmic PATTERN via CC 107 (0x6B)
 midi B0 66 01
 midi B0 67 02
 midi B0 68 03
 midi B0 69 40
 midi B0 6A 03
-midi B0 6B 00
+midi B0 6B 03
 wait 10
 expect arp_mode 1
 expect arp_subdiv 2
 expect arp_octaves 3
 expect arp_gate_pct 50
 expect arp_direction 3
-expect arp_hold 0
-# CC 64 (0x40) sets arp_hold when in ARP mode
+expect arp_pattern 3
+# CC 64 (0x40) sets unified SEQ KEYS hold mode (0..42 OFF, 43..84 NOTE, 85..127 CHORD)
+midi B0 40 00
+wait 10
+expect hold_mode 0
+midi B0 40 40
+wait 10
+expect hold_mode 1
 midi B0 40 7F
 wait 10
-expect arp_hold 1
+expect hold_mode 2
 # RAINTREE mode (3) + deferred topology regrow via CC 107 (0x6B)
 midi B0 66 03
 midi B0 67 60
@@ -292,7 +298,7 @@ midi B0 6C 00
 midi B0 70 00
 midi B0 40 7F
 wait 10
-expect chord_hold 1
+expect chord_hold 2
 midi B0 78 00
 wait 10
 expect active_voices 0

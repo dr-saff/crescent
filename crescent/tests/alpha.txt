@@ -8,12 +8,16 @@ shot home.png
 tap SEQ
 wait 30
 shot seq_keys.png
-expect seq_mode 1
+expect seq_mode 0
+expect hold_mode 1
+turn K4 -1
+wait 30
+expect hold_mode 0
 
 tap ARP
 wait 30
-expect arp_mode 2
-turn PRESET -3
+expect arp_mode 4
+turn PRESET -5
 wait 1550
 shot arp.png
 expect arp_mode 0
@@ -676,10 +680,9 @@ expect peak_db_min -40
 # PLAY/STOP stops the arp and releases all held/latched notes & voices; GLO -> PANIC also clears all.
 tap SEQ
 wait 30
-turn PRESET -2
-wait 950
-turn K4 1
+turn K4 2
 wait 50
+expect hold_mode 2
 key 0 down
 wait 30
 key 2 down
@@ -716,8 +719,7 @@ wait 50
 expect any_voice_active 0
 tap SEQ
 wait 30
-turn K4 1
-wait 50
+expect hold_mode 2
 
 # ARP: PRESET now exclusively picks the sub-mode (DISABLED/ARP/TURING/RAINTREE) -- previously SELECT's job.
 # Option lists are a transient fullscreen overlay, not a permanent side panel: shown only while the controlling
@@ -777,20 +779,20 @@ key 2 up
 key 4 up
 wait 30
 
-# ARPEGGIATE: SELECT is HOLD (smart hold ON by default); K4 is DIRECTION. From RAINTREE (3), turn +4 wraps
+# ARPEGGIATE: SELECT is PATTERN (OP-1 style rhythmic patterns); K4 is DIRECTION. From RAINTREE (3), turn +4 wraps
 # through MARBLES (4), DRONE (5) and DISABLED (0) to ARPEGGIATE (1).
 turn PRESET 5
 wait 1550
 expect arp_mode 1
-expect arp_hold 1
+expect arp_pattern 0
 shot arp_arpeggiate.png
-turn SELECT 1
+turn SELECT 3
 wait 60
-expect arp_hold 0
-shot arp_hold_toggle.png
-turn SELECT 1
+expect arp_pattern 3
+shot arp_pat_tresillo.png
+turn SELECT -3
 wait 60
-expect arp_hold 1
+expect arp_pattern 0
 turn K4 1
 wait 30
 expect arp_direction 1

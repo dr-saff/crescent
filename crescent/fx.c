@@ -447,7 +447,7 @@ static inline float fx_tape_crunch(float x, float drive, float wear)
     }
     return sat / (1.0f + 0.70f * (drive - 1.0f));
 }
-static FX_NOINLINE void fx_td_prep(uint8_t td_sync, float k0, float k1, float k2, float k3, float tempo_bpm,
+static FX_NOINLINE FX_MINSIZE void fx_td_prep(uint8_t td_sync, float k0, float k1, float k2, float k3, float tempo_bpm,
                        float *target, float *fb_gain, float *fb_drive, float *wear_out,
                        float *c_lp, float *c_hp)
 {

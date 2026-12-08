@@ -124,7 +124,17 @@ struct RingsVoice {
 
 static_assert(sizeof(RingsVoice) <= PLAITS_VOICE_BYTES, "RingsVoice exceeds PLAITS_VOICE_BYTES");
 
-static void voice_init_model(RingsVoice *v, int model)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define RW_MINSIZE __attribute__((minsize))
+#else
+#define RW_MINSIZE
+#endif
+#else
+#define RW_MINSIZE
+#endif
+
+static RW_MINSIZE void voice_init_model(RingsVoice *v, int model)
 {
     if (model < 0 || model >= N_RINGS_MODEL) model = RINGS_MODEL_MODAL;
     v->model = model;
@@ -177,16 +187,6 @@ struct RingsFx {
 };
 
 static_assert(sizeof(RingsFx) <= 96000u, "RingsFx exceeds fx_slot_t.mem (96,000 B)");
-
-#if defined(__clang__) && defined(__has_attribute)
-#if __has_attribute(minsize)
-#define RW_MINSIZE __attribute__((minsize))
-#else
-#define RW_MINSIZE
-#endif
-#else
-#define RW_MINSIZE
-#endif
 
 static RW_MINSIZE void fx_init_model(RingsFx *fx, int model)
 {
@@ -270,7 +270,7 @@ extern "C" void rings_voice_set_note(void *storage, float note)
     if (v->magic == kVoiceMagic) v->note = note;
 }
 
-extern "C" void rings_voice_set_params(void *storage, float structure, float brightness,
+extern "C" RW_MINSIZE void rings_voice_set_params(void *storage, float structure, float brightness,
                                        float damping, float position)
 {
     RingsVoice *v = static_cast<RingsVoice *>(storage);
@@ -376,7 +376,7 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
     }
 }
 
-extern "C" void rings_fx_init(void *workspace, size_t workspace_bytes, int model)
+extern "C" RW_MINSIZE void rings_fx_init(void *workspace, size_t workspace_bytes, int model)
 {
     if (!workspace || workspace_bytes < sizeof(RingsFx)) return;
     RingsFx *fx = static_cast<RingsFx *>(workspace);

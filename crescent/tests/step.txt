@@ -3,22 +3,27 @@
 # even while PLAY is running:  crescent/build/host/crescent_host crescent/tests/step.txt OUTDIR
 wait 2200
 tap ARP
-turn PRESET -3
+turn PRESET -5
 wait 30
 tap SEQ
+turn PRESET 2
 wait 1600
 expect seq_mode 1
 expect seq_recording 0
 expect rec_led_lit 0
 expect rec_led_dim 0
 
-# REC OFF + stopped: keys sound live without altering step 0
+# REC OFF + stopped: keys use NOTE hold without altering step 0 (2nd tap releases)
 key 0 down
 wait 50
 expect any_voice_active 1
 key 0 up
 wait 30
 expect seq_cursor_note -1
+expect latched_keys 1
+tapkey 0
+wait 30
+expect latched_keys 0
 
 # REC ON + stopped: REC LED fully lit red; keys audition while held and toggle step notes + keyboard LEDs
 tap REC
@@ -78,7 +83,7 @@ tapkey 12
 wait 30
 expect seq_cursor_notes 12
 
-# Clean 4-step pattern feeding classic ARP (hold ON): step 0 = key 0, step 1 = key 7, step 2 = key 12, step 3 = empty
+# Clean 4-step pattern feeding classic ARP: step 0 = key 0, step 1 = key 7, step 2 = key 12, step 3 = empty
 # Clear step 3 (keys 0, 7) and set length = 4, rate = 1/2 (1000 ms/step at 120 BPM)
 turn K1 -1
 wait 30
@@ -109,7 +114,7 @@ expect seq_recording 0
 expect rec_led_lit 0
 expect rec_led_dim 0
 
-# Enable classic ARP (mode 1, hold ON by default) and return to SEQ
+# Enable classic ARP (mode 1) and return to SEQ
 tap ARP
 wait 30
 turn PRESET 2
@@ -117,6 +122,23 @@ wait 1600
 expect arp_mode 1
 tap SEQ
 wait 30
+
+# Stopped + REC OFF: turning K1 STEP holds the newly selected step's notes in ARP immediately
+turn K1 -1
+wait 30
+expect seq_edit_step 1
+expect arp_held_n 1
+expect latched_keys 128
+turn K1 2
+wait 30
+expect seq_edit_step 3
+expect arp_held_n 0
+expect latched_keys 0
+turn K1 1
+wait 30
+expect seq_edit_step 0
+expect arp_held_n 1
+expect latched_keys 1
 
 # PLAY ON + REC OFF: keyboard displays current step's notes; live key adds to arp without altering step;
 # coming back to step 0 on the next loop plays ONLY step 0's original note.
@@ -252,7 +274,7 @@ shot step_64.png
 
 # Play through all 64 steps at 1/16 (125 ms/step): verify step 47 (key 0+7 = 129) and step 63 (key 4+11 = 2064)
 tap PLAY
-wait 5920
+wait 5880
 expect seq_playhead 47
 expect arp_held_n 2
 expect latched_keys 129
@@ -260,7 +282,7 @@ wait 2000
 expect seq_playhead 63
 expect arp_held_n 2
 expect latched_keys 2064
-wait 110
+wait 140
 expect seq_playhead 0
 tap PLAY
 wait 30

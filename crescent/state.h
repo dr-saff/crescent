@@ -24,6 +24,7 @@
 enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, SCR_PRESET, N_SCREEN };
 
 enum { SEQ_KEYS, SEQ_STEP, N_SEQMODE };
+enum { HOLD_OFF, HOLD_NOTE, HOLD_CHORD, N_HOLDMODE };
 enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, N_ARPMODE };
 /* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
  * (not real MIDI/MPE -- see docs/ALPHA.md for exactly what changed). ALGORITHM both picks and (re)grows one of
@@ -34,6 +35,7 @@ enum { RT_BROAD_OAK, RT_TALL_CONIFER, RT_WEEPING_WILLOW, RT_DESERT_SCRUB, RT_LIG
 #define RT_MAX_ACTIVE POLY    /* this engine's real polyphony; at most this many Raintree notes at once */
 enum { ARPDIR_UP, ARPDIR_DOWN, ARPDIR_ASPLAYED, ARPDIR_RANDOM, N_ARPDIR };
 #define N_ARPSUBDIV 4                      /* 1/4, 1/8, 1/16, 1/8T: arp.c's SUBDIV_TICKS */
+#define N_ARPPAT 16                        /* OP-1 style rhythmic gate patterns for ARP_ARPEGGIATE */
 
 /* SEL: PRESET cycles engines: 24 Plaity (Mutable Instruments Plaits) engines (lib/plaits_voice.h),
  * OSC_SAMPLER (lib/osc_sampler.h), and OSC_RINGS (Mutable Instruments Rings, lib/rings_dsp.h). */
@@ -142,13 +144,15 @@ typedef struct {
 enum { SEQRATE_16, SEQRATE_8, SEQRATE_4, SEQRATE_2, SEQRATE_1BAR, SEQRATE_2BAR, SEQRATE_4BAR, SEQRATE_8BAR, N_SEQRATE };
 
 typedef struct {
-    uint8_t mode;                      /* SEQ_* */
-    uint8_t chord_hold;                /* KEYS: KNOB4 -- smart latch a chord until a fresh press after release */
-    uint32_t held_keys_phys;           /* physical keys currently down (plat_keys bitmask), for smart latch */
-    int8_t chord_notes[ARP_MAX_HELD];  /* KEYS + chord_hold: latched chord notes (NOTE_NONE: unused) */
-    int8_t chord_release_note;         /* KEYS + chord_hold: lone tap on the single held note releases it on key-up */
+    uint8_t mode;                      /* SEQ_* (default SEQ_KEYS) */
+    uint8_t hold_mode;                 /* KEYS: HOLD_OFF / HOLD_NOTE / HOLD_CHORD (default HOLD_NOTE) */
+    uint32_t held_keys_phys;           /* physical keys currently down (plat_keys bitmask) */
+    int8_t phys_notes[ARP_MAX_HELD];   /* physically down panel + MIDI notes (NOTE_NONE: unused) */
+    uint8_t phys_n;
+    int8_t chord_notes[ARP_MAX_HELD];  /* latched/held note pool (NOTE_NONE: unused) */
+    int8_t chord_release_note;         /* HOLD_CHORD: lone tap on the single held note releases it on key-up */
 
-    uint8_t length;            /* STEP: 2..16 */
+    uint8_t length;            /* STEP: 2..64 */
     uint8_t edit_step;         /* STEP: K1's selected step for editing, 0..length-1 */
     uint8_t edit_pinned;       /* STEP: 1 when K1 pinned edit_step independently of playhead while running */
     uint8_t playhead;          /* STEP: which step is current while playing */
@@ -179,19 +183,20 @@ typedef struct {
 } rt_active_t;
 
 typedef struct {
-    uint8_t mode;              /* ARP_* */
+    uint8_t mode;              /* ARP_* (default ARP_MARBLES) */
     uint8_t direction;         /* ARPDIR_* */
     uint8_t subdiv;            /* index into arp.c's SUBDIV_TICKS, 0..N_ARPSUBDIV-1 */
     uint8_t octaves;           /* 1..4 */
     float gate_len;            /* 0..1 of the subdivision */
-    uint8_t hold;              /* SELECT in ARP_ARPEGGIATE: smart-latch held set after release (default ON) */
+    uint8_t pattern;           /* SELECT in ARP_ARPEGGIATE: OP-1 style rhythmic pattern (0..N_ARPPAT-1) */
+    uint8_t pat_step;          /* ARP_ARPEGGIATE: current rhythmic pattern step (0..pat_len-1) */
 
-    uint8_t tm_length;         /* TURING: 1..16 */
+    uint8_t tm_length;         /* TURING: 1..64 */
     uint8_t tm_pos;            /* TURING: clocks so far, mod length: draws the register's bits where they stay put
                                 * and the read head moving through them (app.c draw_turing_grid) */
-    uint8_t tm_range;          /* TURING K2: the held notes over 1..4 octaves (the module's SCALE) */
-    float tm_accent;           /* TURING K3: accent depth; which notes are accented comes from the register */
-    float tm_legato;           /* TURING K4: share of notes tied into the next (glide, no retrigger) */
+    uint8_t tm_range;          /* TURING K4: the held notes over 1..4 octaves (the module's SCALE) */
+    float tm_accent;           /* TURING K2: accent depth; which notes are accented comes from the register */
+    float tm_legato;           /* TURING K3: share of notes tied into the next (glide, no retrigger) */
     uint8_t tm_tie;            /* TURING: the sounding note is tied: it holds until the next note glides from it */
     tm_t tm;
 
@@ -212,11 +217,8 @@ typedef struct {
     uint8_t rt_dir;            /* RAINTREE: per-topology traversal phase/side flag */
     float rt_ylo, rt_yhi;      /* RAINTREE: cached min/max branch y_pos computed once at grow-time */
 
-    int8_t held[ARP_MAX_HELD]; /* active/latched pitch pool from SEQ/MIDI (NOTE_NONE: unused slots) */
+    int8_t held[ARP_MAX_HELD]; /* active pitch pool from SEQ/MIDI (NOTE_NONE: unused slots) */
     uint8_t held_n;
-    int8_t phys[ARP_MAX_HELD]; /* currently down input notes (physical + MIDI + STEP), for smart-hold reset */
-    uint8_t phys_n;
-    int8_t hold_release_note;  /* smart-hold: lone tap on the single latched note releases it on key-up */
     uint8_t step_idx;          /* ARP: position in the up/down/as-played sequence */
     int8_t sounding_note;      /* the one mono note arp.c currently has on toward the voice engine, NOTE_NONE if none */
 

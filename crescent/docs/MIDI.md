@@ -107,18 +107,18 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **104** | Arp `K2` | **Arp:** Octaves (`1–4`) · **Turing:** Accent · **Raintree:** Centre · **Marbly:** Deja Vu · **Drone:** Deja Vu |
 | **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–35`) |
 | **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Depth |
-| **107** | Arp `SELECT` | **Arp:** Hold (`≥ 64` ON) · **Turing/Marbly/Drone:** Length (`1–64`) · **Raintree:** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
+| **107** | Arp `SELECT` | **Arp:** Rhythmic Pattern (`0–15`: `STRAIGHT`, `GALLOP`, `OFFBEAT`, `TRESILLO`, `SYNCOP`, `DOTTED`, `PULSE 3`, `CLAVE`, `BOSSA`, `SKIP`, `DOUBLE`, `TRIPLET`, `STUTTER`, `EUCLID 5`, `EUCLID 7`, `EUCLID 11`) · **Turing/Marbly/Drone:** Length (`1–64`) · **Raintree:** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
 
 ### Sequencer (`SEQ`) & Global (`GLO`)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **108** | Seq Mode (`PRESET`) | `0` Keys, `1` Step |
+| **108** | Seq Mode (`PRESET`) | `0` Keys *(default)*, `1` Step |
 | **109** | Seq Length (`SELECT`) | `2–64` steps |
 | **110** | Seq Rate (`K2`) | `0` 1/16, `1` 1/8, `2` 1/4, `3` 1/2, `4` 1 Bar, `5` 2 Bar, `6` 4 Bar, `7` 8 Bar |
 | **111** | Tempo (`GLO`) | `0–127` → `40–294 BPM` (`40 + 2 × value`; e.g., `40` = `120 BPM`) |
 | **112** | Voice Mode (`GLO`) | `0` Poly x4, `1` Mono, `2` Unison x2, `3` Unison x3 |
-| **64** | Sustain / Hold | `0–63` OFF, `64–127` ON (`arp.hold` in Arp mode; `seq.chord_hold` otherwise) |
+| **64** | Sustain / Hold (`SEQ KEYS`) | `0–42` `OFF` (momentary), `43–84` `NOTE` (tap to toggle notes, *default*), `85–127` `CHORD` (smart chord hold) |
 | **120** | All Sound Off (Panic) | Any value — silences all voices and clears held/latched notes |
 | **123** | All Notes Off (Panic) | Any value — silences all voices and clears held/latched notes |
 

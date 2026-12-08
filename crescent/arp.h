@@ -11,28 +11,25 @@
 
 void arp_init(arp_t *a);
 
-/* Switch ARP sub-mode cleanly: releases any currently sounding arp/Raintree note and syncs held[] to phys[]
- * when entering a non-holding mode so stale latched notes never bleed across modes. */
+/* Switch ARP sub-mode cleanly: releases any currently sounding arp/Raintree/Drone note. */
 void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode);
 
-/* Toggle smart hold in ARP_ARPEGGIATE; turning it off immediately drops any notes no longer physically down. */
-void arp_hold_set(arp_t *a, uint8_t on);
-int arp_is_holding(const arp_t *a);
-
-/* A note from SEQ/MIDI turned on/off: arp_note_key is for live keyboard/MIDI input (hitting an already-selected
- * note while holding another note deselects it); arp_note_in is for programmatic step playback (always replaces). */
-void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms);
-void arp_note_key(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms);
+/* Active pitch-pool management driven by SEQ (KEYS hold modes and STEP sequencer). */
 void arp_held_add(arp_t *a, int8_t note);
 void arp_held_remove(arp_t *a, int8_t note);
 void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note);
 void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, int count);
 
+/* OP-1 style rhythmic patterns for ARP_ARPEGGIATE (SELECT). */
+extern const char *const ARP_PAT_NAMES[N_ARPPAT];
+uint8_t arp_pat_len(uint8_t pat);
+uint8_t arp_pat_bit(uint8_t pat, uint8_t step);
+
 /* Advances the arp/Turing/Marbles/Raintree clock by one sample; plays or releases notes on v as needed.
  * Call once per sample, every sample, regardless of mode (a no-op in DISABLED). */
 void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m);
 
-/* Panic: stop whatever arp.c currently has sounding and clear held/physical note sets. */
+/* Panic: stop whatever arp.c currently has sounding and clear held note set. */
 void arp_panic(arp_t *a, voice_t v[POLY]);
 
 /* RAINTREE (docs/raintree_midi_arpeggiator_specification.md): (re)grows one of the N_RT_TOPOLOGY starter trees

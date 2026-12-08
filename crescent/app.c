@@ -190,6 +190,7 @@ static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING"
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
+static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRI", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
 #define N_LFO_MENU 5
 static const uint8_t LFO_MENU_ORDER[N_LFO_MENU] = { LFO_TRIANGLE, LFO_SQUARE, LFO_MARBLES, LFO_ASR, LFO_STEPS };
@@ -478,10 +479,13 @@ typedef struct {
     uint64_t tm_reg64;
     /* MARBLY note loop length (0 = SYNC with gates, 1..64 = independent polyrhythmic loop) */
     uint8_t mb_note_len;
+    /* ARPEGGIATE OP-1 style rhythmic pattern (0..N_ARPPAT-1) */
+    uint8_t pattern;
 } arp_saved_t;
 #define ARP_SAVED_V1 ((int)__builtin_offsetof(arp_saved_t, dr_div)) /* a save from before DRONE */
 #define ARP_SAVED_V2 ((int)__builtin_offsetof(arp_saved_t, tm_reg64)) /* a save from before 64-step TURING */
 #define ARP_SAVED_V3 ((int)__builtin_offsetof(arp_saved_t, mb_note_len)) /* a save from before MARBLY NOTE LEN */
+#define ARP_SAVED_V4 ((int)__builtin_offsetof(arp_saved_t, pattern)) /* a save from before ARP PATTERN */
 
 static void arp_pack(arp_saved_t *s)
 {
@@ -489,7 +493,7 @@ static void arp_pack(arp_saved_t *s)
     for (i = 0; i < sizeof *s; i++) ((uint8_t *)s)[i] = 0;
     s->magic = ARP_SAVED_MAGIC;
     s->mode = arp.mode; s->direction = arp.direction; s->subdiv = arp.subdiv; s->octaves = arp.octaves;
-    s->hold = arp.hold; s->gate_len = arp.gate_len;
+    s->hold = seq.hold_mode; s->pattern = arp.pattern; s->gate_len = arp.gate_len;
     s->tm_length = arp.tm_length; s->tm_range = arp.tm_range;
     s->tm_reg = (uint16_t)(arp.tm.shift_register & 0xFFFFu);
     s->tm_reg64 = arp.tm.shift_register;
@@ -505,9 +509,9 @@ static void arp_pack(arp_saved_t *s)
 
 static void arp_apply_loaded(const arp_saved_t *s, int got)
 {
-    if ((got != (int)sizeof *s && got != ARP_SAVED_V3 && got != ARP_SAVED_V2 && got != ARP_SAVED_V1) ||
+    if ((got != (int)sizeof *s && got != ARP_SAVED_V4 && got != ARP_SAVED_V3 && got != ARP_SAVED_V2 && got != ARP_SAVED_V1) ||
         s->magic != ARP_SAVED_MAGIC) return; /* none: the defaults arp_init set */
-    if (got == (int)sizeof *s || got == ARP_SAVED_V3 || got == ARP_SAVED_V2) {
+    if (got >= ARP_SAVED_V2) {
         arp.dr_div = (uint8_t)(s->dr_div < N_LFODIV ? s->dr_div : LFODIV_1BAR);
         arp.dr_length = (uint8_t)clampi(s->dr_length, 1, MARBLES_MAX_LEN);
         arp.dr_dest = (uint8_t)(s->dr_dest < N_LFODEST ? s->dr_dest : LFODEST_CUTOFF);
@@ -517,16 +521,18 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
     arp.direction = (uint8_t)(s->direction < N_ARPDIR ? s->direction : 0);
     arp.subdiv = (uint8_t)(s->subdiv < N_ARPSUBDIV ? s->subdiv : 2);
     arp.octaves = (uint8_t)clampi(s->octaves, 1, 4);
+    arp.pattern = (got == (int)sizeof *s && s->pattern < N_ARPPAT) ? s->pattern : 0u;
+    arp.pat_step = 0u;
     arp.gate_len = fm_clampf(s->gate_len, 0.0f, 1.0f);
     arp.tm_length = (uint8_t)clampi(s->tm_length, 1, TM_MAX_LEN);
     tm_set_length(&arp.tm, arp.tm_length);
     arp.tm_range = (uint8_t)clampi(s->tm_range, 1, 4);
-    arp.tm.shift_register = (got == (int)sizeof *s || got == ARP_SAVED_V3) ? s->tm_reg64 : (uint64_t)s->tm_reg;
+    arp.tm.shift_register = (got >= ARP_SAVED_V3) ? s->tm_reg64 : (uint64_t)s->tm_reg;
     arp.tm_accent = fm_clampf(s->tm_accent, 0.0f, 1.0f);
     arp.tm_legato = fm_clampf(s->tm_legato, 0.0f, 1.0f);
     tm_set_probability(&arp.tm, fm_clampf(s->tm_prob, 0.0f, 1.0f));
     marbles_set_length(&arp.mb, (uint8_t)clampi(s->mb_length, 1, MARBLES_MAX_LEN));
-    marbles_set_note_length(&arp.mb, (got == (int)sizeof *s) ? (uint8_t)clampi(s->mb_note_len, 0, MARBLES_MAX_LEN) : 0u);
+    marbles_set_note_length(&arp.mb, (got >= ARP_SAVED_V4) ? (uint8_t)clampi(s->mb_note_len, 0, MARBLES_MAX_LEN) : 0u);
     arp.mb.gates = fm_clampf(s->mb_gates, 0.0f, 1.0f);
     arp.mb.deja_vu = fm_clampf(s->mb_deja_vu, 0.0f, 1.0f);
     arp.mb.spread = fm_clampf(s->mb_spread, 0.0f, 1.0f);
@@ -536,8 +542,8 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
     arp.rt_spread = fm_clampf(s->rt_spread, 0.0f, 1.0f);
     arp.rt_bend = fm_clampf(s->rt_bend, 0.0f, 1.0f);
     if (s->rt_topology < N_RT_TOPOLOGY && s->rt_topology != arp.rt_topology) arp_raintree_grow(&arp, s->rt_topology);
-    arp_hold_set(&arp, s->hold);
-    arp_set_mode(&arp, voices, (uint8_t)(s->mode < N_ARPMODE ? s->mode : ARP_DISABLED));
+    seq_set_hold_mode(&seq, &arp, voices, s->hold < N_HOLDMODE ? s->hold : HOLD_NOTE, plat_ms());
+    seq_sync_arp_mode(&seq, &arp, voices, (uint8_t)(s->mode < N_ARPMODE ? s->mode : ARP_DISABLED), plat_ms());
 }
 
 /* Live Performance Capture ISR-safe MIDI ring + forward hooks (implementation in perf_cap.h). */
@@ -784,11 +790,11 @@ static int32_t list_step_delta(const char *name, uint8_t list_id, int32_t e)
 /* ------------------------------------------------------------------ voices --- */
 static void note_on(int8_t note, uint32_t now_ms)
 {
-    arp_note_key(&arp, voices, note, 1, now_ms);
+    seq_midi_note(&seq, &arp, voices, note, 1, now_ms);
 }
 static void note_off(int8_t note, uint32_t now_ms)
 {
-    arp_note_key(&arp, voices, note, 0, now_ms);
+    seq_midi_note(&seq, &arp, voices, note, 0, now_ms);
 }
 
 /* ------------------------------------------------------------------- input --- */
@@ -861,14 +867,9 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 23: patch.osc_k[2] = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
     case 24: patch.osc_k[3] = v01; patch.osc_aux_mix = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
     case 25: midi_pending_sampler = (int8_t)val; break;
-    /* Sustain / Hold (standard CC 64) */
+    /* Sustain / Hold (standard CC 64): 0-42 OFF, 43-84 NOTE, 85-127 CHORD */
     case 64:
-        if (arp.mode == ARP_ARPEGGIATE) {
-            arp_hold_set(&arp, (uint8_t)(val >= 64u));
-        } else {
-            seq.chord_hold = (uint8_t)(val >= 64u);
-            if (!seq.chord_hold) seq_chord_release(&seq, &arp, voices, now_ms);
-        }
+        seq_set_hold_mode(&seq, &arp, voices, val < 43u ? HOLD_OFF : (val < 85u ? HOLD_NOTE : HOLD_CHORD), now_ms);
         break;
     /* Envelope (ENV) + Filter (EDIT) — aligned with GM Sound Controllers CC 70..75 */
     case 70:
@@ -1005,7 +1006,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx2_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
         break;
     /* Arpeggiator / Generative / Drone (ARP) */
-    case 102: arp_set_mode(&arp, voices, (uint8_t)clampi((int32_t)val, 0, N_ARPMODE - 1)); break;
+    case 102: seq_sync_arp_mode(&seq, &arp, voices, (uint8_t)clampi((int32_t)val, 0, N_ARPMODE - 1), now_ms); break;
     case 103:
         if (arp.mode == ARP_ARPEGGIATE) arp.subdiv = (uint8_t)clampi((int32_t)val, 0, N_ARPSUBDIV - 1);
         else if (arp.mode == ARP_TURING) tm_set_probability(&arp.tm, v01);
@@ -1038,7 +1039,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         else if (arp.mode == ARP_DRONE) arp.dr_depth = v01;
         break;
     case 107:
-        if (arp.mode == ARP_ARPEGGIATE) arp_hold_set(&arp, (uint8_t)(val >= 64u));
+        if (arp.mode == ARP_ARPEGGIATE) arp.pattern = (uint8_t)clampi((int32_t)val, 0, N_ARPPAT - 1);
         else if (arp.mode == ARP_TURING) {
             arp.tm_length = (uint8_t)clampi((int32_t)val, 1, TM_MAX_LEN);
             tm_set_length(&arp.tm, arp.tm_length);
@@ -1198,19 +1199,20 @@ static int input_seq(uint32_t k, int32_t e)
         } else if (k == EN_K1) {
             uint32_t f = plat_lock();
             seq_set_edit_step(&seq, (int)e);
+            seq_hold_step(&seq, &arp, voices, plat_ms());
             plat_unlock(f);
             touch_param("STEP");
         } else if (k == EN_K2) {
             seq.rate = (uint8_t)clampi(seq.rate + e, 0, N_SEQRATE - 1);
             touch_param("RATE");
         }
-    } else if (k == EN_K4 || k == EN_SELECT) {
+    } else if ((k == EN_K4 || k == EN_SELECT) && e) {
+        uint8_t next = (uint8_t)clampi((int32_t)seq.hold_mode + e, 0, N_HOLDMODE - 1);
         uint32_t f = plat_lock();
-        seq.chord_hold = (uint8_t)!seq.chord_hold;
-        if (!seq.chord_hold)
-            seq_chord_release(&seq, &arp, voices, plat_ms());
+        seq_set_hold_mode(&seq, &arp, voices, next, plat_ms());
         plat_unlock(f);
-        touch_param("CHORD HOLD");
+        touch_param("HOLD");
+        return 1;
     }
     return 0;
 }
@@ -1307,24 +1309,23 @@ static float step_env_time(float cur, int32_t e)
 }
 
 /* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLY/DRONE; SELECT is consistently LENGTH on
- * TURING/MARBLY/DRONE (matching SEQ STEP), HOLD on ARPEGGIATE, and TREE topology on RAINTREE (KA aliases TREE). */
+ * TURING/MARBLY/DRONE (matching SEQ STEP), PATTERN on ARPEGGIATE, and TREE topology on RAINTREE (KA aliases TREE). */
 static int input_arp(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
         int32_t d = list_step_delta("ARP MODE", LIST_ARPMODE, e);
         if (d) {
             uint32_t f = plat_lock();
-            arp_set_mode(&arp, voices, (uint8_t)step_enum(arp.mode, d, N_ARPMODE));
+            seq_sync_arp_mode(&seq, &arp, voices, (uint8_t)step_enum(arp.mode, d, N_ARPMODE), plat_ms());
             plat_unlock(f);
         }
         return 0;
     }
     if (k == EN_SELECT && e) {
         if (arp.mode == ARP_ARPEGGIATE) {
-            uint32_t f = plat_lock();
-            arp_hold_set(&arp, (uint8_t)!arp.hold);
-            plat_unlock(f);
-            touch_param("ARP HOLD");
+            arp.pattern = (uint8_t)step_enum(arp.pattern, e, N_ARPPAT);
+            touch_param("PATTERN");
+            return 1;
         } else if (arp.mode == ARP_TURING) {
             uint32_t f = plat_lock();
             arp.tm_length = (uint8_t)clampi(arp.tm_length + e, 1, TM_MAX_LEN);
@@ -1886,11 +1887,15 @@ static uint32_t latched_keys(void)
             }
             return bits;
         }
-        if (screen == SCR_SEQ && arp.held_n == 0)
-            return step_keys_mask(&seq.steps[seq.edit_step]);
+        if (screen == SCR_SEQ) {
+            int any = arp.mode != ARP_DISABLED ? (arp.held_n > 0) : 0;
+            if (!any && arp.mode == ARP_DISABLED)
+                for (i = 0; i < ARP_MAX_HELD; i++) if (seq.chord_notes[i] != NOTE_NONE) { any = 1; break; }
+            if (!any) return step_keys_mask(&seq.steps[seq.edit_step]);
+        }
     }
     for (i = 0; i < ARP_MAX_HELD; i++) {
-        int8_t n = arp.mode != ARP_DISABLED ? arp.held[i] : (seq.chord_hold ? seq.chord_notes[i] : NOTE_NONE);
+        int8_t n = arp.mode != ARP_DISABLED ? arp.held[i] : seq.chord_notes[i];
         int32_t k = (int32_t)n - 53 - 12 * octave; /* key 0 = F3, as handle_key */
         if (n != NOTE_NONE && k >= 0 && k < NKEYS) bits |= 1u << k;
     }
@@ -2111,8 +2116,7 @@ static void input(void)
         uint32_t save_mid = (screen != SCR_PRESET && patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
         int rec_active = (seq.mode == SEQ_STEP && seq.recording);
         int editing_other_step = rec_active && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
-        int hold_leds = rec_active || arp_is_holding(&arp)
-                     || (arp.mode == ARP_DISABLED && seq.mode == SEQ_KEYS && seq.chord_hold);
+        int hold_leds = rec_active || (seq.mode == SEQ_STEP) || (seq.hold_mode != HOLD_OFF);
         uint32_t base_keys = hold_leds ? latched_keys() : (keys | latched_keys());
         uint32_t arp_keys = (editing_other_step || (rec_active && !seq.running)) ? 0u : arp_playing_keys();
         uint32_t arp_mid = 0u, arp_lit = 0u;
@@ -3013,13 +3017,158 @@ static void draw_hot_list(void)
 /* STEP: the pattern as one row of NSTEPS cells across the whole width (16 fill it; a shorter LENGTH leaves the
  * cells past it out). A step with a note is filled yellow with a dark pitch notch (2 octaves folded); an empty one
  * is an outline. The cursor (SELECT) is a white frame around its cell, the playhead green. */
+static void draw_seq_keys_viz(void)
+{
+    static const uint8_t IS_BLK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
+    static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    const int32_t x0 = 10, ky = 66, kh = 54, bh = 33;
+    int32_t base = (octave <= -3) ? 17 : ((octave >= 3) ? 41 : 29); /* F1..G7 (44 white keys = 220 px) */
+    int32_t phys_lo = 53 + 12 * octave, phys_hi = phys_lo + NKEYS - 1;
+    uint32_t held_bits[4] = {0, 0, 0, 0}, snd_bits[4] = {0, 0, 0, 0};
+    const int8_t *src = arp.mode != ARP_DISABLED ? arp.held : seq.chord_notes;
+    int8_t sorted[ARP_MAX_HELD];
+    int32_t cov_x0 = -1, cov_x1 = -1;
+    int n_held = 0, i, wi, n;
+    char hdr[36];
+    int hp = 0;
+
+    for (i = 0; i < ARP_MAX_HELD; i++) {
+        int8_t note = src[i];
+        if (note >= 0) {
+            held_bits[note >> 5] |= 1u << (note & 31);
+            sorted[n_held++] = note;
+        }
+    }
+    /* Sort held notes ascending for clean top-right note readout */
+    for (i = 1; i < n_held; i++) {
+        int8_t key = sorted[i];
+        int j = i - 1;
+        while (j >= 0 && sorted[j] > key) { sorted[j + 1] = sorted[j]; j--; }
+        sorted[j + 1] = key;
+    }
+    if (arp.mode == ARP_RAINTREE) {
+        for (i = 0; i < RT_MAX_ACTIVE; i++) {
+            int8_t note = arp.rt_active[i].note;
+            if (note >= 0) snd_bits[note >> 5] |= 1u << (note & 31);
+        }
+    } else if ((arp.mode == ARP_ARPEGGIATE || arp.mode == ARP_TURING || arp.mode == ARP_MARBLES) &&
+               arp.gate_open && arp.sounding_note >= 0) {
+        snd_bits[arp.sounding_note >> 5] |= 1u << (arp.sounding_note & 31);
+    } else if (arp.mode == ARP_DISABLED) {
+        for (i = 0; i < POLY; i++) {
+            int8_t note = voices[i].note;
+            if (note >= 0 && voices[i].gate_on) snd_bits[note >> 5] |= 1u << (note & 31);
+        }
+    }
+
+    /* Top-right subtitle under KEYS: held notes (up to 4 + "+N"), or subtle hint when empty */
+    if (n_held > 0) {
+        int show = n_held > 4 ? 4 : n_held;
+        for (i = 0; i < show; i++) {
+            const char *nm = NN[sorted[i] % 12];
+            int oct_n = sorted[i] / 12 - 1;
+            if (hp) hdr[hp++] = ' ';
+            while (*nm && hp < 30) hdr[hp++] = *nm++;
+            if (oct_n >= 0 && oct_n <= 9 && hp < 30) hdr[hp++] = (char)('0' + oct_n);
+        }
+        if (n_held > 4 && hp < 31) {
+            hdr[hp++] = ' '; hdr[hp++] = '+';
+            hdr[hp++] = (char)('0' + (n_held - 4));
+        }
+        hdr[hp] = 0;
+        cv_text(232 - text_w(&FONT_XS, hdr), 22, &FONT_XS, hdr, CR_YELLOW);
+    } else {
+        static const char *const HINT[N_HOLDMODE] = {"MOMENTARY", "TAP TO HOLD", "HOLD CHORD"};
+        const char *h = HINT[seq.hold_mode % N_HOLDMODE];
+        cv_text(232 - text_w(&FONT_XS, h), 22, &FONT_XS, h, C_DIM);
+    }
+
+    /* Pass 1: 44 white keys (F..G across 6+ octaves, 5 px pitch = 4 px key + 1 px gap) */
+    wi = 0;
+    for (n = base; n <= base + 74; n++) {
+        int32_t kx;
+        int in_cov, is_h, is_s;
+        if (IS_BLK[n % 12]) continue;
+        kx = x0 + wi * 5;
+        in_cov = (n >= phys_lo && n <= phys_hi);
+        if (in_cov) {
+            if (cov_x0 < 0) cov_x0 = kx;
+            cov_x1 = kx + 3;
+        }
+        is_h = (n >= 0 && n < 128) && ((held_bits[n >> 5] & (1u << (n & 31))) != 0u);
+        is_s = (n >= 0 && n < 128) && ((snd_bits[n >> 5] & (1u << (n & 31))) != 0u);
+        if (is_s) {
+            cv_rect(kx, ky, 4, kh, CR_GREEN);
+        } else if (is_h) {
+            cv_rect(kx, ky, 4, kh, CR_YELLOW);
+        } else if (in_cov) {
+            outline(kx, ky, 4, kh, RGB(120, 114, 102));
+            cv_line(kx, ky + kh - 1, kx + 3, ky + kh - 1, CR_WHITE);
+        } else {
+            outline(kx, ky, 4, kh, RGB(42, 38, 32));
+        }
+        /* Subtle octave labels (C2..C7) under each C white key */
+        if ((n % 12) == 0) {
+            int oct_n = n / 12 - 1;
+            char cl[3];
+            cl[0] = 'C'; cl[1] = (char)('0' + (oct_n < 0 ? 0 : oct_n)); cl[2] = 0;
+            cv_text(kx - 2, ky + kh + 10, &FONT_T, cl, oct_n == 4 ? CR_WHITE : C_DIM);
+        }
+        wi++;
+    }
+
+    /* Pass 2: black keys drawn cleanly over white-key gaps */
+    wi = 0;
+    for (n = base; n <= base + 74; n++) {
+        int32_t bx;
+        int in_cov, is_h, is_s;
+        if (!IS_BLK[n % 12]) { wi++; continue; }
+        bx = x0 + wi * 5 - 2;
+        in_cov = (n >= phys_lo && n <= phys_hi);
+        is_h = (n >= 0 && n < 128) && ((held_bits[n >> 5] & (1u << (n & 31))) != 0u);
+        is_s = (n >= 0 && n < 128) && ((snd_bits[n >> 5] & (1u << (n & 31))) != 0u);
+        cv_rect(bx - 1, ky, 5, bh + 1, C_BLACK);
+        if (is_s) {
+            cv_rect(bx, ky, 3, bh, CR_GREEN);
+        } else if (is_h) {
+            cv_rect(bx, ky, 3, bh, CR_YELLOW);
+        } else if (in_cov) {
+            cv_rect(bx, ky, 3, bh, RGB(102, 96, 86));
+            cv_line(bx + 1, ky + 1, bx + 1, ky + bh - 2, C_BLACK);
+        } else {
+            cv_rect(bx, ky, 3, bh, RGB(36, 32, 26));
+        }
+    }
+
+    /* OP-1 style physical keyboard coverage bracket + range label (e.g. F3-G5) */
+    if (cov_x0 >= 0 && cov_x1 > cov_x0) {
+        char rng[8];
+        int o_lo = phys_lo / 12 - 1, o_hi = phys_hi / 12 - 1;
+        int32_t rw, rx;
+        cv_line(cov_x0, ky - 7, cov_x1, ky - 7, CR_WHITE);
+        cv_line(cov_x0, ky - 7, cov_x0, ky - 3, CR_WHITE);
+        cv_line(cov_x1, ky - 7, cov_x1, ky - 3, CR_WHITE);
+        cv_line(cov_x0, ky + kh + 4, cov_x1, ky + kh + 4, CR_WHITE);
+        cv_line(cov_x0, ky + kh + 1, cov_x0, ky + kh + 4, CR_WHITE);
+        cv_line(cov_x1, ky + kh + 1, cov_x1, ky + kh + 4, CR_WHITE);
+        rng[0] = 'F'; rng[1] = (char)('0' + clampi(o_lo, 0, 9));
+        rng[2] = '-'; rng[3] = 'G'; rng[4] = (char)('0' + clampi(o_hi, 0, 9)); rng[5] = 0;
+        rw = text_w(&FONT_T, rng);
+        rx = clampi((cov_x0 + cov_x1 - rw) / 2, 8, 232 - rw);
+        cv_text(rx, ky - 20, &FONT_T, rng, CR_WHITE);
+    }
+}
+
 static void draw_seq_screen(void)
 {
     int32_t i;
     title(SEQMODE_NAMES[seq.mode]);
     if (seq.mode == SEQ_KEYS) {
-        select_knob("HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
-        knob(3, "HOLD", seq.chord_hold ? 1.0f : 0.0f, seq.chord_hold ? "ON" : "OFF");
+        float hf = (float)seq.hold_mode / (float)(N_HOLDMODE - 1);
+        const char *hn = HOLDMODE_NAMES[seq.hold_mode % N_HOLDMODE];
+        draw_seq_keys_viz();
+        select_knob("HOLD", hf, hn);
+        knob(3, "HOLD", hf, hn);
         return;
     }
     select_num("LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
@@ -3274,7 +3423,7 @@ static uint8_t arp_score_write;
 static int8_t arp_score_last_note;
 static void draw_arp_score(void)
 {
-    const int32_t x0 = 8, y0 = CONTENT_Y0 + 6, x1 = 232, y1 = CONTENT_Y1 - 6;
+    const int32_t x0 = 8, y0 = CONTENT_Y0 + 30, x1 = 232, y1 = CONTENT_Y1 - 24;
     int running = arp.held_n > 0;
     int lo = 127, hi = 0, span;
     int i;
@@ -3325,6 +3474,28 @@ static void draw_arp_score(void)
         x = x0 + (i * (x1 - x0)) / (ARP_SCORE_N - 1);
         y = y1 - (int32_t)(frac * (float)(y1 - y0) + 0.5f);
         cv_rect(x - 2, y - 2, 4, 4, !running ? CR_YELLOW_DIM : (i == ARP_SCORE_N - 1 ? CR_GREEN : CR_YELLOW));
+    }
+    /* OP-1 style rhythmic pattern strip below the pitch score */
+    {
+        int32_t pat = (int32_t)arp.pattern;
+        int32_t plen, cur_step, cw, sx0, sy = CONTENT_Y1 - 14;
+        if (lfo_mods(LFODEST_ARPKS)) {
+            float m = mod_now(LFODEST_ARPKS) * 6.0f;
+            pat = clampi(pat + (int32_t)(m + (m >= 0.0f ? 0.5f : -0.5f)), 0, N_ARPPAT - 1);
+        }
+        plen = (int32_t)arp_pat_len((uint8_t)pat);
+        cur_step = running ? (int32_t)((arp.pat_step + (uint8_t)plen - 1u) % (uint8_t)plen) : -1;
+        cw = (x1 - x0) / plen;
+        sx0 = 120 - (cw * plen) / 2;
+        for (i = 0; i < plen; i++) {
+            int32_t bx = sx0 + i * cw, bw = cw - 2;
+            int bit = arp_pat_bit((uint8_t)pat, (uint8_t)i);
+            int cur = (i == cur_step);
+            int beat = (i & 3) == 0;
+            int32_t h = beat ? 10 : 8, by = sy + (10 - h) / 2;
+            if (bit) cv_rect(bx, by, bw, h, cur ? CR_GREEN : (running ? CR_YELLOW : CR_YELLOW_DIM));
+            else outline(bx, by + 2, bw, h - 4, cur ? CR_GREEN : C_LINE);
+        }
     }
 }
 
@@ -3930,7 +4101,16 @@ static void draw_arp_screen(void)
 {
     title(ARPMODE_NAMES[arp.mode]);
     if (arp.mode == ARP_ARPEGGIATE) {
-        select_knob("HOLD", arp.hold ? 1.0f : 0.0f, arp.hold ? "ON" : "OFF");
+        int32_t eff_pat = (int32_t)arp.pattern;
+        int pat_mod = 0;
+        if (lfo_mods(LFODEST_ARPKS)) {
+            float m = mod_now(LFODEST_ARPKS) * 6.0f;
+            eff_pat = clampi(eff_pat + (int32_t)(m + (m >= 0.0f ? 0.5f : -0.5f)), 0, N_ARPPAT - 1);
+            pat_mod = (eff_pat != (int32_t)arp.pattern);
+        }
+        select_knob("PATTERN", (float)arp.pattern / (float)(N_ARPPAT - 1), ARP_PAT_NAMES[arp.pattern % N_ARPPAT]);
+        cv_text(232 - text_w(&FONT_XS, ARP_PAT_NAMES[eff_pat]), 22, &FONT_XS,
+                ARP_PAT_NAMES[eff_pat], pat_mod ? CR_GREEN : CR_WHITE);
         draw_arp_score();
         knob(0, "SUBDIV", (float)arp.subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[arp.subdiv]);
         if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, (float)arp.subdiv / (float)(N_ARPSUBDIV - 1) + mod_now(LFODEST_ARPK1) * (2.0f / (float)(N_ARPSUBDIV - 1)));
@@ -7690,9 +7870,9 @@ void app_frame(void)
     }
     {
         static uint8_t last_tm_pos = 0xFFu, last_seq_head = 0xFFu, last_dr_beat = 0xFFu;
-        static uint8_t last_lfo_step = 0xFFu;
+        static uint8_t last_lfo_step = 0xFFu, last_arp_ps = 0xFFu;
         static uint64_t last_tm_reg = ~0ULL;
-        static int8_t last_arp_note = -2, last_dr_notes[POLY] = {-2, -2, -2, -2};
+        static int8_t last_arp_note = -2, last_keys_note = -2, last_dr_notes[POLY] = {-2, -2, -2, -2};
         static uint8_t last_arp_held_nz = 2u;
         static uint32_t last_glo_ms;
         int v_live = voice_any_active(voices);
@@ -7715,7 +7895,10 @@ void app_frame(void)
                 }
             } else if (arp.mode == ARP_ARPEGGIATE) {
                 int8_t sn = arp.sounding_note;
-                if (sn != last_arp_note) { last_arp_note = sn; event_anim = 1; }
+                uint8_t ps = arp.pat_step;
+                if (sn != last_arp_note || ps != last_arp_ps) {
+                    last_arp_note = sn; last_arp_ps = ps; event_anim = 1;
+                }
             } else if (arp.mode == ARP_DRONE) {
                 int di, changed = (dr_beat != last_dr_beat);
                 for (di = 0; di < POLY; di++)
@@ -7734,8 +7917,13 @@ void app_frame(void)
                     if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
             }
         }
-        if (screen == SCR_SEQ && seq.mode == SEQ_STEP && seq.running) {
-            if (seq.playhead != last_seq_head) { last_seq_head = seq.playhead; seq_anim = 1; }
+        if (screen == SCR_SEQ) {
+            if (seq.mode == SEQ_STEP && seq.running) {
+                if (seq.playhead != last_seq_head) { last_seq_head = seq.playhead; seq_anim = 1; }
+            } else if (seq.mode == SEQ_KEYS) {
+                int8_t sn = arp.gate_open ? arp.sounding_note : NOTE_NONE;
+                if (sn != last_keys_note) { last_keys_note = sn; seq_anim = 1; }
+            }
         }
         if (screen == SCR_LFO) {
             if (patch.lfo_shape == LFO_STEPS) {
@@ -7919,9 +8107,10 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "lfo_mb_length")) *got = patch.lfo_mb_length;
     else if (!strcmp(what, "lfo_st_length")) *got = patch.lfo_st_length;
     else if (!strcmp(what, "lfo_st_val0")) *got = patch.lfo_st_val[0];
-    else if (!strcmp(what, "arp_hold")) *got = arp.hold;
+    else if (!strcmp(what, "arp_hold")) *got = seq.hold_mode;
+    else if (!strcmp(what, "arp_pattern")) *got = arp.pattern;
     else if (!strcmp(what, "arp_held_n")) *got = arp.held_n;
-    else if (!strcmp(what, "arp_phys_n")) *got = arp.phys_n;
+    else if (!strcmp(what, "arp_phys_n")) *got = seq.phys_n;
     else if (!strcmp(what, "arp_subdiv")) *got = arp.subdiv;
     else if (!strcmp(what, "arp_octaves")) *got = arp.octaves;
     else if (!strcmp(what, "arp_gate_pct")) *got = (int)(arp.gate_len * 100.0f + 0.5f);
@@ -7951,7 +8140,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "trs_pulses")) *got = (int)sync_seen;
     else if (!strcmp(what, "clock_source")) *got = patch.clock_source;
     else if (!strcmp(what, "midi_channel")) *got = patch.midi_channel;
-    else if (!strcmp(what, "chord_hold")) *got = seq.chord_hold;
+    else if (!strcmp(what, "chord_hold") || !strcmp(what, "hold_mode")) *got = seq.hold_mode;
     else if (!strcmp(what, "seq_rate")) *got = seq.rate;
     else if (!strcmp(what, "drone_notes")) { int j; *got = 0; for (j = 0; j < POLY; j++) *got += arp.dr_notes[j] != NOTE_NONE; }
     else if (!strcmp(what, "drone_note0")) *got = arp.dr_notes[0];

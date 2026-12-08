@@ -4,25 +4,25 @@ tap ARP
 wait 30
 turn ALGO 2
 wait 300
-expect arp_mode 2
+expect arp_mode 4
 # First click on closed PRESET opens menu without changing selection; next clicks while open step it
 turn PRESET 1
 wait 100
-expect arp_mode 2
-turn PRESET 2
-wait 300
 expect arp_mode 4
+turn PRESET -2
+wait 300
+expect arp_mode 2
 shot preset_arp.png
 tap SEQ
 turn ALGO 1
 wait 30
-expect seq_mode 1
+expect seq_mode 0
 turn PRESET 1
 wait 100
-expect seq_mode 1
+expect seq_mode 0
 turn PRESET 1
 wait 30
-expect seq_mode 0
+expect seq_mode 1
 tap GLO
 turn ALGO 1
 wait 30

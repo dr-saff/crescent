@@ -2,6 +2,12 @@
 # a pluck (the default patch's sustain 0) each time, recorded to WAV:
 #   crescent/build/host/crescent_host crescent/tests/reverb.txt OUTDIR
 wait 2200
+tap ARP
+turn PRESET -5
+wait 30
+tap SEQ
+turn K4 -1
+wait 30
 tap HOME
 turn SELECT -30
 expect reverb_pct 0

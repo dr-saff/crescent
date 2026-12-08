@@ -1,7 +1,10 @@
 # GLO VOICES: POLY x3 / MONO / UNISON x2 / UNISON x3. Keys with the arp off.
 wait 2500
 tap ARP
-turn PRESET -3
+turn PRESET -5
+wait 30
+tap SEQ
+turn K4 -1
 wait 30
 tap SEL
 turn PRESET 15

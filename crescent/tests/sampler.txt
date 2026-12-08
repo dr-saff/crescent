@@ -2,9 +2,12 @@
 # zero-crossing snap + self-loop crossfade, live green playhead, and SAVE persistence.
 wait 2100
 
-# Disable default TURING arp and set ADSR sustain high so notes sustain smoothly across multiple loop wraps
+# Disable default MARBLY arp and key hold, and set ADSR sustain high so notes sustain smoothly across multiple loop wraps
 tap ARP
-turn PRESET -3
+turn PRESET -5
+wait 30
+tap SEQ
+turn K4 -1
 wait 30
 tap ENV
 wait 30

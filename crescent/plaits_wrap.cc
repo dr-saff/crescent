@@ -118,7 +118,17 @@ static inline float fast_soft_limit(float x)
     }
 }
 
-Engine *construct_engine(Voice *v, int engine)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define PW_MINSIZE __attribute__((minsize))
+#else
+#define PW_MINSIZE
+#endif
+#else
+#define PW_MINSIZE
+#endif
+
+PW_MINSIZE Engine *construct_engine(Voice *v, int engine)
 {
     switch (engine) {
     case PLAITS_WAVESHAPING: return alloc_engine<WaveshapingEngine>(&v->allocator);
@@ -170,7 +180,7 @@ extern "C" void *memmove(void *dst, const void *src, size_t n)
 }
 #endif
 
-extern "C" void plaits_voice_init(void *storage)
+extern "C" PW_MINSIZE void plaits_voice_init(void *storage)
 {
     Voice *v = static_cast<Voice *>(storage);
     std::memset(v, 0, sizeof(Voice));
@@ -180,16 +190,6 @@ extern "C" void plaits_voice_init(void *storage)
     v->active_type = -1;
     plaits_voice_set_engine(storage, PLAITS_VIRTUAL_ANALOG);
 }
-
-#if defined(__clang__) && defined(__has_attribute)
-#if __has_attribute(minsize)
-#define PW_MINSIZE __attribute__((minsize))
-#else
-#define PW_MINSIZE
-#endif
-#else
-#define PW_MINSIZE
-#endif
 
 extern "C" PW_MINSIZE void plaits_voice_set_engine(void *storage, int engine)
 {

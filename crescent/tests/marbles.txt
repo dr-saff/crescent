@@ -1,9 +1,11 @@
 # MARBLES: latched keys stay lit, and DEJA VU 0% keeps the metric grid (it once parked every step on one offbeat:
 # silence below 30% GATES).
 wait 2500
+tap SEQ
+turn K4 1
+wait 30
 tap ARP
-turn PRESET 3
-wait 1200
+wait 300
 expect arp_mode 4
 expect arp_held_n 0
 expect mb_started 0

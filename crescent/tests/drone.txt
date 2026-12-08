@@ -1,8 +1,11 @@
 # DRONE: the ARP holds the newest held note (3 in POLY x3) for as long as it is latched, and a second MARBLES
 # modulator (SELECT DEST, K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH) moves its destination.
 wait 2500
+tap SEQ
+turn K4 1
+wait 30
 tap ARP
-turn PRESET 4
+turn PRESET 2
 wait 300
 expect arp_mode 5
 expect drone_dest 1

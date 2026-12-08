@@ -224,7 +224,7 @@ static int perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32
         if (patch.fx2_freeze) flags |= 0x02u;
         if (seq.running)      flags |= 0x04u;
         if (seq.recording)    flags |= 0x08u;
-        if (seq.chord_hold)   flags |= 0x10u;
+        flags |= (uint8_t)((seq.hold_mode & 3u) << 4);
 
         rep[pos++] = CAP_VER;
         cap_put_u32(rep + pos, (uint32_t)FM1B_BUILD); pos += 4u;
@@ -300,7 +300,7 @@ static int perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32
         if (req[7] < N_GLOITEM) glo_item = (int8_t)req[7];
         patch.fx_freeze  = (uint8_t)((flags & 0x01u) != 0u);
         patch.fx2_freeze = (uint8_t)((flags & 0x02u) != 0u);
-        seq.chord_hold   = (uint8_t)((flags & 0x10u) != 0u);
+        seq.hold_mode    = (uint8_t)(((flags >> 4) & 3u) % N_HOLDMODE);
         if (req[9] < N_SEQMODE) seq_set_mode(&seq, req[9]);
         if (req[10] >= 2u && req[10] <= NSTEPS) seq_set_length(&seq, req[10]);
         if (req[11] < N_SEQRATE) seq.rate = req[11];

@@ -1,10 +1,13 @@
 # LFO 5 shapes (TRI, SQUARE, WARBLY, ASR, STEPS), FREE/TRIG sync, bipolar FADE In/Out, and 35 destinations. 120 BPM.
 wait 2500
-# Disable default TURING arp so manual key presses drive clean note-on triggers for TRIG/FADE tests
+# Disable default MARBLY arp and key hold so manual key presses drive clean note-on triggers for TRIG/FADE tests
 tap ARP
-turn PRESET -3
+turn PRESET -5
 wait 30
 expect arp_mode 0
+tap SEQ
+turn K4 -1
+wait 30
 
 tap LFO
 wait 30

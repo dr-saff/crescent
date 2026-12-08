@@ -35,12 +35,13 @@ static const float SUBDIV_INV_S[N_ARPSUBDIV] = {
 ARP_MINSIZE void arp_init(arp_t *a)
 {
     int i;
-    a->mode = ARP_TURING;
+    a->mode = ARP_MARBLES;
     a->direction = ARPDIR_UP;
     a->subdiv = 2; /* 1/16 */
     a->octaves = 1;
     a->gate_len = 0.6f;
-    a->hold = 1;   /* smart hold ON by default */
+    a->pattern = 0; /* STRAIGHT */
+    a->pat_step = 0;
     a->tm_length = 8;
     a->tm_pos = 0;
     a->tm_range = 2;
@@ -56,10 +57,8 @@ ARP_MINSIZE void arp_init(arp_t *a)
     a->rt_rng = 0x52545245u; /* "RTRE", any nonzero seed */
     for (i = 0; i < RT_MAX_ACTIVE; i++) a->rt_active[i].note = NOTE_NONE;
     arp_raintree_grow(a, RT_BROAD_OAK);
-    for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
+    for (i = 0; i < ARP_MAX_HELD; i++) a->held[i] = NOTE_NONE;
     a->held_n = 0;
-    a->phys_n = 0;
-    a->hold_release_note = NOTE_NONE;
     a->step_idx = 0;
     a->sounding_note = NOTE_NONE;
     a->clock_phase = 0.0f;
@@ -72,17 +71,16 @@ ARP_MINSIZE void arp_init(arp_t *a)
     a->dr_depth = 0.3f;
 }
 
-static void drone_release(arp_t *a, voice_t v[POLY])
+static ARP_MINSIZE void drone_release(arp_t *a, voice_t v[POLY])
 {
     int i;
     for (i = 0; i < POLY; i++)
         if (a->dr_notes[i] != NOTE_NONE) { voice_note_off(v, a->dr_notes[i]); a->dr_notes[i] = NOTE_NONE; }
 }
 
-/* DRONE: the newest held notes (latched, as every algorithm but ARP's), sustained for as long as they are held:
- * up to voice_max_poly() in POLY x4, else 1. A fresh press (or the sequencer's next step) replaces them; what
- * changes is retriggered, what stays keeps sounding. Its modulator is app.c's (drone_process). Checked every
- * 32 samples (0.7 ms). */
+/* DRONE: the newest held notes (sustained for as long as they are held): up to voice_max_poly() in POLY x4,
+ * else 1. What changes is retriggered, what stays keeps sounding. Its modulator is app.c's (drone_process).
+ * Checked every 32 samples (0.7 ms). */
 static ARP_NOINLINE ARP_MINSIZE void arp_drone_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms)
 {
     int8_t want[POLY];
@@ -106,22 +104,6 @@ static ARP_NOINLINE ARP_MINSIZE void arp_drone_tick(arp_t *a, voice_t v[POLY], c
     }
 }
 
-int arp_is_holding(const arp_t *a)
-{
-    if (a->mode == ARP_MARBLES || a->mode == ARP_TURING || a->mode == ARP_RAINTREE || a->mode == ARP_DRONE)
-        return 1; /* always: a fresh press replaces the set (RAINTREE too: it rains on after release, keys lit) */
-    if (a->mode == ARP_ARPEGGIATE) return a->hold != 0;
-    return 0;
-}
-
-static ARP_MINSIZE int held_has(const arp_t *a, int8_t note)
-{
-    int i;
-    for (i = 0; i < ARP_MAX_HELD; i++)
-        if (a->held[i] == note) return 1;
-    return 0;
-}
-
 static ARP_MINSIZE void held_add(arp_t *a, int8_t note)
 {
     int i;
@@ -138,14 +120,13 @@ static ARP_MINSIZE void held_remove(arp_t *a, int8_t note)
         if (a->held[i] == note) { a->held[i] = NOTE_NONE; if (a->held_n) a->held_n--; return; }
 }
 
-void arp_held_add(arp_t *a, int8_t note)
+ARP_MINSIZE void arp_held_add(arp_t *a, int8_t note)
 {
     if (note == NOTE_NONE) return;
-    a->hold_release_note = NOTE_NONE;
     held_add(a, note);
 }
 
-void arp_held_remove(arp_t *a, int8_t note) { held_remove(a, note); }
+ARP_MINSIZE void arp_held_remove(arp_t *a, int8_t note) { held_remove(a, note); }
 
 static ARP_MINSIZE void held_clear(arp_t *a)
 {
@@ -158,7 +139,6 @@ ARP_MINSIZE void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note)
 {
     int i;
     held_remove(a, note);
-    if (a->hold_release_note == note) a->hold_release_note = NOTE_NONE;
     if (a->sounding_note == note) {
         voice_note_off(v, note);
         a->sounding_note = NOTE_NONE;
@@ -182,15 +162,12 @@ ARP_MINSIZE void arp_held_remove_note(arp_t *a, voice_t v[POLY], int8_t note)
     }
 }
 
-/* Atomically replace the arp's held pool with a sequencer step's notes (empty step clears & silences cleanly
+/* Atomically replace the arp's held pool with a note list (empty clears & silences cleanly
  * without resetting the arp's step clock/register groove across non-empty steps). */
 ARP_MINSIZE void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, int count)
 {
     int i;
     held_clear(a);
-    for (i = 0; i < ARP_MAX_HELD; i++) a->phys[i] = NOTE_NONE;
-    a->phys_n = 0;
-    a->hold_release_note = NOTE_NONE;
     for (i = 0; i < count; i++)
         if (notes[i] != NOTE_NONE) held_add(a, notes[i]);
     if (a->held_n == 0) {
@@ -210,31 +187,6 @@ ARP_MINSIZE void arp_held_set(arp_t *a, voice_t v[POLY], const int8_t *notes, in
     }
 }
 
-static ARP_MINSIZE void phys_add(arp_t *a, int8_t note)
-{
-    int i;
-    for (i = 0; i < ARP_MAX_HELD; i++)
-        if (a->phys[i] == note) return;
-    for (i = 0; i < ARP_MAX_HELD; i++)
-        if (a->phys[i] == NOTE_NONE) { a->phys[i] = note; a->phys_n++; return; }
-}
-
-static ARP_MINSIZE void phys_remove(arp_t *a, int8_t note)
-{
-    int i;
-    for (i = 0; i < ARP_MAX_HELD; i++)
-        if (a->phys[i] == note) { a->phys[i] = NOTE_NONE; if (a->phys_n) a->phys_n--; return; }
-}
-
-/* Sync held[] to match currently pressed physical/MIDI keys (used when disabling hold or switching modes). */
-static ARP_MINSIZE void held_sync_to_phys(arp_t *a)
-{
-    int i;
-    held_clear(a);
-    for (i = 0; i < ARP_MAX_HELD; i++)
-        if (a->phys[i] != NOTE_NONE) held_add(a, a->phys[i]);
-}
-
 /* held[], compacted and sorted ascending, into out[]; returns the count. */
 static ARP_MINSIZE int held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
 {
@@ -250,7 +202,7 @@ static ARP_MINSIZE int held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
     return n;
 }
 
-int arp_held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
+ARP_MINSIZE int arp_held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD])
 {
     return held_sorted(a, out);
 }
@@ -268,87 +220,12 @@ ARP_MINSIZE void arp_set_mode(arp_t *a, voice_t v[POLY], uint8_t mode)
     a->gate_open = 0;
     a->tm_tie = 0;
     a->clock_phase = 0.0f;
+    a->pat_step = 0;
     a->mb.cur_subdiv = 0;
     a->mb.cur_sub_idx = 0;
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
     a->mode = mode;
-    a->hold_release_note = NOTE_NONE;
-    /* Keep held/latched notes when switching between active Arp modes; only sync to physically held keys
-     * when turning ARP off, coming from ARP_DISABLED (so physically held keys enter the arp), or entering
-     * classic ARP with HOLD disabled. */
-    if (mode == ARP_DISABLED || prev == ARP_DISABLED || (mode == ARP_ARPEGGIATE && !a->hold))
-        held_sync_to_phys(a);
-}
-
-void arp_hold_set(arp_t *a, uint8_t on)
-{
-    a->hold = on ? 1 : 0;
-    a->hold_release_note = NOTE_NONE;
-    if (!arp_is_holding(a))
-        held_sync_to_phys(a);
-}
-
-static ARP_MINSIZE void arp_note_in_ex(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms, int allow_toggle)
-{
-    int hold_active;
-    if (a->mode == ARP_DISABLED) {
-        if (on) { phys_add(a, note); voice_note_on(v, note, 1.0f, now_ms); }
-        else { phys_remove(a, note); voice_note_off(v, note); }
-        return;
-    }
-    hold_active = arp_is_holding(a);
-    if (on) {
-        int was_empty = (a->phys_n == 0);
-        phys_add(a, note);
-        if (!hold_active) {
-            a->hold_release_note = NOTE_NONE;
-            held_add(a, note);
-            return;
-        }
-        /* Smart hold:
-         * - When all keys were up:
-         *   - If the pressed key is the ONLY currently latched note, arm hold_release_note so tapping it
-         *     alone releases it on key-up (stopping playback without stopping the sequencer), while pressing
-         *     another key before release keeps it and builds a chord.
-         *   - Otherwise, release all old latched notes first and hold the newly pressed key.
-         * - While holding another key (within the chord-entry hold): pressing a note already in the chord
-         *   deselects it; otherwise adds it. */
-        if (was_empty) {
-            if (allow_toggle && a->held_n == 1 && held_has(a, note)) {
-                a->hold_release_note = note;
-            } else {
-                a->hold_release_note = NOTE_NONE;
-                held_clear(a);
-                held_add(a, note);
-            }
-        } else {
-            a->hold_release_note = NOTE_NONE;
-            if (allow_toggle && held_has(a, note))
-                held_remove(a, note);
-            else
-                held_add(a, note);
-        }
-    } else {
-        phys_remove(a, note);
-        if (!hold_active) {
-            a->hold_release_note = NOTE_NONE;
-            held_remove(a, note);
-        } else if (a->hold_release_note == note && a->phys_n == 0) {
-            a->hold_release_note = NOTE_NONE;
-            held_clear(a);
-        }
-    }
-}
-
-void arp_note_in(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
-{
-    arp_note_in_ex(a, v, note, on, now_ms, 0);
-}
-
-void arp_note_key(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
-{
-    arp_note_in_ex(a, v, note, on, now_ms, 1);
 }
 
 ARP_MINSIZE void arp_panic(arp_t *a, voice_t v[POLY])
@@ -359,19 +236,52 @@ ARP_MINSIZE void arp_panic(arp_t *a, voice_t v[POLY])
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
     for (i = 0; i < RT_MAX_BRANCHES; i++) a->rt_branches[i].excitation = 0.0f;
     drone_release(a, v);
-    for (i = 0; i < ARP_MAX_HELD; i++) { a->held[i] = NOTE_NONE; a->phys[i] = NOTE_NONE; }
+    for (i = 0; i < ARP_MAX_HELD; i++) a->held[i] = NOTE_NONE;
     a->held_n = 0;
-    a->phys_n = 0;
-    a->hold_release_note = NOTE_NONE;
     a->gate_open = 0;
     a->tm_tie = 0;
     a->clock_phase = 0.0f;
+    a->pat_step = 0;
+    a->step_idx = 0;
     a->mb.cur_subdiv = 0;
     a->mb.cur_sub_idx = 0;
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
     a->mb.hit_note = NOTE_NONE;
     for (i = 0; i < MARBLES_HIT_HIST; i++) { a->mb.hit_notes[i] = NOTE_NONE; a->mb.hit_times[i] = 0u; }
+}
+
+/* OP-1 style rhythmic patterns for ARP_ARPEGGIATE (bit i = gate hit on step i, 0 = rest). */
+const char *const ARP_PAT_NAMES[N_ARPPAT] = {
+    "STRAIGHT", "GALLOP", "OFFBEAT", "TRESILLO",
+    "SYNCOP",   "DOTTED", "PULSE 3", "CLAVE",
+    "BOSSA",    "SKIP",   "DOUBLE",  "TRIPLET",
+    "STUTTER",  "EUCLID 5","EUCLID 7","EUCLID 11"
+};
+typedef struct { uint16_t mask; uint8_t len; } arp_pat_t;
+static const arp_pat_t ARP_PATS[N_ARPPAT] = {
+    {0xFFFFu, 16}, /* 0  STRAIGHT  : XXXXXXXXXXXXXXXX */
+    {0xDDDDu, 16}, /* 1  GALLOP    : X.XXX.XXX.XXX.XX */
+    {0xAAAAu, 16}, /* 2  OFFBEAT   : .X.X.X.X.X.X.X.X */
+    {0x4949u, 16}, /* 3  TRESILLO  : X..X..X.X..X..X. */
+    {0x25A5u, 16}, /* 4  SYNCOP    : X.X..X.XX.X..X.. */
+    {0x1249u, 16}, /* 5  DOTTED    : X..X..X..X..X... */
+    {0x36DBu, 16}, /* 6  PULSE 3   : XX.XX.XX.XX.XX.. */
+    {0x1449u, 16}, /* 7  CLAVE     : X..X..X...X.X... */
+    {0x2449u, 16}, /* 8  BOSSA     : X..X..X...X..X.. */
+    {0x7777u, 16}, /* 9  SKIP      : XXX.XXX.XXX.XXX. */
+    {0x3333u, 16}, /* 10 DOUBLE    : XX..XX..XX..XX.. */
+    {0x05D7u, 12}, /* 11 TRIPLET   : XXX.X.XXX.X.     */
+    {0xB5EDu, 16}, /* 12 STUTTER   : X.XX.XXXX.X.XX.X */
+    {0x2529u, 16}, /* 13 EUCLID 5  : X..X.X..X.X..X.. */
+    {0x6AA5u, 16}, /* 14 EUCLID 7  : X.X..X.X.X.X.XX. */
+    {0xDBB7u, 16}, /* 15 EUCLID 11 : XXX.XX.XX.XXX.XX */
+};
+ARP_MINSIZE uint8_t arp_pat_len(uint8_t pat) { return ARP_PATS[pat % N_ARPPAT].len; }
+ARP_MINSIZE uint8_t arp_pat_bit(uint8_t pat, uint8_t step)
+{
+    const arp_pat_t *p = &ARP_PATS[pat % N_ARPPAT];
+    return (uint8_t)((p->mask >> (step % p->len)) & 1u);
 }
 
 /* ------------------------------------------------------------- raintree --- */
@@ -1077,7 +987,7 @@ static uint64_t tm_rot(uint64_t reg, uint8_t len, uint8_t by)
  * RANGE octaves of the held notes (its CV output and SCALE knob); two other reads of the same register, locked
  * and evolving with it, give each note an accent (one bit, ACCENT = depth) and a tie (three bits against LEGATO:
  * a tied note holds, through rests, until the next note glides from it without a new attack). */
-static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
+static ARP_MINSIZE void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
 {
     int8_t sorted[ARP_MAX_HELD];
     int n = held_sorted(a, sorted);
@@ -1145,7 +1055,7 @@ static void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mo
     a->tm_tie = (uint8_t)(tie_v < eff_legato);
 }
 
-static int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n, const mod_t *mod)
+static ARP_MINSIZE int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n, const mod_t *mod)
 {
     uint8_t step;
     int idx, dir, octs, note_i;
@@ -1182,6 +1092,8 @@ ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, ui
         }
         a->gate_open = 0;
         a->tm_tie = 0;
+        a->pat_step = 0;
+        a->step_idx = 0;
         a->clock_phase = 1.0f; /* first key press fires immediately on the downbeat */
         return;
     }
@@ -1202,13 +1114,20 @@ ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, ui
         if (a->sounding_note != NOTE_NONE) { voice_note_off(v, a->sounding_note); a->sounding_note = NOTE_NONE; a->gate_open = 0; }
 
         if (a->mode == ARP_ARPEGGIATE) {
-            int8_t sorted[ARP_MAX_HELD];
-            int n = held_sorted(a, sorted);
-            int8_t note = pick_arp_note(a, sorted, n, mod);
-            if (note != NOTE_NONE) {
-                voice_note_on(v, note, 1.0f, now_ms);
-                a->sounding_note = note;
-                a->gate_open = 1;
+            uint8_t eff_pat = (uint8_t)arp_mod_step((int)a->pattern, mod ? mod_at(mod, LFODEST_ARPKS) : 0.0f,
+                                                    6.0f, 0, N_ARPPAT - 1);
+            uint8_t plen = arp_pat_len(eff_pat);
+            uint8_t cur_ps = (uint8_t)(a->pat_step % plen);
+            a->pat_step = (uint8_t)((cur_ps + 1u) % plen);
+            if (arp_pat_bit(eff_pat, cur_ps)) {
+                int8_t sorted[ARP_MAX_HELD];
+                int n = held_sorted(a, sorted);
+                int8_t note = pick_arp_note(a, sorted, n, mod);
+                if (note != NOTE_NONE) {
+                    voice_note_on(v, note, 1.0f, now_ms);
+                    a->sounding_note = note;
+                    a->gate_open = 1;
+                }
             }
         }
     }

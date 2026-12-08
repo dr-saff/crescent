@@ -51,6 +51,7 @@ enum {
     PTAG_FX_ROUTE       = 0x21,
     PTAG_LFO_SYNC       = 0x22,
     PTAG_LFO_SYNC_DIV   = 0x23,
+    PTAG_ARP_PATTERN    = 0x24,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -248,11 +249,12 @@ static void arp_saved_defaults(arp_saved_t *s)
     uint32_t rng = 1u;
     for (i = 0; i < sizeof *s; i++) ((uint8_t *)s)[i] = 0;
     s->magic = ARP_SAVED_MAGIC;
-    s->mode = ARP_TURING;
+    s->mode = ARP_MARBLES;
     s->direction = ARPDIR_UP;
     s->subdiv = 2u;
     s->octaves = 1u;
-    s->hold = 1u;
+    s->hold = HOLD_NOTE;
+    s->pattern = 0u;
     s->gate_len = 0.6f;
     s->tm_length = 8u;
     s->tm_range = 2u;
@@ -330,6 +332,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_FX_ROUTE,      fx_route),
     PD_P(PTAG_LFO_SYNC,      lfo_sync),
     PD_P(PTAG_LFO_SYNC_DIV,  lfo_sync_div),
+    PD_A(PTAG_ARP_PATTERN,   pattern),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),

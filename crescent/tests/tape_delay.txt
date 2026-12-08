@@ -2,11 +2,14 @@
 # bounded self-oscillation at 110% feedback, dual-slot support, and SAVE+reboot persistence.
 wait 2200
 
-# Turn off default TURING arp so manual notes cleanly excite the tape loop
+# Turn off default MARBLY arp and key hold so manual notes cleanly excite the tape loop
 tap ARP
-turn PRESET -3
+turn PRESET -5
 wait 30
 expect arp_mode 0
+tap SEQ
+turn K4 -1
+wait 30
 
 # Open FX1 (default FX_GRAIN_CLOUD at pos 2) and scroll to FX_TAPE_DELAY (pos 8 -> +7 clicks incl peek)
 tap FX
