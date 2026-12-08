@@ -4894,12 +4894,16 @@ static void draw_sel_screen(void)
     } else {
         title(OSC_NAMES[patch.osc_algo]);
     }
-    /* SIX-OP 1/2/3: display the real 10-char DX7 patch name from Flash right under the title */
+    /* SIX-OP 1/2/3: display the real 10-char DX7 patch name under the title & active constellation at top-left */
     if (eff_plaits >= OSC_PLAITS_SIX_OP_1 && eff_plaits <= OSC_PLAITS_SIX_OP_3 && osc_is_plaits(patch.osc_algo)) {
         char dx[12];
+        int bank = eff_plaits - OSC_PLAITS_SIX_OP_1;
         float eff_h = fm_clampf(patch.osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
-        plaits_sixop_patch_name(eff_plaits - OSC_PLAITS_SIX_OP_1, eff_h, dx);
+        uint32_t now_ms = plat_ms();
+        plaits_sixop_patch_name(bank, eff_h, dx);
         if (dx[0]) cv_text(232 - text_w(&FONT_XS, dx), 22, &FONT_XS, dx, CR_WHITE);
+        if (patch.sel_viz == 0u && !ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms))
+            cv_text(8, 6, &FONT_XS, pv_sixop_const_name(bank, eff_h), C_DIM);
     }
     for (i = 0; i < 4; i++)
         if (SEL_K_LABELS[patch.osc_algo][i][0]) {
