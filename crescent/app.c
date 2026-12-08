@@ -2095,7 +2095,6 @@ static void input(void)
             else if (ao == 2) oct_lit = ob;
             else { if (((now / 180u) & 1u) == 0u) oct_lit = ob; else oct_mid = ob; }
         }
-        uint32_t save_mid = (screen != SCR_PRESET && patch_dirty && ((now % 1400u) < 700u)) ? (1u << B_SAVE) : 0u;
         int rec_active = (seq.mode == SEQ_STEP && seq.recording);
         int editing_other_step = rec_active && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
         int hold_leds = rec_active || (seq.mode == SEQ_STEP) || (seq.hold_mode != HOLD_OFF);
@@ -2125,7 +2124,7 @@ static void input(void)
         arp_led_prev = arp_keys;
         key_leds = (base_keys & ~arp_mid) | arp_lit;
         plat_lights(lit_btn, key_leds, dim_btn, 0u, 2);
-        plat_lights_mid(save_mid | oct_mid, arp_mid);
+        plat_lights_mid(oct_mid, arp_mid);
 #ifdef PLAT_HOST
         dbg_lit_btn = lit_btn;
         dbg_dim_btn = dim_btn;
