@@ -1274,27 +1274,19 @@ static void pv_bass_dr(const pv_ctx_t *p)
         pv_blur_poly_ex(rimX, rimY, N_RIM, 1, p->t, fuzz, layers, grn, hot, 0);
     }
 
-    /* 2. Opaque cylinder silhouette (pure black hidden-line occlusion, no feet) */
+    /* 2. Opaque wood cylinder silhouette (pure black hidden-line occlusion, Modal-style circumferential ribs) */
     silCol = p->hit > 0.42f ? PV_Y : PV_YD;
     rimCol = (p->hit > 0.30f || p->k1 > 0.78f) ? PV_W_C
            : ((p->k4 > 0.35f && p->hit > 0.15f) ? PV_G : PV_Y);
     pv_fill_poly(silX, silY, N_BACK + 3, PV_BG, PV_BG);
     pv_poly(backX, backY, N_BACK + 1, silCol, 0);
-    pv_poly_off(backX + 1, backY + 1, N_BACK - 1, 5, 0, p->hit > 0.20f ? PV_YD : PV_D, 0);
+    for (i = 1; i <= 3; i++) {
+        int32_t dx = pv_irnd(depth * ((float)i * 0.25f));
+        uint16_t ribCol = (p->hit > 0.45f && i == 3) ? PV_Y : (p->hit > 0.20f ? PV_YD : PV_D);
+        pv_poly_off(backX, backY, N_BACK + 1, dx, 0, ribCol, 0);
+    }
     pv_line(topSX[0], topSY[0], topSX[1], topSY[1], silCol);
     pv_line(botSX[0], botSY[0], botSX[1], botSY[1], silCol);
-
-    /* Longitudinal tension rods & cylindrical lugs following the curved shell wall */
-    for (i = -2; i <= 2; i++) {
-        float a = FM_PI + (float)i * 0.44f;
-        float ly = cy + pv_sin(a) * ry;
-        float xC = pv_cos(a) * rx;
-        float xStart = bx + xC + 5.0f, xEnd = fx + xC - 2.0f;
-        uint16_t rodCol = (i == 0) ? (p->hit > 0.45f ? PV_Y : PV_GR) : (p->hit > 0.45f ? PV_Y : PV_YD);
-        pv_linef(xStart, ly, xEnd, ly, rodCol);
-        pv_rect(pv_irnd(xStart + 2.0f), pv_irnd(ly) - 2, 5, 4, PV_D);
-        pv_rect(pv_irnd(xEnd - 8.0f), pv_irnd(ly) - 2, 6, 4, PV_GR);
-    }
 
     /* 3. Front drum hoop & crisp opaque dark batter skin with Modal A strike highlight */
     pv_poly(rimX, rimY, N_RIM, rimCol, 1);
@@ -1302,10 +1294,6 @@ static void pv_bass_dr(const pv_ctx_t *p)
     pv_ell(fx, cy, rx, ry, rimCol, 0);
     if (p->hit > 0.52f)
         pv_ell(fx, cy, rx * 0.94f, ry * 0.94f, p->k4 > 0.35f ? PV_G : PV_Y, 0);
-    for (i = 0; i < 8; i++) {
-        float a = (float)i * (FM_PI * 0.25f);
-        pv_circ(fx + pv_cos(a) * (rx + 1.0f), cy + pv_sin(a) * (ry + 1.0f), 1.8f, PV_W_C, 1);
-    }
     /* Concentric head resonance waves strictly contained within the front skin (<= 0.84 * r) */
     {
         float baseSc = 0.24f + p->k1 * 0.24f;
