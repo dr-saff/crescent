@@ -3382,14 +3382,28 @@ static void draw_turing_grid(void)
         const int32_t y0 = (gy0 + gy1) / 2 - gh / 2;
         int running = arp.held_n > 0;
         int head = pos % L;
+        int32_t d = (cell >= 18) ? 2 : 1; /* subtle 1-2px extruded tile thickness */
         for (j = 0; j < L; j++) {
             int32_t x = x0 + (j % cols) * (cell + gap), y = y0 + (j / cols) * (cell + gap);
             int k = (((int)pos - j) % L + L) % L;
             int bit = (int)((reg >> k) & 1ULL);
             int active = running && j == head;
-            if (bit) cv_rect(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW);
-            else outline(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW_DIM);
-            if (active && !bit && cell >= 6) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
+            if (bit) {
+                uint16_t face = active ? CR_GREEN : CR_YELLOW;
+                uint16_t hi   = active ? CR_WHITE : RGB(255, 224, 128);
+                uint16_t side = active ? CR_GREEN_DIM : CR_YELLOW_DIM;
+                cv_rect(x, y, cell, cell, face);
+                cv_rect(x, y, cell, 1, hi);                /* top bevel highlight */
+                cv_rect(x, y, 1, cell, hi);                /* left bevel highlight */
+                cv_rect(x + 1, y + cell, cell, d, side);   /* subtle 3D bottom tile edge */
+                cv_rect(x + cell, y + 1, d, cell + d - 1, side); /* subtle 3D right tile edge */
+            } else {
+                uint16_t side = active ? CR_GREEN_DIM : C_LINE;
+                outline(x, y, cell, cell, active ? CR_GREEN : CR_YELLOW_DIM);
+                cv_rect(x + 1, y + cell, cell, 1, side);   /* faint recessed bottom edge */
+                cv_rect(x + cell, y + 1, 1, cell, side);   /* faint recessed right edge */
+                if (active && cell >= 6) outline(x + 1, y + 1, cell - 2, cell - 2, CR_GREEN);
+            }
         }
     }
 }
