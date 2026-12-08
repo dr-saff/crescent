@@ -1584,21 +1584,21 @@ static void pv_bass_dr(const pv_ctx_t *p)
 }
 
 /* ===================================================== 13. PLAITY SNARE === */
-/* Real 3D Solid Beaded Snare Drum: flanged 3D counterhoops, horizontal shell bead, 6 perspective
- * turret lugs & tension rods, Modal A pure ghost blur, underside snare wires & note-triggered waves. */
+/* Sleek Transparent 3D Acrylic Snare Drum: flanged 3D counterhoops, clear shell showing the 10-wire
+ * coiled snare bed & brass end-plate attachments inside, sculpted throw-off strainer, Modal A pure
+ * ghost blur, and note-triggered batter-head ripple waves. */
 static void pv_snare(const pv_ctx_t *p)
 {
     enum { N_RIM = 32, N_HALF = 16 };
-    float rx = 68.0f, ry = 19.0f;
-    float depth = 30.0f + p->k1 * 18.0f;
-    float topY = PV_CY - depth * 0.5f - 4.0f, botY = topY + depth;
+    float rx = 68.0f, ry = 20.0f;
+    float depth = 36.0f + p->k1 * 18.0f;
+    float topY = PV_CY - depth * 0.5f - 2.0f, botY = topY + depth;
     float midY = (topY + botY) * 0.5f;
     float la = -0.85f + p->k3 * 1.15f;
     float wireBuzz = (p->k3 > 0.05f) ? ((0.9f + p->k3 * 4.5f) * (0.35f + p->hit * 1.35f)) : 0.0f;
     float fuzz = p->hit * (2.6f + p->k2 * 1.8f);
-    int32_t it = pv_irnd(topY), ib = pv_irnd(botY);
+    int32_t it = pv_irnd(topY), ib = pv_irnd(botY), im = pv_irnd(midY);
     int16_t topX[N_RIM], topYpts[N_RIM], botFX[N_HALF + 1], botFY[N_HALF + 1];
-    int16_t shellX[N_HALF + 3], shellY[N_HALF + 3];
     int16_t sLX[2] = {52, 52}, sLY[2], sRX[2] = {188, 188}, sRY[2];
     uint16_t rimCol, silCol;
     int w, i, nRings;
@@ -1612,42 +1612,11 @@ static void pv_snare(const pv_ctx_t *p)
     }
     for (i = 0; i <= N_HALF; i++) {
         float a = (float)i * (FM_PI / (float)N_HALF);
-        botFX[i] = shellX[i] = (int16_t)pv_irnd(PV_CX + pv_cos(a) * rx);
-        botFY[i] = shellY[i] = (int16_t)pv_irnd(botY + pv_sin(a) * ry);
-    }
-    shellX[N_HALF + 1] = 52;  shellY[N_HALF + 1] = (int16_t)it;
-    shellX[N_HALF + 2] = 188; shellY[N_HALF + 2] = (int16_t)it;
-
-    /* 1. Underside vibrating coiled snare wire bed peeking cleanly beneath the resonant head */
-    {
-        int16_t xs[21];
-        float envW[21], coil[21];
-        float coilAmp = 0.55f + p->k3 * 0.50f;
-        for (i = 0; i <= 20; i++) {
-            float u = (float)i * 0.05f;
-            xs[i] = (int16_t)pv_irnd(78.0f + u * 84.0f);
-            envW[i] = pv_sin(u * FM_PI) * wireBuzz;
-            coil[i] = pv_sin(u * FM_TWO_PI * 10.0f) * coilAmp;
-        }
-        for (w = 0; w < 6; w++) {
-            float wy = botY + ry - 1.5f + (float)w * 1.45f;
-            int16_t ys[21], gy[21];
-            uint16_t wCol = (p->k3 < 0.08f) ? PV_D
-                          : ((p->k4 > 0.35f && (w == 2 || w == 3)) ? PV_G
-                          : ((p->hit > 0.30f || (p->k3 > 0.70f && (w & 1) == 0)) ? PV_W_C : (p->k3 > 0.35f ? PV_Y : PV_YD)));
-            float wPh = p->t * (38.0f + (float)w * 4.5f) + (float)w * 1.3f;
-            float wStep = FM_TWO_PI * (1.0f + p->k3 * 2.5f) * 0.05f;
-            for (i = 0; i <= 20; i++) {
-                float vib = pv_sin(wPh + (float)i * wStep) * envW[i];
-                ys[i] = (int16_t)pv_irnd(wy + coil[i] + vib);
-                gy[i] = (int16_t)pv_irnd(wy + coil[i] - vib * 0.85f);
-            }
-            if (wireBuzz > 1.2f) pv_poly(xs, gy, 21, PV_YF, 0);
-            pv_poly(xs, ys, 21, wCol, 0);
-        }
+        botFX[i] = (int16_t)pv_irnd(PV_CX + pv_cos(a) * rx);
+        botFY[i] = (int16_t)pv_irnd(botY + pv_sin(a) * ry);
     }
 
-    /* 2. Modal A Pure Ghost Blur (zero particles) behind hoop & shell on strike */
+    /* 1. Modal A Pure Ghost Blur (zero particles) behind hoop & transparent shell on strike */
     if (fuzz > 0.35f) {
         int layers = p->hit > 0.25f ? 3 : 2;
         int grn = (p->k4 > 0.35f), hot = (p->hit > 0.30f);
@@ -1657,37 +1626,57 @@ static void pv_snare(const pv_ctx_t *p)
         pv_blur_poly_ex(topX, topYpts, N_RIM, 1, p->t, fuzz, layers, grn, hot, 0);
     }
 
-    /* 3. Opaque 3D cylindrical snare shell + horizontal center bead + flanged bottom counterhoop */
+    /* 2. Mostly transparent 3D cylinder: faint rear bottom ellipse + subtle acrylic specular lines */
     silCol = p->hit > 0.40f ? PV_Y : PV_GR;
     rimCol = (p->hit > 0.30f) ? PV_W_C : ((p->k4 > 0.35f && p->hit > 0.15f) ? PV_G : PV_Y);
-    pv_fill_poly(shellX, shellY, N_HALF + 3, PV_BG, PV_BG);
-    /* Horizontal spun-brass center shell bead & subtle upper/lower shell reflection arcs */
-    pv_poly_off(botFX, botFY, N_HALF + 1, 0, pv_irnd(midY - botY), p->hit > 0.35f ? PV_Y : PV_YD, 0);
-    pv_poly_off(botFX, botFY, N_HALF + 1, 0, pv_irnd(midY - botY) + 1, PV_YF, 0);
-    /* Flanged bottom counterhoop (double lip) */
+    pv_ell(PV_CX, botY, rx, ry, PV_L, 0);
+    pv_line(56, it + 4, 56, ib - 2, PV_L);
+    pv_line(184, it + 4, 184, ib - 2, PV_L);
+
+    /* 3. Coiled snare wire bed & twin brass end-plate attachments visible inside the clear shell */
+    {
+        int16_t xs[25];
+        float envW[25], coil[25];
+        float coilAmp = 0.55f + p->k3 * 0.55f;
+        /* Snare attachment ribbons linking brass end-plates to the left butt plate & right strainer */
+        pv_line(52, ib - 3, 66, ib - 3, PV_YD); pv_line(52, ib + 3, 66, ib + 3, PV_YD);
+        pv_line(174, ib - 3, 188, ib - 3, PV_YD); pv_line(174, ib + 3, 188, ib + 3, PV_YD);
+        pv_fillbox(66, ib - 8, 7, 16, PV_YD, PV_Y);
+        pv_fillbox(167, ib - 8, 7, 16, PV_YD, PV_Y);
+        for (i = 0; i <= 24; i++) {
+            float u = (float)i * (1.0f / 24.0f);
+            xs[i] = (int16_t)pv_irnd(73.0f + u * 94.0f);
+            envW[i] = pv_sin(u * FM_PI) * wireBuzz;
+            coil[i] = pv_sin(u * FM_TWO_PI * 12.0f) * coilAmp;
+        }
+        for (w = 0; w < 10; w++) {
+            float wy = botY - 7.0f + (float)w * 1.55f;
+            int16_t ys[25], gy[25];
+            uint16_t wCol = (p->k3 < 0.08f) ? PV_D
+                          : ((p->k4 > 0.35f && (w == 4 || w == 5)) ? PV_G
+                          : ((p->hit > 0.30f || (p->k3 > 0.70f && (w & 1) == 0)) ? PV_W_C : (p->k3 > 0.35f ? PV_Y : PV_YD)));
+            float wPh = p->t * (36.0f + (float)w * 4.3f) + (float)w * 1.3f;
+            float wStep = FM_TWO_PI * (1.0f + p->k3 * 2.5f) * (1.0f / 24.0f);
+            for (i = 0; i <= 24; i++) {
+                float vib = pv_sin(wPh + (float)i * wStep) * envW[i];
+                ys[i] = (int16_t)pv_irnd(wy + coil[i] + vib);
+                gy[i] = (int16_t)pv_irnd(wy + coil[i] - vib * 0.85f);
+            }
+            if (wireBuzz > 1.2f) pv_poly(xs, gy, 25, PV_YF, 0);
+            pv_poly(xs, ys, 25, wCol, 0);
+        }
+    }
+
+    /* 4. Crisp front cylinder walls + flanged bottom counterhoop (double lip) */
     pv_poly_off(botFX, botFY, N_HALF + 1, 0, -4, PV_D, 0);
     pv_poly(botFX, botFY, N_HALF + 1, silCol, 0);
     pv_line(52, it, 52, ib, silCol);
     pv_line(188, it, 188, ib, silCol);
 
-    /* 4. 6 perspective turret lugs & chrome tension rods spaced naturally around the 3D shell */
-    for (i = 0; i < 6; i++) {
-        float a = 0.24f + (float)i * ((FM_PI - 0.48f) * 0.2f);
-        float ca = pv_cos(a), sa = pv_sin(a);
-        int32_t lx = pv_irnd(PV_CX + ca * (rx - 1.5f));
-        int32_t lyT = pv_irnd(topY + sa * ry);
-        int32_t lyB = pv_irnd(botY + sa * ry);
-        int32_t lyM = (lyT + lyB) / 2;
-        uint16_t rodCol = (sa > 0.72f) ? PV_GR : PV_D;
-        uint16_t lugCol = (sa > 0.72f) ? (p->hit > 0.35f ? PV_W_C : PV_Y) : PV_YD;
-        pv_line(lx, lyT + 2, lx, lyB - 2, rodCol);
-        pv_fillbox(lx - 2, lyM - 4, 5, 9, PV_BG, lugCol);
-        pv_pset(lx, lyM, PV_W_C);
-    }
-
-    /* 5. Sculpted side throw-off strainer & lever */
-    pv_fillbox(187, pv_irnd(midY) - 9, 6, 18, PV_BG, PV_Y);
-    pv_line(190, pv_irnd(midY) - 7, 190, pv_irnd(midY) + 7, PV_YD);
+    /* 5. Left butt plate + sculpted side throw-off strainer & lever */
+    pv_fillbox(48, im - 6, 4, 12, PV_BG, PV_YD);
+    pv_fillbox(187, im - 9, 6, 18, PV_BG, PV_Y);
+    pv_line(190, im - 7, 190, im + 7, PV_YD);
     pv_linef(193.0f, midY, 193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, PV_W_C);
     pv_circ(193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, 1.4f, PV_Y, 1);
 
