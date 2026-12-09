@@ -44,7 +44,7 @@ and listing on FM-1 firmware hubs.
 
 ## Known / Tabled Issues
 
-- *(None currently tabled — Sampler multi-zone & portamento keyzone bugfix landed in `114eeb0`.)*
+- **Power-on speaker clicks (Expected hardware behavior — won't fix):** Two brief clicks are heard on startup: (1) immediately when the power switch energises the Class-D speaker amp, and (2) ~0.4–0.5 s later when `audio_init()` (`device/main_fm1.c` → `fm1_audio_init_checked()` in `bsp/boards/fm1/fm1_audio.h`) starts `MCLK`/`BCLK`/`LRCK` after the ~320 ms LCD reset, waking the external I2S DAC and charging its analog output bias (VCOM). Crescent's DMA buffer is exact digital zero throughout boot, and FM-1 has no MCU-controlled speaker-amp mute/shutdown GPIO (`PC6` is strictly the I2S data line per `bsp/docs/BOARD_IO.md`). Documented in `crescent/docs/MANUAL.md` as expected and not meant to be remediated.
 
 ---
 

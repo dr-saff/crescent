@@ -129,6 +129,12 @@ Hold **`SAVE`** (`≥ 450 ms`) from any screen to open the **`PRESETS`** browser
 
 ---
 
+## Hardware Notes
+
+- **Power-On Speaker Clicks (Expected):** Hearing two brief clicks through the internal speaker when switching the FM-1 on — one immediately at the power switch and a second a fraction of a second later — is normal FM-1 hardware behavior and is not meant to be remediated. The first click is the speaker amplifier powering up on the supply rail, and the second is the external I2S DAC waking from power-down and biasing its analog output when I2S clocks start (Crescent streams pure digital silence throughout boot, and the FM-1 board has no software-controlled speaker-amp mute pin).
+
+---
+
 ## Rescue Mode
 
 If an update ever fails or locks up, **hold `OCT-` while switching the FM-1 on** to boot into update-only mode,
