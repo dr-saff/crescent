@@ -443,26 +443,32 @@ ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
     }
 
     n_branches = n_nodes - 1;
-    for (i = 1; i < n_nodes; i++) {
-        rt_branch_t *b = &a->rt_branches[i - 1];
-        int p = rt_parent[i];
-        b->x0 = rt_nx[p]; b->y0 = rt_ny[p]; b->x1 = rt_nx[i]; b->y1 = rt_ny[i];
-        b->x_pos = (b->x0 + b->x1) * 0.5f; b->y_pos = (b->y0 + b->y1) * 0.5f;
-        if (b->y_pos < ylo) ylo = b->y_pos;
-        if (b->y_pos > yhi) yhi = b->y_pos;
-        b->excitation = 0.0f;
-        a->rt_branch_parent[i - 1] = (int16_t)(p - 1);
-    }
-    if (n_branches <= 0) { ylo = 0.0f; yhi = 1.0f; }
-
-    /* pipe model thickness, tips to root: r_parent^n = sum(r_child^n), n = 2.2 (section 3). Every child has a
-     * strictly greater node index than its parent (by construction, above), so one descending pass visits
-     * every child before its parent and the accumulation is exact in one sweep. */
     {
         static float rp[RT_MAX_NODES];
         static uint8_t has_child[RT_MAX_NODES];
         float max_r = 0.0f, inv_max_r;
         const float inv_n_exp = 1.0f / 2.2f;
+        rp[0] = 0.0f;
+        for (i = 1; i < n_nodes; i++) {
+            rt_branch_t *b = &a->rt_branches[i - 1];
+            int p = rt_parent[i];
+            float dx = rt_nx[i] - rt_nx[p], dy = rt_ny[i] - rt_ny[p];
+            float seg = fm_sqrtf(dx * dx + dy * dy);
+            b->x0 = rt_nx[p]; b->y0 = rt_ny[p]; b->x1 = rt_nx[i]; b->y1 = rt_ny[i];
+            b->x_pos = (b->x0 + b->x1) * 0.5f;
+            /* Geodesic branch distance from root along the tree (follows hanging willow curtains naturally) */
+            b->y_pos = rp[p] + seg * 0.5f;
+            rp[i] = rp[p] + seg;
+            if (b->y_pos < ylo) ylo = b->y_pos;
+            if (b->y_pos > yhi) yhi = b->y_pos;
+            b->excitation = 0.0f;
+            a->rt_branch_parent[i - 1] = (int16_t)(p - 1);
+        }
+        if (n_branches <= 0) { ylo = 0.0f; yhi = 1.0f; }
+
+        /* pipe model thickness, tips to root: r_parent^n = sum(r_child^n), n = 2.2 (section 3). Every child has a
+         * strictly greater node index than its parent (by construction, above), so one descending pass visits
+         * every child before its parent and the accumulation is exact in one sweep. */
         for (i = 0; i < n_nodes; i++) { rp[i] = 0.0f; has_child[i] = 0; }
         for (i = 1; i < n_nodes; i++) has_child[rt_parent[i]] = 1;
         for (i = 1; i < n_nodes; i++) if (!has_child[i]) rp[i] = 1.0f; /* a tip's own base radius^n */
@@ -691,21 +697,21 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
         next_dt = (0.55f / speed_hz) + 0.55f * base_dt;
         if (a->rt_branches[chosen].y_pos > y_lo + zspan * 0.86f) next_dt *= 1.55f;
     } else if (topo == RT_WEEPING_WILLOW) {
-        /* WEEPING WILLOW: downward cascades dripping along hanging curtains inside the active band */
+        /* WEEPING WILLOW: cascades dripping outward along hanging curtains inside the active band */
         int cur = a->rt_cursor;
         if (cur < 0 || cur >= live || a->rt_burst_rem == 0 ||
-            a->rt_branches[cur].y_pos < y_lo + zspan * 0.14f || a->rt_branches[cur].y_pos > y_hi) {
-            chosen = rt_pick_range(a, live, y_lo + zspan * 0.68f, y_hi, y_lo, y_hi, y_target, -1);
+            a->rt_branches[cur].y_pos > y_lo + zspan * 0.86f || a->rt_branches[cur].y_pos < y_lo) {
+            chosen = rt_pick_range(a, live, y_lo, y_lo + zspan * 0.32f, y_lo, y_hi, y_target, -1);
             a->rt_burst_rem = (uint8_t)(3 + (int)(rt_randf(&a->rt_rng) * 3.9f));
             next_dt = base_dt * 0.62f;
         } else {
-            /* Drip down to a lower in-band branch on the same hanging curtain side */
+            /* Drip outward to a further in-band branch on the same hanging curtain side */
             float cx = a->rt_branches[cur].x_pos, cy = a->rt_branches[cur].y_pos;
             float best_score = 1e9f;
             int best = -1;
             for (i = 0; i < live; i++) {
                 float y = a->rt_branches[i].y_pos;
-                float dy = cy - y;
+                float dy = y - cy;
                 if (y >= y_lo && y <= y_hi && dy > zspan * 0.04f && dy < zspan * 0.34f) {
                     float dx = fm_fabsf(a->rt_branches[i].x_pos - cx);
                     float score = dx * 2.4f + dy + rt_randf(&a->rt_rng) * 0.14f;

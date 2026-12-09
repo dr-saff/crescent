@@ -3327,9 +3327,8 @@ static void draw_raintree(void)
 {
     static float rt_buf[RT_MAX_BRANCHES]; /* holds cum_ang during draw pass, then rt_prop during decay pass */
     static float rt_tip_x[RT_MAX_BRANCHES], rt_tip_y[RT_MAX_BRANCHES];
-    const int is_scrub = (arp.rt_topology % N_RT_TOPOLOGY) == RT_DESERT_SCRUB;
-    const float root_x = 120.0f, root_y = is_scrub ? 158.0f : 203.0f;
-    const float room_x = 104.0f, room_y = is_scrub ? 120.0f : 165.0f; /* trunks rise between knobs; low scrub sits above */
+    const float root_x = 120.0f, root_y = 158.0f;
+    const float room_x = 104.0f, room_y = 128.0f; /* all 6 topologies start cleanly right above the knobs */
     float max_y = 0.05f, max_x = 0.05f, scale, dt;
     float eff_centre = fm_clampf(arp.rt_centre + mod_now(LFODEST_ARPK2), 0.0f, 1.0f);
     float eff_spread = fm_clampf(arp.rt_spread + mod_now(LFODEST_ARPK3), 0.0f, 1.0f);
@@ -3377,7 +3376,7 @@ static void draw_raintree(void)
         }
     }
 
-    /* Pass 2: Step damped spring oscillators & draw connected kinematic tree (no blur, halfway green highlight) */
+    /* Pass 2: Step damped spring oscillators & draw connected kinematic tree with subtle 3D bark bevel */
     for (i = 0; i < n_live; i++) {
         rt_branch_t *b = &arp.rt_branches[i];
         int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
@@ -3388,7 +3387,8 @@ static void draw_raintree(void)
         float parent_ang, local_scale, ang, sx0, sy0, sx1, sy1, dx, dy, ca, sa;
         float exc = b->excitation;
         int in_zone = (b->y_pos >= z_lo && b->y_pos <= z_hi);
-        uint16_t color;
+        int32_t ix0, iy0, ix1, iy1;
+        uint16_t color, sh_col;
 
         rt_vel[i] += acc * dt;
         rt_ang[i] = fm_clampf(rt_ang[i] + rt_vel[i] * dt, -0.26f, 0.26f);
@@ -3417,16 +3417,23 @@ static void draw_raintree(void)
         rt_tip_x[i] = sx1;
         rt_tip_y[i] = sy1;
 
-        if (tip) color = CR_GREEN;
-        else if (exc > 0.76f) color = CR_WHITE;
-        else if (exc > 0.30f) color = CR_GREEN;
-        else if (exc > 0.14f) color = CR_GREEN_DIM;
-        else if (in_zone) color = b->thickness > 0.35f ? CR_YELLOW : RGB(180, 128, 0);
-        else color = b->thickness > 0.35f ? CR_YELLOW_DIM : C_DIM;
+        if (tip) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
+        else if (exc > 0.76f) { color = CR_WHITE; sh_col = CR_GREEN; }
+        else if (exc > 0.30f) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
+        else if (exc > 0.14f) { color = CR_GREEN_DIM; sh_col = RGB(24, 42, 30); }
+        else if (in_zone) { color = b->thickness > 0.35f ? CR_YELLOW : RGB(180, 128, 0); sh_col = CR_YELLOW_DIM; }
+        else { color = b->thickness > 0.35f ? CR_YELLOW_DIM : C_DIM; sh_col = C_LINE; }
 
-        cv_line((int32_t)sx0, (int32_t)sy0, (int32_t)sx1, (int32_t)sy1, color);
-        if (b->thickness > 0.35f || exc > 0.42f) cv_line((int32_t)sx0 + 1, (int32_t)sy0, (int32_t)sx1 + 1, (int32_t)sy1, color);
-        if (b->thickness > 0.70f || exc > 0.80f) cv_line((int32_t)sx0 - 1, (int32_t)sy0, (int32_t)sx1 - 1, (int32_t)sy1, color);
+        ix0 = (int32_t)sx0; iy0 = (int32_t)sy0; ix1 = (int32_t)sx1; iy1 = (int32_t)sy1;
+        /* Subtle 3D shadow edge (+1,+1) behind lit bark face */
+        cv_line(ix0 + 1, iy0 + 1, ix1 + 1, iy1 + 1, sh_col);
+        if (b->thickness > 0.70f || exc > 0.80f)
+            cv_line(ix0 + 2, iy0 + 1, ix1 + 2, iy1 + 1, sh_col);
+        cv_line(ix0, iy0, ix1, iy1, color);
+        if (b->thickness > 0.35f || exc > 0.42f) {
+            uint16_t hi = (b->thickness > 0.70f && in_zone && exc <= 0.14f) ? CR_WHITE : color;
+            cv_line(ix0 - 1, iy0, ix1 - 1, iy1, hi);
+        }
     }
     rt_sway_active = (uint8_t)any_sway;
 
@@ -4907,9 +4914,10 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
             speech_word_info(sb, v, 0, &wi, &nw);
             if (nw > 0) {
                 char nb[6];
-                itoa_dec((int32_t)(wi + 1), t);
+                int z = (sb == 1); /* NUM bank: 0/10..10/10 matching ZERO..TEN */
+                itoa_dec((int32_t)(wi + (z ? 0 : 1)), t);
                 str_append(t, "/");
-                itoa_dec((int32_t)nw, nb);
+                itoa_dec((int32_t)(nw - (z ? 1 : 0)), nb);
                 str_append(t, nb);
                 txt = t;
             } else {
@@ -5691,6 +5699,12 @@ static float lfo_shape_value(float frac)
 /* WARBLY / STEPS: the loop as a row of stepped levels that stay put, a green read head moving through them.
  * WARBLY (LFO_MARBLES) keeps steps firmly anchored and applies a compact micro-blur halo + tight 1px hum
  * around the active green step bar. */
+static __attribute__((noinline)) void draw_bevel3d(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t side)
+{
+    cv_line(x + 1, y + h, x + w, y + h, side);
+    cv_line(x + w, y + 1, x + w, y + h, side);
+}
+
 static void draw_lfo_steps(void)
 {
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 4, x1 = 232, y1 = CONTENT_Y1 - 4;
@@ -5719,16 +5733,24 @@ static void draw_lfo_steps(void)
         y = cy - (int32_t)(lv * amp);
         if (y < y0 + 2) y = y0 + 2;
         if (y > y1 - 2) y = y1 - 2;
-        if (steps) { /* bars from the centre line, as a step sequencer's; K3's edit step marked on the centre line */
+        if (steps) { /* 3D stepped fader blocks from centre line, matching Turing's subtle tile bevel */
             int32_t top = y < cy ? y : cy, h = (y < cy ? cy - y : y - cy) + 1;
-            if (j == head) cv_rect(x + 1, top, cw - 2, h, CR_GREEN);
-            else outline(x + 1, top, cw - 2, h, CR_YELLOW);
-            if (j == lfo_st_cursor) cv_rect(x + 1, cy - 1, cw - 2, 3, CR_WHITE);
+            int32_t bx = x + 1, bw = cw - 2;
+            if (bw < 2) bw = 2;
+            draw_bevel3d(bx, top, bw, h, j == head ? CR_GREEN_DIM : CR_YELLOW_DIM);
+            if (j == head) {
+                cv_rect(bx, top, bw, h, CR_GREEN);
+                cv_line(bx, top, bx + bw - 1, top, CR_WHITE);
+            } else {
+                cv_rect(bx, top, bw, h, RGB(34, 24, 0));
+                outline(bx, top, bw, h, CR_YELLOW);
+            }
+            if (j == lfo_st_cursor) cv_rect(bx, cy - 1, bw, 3, CR_WHITE);
             continue;
         }
         if (j > 0) cv_line(x, prev_y, x, y, CR_YELLOW_DIM);
         if (warbly && j == head) {
-            /* Compact micro-blur halo + tight 1px high-frequency hum on the anchored active step */
+            /* Compact micro-blur halo + subtle 3D tile edge + tight 1px hum on the anchored active step */
             float hit = 1.0f - w_phase * 0.78f;
             int32_t off = (int32_t)fm_floorf((1.5f + 2.4f * patch.lfo_depth) * hit + 0.5f);
             int32_t hum = (hit > 0.25f && (tick & 1u)) ? ((tick & 2u) ? 1 : -1) : 0;
@@ -5740,9 +5762,15 @@ static void draw_lfo_steps(void)
                 cv_line(x, y - 1 - inner, x + cw - 1, y - 1 - inner, CR_GREEN_DIM);
                 cv_line(x, y + 1 + inner, x + cw - 1, y + 1 + inner, CR_GREEN_DIM);
             }
+            draw_bevel3d(x, y - 1 + hum, cw, 3, CR_GREEN_DIM);
             cv_rect(x, y - 1 + hum, cw, 3, w_phase < 0.20f ? CR_WHITE : CR_GREEN);
+            cv_line(x, y - 1 + hum, x + cw - 1, y - 1 + hum, CR_WHITE);
         } else {
-            cv_rect(x, y - 1, cw, 3, j == head ? CR_GREEN : CR_YELLOW);
+            uint16_t fc = j == head ? CR_GREEN : CR_YELLOW;
+            uint16_t sc = j == head ? CR_GREEN_DIM : CR_YELLOW_DIM;
+            draw_bevel3d(x, y - 1, cw, 3, sc);
+            cv_rect(x, y - 1, cw, 3, fc);
+            if (j == head) cv_line(x, y - 1, x + cw - 1, y - 1, CR_WHITE);
         }
         prev_y = y;
     }
@@ -5784,13 +5812,20 @@ static void draw_lfo_waveform(void)
         }
         x = x0 + (i * (x1 - x0)) / (n - 1);
         y = cy - (int32_t)(v * env * amp);
-        if (i > 0) cv_line(px, py, x, y, CR_YELLOW);
+        if (i > 0) {
+            /* Subtle 3D extruded ribbon edge beneath lit curve */
+            cv_line(px + 1, py + 2, x + 1, y + 2, RGB(46, 33, 0));
+            cv_line(px, py + 1, x, y + 1, CR_YELLOW_DIM);
+            cv_line(px, py, x, y, CR_YELLOW);
+        }
         px = x; py = y;
     }
-    /* a small dot on the curve itself, at the real live phase -- not a full-height bar */
+    /* Subtle 3D jewel bead on the live phase position */
     cursor_x = x0 + (int32_t)(cursor_frac * (float)(x1 - x0));
     cursor_y = cy - (int32_t)(lfo_shape_value(cursor_frac) * (has_fade ? lfo_fade_env : 1.0f) * amp);
+    cv_rect(cursor_x, cursor_y, 3, 3, CR_GREEN_DIM);
     cv_rect(cursor_x - 1, cursor_y - 1, 3, 3, CR_GREEN);
+    cv_pset(cursor_x - 1, cursor_y - 1, CR_WHITE);
 }
 
 static void draw_lfo_screen(void)
@@ -6488,11 +6523,12 @@ static void draw_fx_cloud(int slot)
     int grains_audible = env_wet > 0.0f && mix > 0.01f && dens >= 0.04f;
     int32_t pos_x = FX_VIZ_X0 + 14 + (int32_t)fm_floorf(pos01 * (float)span + 0.5f);
     int32_t i, m;
-    float rx = 26.0f + size01 * 48.0f;
-    float ry = (15.0f + soft * 18.0f) * (0.80f + 0.25f * size01) * FX_VS;
+    float rx = 50.0f;
+    float ry = (16.0f + soft * 18.0f) * FX_VS;
+    int32_t sz_lvl = (int32_t)(size01 * 5.0f); /* 0: all 1x1, 1..4: increasing share of delicate 2x2 motes */
 
     /* Cloud body + diffuser haze (>75% TEXTURE): yellow = dry incoming audio, green/mint = wet FX mix.
-     * Turning TEXTURE toward 100% (DIFF) expands the cloud far past the screen edges and behind the knobs. */
+     * Turning SIZE scales individual mote size (1x1..2x2) without shifting mote positions; TEXTURE expands the cloud. */
     {
         int32_t n_haze = 76 + (int32_t)(dens * 56.0f + diff * 240.0f + mix * 48.0f);
         int32_t ymax = FX_VIZ_Y1 + (int32_t)(diff * (float)(239 - FX_VIZ_Y1));
@@ -6511,8 +6547,9 @@ static void draw_fx_cloud(int slot)
             float wet_roll = fx_hashf(seed + 5u);
             int is_wet = frozen ? 1 : (wet_roll < mix);
             int32_t px = pos_x + (int32_t)ox, py = cy + (int32_t)oy;
+            int big = (sz_lvl > 0 && ((m & 3) < sz_lvl));
             uint16_t col;
-            if ((uint32_t)px >= 240u || py < FX_VIZ_Y0 || py > ymax) continue;
+            if ((uint32_t)px >= 239u || py < FX_VIZ_Y0 || py > ymax - big) continue;
             if (is_wet) {
                 if (d2 < 0.24f && (mix > 0.35f || env_wet > 0.08f || frozen)) col = CR_GREEN;
                 else if (d2 < 0.56f) col = (m % 3 == 0 && mix > 0.65f) ? CR_GREEN : CR_GREEN_DIM;
@@ -6522,7 +6559,8 @@ static void draw_fx_cloud(int slot)
                 else if (d2 < 0.52f) col = (m % 3 == 0 && diff > 0.15f) ? CR_YELLOW : CR_YELLOW_DIM;
                 else col = (m % 3 == 0) ? C_DIM : CR_YELLOW_DIM;
             }
-            cv_pset(px, py, col);
+            if (big) cv_rect(px, py, 2, 2, col);
+            else cv_pset(px, py, col);
         }
     }
 
@@ -6555,6 +6593,8 @@ static void draw_fx_cloud(int slot)
                 float ny = uy * (1.0f - soft) + fx_bellf(seed + 3u) * soft;
                 float d2 = nx * nx + ny * ny;
                 float swirl = fm_sinf(fx_wet_phase[slot] * 2.2f + (float)m * 0.9f) * 2.0f;
+                int32_t px = (int32_t)(gx + nx * rx * (0.70f + 0.30f * mix_vis) + swirl);
+                int32_t py = (int32_t)(gy + ny * ry * (0.65f + 0.25f * mix_vis));
                 uint16_t col;
                 if (fresh && d2 < 0.24f)
                     col = CR_WHITE;
@@ -6564,8 +6604,12 @@ static void draw_fx_cloud(int slot)
                     col = (fresh || mix_vis > 0.30f) ? CR_GREEN : CR_GREEN_DIM;
                 else
                     col = CR_GREEN_DIM;
-                fx_pset((int32_t)(gx + nx * rx * (0.70f + 0.30f * mix_vis) + swirl),
-                        (int32_t)(gy + ny * ry * (0.65f + 0.25f * mix_vis)), col);
+                if (sz_lvl > 0 && ((m & 3) < sz_lvl)) {
+                    if ((uint32_t)px < 239u && py >= FX_VIZ_Y0 && py < FX_VIZ_Y1)
+                        cv_rect(px, py, 2, 2, col);
+                } else {
+                    fx_pset(px, py, col);
+                }
             }
         }
     }
