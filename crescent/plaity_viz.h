@@ -1875,14 +1875,18 @@ static void pv_snare(const pv_ctx_t *p)
 }
 
 /* ==================================================== 14. PLAITY HI-HAT === */
-/* Picked Style B: Hand-Hammered Arched Jazz Hi-Hats + Metallic Rim Edge Blur + K4 RING metallic halos */
+/* Picked Style B: Hand-Hammered Smoked-Bronze Jazz Hi-Hats + Subtle Rim Blur + Static K4 RING lathe grooves */
 static void pv_hihat(const pv_ctx_t *p)
 {
+    const uint16_t COL_BRZ_HI  = RGB(172, 126, 22); /* warm smoked bronze upper rim */
+    const uint16_t COL_BRZ_MID = RGB(114, 82, 14);  /* aged bronze midtone */
+    const uint16_t COL_BRZ_LO  = RGB(74, 52, 8);    /* dark bronze lower cymbal & lathe grooves */
+    const uint16_t COL_FILL    = RGB(14, 10, 4);    /* deep dark cymbal body */
     float halfW = 52.0f + p->k1 * 42.0f; /* TIMBRE scales cymbal diameter 104..188 px */
     float xL = PV_CX - halfW, wTot = halfW * 2.0f;
     float gap = 3.0f + p->k2 * 24.0f, arch = 5.5f + p->k3 * 8.5f, bellH = 4.5f + p->k3 * 4.0f;
-    float tiltB = (p->k3 - 0.5f) * 9.0f, yT = 98.0f - gap + p->hit * pv_sin(p->t * 42.0f) * 1.8f;
-    float fuzz = p->hit * (2.6f + p->k2 * 2.2f);
+    float tiltB = (p->k3 - 0.5f) * 9.0f, yT = 98.0f - gap;
+    float fuzz = p->hit * (1.15f + p->k2 * 0.75f);
     int16_t bx[42], by[42], tx[50], ty[50];
     int i, dimples = 8 + pv_irnd(p->k1 * 44.0f);
 
@@ -1902,15 +1906,15 @@ static void pv_hihat(const pv_ctx_t *p)
     pv_line(120, 14, 120, pv_irnd(yT - arch - bellH - 3.0f), PV_D);
     pv_line(120, pv_irnd(98.0f + arch * 0.65f), 120, 148, PV_D);
 
-    if (fuzz > 0.35f) {
-        int hot = (p->hit > 0.30f);
-        pv_blur_poly(bx, by, 42, 1, p->t + 0.7f, fuzz * 0.65f, 2, 0, hot);
-        pv_blur_poly(tx, ty, 50, 1, p->t, fuzz, hot ? 3 : 2, 0, hot);
+    /* Subtle stationary ghost edge blur on strike (no whole-body bounce, no bright white flash) */
+    if (fuzz > 0.25f) {
+        pv_blur_poly(bx, by, 42, 1, p->t + 0.7f, fuzz * 0.55f, 1, 0, 0);
+        pv_blur_poly(tx, ty, 50, 1, p->t, fuzz, 2, 0, 0);
     }
 
-    pv_fill_poly(bx, by, 42, PV_FILL, PV_YD);
-    pv_fill_poly(tx, ty, 50, PV_FILL, p->hit > 0.3f ? PV_W_C : PV_Y);
-    /* Shimmer/hammer grains: k1 increases grain count, k2 sweeps grains from inner bell (low) out to bright rim (high) */
+    pv_fill_poly(bx, by, 42, COL_FILL, COL_BRZ_LO);
+    pv_fill_poly(tx, ty, 50, COL_FILL, p->hit > 0.35f ? PV_Y : COL_BRZ_HI);
+    /* Shimmer/hammer grains: k1 increases grain count, k2 sweeps grains from inner bell (low) out to rim (high) */
     for (i = 0; i < dimples; i++) {
         float side = (i & 1) ? 1.0f : -1.0f;
         float h1 = pv_hash(i * 17 + 3), h2 = pv_hash(i * 29 + 7);
@@ -1921,12 +1925,12 @@ static void pv_hihat(const pv_ctx_t *p)
         float topEdge = yT - (1.0f - d * d) * arch;
         float botEdge = yT + (1.0f - d * d) * 6.5f;
         float gy = pv_lerp(topEdge + 1.5f, botEdge - 1.5f, h2);
-        uint16_t col = ((i % 3 == 0) && (p->hit > 0.18f || p->k1 > 0.55f)) ? PV_W_C
-                     : (d > 0.45f ? PV_Y : PV_YD);
+        uint16_t col = ((i % 4 == 0) && (p->hit > 0.25f)) ? PV_Y
+                     : (d > 0.48f ? COL_BRZ_HI : COL_BRZ_MID);
         pv_psetf(gx, gy, col);
         if (p->k1 > 0.30f && (i & 1) == 0) pv_psetf(gx + side, gy, col);
     }
-    pv_ell(PV_CX, yT - arch - 1.5f, 11.0f + p->k1 * 6.0f, 3.2f, PV_W_C, 0);
+    pv_ell(PV_CX, yT - arch - 1.5f, 11.0f + p->k1 * 6.0f, 3.2f, p->hit > 0.35f ? PV_Y : COL_BRZ_HI, 0);
 
     /* K4 RING: static concentric metallic lathe grooves textured onto the upper cymbal bell & bow */
     if (p->k4 > 0.14f) {
@@ -1936,7 +1940,7 @@ static void pv_hihat(const pv_ctx_t *p)
             float rr = d * halfW;
             float cyH = yT - (1.0f - d * d) * arch * 0.85f;
             float ryH = 2.6f + d * 4.4f;
-            uint16_t rc = (i == 0 && (p->hit > 0.30f || p->k4 > 0.75f)) ? PV_Y : PV_YD;
+            uint16_t rc = (i == 0 && (p->hit > 0.35f || p->k4 > 0.75f)) ? COL_BRZ_HI : COL_BRZ_LO;
             pv_ell(PV_CX, cyH, rr, ryH, rc, 0);
         }
     }

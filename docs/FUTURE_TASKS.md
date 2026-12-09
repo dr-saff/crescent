@@ -128,6 +128,12 @@ Scripted musical performances rendered frame-locked via `crescent_host` (audio +
   - Test `crescent-0.8.2.rfm1` on physical iOS/macOS RemoteFM1 to verify audio, UI, and touch responsiveness.
   - Submit listing request/PR to `Quixotic7/RemoteFM1FW` once verified.
 
+### [NEEDS INPUT] 8. Plaity Modal `MALLET` (`K4` / `AUX`) Audibility Tweak
+In Plaits' `ModalVoice::Render`, `aux` is the raw 0.5–3 ms filtered mallet impulse at note-on. Under Crescent's default `10 ms` ADSR attack and 1:1 pre-limiter blend in `crescent/plaits_wrap.cc`, `MALLET` is mostly attenuated/masked unless `ENV ATTACK` is turned down near `0 ms`.
+
+- **Open Questions:**
+  - Preferred way to make `MALLET` clearly audible across normal patches: boost `aux` makeup gain (e.g. `2.5–3×`) and/or crossfade against `out` in `plaits_voice_render()`, shape/lengthen the mallet transient slightly, or let the `MALLET` impulse bypass slow `ENV` attack ramps?
+
 ---
 
 ## 3. Beyond Crescent 1.0 (`[RESEARCH / BRAINSTORM]`)
