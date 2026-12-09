@@ -134,6 +134,13 @@ In Plaits' `ModalVoice::Render`, `aux` is the raw 0.5–3 ms filtered mallet imp
 - **Open Questions:**
   - Preferred way to make `MALLET` clearly audible across normal patches: boost `aux` makeup gain (e.g. `2.5–3×`) and/or crossfade against `out` in `plaits_voice_render()`, shape/lengthen the mallet transient slightly, or let the `MALLET` impulse bypass slow `ENV` attack ramps?
 
+### [READY] 9. Bugfix: Animations Slow Down in Polyphonic Mode
+When playing polyphonically (multiple voices active simultaneously), screen animations visibly slow down as the audio ISR consumes more CPU time and lowers the main-loop `app_frame()` FPS.
+
+- **Root Cause & Fix Direction:**
+  - Several visualizers advance phase/decay by fixed per-frame constants instead of real elapsed wall-clock `dt_s` from `plat_ms()` (for example `pv_anim_t += 0.055f`, `rings_hit *= ...`, and `pv_tk[]` / `pv_hit` steps in `crescent/app.c` & `crescent/plaity_viz.h`, whereas `draw_fx_reverb()` already integrates with real `dt_s`).
+  - Audit all visualizers (`draw_plaity_viz`, `draw_sel_screen`, `draw_fx_*`, `draw_raintree`, `draw_marbles`, `draw_lfo_screen`) to step animations and decay envelopes using clamped wall-clock `dt_s` (from `plat_ms()`, e.g. `fm_clampf(dt_ms * 0.001f, 0.005f, 0.12f)`) so visual motion keeps consistent real-time speed even when UI FPS dips under polyphony; also profile polyphonic CPU headroom (`PERF` load %) to check whether any unnecessary per-frame redraw work (`sel_preview`, full-screen clears, etc.) is compounding the FPS drop.
+
 ---
 
 ## 3. Beyond Crescent 1.0 (`[RESEARCH / BRAINSTORM]`)

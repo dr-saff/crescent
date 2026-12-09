@@ -63,6 +63,7 @@ and listing on FM-1 firmware hubs.
 - [ ] **`[NEEDS INPUT]` `v1.0` launch & showcase video** — needs musical direction, preset selection, and script approval.
 - [ ] **`[NEEDS INPUT]` RemoteFM1 (`.rfm1`) iOS verification & listing** — requires physical iOS testing of `crescent-0.8.2.rfm1` and listing on `Quixotic7/RemoteFM1FW`.
 - [ ] **`[NEEDS INPUT]` Plaity Modal `MALLET` (`K4` / `AUX`) audibility tweak** — boost/shape or crossfade the 1–3 ms Plaits Modal mallet impulse so it stays audible even with non-zero `ENV ATTACK`.
+- [ ] **`[READY]` Bugfix: Animations slow down in polyphonic mode** — convert fixed per-frame animation/decay steps (`pv_anim_t`, `rings_hit`, Plaity/FX/Arp visuals) to real wall-clock `dt_s` from `plat_ms()` and audit per-frame UI cost when multiple voices compete with `app_frame()`.
 
 ### Completed Post-Alpha Work
 
