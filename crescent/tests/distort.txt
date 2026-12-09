@@ -3,11 +3,14 @@ wait 2100
 tap ARP
 turn PRESET -3
 wait 30
+tap SEQ
+turn K4 -1
+wait 30
 tap SEL
 turn PRESET 15
 wait 30
 tap FX
-turn PRESET -2
+turn PRESET 5
 wait 1600
 expect fx_algo 0
 expect fx_dist_type 0

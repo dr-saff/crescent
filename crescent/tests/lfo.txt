@@ -2,7 +2,7 @@
 wait 2500
 # Disable default MARBLY arp and key hold so manual key presses drive clean note-on triggers for TRIG/FADE tests
 tap ARP
-turn PRESET -5
+turn PRESET -3
 wait 30
 expect arp_mode 0
 tap SEQ
@@ -60,11 +60,12 @@ wait 30
 expect lfo_fade_pct 0
 expect lfo_trig 0
 
-# WARBLY (menu pos 2, enum 3): DEPTH 0% holds still (it is its SPREAD too).
-turn PRESET 3
+# WARBLY (menu pos 4, enum 3; +1 from TRI pos 3 -> +2 from closed): DEPTH 0% holds still (it is its SPREAD too).
+turn PRESET 2
 wait 1200
 expect lfo_shape 3
-turn SELECT 2
+# NONE (pos 27) -> CUTOFF (enum 1, pos 5) is +14 steps (+15 from closed)
+turn SELECT 15
 wait 1000
 shot lfo_marbles.png
 turn K4 -35
@@ -72,7 +73,7 @@ wait 500
 expect lfo_out_pct 0
 turn K4 29
 
-# ASR (menu pos 3, enum 4): FREE looping ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%: at top from 0.1 s to 2.1 s.
+# ASR (menu pos 0, enum 4; +1 wrap from WARBLY pos 4 -> +2 from closed): FREE looping ATK 100 ms, SUS 2000 ms, REL 300 ms, DEPTH 30%.
 turn PRESET 2
 wait 1200
 expect lfo_shape 4
@@ -105,12 +106,13 @@ wait 30
 expect lfo_trig 0
 
 # Expanded LFO destinations: Filter (14..17), Env (18..22), Reverb (23..27), Arp (28..32), Seq (33..34)
-# Currently on CUTOFF (1), ASR shape (menu pos 3), DEPTH 30%. Switch to TRI (menu pos 0: -4 = open + -3 steps).
-turn PRESET -4
+# Currently on CUTOFF (pos 5), ASR shape (pos 0), DEPTH 30%. Switch to TRI (pos 3: -2 steps -> -3 from closed).
+turn PRESET -3
 wait 50
 expect lfo_shape 0
 turn K4 10
-turn SELECT 14
+# CUTOFF (pos 5) -> FLT RES (14, pos 14) is +9 steps (+10 from closed)
+turn SELECT 10
 wait 50
 expect lfo_dest 14
 peakreset
@@ -120,7 +122,8 @@ key 7 up
 wait 150
 expect peak_db_max -0.3
 expect peak_db_min -40
-turn SELECT 4
+# FLT RES (pos 14) -> ENV ATK (18, pos 6) is -8 steps while open
+turn SELECT -8
 wait 50
 expect lfo_dest 18
 peakreset
@@ -130,7 +133,8 @@ key 7 up
 wait 150
 expect peak_db_max -0.3
 expect peak_db_min -40
-turn SELECT 5
+# ENV ATK (pos 6) -> FX2 KS (23, pos 28) is +22 steps while open
+turn SELECT 22
 wait 50
 expect lfo_dest 23
 peakreset
@@ -140,23 +144,31 @@ key 7 up
 wait 150
 expect peak_db_max -0.3
 expect peak_db_min -40
-turn SELECT 5
+# FX2 KS (pos 26) -> ARP K1 (28, pos 0) is +15 steps (wraps), -> SEQ RATE (34, pos 40) is -1, -> FX2 KA (35, pos 25) is -15, -> NONE (0, pos 32) is +7
+turn SELECT 15
 wait 50
 expect lfo_dest 28
-turn SELECT 6
+turn SELECT -1
 wait 50
 expect lfo_dest 34
-turn SELECT 1
+turn SELECT -15
 wait 50
 expect lfo_dest 35
-turn SELECT 1
+turn SELECT 7
 wait 50
 expect lfo_dest 0
 
-# LFO WARBLY: KA = LENGTH (1..64), K1 = RATE, K2 = DEJA VU, K3 = BIAS, K4 = SPREAD (from TRI pos 0 -> +3 = WARBLY pos 2)
-turn PRESET 3
+# LFO WARBLY: KA = LENGTH (1..64), K1 = hybrid RATE (SYNC 4BAR..1/64 / FREE 15ms..8s), K2 = DEJA VU, K3 = BIAS, K4 = SPREAD
+turn PRESET 2
 wait 1200
 expect lfo_shape 3
+expect lfo_mb_rate_pct 15
+turn K1 34
+expect lfo_mb_rate_pct 49
+wait 100
+shot lfo_warbly_1_64.png
+turn K1 6
+expect lfo_mb_rate_pct 55
 turn ALGO 56
 wait 30
 expect lfo_mb_length 64
@@ -167,8 +179,8 @@ expect lfo_mb_bias_pct 80
 wait 200
 shot lfo_marbles_64.png
 
-# LFO STEPS (menu pos 4, enum 5): KA = LENGTH (1..16), K3 = STEP cursor (from WARBLY pos 2 -> +3 = STEPS pos 4)
-turn PRESET 3
+# LFO STEPS (menu pos 2, enum 5): KA = LENGTH (1..16), K3 = STEP cursor (from WARBLY pos 4 -> -3 = STEPS pos 2)
+turn PRESET -3
 wait 1200
 expect lfo_shape 5
 expect lfo_st_length 8
@@ -180,7 +192,7 @@ wait 1100
 shot lfo_steps.png
 
 # TRI / SQUARE tempo-synced mode via KA: CLOCK (HZ / SYNC) and K1 musical divisions (8 BAR .. 1/32)
-# From STEPS (menu pos 4) -> +2 wraps to TRI (menu pos 0)
+# From STEPS (menu pos 2) -> +2 = TRI (menu pos 3)
 turn PRESET 2
 wait 50
 expect lfo_shape 0
@@ -202,8 +214,8 @@ expect lfo_phase_pct >20
 expect lfo_phase_pct <30
 shot lfo_tri_sync.png
 key 7 up
-# SQUARE (menu pos 1) at 1/8 (idx 10, 250 ms/cycle @ 120 BPM) -> 125 ms advances ~50% of phase
-turn PRESET 2
+# SQUARE (menu pos 1, -2 from TRI pos 3 -> -3 from closed) at 1/8 (idx 10, 250 ms/cycle @ 120 BPM) -> 125 ms advances ~50%
+turn PRESET -3
 wait 50
 expect lfo_shape 1
 turn K1 7
@@ -220,10 +232,10 @@ turn ALGO -1
 wait 30
 expect lfo_sync 0
 
-# OSC KA (dest 7) live-modulates Plaity algorithm across PLAITS_ORDER and restores cleanly
+# OSC KA (dest 7, pos 32; +5 from NONE pos 27) live-modulates Plaity algorithm across PLAITS_ORDER and restores cleanly
 # Currently on SQUARE (shape 1), TRIG (1), 2 Hz (500ms period), base osc_algo = MODAL (7, PLAITS_ORDER pos 7)
 turn SELECT 1
-turn SELECT 7
+turn SELECT 5
 wait 30
 expect lfo_dest 7
 shot lfo_dest_oscka.png
@@ -236,10 +248,42 @@ expect voice0_plaits_eng 4
 # Second half of SQUARE (-1.0 at 100% depth): pos 7 - 23 -> clamped 0 -> PLAITS_ADDITIVE (8)
 wait 250
 expect voice0_plaits_eng 8
-# Leaving OSC KA (back to NONE = 0) restores base engine MODAL (7) on active voice
+# Leaving OSC KA (back to NONE = 0, pos 34) restores base engine MODAL (7) on active voice
 turn SELECT 1
-turn SELECT -7
+turn SELECT -5
 wait 60
 expect lfo_dest 0
 expect voice0_plaits_eng 7
 key 7 up
+
+# FX1 FRZ (dest 41, pos 15; -19 from NONE pos 34 while list is open): positive/null -> freeze ON, negative -> freeze OFF
+# Currently SQUARE (shape 1), TRIG (1), 2 Hz (500ms period), depth 100%, FX1 = Cloudy Granular (base fx_freeze = 0)
+turn SELECT -19
+wait 30
+expect lfo_dest 41
+shot lfo_dest_fx1_frz.png
+key 7 down
+# First half of SQUARE (+1.0): freeze ON
+wait 100
+expect fx_freeze 0
+expect fx1_frz_eff 1
+tap FX
+wait 30
+shot fx_mod_freeze_on.png
+# Second half of SQUARE (-1.0): freeze OFF
+wait 230
+expect fx1_frz_eff 0
+shot fx_mod_freeze_off.png
+# Depth 0% -> modulation is 0.0 (null): freeze ON
+tap LFO
+turn K4 -60
+wait 60
+expect lfo_out_pct 0
+expect fx1_frz_eff 1
+# Leaving FX1 FRZ back to NONE restores base freeze (0)
+turn SELECT 20
+wait 60
+expect lfo_dest 0
+expect fx1_frz_eff 0
+key 7 up
+

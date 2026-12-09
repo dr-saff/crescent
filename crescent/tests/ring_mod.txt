@@ -4,7 +4,7 @@ wait 2200
 
 # Turn off default MARBLY arp and key hold for clean manual notes
 tap ARP
-turn PRESET -5
+turn PRESET -3
 wait 30
 expect arp_mode 0
 tap SEQ

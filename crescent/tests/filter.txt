@@ -6,7 +6,7 @@ wait 2100
 # Disable default MARBLY arp, pick SWARM (rich harmonic content), and raise sustain so held notes ring cleanly
 tap ARP
 wait 30
-turn PRESET -5
+turn PRESET -3
 wait 30
 expect arp_mode 0
 tap SEL
@@ -55,8 +55,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# BP 12 (2) with drive + resonance (width)
-turn PRESET 2
+# BP 12 (2) with drive + resonance (width): LP 24 (pos 4) -> BP 12 (pos 0) is +2 (+3 from closed)
+turn PRESET 3
 wait 1050
 expect filter_type 2
 turn K3 25
@@ -77,8 +77,8 @@ turn K3 -25
 turn K2 -15
 wait 30
 
-# HP 12 (3)
-turn PRESET 2
+# HP 12 (3): BP 12 (pos 0) -> HP 12 (pos 2) is +2 (+3 from closed)
+turn PRESET 3
 wait 1050
 expect filter_type 3
 shot filter_hp12.png
@@ -93,8 +93,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# NOTCH (4) + negative resonance (inverted resonant peak at -100%)
-turn PRESET 2
+# NOTCH (4) + negative resonance (inverted resonant peak at -100%): HP 12 (pos 2) -> NOTCH (pos 5) is +3 (+4 from closed)
+turn PRESET 4
 wait 1050
 expect filter_type 4
 shot filter_notch.png
@@ -124,8 +124,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# COMB (5) -- tune cutoff down into audible comb range (~300 Hz), test positive AND negative (-100%) feedback
-turn PRESET 2
+# COMB (5) -- NOTCH (pos 5) -> COMB (pos 1) is +2 (+3 from closed)
+turn PRESET 3
 wait 1050
 expect filter_type 5
 turn K1 -45
@@ -158,8 +158,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Switching away from COMB to LP 12 converts negative reso to positive magnitude; back to COMB
-turn PRESET 2
+# Switching away from COMB (pos 1) to LP 12 (pos 3) is +2 (+3 from closed)
+turn PRESET 3
 wait 1050
 expect filter_type 0
 expect filter_reso_pct 100
@@ -181,8 +181,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -50
 
-# Return to COMB with -80% reso and -60% env amount and verify SAVE + reboot persists both negative values
-turn PRESET -2
+# Return to COMB (pos 1) from LP 12 (pos 3) is -2 (-3 from closed)
+turn PRESET -3
 wait 1050
 expect filter_type 5
 turn K2 -60

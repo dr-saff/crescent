@@ -52,6 +52,8 @@ enum {
     PTAG_LFO_SYNC       = 0x22,
     PTAG_LFO_SYNC_DIV   = 0x23,
     PTAG_ARP_PATTERN    = 0x24,
+    PTAG_LFO_MB_RATE    = 0x25,
+    PTAG_ARP_DR_RATE    = 0x26,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -274,6 +276,7 @@ static void arp_saved_defaults(arp_saved_t *s)
     s->rt_spread = 0.3f;
     s->rt_bend = 0.2f;
     s->dr_div = LFODIV_1BAR;
+    s->dr_rate = 9u;
     s->dr_length = 8u;
     s->dr_dest = LFODEST_CUTOFF;
     s->dr_dejavu = 0.5f;
@@ -333,6 +336,8 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_LFO_SYNC,      lfo_sync),
     PD_P(PTAG_LFO_SYNC_DIV,  lfo_sync_div),
     PD_A(PTAG_ARP_PATTERN,   pattern),
+    PD_P(PTAG_LFO_MB_RATE,   lfo_mb_rate),
+    PD_A(PTAG_ARP_DR_RATE,   dr_rate),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),

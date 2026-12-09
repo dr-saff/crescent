@@ -6,7 +6,7 @@ wait 2200
 
 # Turn off default MARBLY arp and key hold so manual notes cleanly excite the vactrol gate
 tap ARP
-turn PRESET -5
+turn PRESET -3
 wait 30
 expect arp_mode 0
 tap SEQ
@@ -49,7 +49,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # Test GATE driving non-LP filters (BP 12, then HP 12)
-turn PRESET 3
+turn PRESET -4
 wait 30
 expect filter_type 2
 wait 1100
@@ -59,7 +59,7 @@ wait 500
 expect peak_db_max -0.3
 expect peak_db_min -42
 
-turn PRESET 2
+turn PRESET 3
 wait 30
 expect filter_type 3
 wait 1100
@@ -70,7 +70,7 @@ expect peak_db_max -0.3
 expect peak_db_min -48
 
 # Back to LP 12 and check negative AMT (-75%): rests at 18 kHz, ducks downward on strike
-turn PRESET 4
+turn PRESET 2
 wait 30
 expect filter_type 0
 turn SELECT -75

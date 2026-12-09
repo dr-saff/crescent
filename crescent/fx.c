@@ -800,14 +800,15 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
 
 static inline int fx_dest_slot0(uint8_t d)
 {
-    /* 0..3 = FX1 K1..K4, 4 = FX1 MIX, 5 = FX1 ALGO param, -1 = none */
+    /* 0..3 = FX1 K1..K4, 4 = FX1 MIX, 5 = FX1 ALGO param, 6 = FX1 FREEZE, -1 = none */
     if (d >= LFODEST_FXK1 && d <= LFODEST_FXKA) return (int)(d - LFODEST_FXK1);
+    if (d == LFODEST_FX1_FRZ) return 6;
     return -1;
 }
 
 static inline int fx_dest_slot1(uint8_t d)
 {
-    /* 0..3 = FX2 K1..K4 (REV DCY/LO/HI/WID), 4 = FX2 MIX (REV MIX), 5 = FX2 ALGO param (FX2 KA) */
+    /* 0..3 = FX2 K1..K4 (REV DCY/LO/HI/WID), 4 = FX2 MIX (REV MIX), 5 = FX2 ALGO param (FX2 KA), 6 = FX2 FREEZE */
     switch (d) {
     case LFODEST_REV_DCY: return 0;
     case LFODEST_REV_LO:  return 1;
@@ -815,6 +816,7 @@ static inline int fx_dest_slot1(uint8_t d)
     case LFODEST_REV_WID: return 3;
     case LFODEST_REV_MIX: return 4;
     case LFODEST_FX2_KA:  return 5;
+    case LFODEST_FX2_FRZ: return 6;
     default:              return -1;
     }
 }
@@ -957,9 +959,14 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
         float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
         float ma = (sl == 5 ? mid_lfo : 0.0f) + (sd == 5 ? mid_dr : 0.0f);
+        uint8_t cur_freeze = fx_freeze;
         uint32_t off = 0u;
         if (sl >= 0 && sl < 4) cur_k[sl] = fm_clampf(cur_k[sl] + mid_lfo, 0.0f, 1.0f);
         if (sd >= 0 && sd < 4) cur_k[sd] = fm_clampf(cur_k[sd] + mid_dr, 0.0f, 1.0f);
+        if (sl == 6 || sd == 6) {
+            float mf = (sl == 6 ? mid_lfo : 0.0f) + (sd == 6 ? mid_dr : 0.0f);
+            cur_freeze = (uint8_t)(mf >= 0.0f);
+        }
 
         if (fx_algo == FX_RINGS) {
             uint8_t rmodel = base_dist < N_RINGS_MODEL ? base_dist : RINGS_MODEL_MODAL;
@@ -978,7 +985,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
         } else {
             int mode = fx_algo == FX_CLOUDY_STRETCH ? CLOUDY_MODE_STRETCH
                      : fx_algo == FX_CLOUDY_LOOP ? CLOUDY_MODE_LOOP : CLOUDY_MODE_SPECTRAL;
-            if (fx_algo == FX_CLOUDY_LOOP && !fx_freeze) {
+            if (fx_algo == FX_CLOUDY_LOOP && !cur_freeze) {
                 float max_s = cloudy_fx_loop_max_s(s->mem.grain_buf);
                 cp.position = fm_clampf(fx_hybrid_time_s(cur_k[0], tempo_bpm, 0.015f, max_s) / max_s, 0.0f, 1.0f);
             } else {
@@ -988,7 +995,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             cp.k3 = cur_k[2];
             cp.texture = cur_k[3];
             cp.pitch_st = fm_clampf(base_pitch + ma * 24.0f, -24.0f, 24.0f);
-            cp.freeze = fx_freeze;
+            cp.freeze = cur_freeze;
             cp.mode = (uint8_t)mode;
         }
         while (off < n) {
@@ -1042,6 +1049,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             float dl = buf_l[i], dr = buf_r[i];
             float in_m = mono_in ? dl : 0.5f * (dl + dr);
             float ol, or_, wet_aud = 0.0f;
+            uint8_t cur_freeze = fx_freeze;
             if (has_mod) {
                 float lv = (lfo && sl >= 0) ? lfo[i] : 0.0f;
                 float dv = sd >= 0 ? (dr0 + dd * (float)i) : 0.0f;
@@ -1054,6 +1062,10 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                     float mm = (sl == 4 ? lv : 0.0f) + (sd == 4 ? dv : 0.0f);
                     cur_mix = mm != 0.0f ? fm_clampf(base_mix + mm, 0.0f, 1.0f) : base_mix;
                 }
+                if (sl == 6 || sd == 6) {
+                    float mf = (sl == 6 ? lv : 0.0f) + (sd == 6 ? dv : 0.0f);
+                    cur_freeze = (uint8_t)(mf >= 0.0f);
+                }
                 if ((i & 15u) == 0u) {
                     float ma = (sl == 5 ? lv : 0.0f) + (sd == 5 ? dv : 0.0f);
                     fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, ma);
@@ -1061,7 +1073,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
             }
             switch (fx_algo) {
             case FX_GRAIN_CLOUD: {
-                float wet = fx_grain_cloud_wet(s, cur_k[0], cur_k[2], cur_k[3], fx_freeze,
+                float wet = fx_grain_cloud_wet(s, cur_k[0], cur_k[2], cur_k[3], cur_freeze,
                                                pr.c_size, pr.c_rate, pr.c_pitch, in_m);
                 float dry_g = 1.0f - cur_mix;
                 wet_aud = wet * cur_mix;
@@ -1074,7 +1086,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
                 break;
             }
             case FX_GRAIN_BEADS: {
-                float wet = fx_grain_beads_wet(s, cur_k[1], cur_k[2], cur_k[3], fx_freeze,
+                float wet = fx_grain_beads_wet(s, cur_k[1], cur_k[2], cur_k[3], cur_freeze,
                                                pr.c_back, pr.c_size, pr.c_rate, pr.c_pitch, in_m);
                 float dry_g = 1.0f - cur_mix;
                 wet_aud = wet * cur_mix;

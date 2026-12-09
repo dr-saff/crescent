@@ -470,7 +470,7 @@ static void pv_wavshp(const pv_ctx_t *p)
         float hw = 96.0f * sc, hh = 58.0f * sc;
         float pulse = (p->age < 0.85f) ? pv_exp(-fm_fabsf(u - p->age * 1.65f) * 7.5f) : 0.0f;
         int steps = l ? 32 : 96;
-        int16_t xs[97], ys[97], ya[97];
+        int16_t xs[97], ys[97];
         pv_box(pv_irnd(cx - hw), pv_irnd(cy - hh), pv_irnd(hw * 2.0f), pv_irnd(hh * 2.0f),
                l == 0 ? PV_L : (u < 0.45f ? RGB(30, 27, 24) : RGB(18, 16, 14)));
         for (i = 0; i <= steps; i++) {
@@ -479,14 +479,7 @@ static void pv_wavshp(const pv_ctx_t *p)
             float w = plaits_wavshp_sample(ph, p->k1, p->k2, p->k3, l == 0 ? p->k4 : 0.0f, p->note);
             xs[i] = (int16_t)pv_irnd(cx + (fu * 2.0f - 1.0f) * hw * 0.90f);
             ys[i] = (int16_t)pv_irnd(cy - w * hh * (0.72f + p->hit * 0.12f + pulse * 0.22f));
-            if (l == 0 && p->k4 > 0.06f) {
-                /* K4 SINE: pure clean fundamental sine wave layered across the folded tunnel */
-                float sV = pv_sin(ph * FM_TWO_PI);
-                ya[i] = (int16_t)pv_irnd(cy - sV * hh * (0.22f + 0.56f * p->k4));
-            }
         }
-        if (l == 0 && p->k4 > 0.06f)
-            pv_poly(xs, ya, steps + 1, p->k4 > 0.50f ? PV_W_C : PV_GR, 0);
         pv_poly(xs, ys, steps + 1,
                 l == 0 ? ((p->hit > 0.35f || pulse > 0.55f) ? PV_W_C : PV_Y)
                        : (pulse > 0.55f ? PV_W_C : (pulse > 0.25f ? PV_Y
@@ -1164,19 +1157,15 @@ static void pv_modal(const pv_ctx_t *p)
             pv_modal_ring(&mp, 0.0f, 0.38f, PV_L, 0);
         }
 
-        /* 7. K4 MALLET: physical mallet striker approaching resonator mouth + strike shockwave */
-        if (p->k4 > 0.06f) {
-            float pull = (1.0f - p->hit) * (10.0f + p->k4 * 8.0f);
-            float hx = mcx + 6.0f + pull * 0.85f;
-            float hy = mcy - 8.0f - pull * 0.55f;
-            float headR = 2.0f + p->k4 * 2.2f;
-            uint16_t mCol = (p->hit > 0.28f || p->k4 > 0.65f) ? PV_W_C : PV_Y;
-            pv_linef(hx, hy, hx + 20.0f + p->k4 * 10.0f, hy - 14.0f - p->k4 * 6.0f, PV_YD);
-            pv_circ(hx, hy, headR, mCol, 1);
-            if (p->age < 0.36f) {
-                float ph = p->age * (1.0f / 0.36f);
-                pv_circ(mcx + 2.0f, mcy - 2.0f, 3.0f + ph * (12.0f + p->k4 * 16.0f),
-                        ph < 0.40f ? PV_W_C : PV_YD, 0);
+        /* 7. K4 MALLET: strike shockwave ripples radiating from the impact point on the resonator */
+        if (p->k4 > 0.06f && p->age < 0.42f) {
+            float ph = p->age * (1.0f / 0.42f);
+            pv_circ(mcx + 2.0f, mcy - 2.0f, 3.0f + ph * (12.0f + p->k4 * 16.0f),
+                    ph < 0.40f ? PV_W_C : PV_YD, 0);
+            if (p->k4 > 0.45f && p->age > 0.06f) {
+                float ph2 = (p->age - 0.06f) * (1.0f / 0.36f);
+                pv_circ(mcx + 2.0f, mcy - 2.0f, 2.0f + ph2 * (8.0f + p->k4 * 11.0f),
+                        ph2 < 0.35f ? PV_Y : PV_YD, 0);
             }
         }
     }
@@ -1622,6 +1611,26 @@ static void pv_particle(const pv_ctx_t *p)
 /* Real-World 3/4 Acoustic Bass Drum: sleek single-pixel 48-seg laminated wood counterhoops,
  * 3D-projected claw-hook tension lugs & rods, telescoping kick spurs, clean solid resonant head
  * with muffler ring, K4 SYNTH 808 sine sweep overlay, and 4-tier BRIGHT luminance. */
+/* Luminance-preserving tint toward Crescent mint-green as amt rises 0..1 (K4 SYNTH on Bass Drum & Snare). */
+static PV_NOINLINE uint16_t pv_tint_green(uint16_t c, float amt)
+{
+    int a = pv_irnd(fm_clampf(amt, 0.0f, 1.0f) * 256.0f);
+    int r, g, b, lum, tr, tg, tb;
+    if (a <= 4) return c;
+    r = ((c >> 11) & 31) * 255 / 31;
+    g = ((c >> 5) & 63) * 255 / 63;
+    b = (c & 31) * 255 / 31;
+    lum = (r * 77 + g * 150 + b * 29) >> 8;
+    tr = (lum * 120) >> 8;
+    tg = (lum * 300) >> 8;
+    tb = (lum * 155) >> 8;
+    if (tg > 255) tg = 255;
+    r += ((tr - r) * a) >> 8;
+    g += ((tg - g) * a) >> 8;
+    b += ((tb - b) * a) >> 8;
+    return RGB(r, g, b);
+}
+
 static void pv_bass_dr(const pv_ctx_t *p)
 {
     enum { N_ARC = 24, N_RIM = 48 };
@@ -1641,14 +1650,20 @@ static void pv_bass_dr(const pv_ctx_t *p)
     float fuzz = p->hit * (1.8f + p->k1 * 2.8f + p->k3 * 1.4f);
     int bTier = (p->k1 < 0.25f) ? 0 : ((p->k1 < 0.52f) ? 1 : ((p->k1 < 0.78f) ? 2 : 3));
     int hTier = (p->hit > 0.30f && bTier < 3) ? (bTier + 1) : bTier;
-    const uint16_t *bp = BPAL[bTier];
-    const uint16_t *hp = BPAL[hTier];
-    uint16_t rimCol = hp[0];
+    uint16_t bp[6], hp[6];
+    uint16_t rimCol;
     int16_t backX[N_ARC + 1], backY[N_ARC + 1], silX[N_ARC + 3], silY[N_ARC + 3];
     int16_t rimX[N_RIM], rimY[N_RIM];
     int16_t topSX[2], topSY[2], botSX[2], botSY[2];
     int32_t floorY = pv_irnd(cy + ry + 11.0f);
     int i;
+
+    /* K4 SYNTH progressively intensifies a green hue across the drum body, hoops, and resonance waves */
+    for (i = 0; i < 6; i++) {
+        bp[i] = pv_tint_green(BPAL[bTier][i], p->k4);
+        hp[i] = pv_tint_green(BPAL[hTier][i], p->k4);
+    }
+    rimCol = hp[0];
 
     for (i = 0; i <= N_ARC; i++) {
         float a = FM_PI * 0.5f + (float)i * (FM_PI / (float)N_ARC);
@@ -1751,20 +1766,12 @@ static void pv_bass_dr(const pv_ctx_t *p)
         if (p->hit > 0.12f)
             pv_ell(cxW, cy, rx * (0.08f + p->k3 * 0.09f), ry * (0.08f + p->k3 * 0.09f), hp[0], 0);
     }
-
-    /* 7. K4 SYNTH: electronic 808 sine-pitch-drop waveform sweep across the resonant head */
-    if (p->k4 > 0.08f) {
-        float amp = (3.5f + p->k4 * 11.0f) * (0.55f + p->hit * 0.45f);
-        float freq = 1.6f + p->hit * 2.8f + p->k4 * 1.4f;
-        uint16_t sCol = (p->hit > 0.25f || p->k4 > 0.65f) ? PV_W_C : PV_Y;
-        pv_sin_wave(fx - rx * 0.76f, fx + rx * 0.76f, cy, amp, freq, -p->t * 4.5f, sCol, 3);
-    }
 }
 
 /* ===================================================== 13. PLAITY SNARE === */
 /* Sleek Transparent 3D Acrylic Snare Drum: flanged 3D counterhoops, clear shell showing the 10-wire
  * coiled snare bed & brass end-plate attachments inside, sculpted throw-off strainer, Modal A pure
- * ghost blur, K4 SYNTH twin harmonic shell oscillators, and note-triggered batter-head ripple waves. */
+ * ghost blur, K4 SYNTH green-hue intensification, and note-triggered batter-head ripple waves. */
 static void pv_snare(const pv_ctx_t *p)
 {
     enum { N_RIM = 32, N_HALF = 16 };
@@ -1778,6 +1785,14 @@ static void pv_snare(const pv_ctx_t *p)
     int32_t it = pv_irnd(topY), ib = pv_irnd(botY), im = pv_irnd(midY);
     int16_t topX[N_RIM], topYpts[N_RIM], botFX[N_HALF + 1], botFY[N_HALF + 1];
     int16_t sLX[2] = {52, 52}, sLY[2], sRX[2] = {188, 188}, sRY[2];
+    /* K4 SYNTH progressively intensifies a green hue across hoops, wires, strainer, and head ripples */
+    uint16_t cW  = pv_tint_green(PV_W_C, p->k4);
+    uint16_t cY  = pv_tint_green(PV_Y,   p->k4);
+    uint16_t cYD = pv_tint_green(PV_YD,  p->k4);
+    uint16_t cYF = pv_tint_green(PV_YF,  p->k4);
+    uint16_t cGR = pv_tint_green(PV_GR,  p->k4);
+    uint16_t cD  = pv_tint_green(PV_D,   p->k4);
+    uint16_t cL  = pv_tint_green(PV_L,   p->k4);
     uint16_t rimCol, silCol;
     int w, i, nRings;
 
@@ -1805,19 +1820,11 @@ static void pv_snare(const pv_ctx_t *p)
     }
 
     /* 2. Mostly transparent 3D cylinder: faint rear bottom ellipse + subtle acrylic specular lines */
-    silCol = p->hit > 0.40f ? PV_Y : PV_GR;
-    rimCol = (p->hit > 0.30f) ? PV_W_C : PV_Y;
-    pv_ell(PV_CX, botY, rx, ry, PV_L, 0);
-    pv_line(56, it + 4, 56, ib - 2, PV_L);
-    pv_line(184, it + 4, 184, ib - 2, PV_L);
-
-    /* 2b. K4 SYNTH: twin electronic bridged-T harmonic sine waves pulsing inside the acrylic shell */
-    if (p->k4 > 0.08f) {
-        float amp = (2.5f + p->k4 * 6.5f) * (0.55f + p->hit * 0.45f);
-        pv_sin_wave(58.0f, 182.0f, midY, amp * 0.70f, 3.5f, p->t * 8.5f, PV_YD, 1);
-        pv_sin_wave(58.0f, 182.0f, midY, amp, 2.0f, -p->t * 6.0f,
-                    (p->hit > 0.25f || p->k4 > 0.65f) ? PV_W_C : PV_Y, 1);
-    }
+    silCol = p->hit > 0.40f ? cY : cGR;
+    rimCol = (p->hit > 0.30f) ? cW : cY;
+    pv_ell(PV_CX, botY, rx, ry, cL, 0);
+    pv_line(56, it + 4, 56, ib - 2, cL);
+    pv_line(184, it + 4, 184, ib - 2, cL);
 
     /* 3. Coiled snare wire bed & twin brass end-plate attachments visible inside the clear shell */
     {
@@ -1825,10 +1832,10 @@ static void pv_snare(const pv_ctx_t *p)
         float envW[25], coil[25];
         float coilAmp = 0.55f + p->k3 * 0.55f;
         /* Snare attachment ribbons linking brass end-plates to the left butt plate & right strainer */
-        pv_line(52, ib - 3, 66, ib - 3, PV_YD); pv_line(52, ib + 3, 66, ib + 3, PV_YD);
-        pv_line(174, ib - 3, 188, ib - 3, PV_YD); pv_line(174, ib + 3, 188, ib + 3, PV_YD);
-        pv_fillbox(66, ib - 8, 7, 16, PV_YD, PV_Y);
-        pv_fillbox(167, ib - 8, 7, 16, PV_YD, PV_Y);
+        pv_line(52, ib - 3, 66, ib - 3, cYD); pv_line(52, ib + 3, 66, ib + 3, cYD);
+        pv_line(174, ib - 3, 188, ib - 3, cYD); pv_line(174, ib + 3, 188, ib + 3, cYD);
+        pv_fillbox(66, ib - 8, 7, 16, cYD, cY);
+        pv_fillbox(167, ib - 8, 7, 16, cYD, cY);
         for (i = 0; i <= 24; i++) {
             float u = (float)i * (1.0f / 24.0f);
             xs[i] = (int16_t)pv_irnd(73.0f + u * 94.0f);
@@ -1838,8 +1845,8 @@ static void pv_snare(const pv_ctx_t *p)
         for (w = 0; w < 10; w++) {
             float wy = botY - 7.0f + (float)w * 1.55f;
             int16_t ys[25], gy[25];
-            uint16_t wCol = (p->k3 < 0.08f) ? PV_D
-                          : ((p->hit > 0.30f || (p->k3 > 0.70f && (w & 1) == 0)) ? PV_W_C : (p->k3 > 0.35f ? PV_Y : PV_YD));
+            uint16_t wCol = (p->k3 < 0.08f) ? cD
+                          : ((p->hit > 0.30f || (p->k3 > 0.70f && (w & 1) == 0)) ? cW : (p->k3 > 0.35f ? cY : cYD));
             float wPh = p->t * (36.0f + (float)w * 4.3f) + (float)w * 1.3f;
             float wStep = FM_TWO_PI * (1.0f + p->k3 * 2.5f) * (1.0f / 24.0f);
             for (i = 0; i <= 24; i++) {
@@ -1847,28 +1854,28 @@ static void pv_snare(const pv_ctx_t *p)
                 ys[i] = (int16_t)pv_irnd(wy + coil[i] + vib);
                 gy[i] = (int16_t)pv_irnd(wy + coil[i] - vib * 0.85f);
             }
-            if (wireBuzz > 1.2f) pv_poly(xs, gy, 25, PV_YF, 0);
+            if (wireBuzz > 1.2f) pv_poly(xs, gy, 25, cYF, 0);
             pv_poly(xs, ys, 25, wCol, 0);
         }
     }
 
     /* 4. Crisp front cylinder walls + flanged bottom counterhoop (double lip) */
-    pv_poly_off(botFX, botFY, N_HALF + 1, 0, -4, PV_D, 0);
+    pv_poly_off(botFX, botFY, N_HALF + 1, 0, -4, cD, 0);
     pv_poly(botFX, botFY, N_HALF + 1, silCol, 0);
     pv_line(52, it, 52, ib, silCol);
     pv_line(188, it, 188, ib, silCol);
 
     /* 5. Left butt plate + sculpted side throw-off strainer & lever */
-    pv_fillbox(48, im - 6, 4, 12, PV_BG, PV_YD);
-    pv_fillbox(187, im - 9, 6, 18, PV_BG, PV_Y);
-    pv_line(190, im - 7, 190, im + 7, PV_YD);
-    pv_linef(193.0f, midY, 193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, PV_W_C);
-    pv_circ(193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, 1.4f, PV_Y, 1);
+    pv_fillbox(48, im - 6, 4, 12, PV_BG, cYD);
+    pv_fillbox(187, im - 9, 6, 18, PV_BG, cY);
+    pv_line(190, im - 7, 190, im + 7, cYD);
+    pv_linef(193.0f, midY, 193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, cW);
+    pv_circ(193.0f + pv_cos(la) * 16.0f, midY + pv_sin(la) * 16.0f, 1.4f, cY, 1);
 
     /* 6. Flanged 3D top counterhoop + crisp opaque batter head skin + note-triggered ripple waves */
-    pv_poly_off(botFX, botFY, N_HALF + 1, 0, pv_irnd(topY - botY) + 4, PV_YD, 0);
+    pv_poly_off(botFX, botFY, N_HALF + 1, 0, pv_irnd(topY - botY) + 4, cYD, 0);
     pv_fill_poly(topX, topYpts, N_RIM, PV_BG, rimCol);
-    pv_ell(PV_CX, topY, rx - 3.5f, ry - 1.5f, p->hit > 0.45f ? PV_Y : PV_D, 0);
+    pv_ell(PV_CX, topY, rx - 3.5f, ry - 1.5f, p->hit > 0.45f ? cY : cD, 0);
     nRings = 1 + pv_irnd(p->k2 * 3.0f);
     {
         float dur = 0.32f + p->k2 * 0.58f;
@@ -1878,12 +1885,12 @@ static void pv_snare(const pv_ctx_t *p)
             if (age >= 0.0f && age < dur) {
                 float ph = age / dur, ip = 1.0f - ph;
                 float sc = 0.08f + (1.0f - ip * ip) * maxSc;
-                uint16_t rCol = ph < 0.22f ? PV_W_C : (ph < 0.58f ? PV_Y : (ph < 0.84f ? PV_YD : PV_L));
+                uint16_t rCol = ph < 0.22f ? cW : (ph < 0.58f ? cY : (ph < 0.84f ? cYD : cL));
                 pv_ell(PV_CX, topY, rx * sc, ry * sc, rCol, 0);
             }
         }
     }
-    if (p->hit > 0.15f) pv_ell(PV_CX, topY, 10.0f + p->k1 * 12.0f, 3.2f + p->k1 * 3.2f, PV_W_C, 0);
+    if (p->hit > 0.15f) pv_ell(PV_CX, topY, 10.0f + p->k1 * 12.0f, 3.2f + p->k1 * 3.2f, cW, 0);
 }
 
 /* ==================================================== 14. PLAITY HI-HAT === */
@@ -1940,16 +1947,18 @@ static void pv_hihat(const pv_ctx_t *p)
     }
     pv_ell(PV_CX, yT - arch - 1.5f, 11.0f + p->k1 * 6.0f, 3.2f, PV_W_C, 0);
 
-    /* K4 RING: shimmering concentric metallic ring-mod halos radiating above the hi-hat bell */
+    /* K4 RING: shimmering concentric metallic rings directly across the upper cymbal bow */
     if (p->k4 > 0.08f) {
         int nRing = 1 + (p->k4 > 0.42f ? 1 : 0) + (p->k4 > 0.76f ? 1 : 0);
         for (i = 0; i < nRing; i++) {
-            float ph = pv_frac(p->t * 0.75f + (float)i * (1.0f / (float)nRing));
-            float rr = 14.0f + (float)i * (11.0f + p->k4 * 8.0f) + ph * 6.0f;
-            float ryH = 3.2f + (float)i * 2.0f + ph * 1.4f;
-            float cyH = yT - arch - bellH - 4.0f - (float)i * 5.0f - ph * 4.0f;
-            if (cyH > 14.0f)
-                pv_ell(PV_CX, cyH, rr, ryH, (i == 0 && (p->hit > 0.25f || p->k4 > 0.65f)) ? PV_W_C : (i == 0 ? PV_Y : PV_YD), 0);
+            float ph = pv_frac(p->t * 0.65f + (float)i * (1.0f / (float)nRing));
+            float d = 0.28f + ph * (0.36f + p->k4 * 0.24f);
+            float rr = d * halfW * 0.94f;
+            float cyH = yT - (1.0f - d * d) * arch * 0.62f + d * 1.4f;
+            float ryH = 2.2f + d * 3.8f;
+            uint16_t rc = (ph < 0.35f && (p->hit > 0.22f || p->k4 > 0.62f)) ? PV_W_C
+                        : (ph < 0.65f ? PV_Y : PV_YD);
+            pv_ell(PV_CX, cyH, rr, ryH, rc, 0);
         }
     }
 }
@@ -2170,20 +2179,30 @@ static PV_NOINLINE void pv_draw_prism(float cx, float cy, float ang, int inv, ui
 
 static void pv_ph_dist(const pv_ctx_t *p)
 {
+    static const uint16_t RAY_RAMP[7] = {
+        RGB(56, 40, 0),    /* 0: deep dim amber */
+        PV_YD,             /* 1: CR_YELLOW_DIM */
+        RGB(165, 118, 0),  /* 2: mid gold */
+        PV_Y,              /* 3: CR_YELLOW */
+        RGB(255, 208, 92), /* 4: hot gold */
+        RGB(248, 224, 168),/* 5: bright warm gold */
+        PV_W_C             /* 6: CR_WHITE */
+    };
     float shift = (10.0f + p->k2 * 24.0f) * 0.85f, p1y = PV_CY - shift, p2y = PV_CY + shift;
     float tilt = (p->k1 - 0.5f) * 0.55f;
     float pulseU = (p->age < 0.56f) ? (p->age * (1.0f / 0.56f)) : -1.0f;
     int n = 3 + pv_irnd(p->k3 * 4.0f), i, y;
     int p1Lit = (pulseU >= 0.16f && pulseU < 0.42f);
     int p2Lit = (pulseU >= 0.46f && pulseU < 0.72f);
-    /* K4 SINE: clean un-distorted horizontal reference sine wave bypassing prism refraction */
-    if (p->k4 > 0.06f)
-        pv_sin_wave(12.0f, 203.0f, PV_CY, 2.0f + p->k4 * 12.0f, 2.5f, -p->t * 2.8f,
-                    (p->k4 > 0.62f || p->hit > 0.30f) ? PV_W_C : PV_Y, 0);
-    pv_linef(12.0f, p1y - 4.0f, 64.0f, p1y - 4.0f, (pulseU >= 0.0f && pulseU < 0.34f) ? PV_W_C : PV_Y);
+    /* K4 SINE drives luminous intensity of the light rays and interference fringes on the wall */
+    int b = pv_irnd(fm_clampf(p->k4, 0.0f, 1.0f) * 4.0f); /* 0..4 */
+    uint16_t rayHi = RAY_RAMP[b + 2];
+    uint16_t rayLo = RAY_RAMP[b];
+    uint16_t rayLit = RAY_RAMP[b + 4 < 6 ? b + 4 : 6];
+    pv_linef(12.0f, p1y - 4.0f, 64.0f, p1y - 4.0f, (pulseU >= 0.0f && pulseU < 0.34f) ? rayLit : rayHi);
     if (pulseU >= 0.0f && pulseU < 0.30f) {
         float u = pulseU * (1.0f / 0.30f);
-        pv_orb(pv_lerp(14.0f, 65.0f, u), p1y - 4.0f, 2.6f, PV_W_C, PV_Y, 1);
+        pv_orb(pv_lerp(14.0f, 65.0f, u), p1y - 4.0f, 2.6f, rayLit, rayHi, 1);
     }
     for (i = 0; i < n; i++) {
         float u = (float)i / (float)(n - 1) - 0.5f;
@@ -2191,9 +2210,10 @@ static void pv_ph_dist(const pv_ctx_t *p)
         float ye = p2y + u * (14.0f + p->k1 * 24.0f) - tilt * 14.0f;
         int midLit = (pulseU >= 0.25f && pulseU < 0.65f);
         int endLit = (pulseU >= 0.55f && pulseU < 1.0f);
-        uint16_t baseCol = ((i & 1) == 0 ? PV_Y : PV_YD);
-        pv_linef(86.0f, p1y + u * 8.0f, 134.0f, ym, midLit ? PV_W_C : baseCol);
-        pv_linef(154.0f, ym, 203.0f, ye, endLit ? PV_W_C : baseCol);
+        uint16_t baseCol = ((i & 1) == 0 ? rayHi : rayLo);
+        uint16_t pulseCol = ((i & 1) == 0 ? rayLit : rayHi);
+        pv_linef(86.0f, p1y + u * 8.0f, 134.0f, ym, midLit ? pulseCol : baseCol);
+        pv_linef(154.0f, ym, 203.0f, ye, endLit ? pulseCol : baseCol);
         if (midLit && (i == 0 || i == n / 2 || i == n - 1)) {
             float m = (pulseU - 0.25f) * (1.0f / 0.40f);
             pv_psetf(pv_lerp(86.0f, 134.0f, m), pv_lerp(p1y + u * 8.0f, ym, m), PV_W_C);
@@ -2217,8 +2237,12 @@ static void pv_ph_dist(const pv_ctx_t *p)
     pv_fillbox(203, 30, 19, 95, PV_BG, (pulseU >= 0.65f) ? PV_W_C : PV_GR);
     for (y = 34; y <= 120; y += 3) {
         float v = pv_cos(((float)y - (p2y - tilt * 14.0f)) * (0.14f + p->k1 * 0.24f) + p->k2 * 4.0f + p->k3 * 2.5f) * 0.5f + 0.5f;
-        float thresh = (pulseU >= 0.62f) ? 0.26f : 0.46f;
-        if (v > thresh) pv_line(206, y, 218, y, (v > 0.80f || pulseU >= 0.70f) ? PV_W_C : PV_Y);
+        float thresh = ((pulseU >= 0.62f) ? 0.26f : 0.46f) - p->k4 * 0.10f;
+        if (v > thresh) {
+            int fb = b + (v > 0.80f || pulseU >= 0.70f ? 3 : 1);
+            if (fb > 6) fb = 6;
+            pv_line(206, y, 218, y, RAY_RAMP[fb]);
+        }
     }
 }
 
@@ -2573,18 +2597,12 @@ static PV_NOINLINE void pv_six_op(const pv_ctx_t *p, int bank)
     float px[7], py[7];
     int i;
 
-    /* 1. Subtle deep-space background starfield + bank-distinct celestial chart motif */
+    /* 1. Subtle deep-space background starfield */
     for (i = 0; i < 16; i++) {
         int32_t bx = 10 + (int32_t)(pv_hash(i * 37 + bank * 19 + ci * 7) * 220.0f);
         int32_t by = 24 + (int32_t)(pv_hash(i * 53 + bank * 11 + ci * 3) * 124.0f);
         int tw = ((int)(p->t * 3.0f + (float)i * 1.7f) & 3) == 0;
         pv_pset(bx, by, tw ? PV_D : PV_L);
-    }
-    if (bank == 0) {
-        pv_ell(cx, cy, 94.0f, 54.0f, PV_L, 0);
-    } else if (bank == 2) {
-        pv_ell(cx, cy, 98.0f, 30.0f, PV_L, 0);
-        pv_ell(cx, cy, 44.0f, 56.0f, PV_L, 0);
     }
 
     /* 2. Target star coordinates + smooth celestial glide when K3 PATCH changes */

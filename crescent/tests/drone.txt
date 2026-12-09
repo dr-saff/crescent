@@ -5,7 +5,7 @@ tap SEQ
 turn K4 1
 wait 30
 tap ARP
-turn PRESET 2
+turn PRESET -2
 wait 300
 expect arp_mode 5
 expect drone_dest 1
@@ -29,29 +29,47 @@ wait 300
 expect drone_notes 1
 expect drone_note0 55
 
-# the modulator moves (1/16 steps, full depth, no deja vu lock); K3 is DEST, SELECT is LENGTH
-turn K1 -10
+# the modulator moves (hybrid K1 RATE: +41 from 1 BAR (8%) -> 49% = 1/64 synced, full depth, no deja vu lock); K3 is DEST, SELECT is LENGTH
+turn K1 41
+expect dr_rate_pct 49
 turn K4 20
 turn K2 -50
 expect drone_mark 0
 wait 1500
 expect drone_diff_pmil >50
-turn K3 8
+shot drone_1_64.png
+# CUTOFF (pos 5) -> FX1 K1 (8, pos 16) is +11 (+12 from closed) -> FX2 KS (23, pos 28) is +12 -> LFO K1 (36, pos 29) is +1 -> LFO K4 (39, pos 32) is +3 -> SEQ RATE (34, pos 42) is +10
+turn K3 12
 expect drone_dest 8
 wait 300
 shot drone_fx.png
-turn K3 15
+turn K3 12
 expect drone_dest 23
 wait 200
+turn K3 1
+expect drone_dest 36
+wait 200
+shot drone_lfo_menu.png
+turn K3 3
+expect drone_dest 39
+# Drop base LFO DEPTH to 0%: Drone targeting LFO K4 (39) still drives LFO output and lights K4's green mod_dot
+tap LFO
+turn K4 -40
+wait 50
+expect lfo_mark 0
+wait 500
+expect lfo_diff_pmil >50
+shot drone_mod_lfo.png
+tap ARP
 turn K3 11
 expect drone_dest 34
 wait 200
 
 # MONO: one note even from a chord
-turn K3 -33
+turn K3 -37
 expect drone_dest 1
 tap GLO
-turn PRESET 1
+turn PRESET 2
 wait 50
 turn SELECT 1
 wait 100
@@ -76,15 +94,17 @@ expect drone_diff_pmil 0
 tapkey 0
 wait 100
 expect drone_notes 1
-turn PRESET -2
+turn PRESET 2
 wait 300
 expect arp_mode 4
 expect drone_notes 0
 
-# 64-step DRONE length + SAVE+reboot
-turn PRESET 1
+# 64-step DRONE length + hybrid FREE unquantized rate (65%) + SAVE+reboot
+turn PRESET -1
 wait 1200
 expect arp_mode 5
+turn K1 16
+expect dr_rate_pct 65
 turn SELECT 56
 wait 1550
 expect dr_length 64
@@ -98,3 +118,4 @@ reboot
 wait 2200
 expect arp_mode 5
 expect dr_length 64
+expect dr_rate_pct 65

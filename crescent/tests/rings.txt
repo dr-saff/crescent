@@ -5,7 +5,7 @@ wait 2200
 
 # Turn off default MARBLY arp and key hold, and lengthen ADSR sustain/release so resonator rings cleanly
 tap ARP
-turn PRESET -5
+turn PRESET -3
 wait 30
 expect arp_mode 0
 tap SEQ
@@ -80,7 +80,7 @@ wait 1100
 expect osc_algo 0
 
 # --- 2. Rings FX Mode (FX_RINGS = 11) ---
-# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward -4 (peek, 1, 0, 11) -> FX_RINGS (11)
+# Open FX1 (default FX_GRAIN_CLOUD at pos 1) and wrap backward -4 (peek, 0, 11, 10) -> FX_RINGS (11)
 tap FX
 turn PRESET -4
 wait 30
@@ -143,14 +143,14 @@ wait 400
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# One-slot exclusivity: FX1 holds FX_RINGS (11), so FX2 scrolling forward from REVERB (pos 9) -> RING MOD (pos 10) -> skips RINGS (11) -> lands on NONE (pos 0)!
+# One-slot exclusivity: FX1 holds FX_RINGS (pos 10), so FX2 scrolling forward from REVERB (pos 8) -> RING MOD (pos 9) -> skips RINGY (pos 10) -> lands on TAPE DELAY (pos 11 = fx_algo 9)!
 tap HOME
 turn PRESET 2
 wait 30
 expect fx2_algo 10
 turn PRESET 1
 wait 30
-expect fx2_algo 8
+expect fx2_algo 9
 
 # Switch SEL back to OSC_RINGS (model 1 SYMPATH), SAVE + reboot, and confirm full persistence
 tap SEL

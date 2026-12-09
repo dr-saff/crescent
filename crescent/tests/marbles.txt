@@ -62,7 +62,7 @@ expect mb_started 0
 shot marbles_stopped.png
 
 # The arp off: nothing latched, nothing lit.
-turn PRESET -5
+turn PRESET -3
 wait 1200
 expect latched_keys 0
 
@@ -93,12 +93,12 @@ expect rt_note_hi >64
 
 # A switch between active Arp algorithms keeps the currently held/latched notes; turning ARP off clears them.
 expect arp_held_n 2
-turn PRESET 2
+turn PRESET -2
 wait 1600
 expect arp_mode 4
 expect arp_held_n 2
 # Back to RAINTREE, then PLAY/STOP calms branch excitation immediately.
-turn PRESET -2
+turn PRESET 2
 wait 600
 tap PLAY
 wait 100
@@ -110,7 +110,7 @@ expect arp_mode 0
 expect arp_held_n 0
 
 # 64-step MARBLY: verify L=16 and L=64 across page boundaries + SAVE+reboot
-turn PRESET 4
+turn PRESET 2
 wait 1200
 expect arp_mode 4
 turn SELECT 8

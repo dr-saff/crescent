@@ -26,6 +26,13 @@ and listing on FM-1 firmware hubs.
 
 ---
 
+## Pre-`v1.0` Release Gate
+
+- [ ] **Update all documentation** (`README.md`, `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`, `CHANGELOG.md`, `crescent/fm1.toml`, `firmware.json`, `CLAUDE.md`, `docs/RELEASE_CHECKLIST.md`, `docs/FUTURE_TASKS.md`) to reflect all final `v1.0` features, alphabetical menus, wrap-around behavior, visuals, preset system, and controls.
+- [ ] **Recreate all screenshots with the freshest visuals** (`docs/img/*.png` and `crescent/docs/img/*.png`, plus any manual/landing/emulator showcase images) from the final `v1.0` host build before tagging.
+
+---
+
 ## Remaining Public Launch Steps
 
 - [ ] **RemoteFM1 listing & community announcements**

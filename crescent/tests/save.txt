@@ -30,7 +30,7 @@ expect save_erases 0
 # ARP-only change (K4 RANGE on TURING) still persists even without patch_dirty
 tap ARP
 wait 30
-turn PRESET -3
+turn PRESET 3
 wait 30
 turn K4 1
 wait 30

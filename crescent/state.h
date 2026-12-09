@@ -74,6 +74,8 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_REV_MIX, LFODEST_REV_DCY, LFODEST_REV_LO, LFODEST_REV_HI, LFODEST_REV_WID,
        LFODEST_ARPK1, LFODEST_ARPK2, LFODEST_ARPK3, LFODEST_ARPK4, LFODEST_ARPKS,
        LFODEST_SEQ_LEN, LFODEST_SEQ_RATE, LFODEST_FX2_KA,
+       LFODEST_LFOK1, LFODEST_LFOK2, LFODEST_LFOK3, LFODEST_LFOK4, LFODEST_LFOKA,
+       LFODEST_FX1_FRZ, LFODEST_FX2_FRZ,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
        FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
@@ -225,9 +227,10 @@ typedef struct {
 
     /* DRONE: the held notes, sustained (1, or up to POLY in POLY x4), and a second MARBLES-style modulator (app.c) */
     int8_t dr_notes[POLY];     /* sounding (NOTE_NONE: none) */
-    uint8_t dr_div;            /* K1 RATE: LFODIV_* */
-    uint8_t dr_length;         /* K3 LENGTH: 1..16 */
-    uint8_t dr_dest;           /* SELECT: LFODEST_*, the LFO's own list */
+    uint8_t dr_div;            /* legacy K1 RATE: LFODIV_* */
+    uint8_t dr_length;         /* SELECT LENGTH: 1..64 */
+    uint8_t dr_dest;           /* K3 DEST: LFODEST_*, the LFO's own list */
+    uint8_t dr_rate;           /* hybrid K1 RATE: 1..101 -> 0.00..1.00 (<0.495 SYNC 4BAR..1/64, >=0.495 FREE 15ms..8s; 0=legacy dr_div) */
     float dr_dejavu;           /* K2 DEJA VU */
     float dr_depth;            /* K4 DEPTH (its SPREAD too, as the LFO's MARBLES) */
 } arp_t;
@@ -379,6 +382,9 @@ typedef struct {
     uint8_t lfo_sync, lfo_sync_div;
     /* added 2026-12-06: GLO VISUALS (0 = LIVE animated Plaity/Ringy visuals on SEL, 1 = WAVE oscilloscope). */
     uint8_t sel_viz;
+    /* Warbly (LFO_MARBLES) hybrid K1 RATE: 1..101 -> 0.00..1.00 (<0.495 SYNC 4BAR..1/64, >=0.495 FREE 15ms..8s;
+     * 0 = legacy lfo_div). Fits in existing tail padding so sizeof(patch_t) is unchanged. */
+    uint8_t lfo_mb_rate;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

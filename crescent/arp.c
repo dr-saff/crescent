@@ -65,6 +65,7 @@ ARP_MINSIZE void arp_init(arp_t *a)
     a->gate_open = 0;
     for (i = 0; i < POLY; i++) a->dr_notes[i] = NOTE_NONE;
     a->dr_div = LFODIV_1BAR;
+    a->dr_rate = 9u; /* 1 BAR synced on hybrid K1 RATE knob */
     a->dr_length = 8;
     a->dr_dest = LFODEST_CUTOFF;
     a->dr_dejavu = 0.5f;

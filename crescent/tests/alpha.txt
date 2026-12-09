@@ -17,7 +17,7 @@ expect hold_mode 0
 tap ARP
 wait 30
 expect arp_mode 4
-turn PRESET -5
+turn PRESET -3
 wait 1550
 shot arp.png
 expect arp_mode 0
@@ -25,7 +25,7 @@ expect arp_mode 0
 tap FX
 wait 30
 expect fx_algo 1
-turn PRESET -2
+turn PRESET 5
 wait 1550
 expect fx_algo 0
 turn SELECT -50
@@ -126,7 +126,7 @@ wait 30
 shot lfo_rate_touched.png
 wait 1600
 shot lfo_rate_reverted.png
-turn PRESET 2
+turn PRESET -3
 wait 1550
 shot lfo_square.png
 turn SELECT 3
@@ -135,7 +135,7 @@ shot lfo_dest.png
 
 # LFO destinations include OSC K1-4/KS/KA and FX K1-4/KS/KA alongside cutoff: turn to FX K1 (8), FX KS (12),
 # and FX KA (13), confirm real audio comes out fine, then return to CUTOFF (1) for the ASR section below.
-turn SELECT 6
+turn SELECT -20
 wait 30
 expect lfo_dest 8
 shot lfo_dest_fxk1.png
@@ -151,21 +151,21 @@ key 7 up
 wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
-turn SELECT 5
+turn SELECT 6
 wait 30
 expect lfo_dest 12
-turn SELECT 1
+turn SELECT -1
 wait 30
 expect lfo_dest 13
 turn K4 -20
 wait 30
-turn SELECT -13
+turn SELECT -16
 wait 30
 expect lfo_dest 1
 
 # ASR: a free-running, self-looping envelope as a 5th LFO shape: K1-3 Attack/Sustain/Release, K4 DEPTH, SELECT
 # the destination (CUTOFF, set above) as on every shape. Two shots at different settings show the shape.
-turn PRESET 3
+turn PRESET -2
 wait 1550
 shot lfo_asr_default.png
 turn K1 50
@@ -189,9 +189,9 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 turn K4 -20
 wait 30
-turn SELECT -2
+turn SELECT -15
 wait 30
-turn PRESET -4
+turn PRESET -3
 wait 1550
 expect screen 6
 
@@ -239,7 +239,7 @@ wait 500
 wavstop
 expect peak_db_max -60
 
-turn PRESET 2
+turn PRESET -5
 wait 1550
 expect fx_algo 1
 tap HOME
@@ -259,13 +259,13 @@ tap HOME
 turn SELECT -50
 tap FX
 wait 30
-turn PRESET -2
+turn PRESET 5
 wait 1550
 expect fx_algo 0
 
 # FX: Cloudy Granular (fx_algo 1) and Beady (fx_algo 5) -- cycle PRESET to each, screenshot their per-algo knob
 # labels, then play a sustained note through each and confirm real, non-clipping audio.
-turn PRESET 2
+turn PRESET -5
 wait 1550
 expect fx_algo 1
 shot fx_grain_cloud.png
@@ -287,7 +287,7 @@ expect peak_db_min -40
 
 tap FX
 wait 30
-turn PRESET 5
+turn PRESET -2
 wait 1550
 expect fx_algo 5
 shot fx_grain_beads.png
@@ -309,7 +309,7 @@ wait 30
 turn PRESET 7
 wait 30
 expect fx_algo 8
-turn PRESET 1
+turn PRESET -1
 wait 30
 expect fx_algo 0
 
@@ -321,11 +321,11 @@ shot glo_tempo_default.png
 # GLO: the list always on, PRESET moves the cursor (opening on TEMPO=6), SELECT or K4 edits
 turn PRESET 1
 wait 1550
-shot glo_voices.png
+shot glo_visuals.png
 turn PRESET 1
 wait 1550
 expect glo_item 8
-shot glo_visuals.png
+shot glo_voices.png
 turn PRESET 1
 wait 1550
 shot glo_about.png
@@ -729,15 +729,15 @@ expect hold_mode 2
 # touches, 300ms apart, each still showing the fullscreen list.
 tap ARP
 wait 30
-turn PRESET 2
+turn PRESET -2
 wait 300
 shot arp_list_continuous_1.png
 expect arp_mode 1
-turn PRESET 1
+turn PRESET -1
 wait 300
 shot arp_list_continuous_2.png
 expect arp_mode 2
-turn PRESET 1
+turn PRESET -1
 wait 300
 shot arp_list_continuous_3.png
 expect arp_mode 3
@@ -779,9 +779,9 @@ key 2 up
 key 4 up
 wait 30
 
-# ARPEGGIATE: SELECT is PATTERN (OP-1 style rhythmic patterns); K4 is DIRECTION. From RAINTREE (3), turn +4 wraps
-# through MARBLES (4), DRONE (5) and DISABLED (0) to ARPEGGIATE (1).
-turn PRESET 5
+# ARPEGGIATE: SELECT is PATTERN (OP-1 style rhythmic patterns); K4 is DIRECTION. From RAINTREE (pos 4), turn +3 wraps
+# through TURING (pos 5) to ARP (pos 0, arp_mode 1).
+turn PRESET 3
 wait 1550
 expect arp_mode 1
 expect arp_pattern 0
@@ -865,7 +865,7 @@ expect arp_held_n 0
 expect any_voice_active 0
 
 # TURING: SELECT is sequence length; K1 is probability; K2 accent; K3 legato; K4 range; smart hold always active.
-turn PRESET 2
+turn PRESET -2
 wait 1550
 expect arp_mode 2
 turn SELECT 3
@@ -873,8 +873,8 @@ wait 630
 shot arp_turing.png
 
 # MARBLY: mono Cluster-gate + Beta Spread/Bias sequencer with Deja Vu (SELECT=length, K1=gates, K2=deja vu,
-# K3=bias, K4=spread) and smart hold. From TURING (2), turn +2 reaches MARBLY (4).
-turn PRESET 3
+# K3=bias, K4=spread) and smart hold. From TURING (pos 5), turn -3 reaches MARBLY (pos 3, arp_mode 4).
+turn PRESET -3
 wait 1550
 expect arp_mode 4
 expect mb_length 8
@@ -926,7 +926,7 @@ turn K2 -20
 wait 400
 shot arp_marbles_mutate.png
 
-turn PRESET 3
+turn PRESET -3
 wait 30
 expect arp_mode 0
 
@@ -996,7 +996,7 @@ expect seq_mode 0
 
 # SAVE, reboot, confirm the patch (osc algorithm) and the ARP screen's settings (TURING, RANGE 3) persisted
 tap ARP
-turn PRESET 3
+turn PRESET -3
 wait 1600
 turn K4 1
 expect tm_range 3

@@ -127,7 +127,8 @@ wait 30
 expect fx_pitch 0
 
 # --- 3. CLOUDY STRETCH (fx_algo 2): live WSOLA pitch shift + frozen scrub ---
-turn PRESET 2
+# CLOUDY GRAN (pos 1) -> CLOUDY STRETCH (pos 4) is +3 steps (+4 clicks from closed)
+turn PRESET 4
 wait 1100
 expect fx_algo 2
 expect fx_freeze 0
@@ -179,7 +180,8 @@ wait 30
 expect fx_pitch 0
 
 # --- 4. CLOUDY LOOPING DELAY (fx_algo 3): hybrid SYNC/FREE pitched delay + frozen micro-looper ---
-turn PRESET 2
+# CLOUDY STRETCH (pos 4) -> CLOUDY LOOPING DELAY (pos 2) is -2 steps (-3 clicks from closed)
+turn PRESET -3
 wait 1100
 expect fx_algo 3
 expect fx_freeze 0
@@ -281,8 +283,8 @@ wavstop
 expect peak_db_max -0.2
 expect peak_db_min -45
 
-# --- 6. BEADY (fx_algo 5): reachable right after Cloudy Spectral ---
-turn PRESET 2
+# --- 6. BEADY (fx_algo 5): pos 0, -3 steps from CLOUDY SPECTRAL (pos 3) ---
+turn PRESET -4
 wait 1100
 expect fx_algo 5
 expect fx_freeze 0
