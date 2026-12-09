@@ -406,7 +406,8 @@ async function loadRelease(rel) {
   if (!navigator.requestMIDIAccess) { sayK("nomidi"); return; }
   sayK("verloading", ` ${fmtVerHash(rel)}`);
   try {
-    const r = await fetch(rel.pkg);
+    const bust = rel.hash ? `${rel.pkg.includes("?") ? "&" : "?"}v=${encodeURIComponent(rel.hash)}` : "";
+    const r = await fetch(rel.pkg + bust, { cache: "no-store" });
     if (seq !== loadSeq) return;
     if (!r.ok) throw new Error(`${rel.pkg}: HTTP ${r.status}`);
     const pkg = new Uint8Array(await r.arrayBuffer());
@@ -421,7 +422,8 @@ async function loadRelease(rel) {
   /* the firmware's resource region (make_site: NAME-VERSION-res.bin beside the package), written after the install */
   if (rel.res) {
     try {
-      const r = await fetch(rel.res);
+      const rbust = rel.hash ? `${rel.res.includes("?") ? "&" : "?"}v=${encodeURIComponent(rel.hash)}` : "";
+      const r = await fetch(rel.res + rbust, { cache: "no-store" });
       if (seq !== loadSeq || !r.ok) return;
       const raw = new Uint8Array(await r.arrayBuffer());
       if (seq !== loadSeq) return;
