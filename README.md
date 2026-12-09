@@ -16,58 +16,57 @@
   <img src="docs/img/plaity_particle.png" width="210" alt="Plaity Particle oscillator" style="image-rendering: pixelated;" />
 </p>
 
-- **[Try Crescent in your browser](https://dr-saff.github.io/crescent/emu/)** — runs the real firmware compiled to WebAssembly, with audio.
+- **[Try Crescent in your browser](https://dr-saff.github.io/crescent/emu/)** — runs the real firmware compiled to WebAssembly, with audio (boots straight into `01 ORGANIC ARP`).
 - **[Install on your FM-1](https://dr-saff.github.io/crescent/install/)** — one-click Web MIDI installer (Chrome / Edge over USB; can also restore stock firmware).
-- **[Preset Manager](https://dr-saff.github.io/crescent/presets/)** — manage all 64 OTA-safe preset slots over live Web MIDI, audition live, back up banks, and share compact `CR1:` preset strings.
+- **[Preset Manager](https://dr-saff.github.io/crescent/presets/)** — manage all 64 OTA-safe preset slots over live Web MIDI, load the **v1.0 Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`), audition live, record performances, back up banks, and share compact `CR1:` preset strings.
 - **[Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)** — build and flash custom `CRSB` multi-sample banks over Web MIDI.
-- **[User Manual](crescent/docs/MANUAL.md)** — controls, screen map, and rescue mode.
+- **[User Manual](crescent/docs/MANUAL.md)** — controls, screen map, hardware notes, and rescue mode.
 - **[MIDI Reference](crescent/docs/MIDI.md)** — full CC, Program Change, and Transport API.
 
 ---
 
 ## Features
 
-- **3 Instruments / 26 Oscillator Engines (`SEL`):** `PRESET` picks **`PLAITY`**, **`RINGY`**, or **`SAMPLER`**; `ALGORITHM` selects the model, engine, or sample inside each:
-  - All 24 **Plaity** engines (homage to **Mutable Instruments Plaits**, running vendored Plaits v1.2 DSP — including the orange-bank DX7 6-op FM, Chiptune, Wave Terrain, String Machine, Phase Distortion, and VA VCF engines, with `K4 = AUX` mix)
-  - **Ringy** physical-modeling resonator synth (homage to **Mutable Instruments Rings**, running vendored Rings DSP: `MODAL`, `SYMPATH`, `STRING`, and `FM VOICE` via `ALGORITHM`/`SELECT`; 3-voice cap)
-  - Flash-backed polyphonic **Sampler** (factory bank built in + browser **[Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)**; `ALGORITHM`/`SELECT` picks instrument from a fullscreen list; `K1`–`K4` set Start, Loop Start, Loop End, Crossfade)
-- **6-Mode Resonant Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with **self-oscillating resonance** (electric curve glow at high `RES`, plus **bipolar `-100%..+100%` resonance** on `COMB` and `NOTCH`), **split pre+post analogue overdrive** (`DRIVE` — warm pre-filter harmonics plus heavy post-filter asymmetric overdrive that screaming resonance feeds straight into), **bipolar envelope amount** (`SELECT`, `-100%..+100%`), and key tracking.
+- **3 Instruments / 26 Oscillator Engines (`SEL`):** `PRESET` picks **`PLAITY`**, **`RINGY`**, or **`SAMPLER`**; `ALGORITHM` selects the model, engine, or sample inside each (with 24 bespoke 3D/parameter-reactive live visuals + `GLO → VISUALS` `LIVE`/`WAVE` toggle):
+  - All 24 **Plaity** engines (homage to **Mutable Instruments Plaits**, running vendored Plaits v1.2 DSP — with engine-specific parameter names, real units, named `K4` aux controls, DX7 patch names on Six-Op 1/2/3, live spoken-word subtitles on Speech, and auto-clocked BPM-synced Chiptune arp)
+  - **Ringy** physical-modeling resonator synth (homage to **Mutable Instruments Rings**, running vendored Rings DSP: `MODAL`, `SYMPATH`, `STRING`, and `FM VOICE` via `ALGORITHM`/`SELECT`; 3-voice cap; Smoked Gold soundbox & intuitive `DAMP` on `STRING`/`SYMPATH`)
+  - Flash-backed polyphonic **Sampler** (factory bank built in + browser **[Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)**; `ALGORITHM`/`SELECT` picks instrument alphabetically; `K1`–`K4` set Start, Loop Start, Loop End, Crossfade)
+- **6-Mode Resonant Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with **self-oscillating resonance** (electric curve glow & live key-tracked resonance peak, plus **bipolar `-100%..+100%` resonance** on `COMB` and `NOTCH`), **split pre+post analogue overdrive** (`DRIVE`), **bipolar envelope amount** (`SELECT`, `-100%..+100%`), and key tracking.
 - **Continuous-Shape ADSR, Vactrol Gate & Portamento (`ENV`):** `PRESET` switches between **`ADSR`** (exponential → linear → logarithmic `SELECT` shaping, 1 ms low-end resolution) and **`GATE`** (Buchla 292-inspired, filter-agnostic vactrol gate with `RISE`, `FALL`, `HOLD`, `RING`, dual VCA + filter live curve, and `SELECT` `AMT` synced with `EDIT`'s filter amount); `ALGORITHM` keeps poly/mono/unison **Portamento / Glide** (`5 ms – 1.5 s`) in both modes.
-- **5-Shape LFO (`LFO`):** Triangle & Square (with `FREE`/`TRIG` note-sync + single-knob bipolar `FADE` In/Out), **Warbly** (1–64 steps, Bias + Spread, animated warble playhead), **ASR** (`FREE` looping or `TRIG` one-shot envelope), and 16-step **Steps**, modulating 35 destinations across Oscillator, Filter, Envelope, FX1, FX2, Arp/Drone, and Step Sequencer.
+- **5-Shape LFO (`LFO`):** Triangle & Square (tempo-synced `8 BAR`–`1/32` or free `Hz`, `FREE`/`TRIG` note-sync, bipolar `FADE` In/Out), **Warbly** (1–64 steps, hybrid sync/free rate down to `1/64`, Bias + Spread), **ASR** (`FREE` looping or `TRIG` one-shot envelope), and 16-step **Steps**, modulating **43 destinations** (alphabetical with `NONE` on top) across Oscillator, Filter, Envelope, LFO, FX1 (incl. `FX1 FRZ`), FX2 (incl. `FX2 FRZ`), Arp/Drone, and Step Sequencer.
 - **Generative Sequencers & Arpeggiators (`SEQ` / `ARP`):**
-  - `SEQ`: Defaults to **64-step** polyphonic **Step** sequencer (stacked 1–4 rows of 16 cells, `SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`, up to 12 notes per step) plus live **Keys** (with chord hold).
-  - `ARP`: **Arp** (auto-scaled pitch display), **Turing** (64-step mutating shift-register sequencer with adaptive `4×4`/`8×4`/`8×8` grid & sub-1% `PROB` sensitivity), **Raintree** (inspired by the **Runions et al. 2007** space-colonization tree-growth algorithm), **Marbly** (64-step Deja Vu wheel morphing into a single continuous conveyor belt past 16 steps, `ALGORITHM` `SYNC` or independent `1–64` polyrhythmic note loop, & chromatic intake column), and **Drone** (latched chord + dedicated 64-step Warbly/Marbly modulator). All clocks and visuals freeze cleanly when idle; tapping a lone held key releases it; `PLAY/STOP` stops the arp and releases all notes.
-- **Dual-Core Series Stereo FX (`FX` = FX1 → `HOME` = FX2):**
-  - Both **`FX`** and **`HOME`** host the full 12-algorithm stereo FX suite (with **`HOME`** defaulting to **Cloudy Reverb**):
+  - `SEQ`: Live **Keys** (3-mode Hold `OFF`/`NOTE`/`CHORD` + 2-row 3-octave OP-1 keyboard display) and **64-step** polyphonic **Step** sequencer (stacked 1–4 rows of 16 cells, `SELECT = LENGTH`, `K1 = STEP`, `K2 = RATE`, up to 12 notes per step, independent editing while playing).
+  - `ARP`: **Arp** (free-running with 16 OP-1 rhythmic patterns & auto-scaled pitch display), **Turing** (64-step mutating shift-register with 3D bevelled `4×4`/`8×4`/`8×8` grid & sub-1% `PROB` taper), **Raintree** (space-colonization branching tree with root-distance `CENTRE`/`SPREAD` highlight & wind-whip strikes; `ALGORITHM` picks topology), **Marbly** (64-step 3D Deja Vu carousel/conveyor belt, `ALGORITHM` `SYNC`/`1–64` polyrhythmic note loop, & Crisp Modern ivory/ebony 3D keybed), and **Drone** (latched chord + dedicated 64-step hybrid-rate Warbly modulator targeting any of the 43 destinations including LFO parameters).
+- **Dual-Core Series / Parallel Stereo FX (`FX` = FX1, `HOME` = FX2, `GLO → FX ROUTE`):**
+  - Both **`FX`** and **`HOME`** host the full 12-algorithm stereo FX suite (alphabetical with **`NONE`** bypass on top; **`HOME`** defaults to **Cloudy Reverb**):
     - **None** — zero-CPU clean bypass
-    - **Distort** (homage to **Dreadbox Typhon / Sinevibes** — 6 high-drive modes on `ALGORITHM`: S-Curve, Hard Clip, multi-fold Foldback, Tri Clip, Shred, Bitcrush)
-    - **Cloudy** modes (homage to **Mutable Instruments Clouds**, with vendored Clouds DSP powering Reverb, Stretch, Looping Delay, and Spectral):
-      - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
-      - **Cloudy Stretch** — WSOLA pitch-shifter / time-stretcher with cross-correlation splice alignment
-      - **Cloudy Looping Delay** — tape/pitch-shifted delay that freezes into a crossfaded micro-looper
-      - **Cloudy Spectral** — 22.05 kHz 1024-pt pipelined STFT spectral freeze, frequency warp, and quantization *(exclusive to one slot at a time)*
-      - **Cloudy Reverb** — lush stereo hall/plate reverb (`DECAY`, `LO DAMP`, `HI DAMP`, `WIDTH`)
-    - **Beady** (homage to **Mutable Instruments Beads**) — pitched granular delay & tape delay mode
-    - **Ping Pong** — tempo-synced stereo ping-pong delay
-    - **Tape Delay** — gritty dual-head reel-to-reel tape delay (`FREE`/`SYNC`, slewed pitch-warble `TIME`, `0–110%` self-oscillating `FEEDBACK`, wow/flutter/hiss/erosion `WEAR`, `TONE`)
-    - **Ring Mod** — audio-rate stereo ring modulator & vintage diode-bridge waveshaper (`FREE`/`TRACK`, sine → tri → diode `WAVE`, stereo quadrature `SPREAD`, `TONE`)
+    - **Beady** (homage to **Mutable Instruments Beads**) — pitched granular delay & tape delay with mirrored hybrid sync/free `TIME`
+    - **Cloudy Granular** — 8-grain overlap-add texture granulator + diffuser
+    - **Cloudy Looping Delay** — mirrored hybrid sync/free pitch-shifted delay freezing into a crossfaded micro-looper
+    - **Cloudy Spectral** — 22.05 kHz **2048-pt** 6-stage Core-2 pipelined STFT phase vocoder with **3D Glass Plates** visualizer *(exclusive to one slot)*
+    - **Cloudy Stretch** — WSOLA pitch-shifter / time-stretcher with cross-correlation splice alignment
+    - **Distort** (homage to **Dreadbox Typhon / Sinevibes**) — 6 high-drive modes on `ALGORITHM` (S-Curve, Hard Clip, Foldback, Tri Clip, Shred, Bitcrush)
+    - **Ping Pong** — mirrored hybrid sync/free stereo ping-pong delay
+    - **Reverb** — lush stereo Cloudy Reverb (`DECAY`, `LO DAMP`, `HI DAMP`, `DIFFUSE`, `WIDTH`)
+    - **Ring Mod** — audio-rate stereo ring modulator & vintage diode-bridge waveshaper (`FREE`/`TRACK`, `WAVE`, quadrature `SPREAD`, `TONE`)
     - **Ringy** — vendored **Mutable Instruments Rings** stereo resonator FX (`MODAL`, `SYMPATH` 6-string chord bank, `STRING`, `FM VOICE`; exclusive to one slot — enabling **Plaity → Ringy → Cloudy**)
+    - **Tape Delay** — gritty dual-head reel-to-reel tape delay (mirrored hybrid sync/free `TIME`, `0–110%` self-oscillating `FEEDBACK`, `WEAR`, `DRIVE`, `TONE`)
 - **Controls without shift layers:**
-  - `PRESET` (and list-backed `SELECT` menus) open a full-height list on the **first click without changing the current selection**, then step on subsequent clicks; the active page button stays lit and `SAVE` pulses slowly whenever the patch has unsaved edits.
-  - `K1`–`K4` are always-visible performance dials with fine perceptual low-end tapers on depth, mix, drive, `PROB`, `DEJA VU`, and short envelope times.
-  - `SELECT` sets routing/mix/length consistently across screens; `ALGORITHM` sets sub-engine/character everywhere (SEL Plaity engine / Ringy model / Sampler instrument, ENV Portamento, MARBLY `SYNC`/`1–64` Note Length, Distort curve, Tape Delay Free/Sync, Ring Mod Free/Track, **Pitch -24..+24 st** on all Cloudy modes & Beady, LFO Warbly/Steps length & ASR `FREE`/`TRIG`).
-  - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** (on the active FX slot when on `FX` or `HOME`) without shifting octave.
-- **USB MIDI & 44.1 kHz Stereo USB Audio Recording (`CRESCENT FM-1`):** Full MIDI CC/PC/Transport control, automatic speaker mute while recording over USB (headphones unaffected), 4-voice Poly (3-voice cap on heaviest engines) / Mono / Unison x2 / Unison x3, live performance monitor (`GLO → PERF`), and dual-core audio rendering (Voices 0–2 on Core 1; FX1 + FX2 + offloaded Voice 3 + 10 Hz DC blocker on Core 2).
+  - All menus are sorted alphabetically with `DISABLED` / `NONE` pinned at the top; `PRESET` (and list-backed `SELECT` menus) open on the **first click without changing selection**, then step cleanly.
+  - `K1`–`K4` are always-visible performance dials with real musical units and perceptual low-end tapers; `SELECT` and `ALGORITHM` appear top-left while turned.
+  - **`OCT-` + `OCT+` pressed together** toggles **FX Freeze** strictly for the active FX screen (`FX` or `HOME`) when its effect supports freeze, and highlights both octave LEDs only while viewing that frozen FX screen so octave +/- stays readable everywhere else.
+  - **Glitch-free `CRP2` 64-slot Preset Bank & Quick-Save/Restore:** Short-tap `SAVE` writes silently without audio clicks; hold `SAVE` opens `PRESETS` (`00 INIT PATCH` + `01..64` with `K4` `CANCEL` on Clear); `HOME + SAVE` Quick-Restores (2nd press Undoes). Fresh units boot straight into **`ORGANIC ARP`** without ever overwriting custom presets on reinstall.
+- **Battery, Telemetry, USB MIDI & 44.1 kHz Stereo USB Audio (`CRESCENT FM-1`):** Title-bar battery indicator (low / charging / full), `PERF` & `GLO` battery load %, 10 kHz encoder scan, full MIDI CC/PC/Transport control, automatic speaker mute while recording over USB (headphones unaffected), 4-voice Poly (3-voice cap on heaviest engines) / Mono / Unison x2 / Unison x3, and dual-core audio rendering with `audio_aside` + `audio_ahead`.
 
 ---
 
-## Latest Release: `v0.8.2` (Public Alpha)
+## Latest Release: `v1.0.0`
 
-- **Firmware Hub Ready (`FM-1_37`):** Collision-free `FM-1_37` package identity, `fmhub.json` + `firmware.json` metadata with Crescent moon card art, RemoteFM1 `.rfm1` build, and cookie-free Web Installer analytics.
-- **`STEP` Sequencer Keyboard Display, `REC` LED & Independent Step Editing:** Keyboard displays the current step's held notes; `REC` off adds live keys to the arp input without modifying steps (`REC` LED off); `REC` on (`REC` LED full red) adds/removes notes from both step and arp; turn `K1` to edit any step independently even while `PLAY` is running.
-- **Glitch-Free `SAVE` & Dual Core-2 Stereo FX:** Append-only 32-slot NOR save log + LED line blanking eliminates audio clicks and LED flicker when saving; full stereo FX suite + `NONE` bypass on both Core-2 slots, screaming filter self-oscillation into asymmetric overdrive, 6-curve `DISTORT`, exponential `ENV` portamento (`CC 5`), 44.1 kHz stereo USB audio recording, and verified hardware soak test (0 `LATE`, 0 dropped, 87% peak CPU).
+- **First Full Release (`v1.0.0`, `FM-1_37010000`):** Ships **`ORGANIC ARP`** as the inspiring first-boot default on blank units (never overwriting existing custom saves/presets) plus the 3-preset **v1.0 Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`) built into the [Web Preset Manager](https://dr-saff.github.io/crescent/presets/).
+- **Glitch-Free `CRP2` Preset Bank & Polished UX:** Zero-erase append-only 64-slot preset log + `audio_ahead` + paced flash writes, `SAVE` Clear `CANCEL`, alphabetical menus with `DISABLED`/`NONE` on top, scoped Freeze chord & LEDs, battery indicators, mirrored hybrid sync/free delay & Warbly/Drone rate knobs, 43 modulation targets (including LFO params & `FX1/2 FRZ`), and cache-busted Web Installer fetches.
+- **2048-pt Cloudy Spectral & Refreshed 3D Visuals:** Upgraded Cloudy Spectral to a 2048-pt 6-stage FFT with the 3D Glass Plates visualizer, Smoked Gold Ringy soundbox with inverted `DAMP`, Crisp Modern ivory/ebony 3D keybeds on Plaity Chord & Marbly, geodesic root-distance Raintree highlight, 3D Turing & LFOs, and polished live visuals across all 24 Plaity engines.
 
-See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`Unreleased`, `v0.8.2`, `v0.8.1`, `v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
+See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v1.0.0`, `v0.9.0`, `v0.8.2`, `v0.8.1`, `v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
 
 ---
 

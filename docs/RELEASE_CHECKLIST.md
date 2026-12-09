@@ -28,17 +28,17 @@ and listing on FM-1 firmware hubs.
 
 ## Pre-`v1.0` Release Gate
 
-- [ ] **Update all documentation** (`README.md`, `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`, `CHANGELOG.md`, `crescent/fm1.toml`, `firmware.json`, `CLAUDE.md`, `docs/RELEASE_CHECKLIST.md`, `docs/FUTURE_TASKS.md`) to reflect all final `v1.0` features, alphabetical menus, wrap-around behavior, visuals, preset system, and controls.
-- [ ] **Recreate all screenshots with the freshest visuals** (`docs/img/*.png` and `crescent/docs/img/*.png`, plus any manual/landing/emulator showcase images) from the final `v1.0` host build before tagging.
+- [x] **Update all documentation** (`README.md`, `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`, `CHANGELOG.md`, `crescent/fm1.toml`, `firmware.json`, `CLAUDE.md`, `docs/RELEASE_CHECKLIST.md`, `docs/FUTURE_TASKS.md`) to reflect all final `v1.0.0` features, alphabetical menus, wrap-around behavior, visuals, glitch-free `CRP2` preset system, `ORGANIC ARP` default, v1.0 Factory Bank, and controls.
+- [x] **Recreate all screenshots with the freshest visuals** (`docs/img/*.png` and `crescent/docs/img/*.png`: `screen`, `beady`, `cloudy_granular`, `cloudy_spectral` 3D Glass Plates, `marbly` Crisp Modern keybed, `plaity_particle`, `raintree`, `ringy_modal`, `turing`) from the final `v1.0.0` host build before tagging.
 
 ---
 
 ## Remaining Public Launch Steps
 
 - [ ] **RemoteFM1 listing & community announcements**
-  - [x] Live on The Firmware Hub (`FM-1_37000802`, `"verify": "hub-f249f19f"` in `fmhub.json`, `.fwsc` & `.rfm1` attached to `v0.8.2`).
-  - [ ] Test `crescent-0.8.2.rfm1` on RemoteFM1 iOS/macOS and request listing on `Quixotic7/RemoteFM1FW`.
-  - [ ] Announce on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
+  - [x] Live on The Firmware Hub (`FM-1_37010000`, `"verify": "hub-f249f19f"` in `fmhub.json`, `.fwsc` & `.rfm1` attached to `v1.0.0`).
+  - [ ] Test `crescent-1.0.0.rfm1` on RemoteFM1 iOS/macOS and request listing on `Quixotic7/RemoteFM1FW`.
+  - [ ] Announce `v1.0.0` on Elektronauts (`@dr_saff`) and YouTube (`@drsaff`).
 
 ---
 

@@ -1,6 +1,6 @@
-# Crescent Post-Alpha Backlog & Agent Handoff Specs
+# Crescent Post-v1.0 Backlog & Agent Handoff Specs
 
-Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v0.8.2`** Public Alpha, `FM-1_37000802`).
+Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v1.0.0`**, `FM-1_37010000`).
 
 Every task is tagged with one of two statuses:
 
@@ -14,24 +14,22 @@ Every task is tagged with one of two statuses:
 Any agent picking up a `[READY]` task **must** preserve these invariants:
 
 1. **Hardware Constraints (FM-1 / AC7911B Dual-Core 32-bit DSP):**
-   - **SRAM budget:** Total SRAM is 475,136 B (`~24.6 KiB` currently free, `8,192 B` kept spare). Do not bloat static buffers or `voice_t` / `fx_slot_t`; reuse the shared `fx_slot_t` union (`96,000 B` `grain_buf` / `clouds_reverb_t`) whenever adding new FX.
+   - **Flash & SRAM budget:** `crescent.bin <= 581,564 B`, total SRAM is 475,136 B (`~10.3 KiB` currently free, `8,192 B` kept spare). Do not bloat static buffers or `voice_t` / `fx_slot_t`; reuse the shared `fx_slot_t` union (`96,000 B` `grain_buf` / `clouds_reverb_t`) whenever adding new FX.
    - **Single-precision FPU only:** Zero `double` literals or `double` math (always use `f` suffixes and `fm_*` / `float` helpers). `tools/build.py` checks the ELF and fails if soft-double routines appear.
    - **No 64-bit multiplies inlined beside loads:** `tools/build.py` fails the build if the compiler emits a 64-bit multiply beside a load (e.g. avoid `uint64_t * uint64_t` or `uint64_t / uint64_t` in `lib/turing_machine.h` or DSP code).
    - **No `third_party/vendor/mutable-instruments/` or `bsp/` edits:** Keep vendored Mutable Instruments DSP and `felucca-bsp` untouched; write glue/wrappers under `crescent/`.
    - **Real-time audio safety:** No allocations, no blocking I/O, no `printf`, and no SPI flash erases on the audio path (`voice.c`, `fx.c`, `arp.c`).
-2. **Save / Patch Backward Compatibility (`SAVE`):**
-   - Existing `patch_t` fields (`crescent/state.h`) and `arp_saved_t` fields (`crescent/app.c`) are stored verbatim in the append-only `CRL1` NOR flash log (`512 B` record slot).
-   - **Never reorder, resize, or change the meaning of existing fields** in `patch_t` or `arp_saved_t`.
-   - **Never insert new enum values before existing ones** (e.g. new `FX_*` algorithms MUST be appended **after `FX_NONE`** and before `N_FX` in `crescent/state.h`, and positioned in the UI via `FX_ORDER[N_FX]` in `crescent/app.c`).
-   - If you append new fields to `patch_t`, define a new `PATCH_SIZE_V*` constant (currently `PATCH_SIZE_V5`), accept both older and newer sizes in `patch_load()` (`crescent/app.c`), and initialize the new fields to defaults when loading older saves. Same for `arp_saved_t` (currently `ARP_SAVED_V2`).
+2. **Save / Patch Backward Compatibility (`SAVE` & `CRP2` Presets):**
+   - Existing `patch_t` fields (`crescent/state.h`) and `arp_saved_t` fields (`crescent/app.c`) are stored in forward-compatible delta-TLV format (`crescent/preset.h`, `CRP2` append-only 512 B log).
+   - **Never reorder, resize, or change the meaning of existing TLV tags or enum values** (new `FX_*` algorithms MUST be appended after `FX_NONE` and before `N_FX`, positioned in the UI via `FX_ORDER[N_FX]`).
 3. **Documentation & Tests:**
    - Update `crescent/docs/MANUAL.md` (and `crescent/docs/MIDI.md` if MIDI CCs change) for every user-facing feature.
-   - Add or extend host test scripts under `crescent/tests/*.txt` (all 22+ tests must pass).
+   - Add or extend host test scripts under `crescent/tests/*.txt` (all 26+ tests must pass).
    - Never commit `crescent/build/` or `crescent/web/`.
    - Keep `loader_font` omitted from `crescent/fm1.toml`.
 4. **Build & Verification Commands:**
    ```bash
-   # 1. Host simulator + full automated test suite (22+ tests)
+   # 1. Host simulator + full automated test suite (26+ tests)
    python3 tools/build.py crescent --host
    for t in crescent/tests/*.txt; do
      echo "=== $t ==="
@@ -54,7 +52,7 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 
 ---
 
-## 1. Completed (`[DONE]` — All 11 Former `[READY]` Tasks Landed on `main`)
+## 1. Completed (`[DONE]` — Landed through `v1.0.0`)
 
 1. **`[DONE]` Bipolar Filter Envelope Amount (`-100%..+100%`)** (`dd561bb`) — `patch.filter_env_amt` bipolar on `EDIT` `SELECT`, MIDI CC 77 (`64` = `0%`), `dial_bipolar` UI, downward cutoff ducking in `voice.c`, tested in `filter.txt` & `midi.txt`.
 2. **`[DONE]` Negative Resonance for `COMB` & `NOTCH` Filters** (`dd561bb`) — signed `-1.0f..+1.0f` feedback on `COMB` (hollow odd-harmonic resonance) and `NOTCH` (inverted resonant formant peak) in `lib/filter_multi.h`, analytical magnitude curves, bipolar MIDI CC 71, tested in `filter.txt` & `midi.txt`.
@@ -67,12 +65,13 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 9. **`[DONE]` Port of Mutable Instruments Rings (Voice + FX)** (`11f5e9f`) — `OSC_RINGS` (enum `25`, 3-voice cap, placement-new'd inside `voice_t.plaits_storage`, `PATCH_SIZE_V5`) and `FX_RINGS` (enum `11`, exclusive to one slot, placement-new'd inside `fx_slot_t.mem.grain_buf`) with `MODAL`, `SYMPATH`, `STRING`, and `FM VOICE` models, `CREDITS.md` attribution, and `rings.txt` test (`+4 B` total SRAM for both!).
 10. **`[DONE]` Hosted Web Sample Bank Manager (`web/sampler/` on `gh-pages`)** (`1415be4`) — verified `web/sampler/index.html` (`CRSB` v1, `0x9D000..0xE0000`), bundled into `tools/make_site.py` (`out/sampler/`) with GoatCounter analytics and landing-page link in `crescent/site/landing.md`.
 11. **`[DONE]` Tabled Bugfix: Sampler Multi-Zone Discontinuity & Portamento Keyzone Selection** (`114eeb0`) — `osc_handle_sampler_transition()` stashes/restores Plaity knobs and loads instrument defaults on entering `OSC_SAMPLER`; `osc_sampler_note_on_glide()` selects keyzone from target note; tested in `sampler.txt`.
+12. **`[DONE]` 64-Slot Glitch-Free `CRP2` Preset Bank, Web Preset Manager & v1.0 Factory Bank** (`v0.9.0`–`v1.0.0`) — 64 OTA-safe TLV preset slots (`CRP2` append-only zero-erase log + `audio_ahead`), `00 INIT PATCH`, Quick-Save/Restore/Undo, `ORGANIC ARP` blank-unit first-boot default, and built-in 3-preset v1.0 Factory Bank + Performance Capture in `web/presets/index.html`.
 
 ---
 
-## 2. Needs User Input Before Starting (`[NEEDS INPUT]`)
+## 2. Open Post-v1.0 Backlog
 
-Do **not** implement these without aligning on the listed design questions with the user first.
+Do **not** implement `[NEEDS INPUT]` items without aligning on the listed design questions with the user first.
 
 ### [NEEDS INPUT] 1. Audio-Rate Modulation ("Audio-Rate LFO")
 Use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).
@@ -107,15 +106,7 @@ Replace/expand the 6 procedural factory instruments in `crescent/sampler_bank.h`
 - **Open Questions:**
   - User needs to select/provide the source recordings (and verify licenses/credits for `CREDITS.md`), target instruments, and flash budget split.
 
-### [NEEDS INPUT] 5. Multi-Slot Preset Bank
-Flash storage for saving, naming, and recalling multiple user patches.
-
-- **Open Questions:**
-  - UX for browsing, saving, and naming slots without slowing down Crescent's instant 1-button `SAVE` flow (e.g. `SHIFT + SAVE` vs a dedicated preset screen vs slot picker on `HOME`/`PRESET`).
-  - How many slots (e.g. 8 / 16 / 32) and which flash sectors to allocate (currently `OBJ_PATCH`+`OBJ_ARP` use 4 sectors = 16 KiB for the glitch-free append-only `CRL1` log; user sample bank is `0x9D000..0xDFFFF`).
-  - Whether factory read-only presets should ship alongside user slots.
-
-### [NEEDS INPUT] 6. `v1.0` Launch & Showcase Video
+### [NEEDS INPUT] 5. `v1.0` Launch & Showcase Video
 Scripted musical performances rendered frame-locked via `crescent_host` (audio + pixel-sharp 240×240 screen visualizations) and composited with titles/callouts (`Pillow` + `ffmpeg`).
 
 - **Open Questions:**

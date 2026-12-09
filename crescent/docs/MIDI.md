@@ -64,10 +64,10 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | --- | --- | --- |
 | **1** | Depth (`K4`, Mod Wheel) | `0–127` → `0–100%` |
 | **81** | Shape (`PRESET`) | `0` Tri, `1` Square, `2` Turing, `3` Marbly, `4` ASR, `5` Steps |
-| **82** | Destination (`SELECT`) | `0–35` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
-| **83** | `K1` (Context) | **Tri/Square:** log `0.02–20 Hz` · **Turing/Marbly/Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
-| **84** | `K2` (Context) | **Turing:** Prob `0–100%` · **Marbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
-| **85** | `K3` / `ALGORITHM` (`STEPS` Length) | **Turing/Marbly:** Length `1–64` · **Steps:** Length `1–16` (`ALGORITHM`) · **ASR:** Release `1 ms – 4 s` |
+| **82** | Destination (`SELECT`) | `0–42` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
+| **83** | `K1` (Context) | **Tri/Square:** log `0.02–20 Hz` (or sync div) · **Warbly:** hybrid sync/free (`4 BAR..1/64` left of noon, `15 ms..8 s` right) · **Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
+| **84** | `K2` (Context) | **Tri/Square:** `FREE`/`TRIG` · **Warbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
+| **85** | `K3` / `ALGORITHM` (`STEPS` Length) | **Warbly:** Length `1–64` · **Steps:** Length `1–16` (`ALGORITHM`) · **ASR:** Release `1 ms – 4 s` |
 | **86** | `K3` (`STEPS` Cursor) | **Steps:** Active edit step `0–15` |
 
 *Rate Divisions (`0–6`): `0` = 1/16, `1` = 1/8, `2` = 1/4, `3` = 1/2, `4` = 1 Bar, `5` = 2 Bar, `6` = 4 Bar.*
@@ -103,11 +103,11 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | CC | Parameter | Mapping |
 | --- | --- | --- |
 | **102** | Arp Mode (`PRESET`) | `0` Disabled, `1` Arp, `2` Turing, `3` Raintree, `4` Marbly, `5` Drone |
-| **103** | Arp `K1` | **Arp:** Subdiv (`0` 1/4, `1` 1/8, `2` 1/16, `3` 1/8T) · **Turing:** Prob · **Raintree:** Speed · **Marbly:** Gates · **Drone:** Rate Div (`0–6`) |
+| **103** | Arp `K1` | **Arp:** Subdiv (`0` 1/4, `1` 1/8, `2` 1/16, `3` 1/8T) · **Turing:** Prob · **Raintree:** Speed · **Marbly:** Gates · **Drone:** Hybrid sync/free Rate (`4 BAR..1/64` / `15 ms..8 s`) |
 | **104** | Arp `K2` | **Arp:** Octaves (`1–4`) · **Turing:** Accent · **Raintree:** Centre · **Marbly:** Deja Vu · **Drone:** Deja Vu |
-| **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–35`) |
+| **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–42`, including LFO parameters & `FX1/2 FRZ`) |
 | **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Depth |
-| **107** | Arp `SELECT` | **Arp:** Rhythmic Pattern (`0–15`: `STRAIGHT`, `GALLOP`, `OFFBEAT`, `TRESILLO`, `SYNCOP`, `DOTTED`, `PULSE 3`, `CLAVE`, `BOSSA`, `SKIP`, `DOUBLE`, `TRIPLET`, `STUTTER`, `EUCLID 5`, `EUCLID 7`, `EUCLID 11`) · **Turing/Marbly/Drone:** Length (`1–64`) · **Raintree:** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
+| **107** | Arp `SELECT` / `ALGORITHM` | **Arp (`SELECT`):** Rhythmic Pattern (`0–15`: `STRAIGHT`, `GALLOP`, `OFFBEAT`, `TRESILLO`, `SYNCOP`, `DOTTED`, `PULSE 3`, `CLAVE`, `BOSSA`, `SKIP`, `DOUBLE`, `TRIPLET`, `STUTTER`, `EUCLID 5`, `EUCLID 7`, `EUCLID 11`) · **Turing/Marbly/Drone (`SELECT`):** Length (`1–64`) · **Raintree (`ALGORITHM`):** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
 
 ### Sequencer (`SEQ`) & Global (`GLO`)
 
@@ -148,15 +148,17 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | Index | Dest | Index | Dest | Index | Dest | Index | Dest |
 | ---: | --- | ---: | --- | ---: | --- | ---: | --- |
-| `0` | None | `9` | FX1 K2 | `18` | Env Attack | `27` | FX2 K4 (Width) |
-| `1` | Filter Cutoff | `10` | FX1 K3 | `19` | Env Decay | `28` | Arp K1 |
-| `2` | Osc K1 | `11` | FX1 K4 | `20` | Env Sustain | `29` | Arp K2 |
-| `3` | Osc K2 | `12` | FX1 Mix (`KS`) | `21` | Env Release | `30` | Arp K3 |
-| `4` | Osc K3 | `13` | FX1 Algo (`KA`) | `22` | Env Shape | `31` | Arp K4 |
-| `5` | Osc K4 | `14` | Filter Reso | `23` | FX2 Mix (`KS`) | `32` | Arp Select (`KS`) |
-| `6` | Osc Select (`KS`) | `15` | Filter Drive | `24` | FX2 K1 (Decay) | `33` | Seq Length |
-| `7` | Osc Algo (`KA`) | `16` | Filter Keytrack | `25` | FX2 K2 (Lo Damp) | `34` | Seq Rate |
-| `8` | FX1 K1 | `17` | Filter Env Amt | `26` | FX2 K3 (Hi Damp) | `35` | FX2 Algo (`KA`) |
+| `0` | None | `11` | FX1 K4 | `22` | Env Shape | `33` | Seq Length |
+| `1` | Filter Cutoff | `12` | FX1 Mix (`KS`) | `23` | FX2 Mix (`KS`) | `34` | Seq Rate |
+| `2` | Osc K1 | `13` | FX1 Algo (`KA`) | `24` | FX2 K1 (Decay) | `35` | FX2 Algo (`KA`) |
+| `3` | Osc K2 | `14` | Filter Reso | `25` | FX2 K2 (Lo Damp) | `36` | LFO K1 |
+| `4` | Osc K3 | `15` | Filter Drive | `26` | FX2 K3 (Hi Damp) | `37` | LFO K2 |
+| `5` | Osc K4 | `16` | Filter Keytrack | `27` | FX2 K4 (Diffuse) | `38` | LFO K3 |
+| `6` | Osc Select (`KS`) | `17` | Filter Env Amt | `28` | Arp K1 | `39` | LFO K4 |
+| `7` | Osc Algo (`KA`) | `18` | Env Attack | `29` | Arp K2 | `40` | LFO Algo (`KA`) |
+| `8` | FX1 K1 | `19` | Env Decay | `30` | Arp K3 | `41` | FX1 Freeze (`≥0` on) |
+| `9` | FX1 K2 | `20` | Env Sustain | `31` | Arp K4 | `42` | FX2 Freeze (`≥0` on) |
+| `10` | FX1 K3 | `21` | Env Release | `32` | Arp Select (`KS`) | | |
 
 ---
 

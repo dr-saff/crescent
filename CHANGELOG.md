@@ -4,6 +4,35 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
+## `v1.0.0`
+
+- **First-Boot Default Patch & Built-In v1.0 Factory Bank:**
+  - Blank FM-1 units (and the browser WASM emulator) now boot straight into **`ORGANIC ARP`** (`Ringy Modal` · `Vactrol Gate` · `Marbly 32-step` · `Beady` · `Reverb`), while keeping `00 INIT PATCH` clean and never overwriting custom saves or presets on firmware reinstall.
+  - Added a built-in **v1.0 Factory Bank** (`01 ORGANIC ARP`, `02 AETHERIC CALLS`, `03 FUNGAL GROWTHS`) to the **[Web Preset Manager (`/presets/`)](https://dr-saff.github.io/crescent/presets/)** with live RAM audition, safe 1-click load into empty slots, and offline `.crescentbank.json` download.
+- **Glitch-Free `CRP2` Preset Log, `SAVE` Cancel & Scoped Freeze:**
+  - Replaced `CRP1` preset storage with a zero-erase append-only 512-byte `CRP2` log, `audio_ahead = true`, and paced flash writes (with transparent boot migration & silent boot GC) to eliminate audio blips when saving presets.
+  - Added a `CANCEL` option on the `PRESET` Clear confirmation (turn `K4` left).
+  - Removed the distracting blinking `SAVE` LED when a patch is dirty.
+  - Scoped `OCT-` + `OCT+` Freeze toggling strictly to the currently displayed freeze-capable FX screen (`FX` or `HOME`), and limited the dual-octave LED highlight to that frozen FX screen so octave +/- indicators stay clear everywhere else.
+- **2048-pt Cloudy Spectral + 3D Glass Plates & Mirrored Hybrid Delay / Modulator Knobs:**
+  - Upgraded **Cloudy Spectral** to a 2048-pt 6-stage Core-2 pipelined FFT with the **3D Glass Plates** visualizer, bipolar `SLOT`/`WARP`/`BLUR`/`TEXTURE` knobs, and a clear empty-buffer UI state on load.
+  - Standardized all 4 delay FX (`Cloudy Looping Delay`, `Beady`, `Ping Pong`, `Tape Delay`) on the mirrored hybrid sync/free `TIME` knob (short synced divisions near noon, free `ms` clockwise), plus Tape Delay `K4` `DRIVE` / `KA` `TONE`.
+  - Upgraded `WARBLY` LFO and `DRONE` `K1` `RATE` to the hybrid sync/free knob down to `1/64`, expanded modulation routing to **43 destinations** (including LFO parameters `LFO K1–K4/KA` and `FX1 FRZ` / `FX2 FRZ`), and enabled `DRONE` to target LFO parameters.
+- **Consistent Alphabetical Menus, Battery UI & Fast-Spin Encoder Guard:**
+  - Sorted all menus alphabetically with `DISABLED` / `NONE` pinned at the top and consistent wrap-around.
+  - Added battery status indicators: empty/charging/full icon left of the title bar, battery `%` in `GLO → PERF`, and battery gauge at `GLO` `K1`.
+  - Upgraded GPIO scan to 10 kHz with hardware aliasing guard to eliminate fast-spin knob reversal, and fixed negative rounding in pitch/cent displays.
+- **Sequencer, Arp, Filter, Ringy & Plaity Polish:**
+  - `SEQ KEYS`: unified 3-mode Hold (`OFF`/`NOTE`/`CHORD`) with a 2-row 3-octave OP-1 keyboard view; `ARP` runs free continuously without resetting at 256 notes and adds 16 OP-1 rhythmic patterns.
+  - `RAINTREE`: `ALGORITHM`-only tree selection, all trees raised above the knobs, root-distance `CENTRE`/`SPREAD` highlight & branch selection, and wind-whip strike animation.
+  - `MARBLY` & `TURING`: 3D carousel/conveyor drum & Crisp Modern ivory/ebony 3D keybed on Marbly; subtle 3D tile depth on Turing and LFO screens.
+  - `EDIT`: Filter resonance peak on the live curve now tracks key tracking and accent.
+  - `RINGY`: Smoked Gold acoustic soundbox with felt damper cushions on `SYMPATH`/`STRING`, explicit `STRUCT` dispersion visuals on `STRING`, and inverted `DAMP` (`0%` open/no cushions → `100%` heavily damped/full cushions).
+  - `PLAITY`: engine-specific parameter names, real units, named `K4` aux controls across all 24 engines, live spoken-word subtitles & `0/10..10/10` `NUM` numbering on `Speech`, auto-clocked BPM-synced `Chiptune` arp + 8 invaders, Crisp Modern 3-octave keybed on `Chord`, 16 star constellations on `Six-Op`, smoked-bronze `Hi-Hat` with static bell grooves & subtle rim blur, stationary whole-wireframe blur on `Modal`, fine 1px sand specks on `Grain`, sharpened 3D `Snare` & footless `Bass Drum`, and `Cloudy Granular` mote sizing & screen-overflow `TEXTURE`.
+- **Web Installer Reliability:** Cache-busted `.fwsc` & resource fetches by build hash (`?v=<hash>`, `cache: "no-store"`) so rapid updates always install the fresh binary.
+
+---
+
 ## `v0.9.0`
 
 - **24 Custom Live Plaity Visuals + Ringy `SEL` Visual + `GLO → VISUALS` Toggle:**
