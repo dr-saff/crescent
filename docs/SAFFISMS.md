@@ -87,10 +87,10 @@ A hybrid **swarm, noise, and harmonic / resonant / lightweight physical model** 
 
 ---
 
-## Idea #2: Vegetal Growth / Cellular Automata Sequencer-Arp *(working name TBD)*
+## Idea #2: `COSTER'S DREAM` — Vegetal Growth / Cellular Automata Sequencer-Arp
 
 ### Concept
-An **organic sequencer / arpeggiator** driven by the **continuous growth of vegetal bodies** (mycelium, lichen, creeping vines, moss, slime mold, briars) — potentially powered by **cellular automata** (or lightweight morphogenetic / excitable-media rules).
+**Coster's Dream** is an **organic sequencer / arpeggiator** driven by the **continuous growth of vegetal bodies** (mycelium, lichen, creeping vines, moss, slime mold, briars) — potentially powered by **cellular automata** (or lightweight morphogenetic / excitable-media rules).
 
 - **Character:** **Dissonant and wild by nature** — unapologetically feral, non-diatonic / microtonal, prone to clashing polyphonic clusters, tangled blooms, crowding, die-back, and runaway bursts rather than polite melodic arpeggios.
 - **Likely placement:** An **`ARP` screen** mode (alongside `ARP`, `TURING`, `RAINTREE`, `MARBLY`, `DRONE`) — a prime example of a Saffism that belongs in the sequencer/arp layer rather than (or in addition to) `SEL`.

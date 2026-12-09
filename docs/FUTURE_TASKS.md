@@ -142,8 +142,16 @@ A new top-level instrument category on `SEL` (alongside `PLAITY`, `RINGY`, and `
   - **Proposed Controls:** Tonality of raindrops, release of raindrops, spread of tonality & release (allowing tonal bells and dry atonal clicks simultaneously), dynamic distribution (drizzle / rainstick cascades / shaken bursts), and stereo spread.
   - **Dual Voice + FX Potential:** Like `RINGY` (`OSC_RINGS` + `FX_RINGS`), `RAINS` could also live as a stereo FX (`FX_RAINS`) — especially notable because Crescent's voice bus is currently mono while Core 2's FX slots are natively stereo (0 B extra static SRAM via `plaits_storage` / `fx_slot_t.mem.grain_buf`).
   - See **[`docs/SAFFISMS.md`](SAFFISMS.md)** for full preliminary research (comparison with `PLAITY PARTICLE`/`SWARM`/`MODAL`, `RINGY`, and `RAINTREE`; CPU/SRAM feasibility; stereo-bus tradeoff; control mapping; and open design questions).
-- **Idea #2 — Vegetal Growth / Cellular Automata Sequencer-Arp *(working name TBD)*:**
+- **Idea #2 — `COSTER'S DREAM` (Vegetal Growth / Cellular Automata Sequencer-Arp):**
   - Organic sequencer/arp driven by continuously growing/mutating vegetal bodies (mycelium, lichen, vines, excitable cellular automata) — **dissonant and wild by nature** (clashing microtonal clusters via `voice_note_on_bend()`, blooms, crowding, and die-back), likely living on the `ARP` screen.
   - Very light on SRAM (`~256–768 B`, or `0 B` if unioned with `rt_branches`) and CPU; see **[`docs/SAFFISMS.md`](SAFFISMS.md)** for preliminary notes and open questions.
+
+### [RESEARCH] 2. New FM-1 Firmware Concept — Single Organic System / DNA-Mix Synth
+A **completely separate firmware idea** (sibling to Crescent on `fm1-base`), tracked in **[`docs/ORGANIC_FIRMWARE_IDEA.md`](ORGANIC_FIRMWARE_IDEA.md)**:
+
+- Replaces separate modal screens/components (`OSC`, `FILTER`, `ENV`, `SEQ`) with a **single unified organic system**.
+- Components act as **DNA** dropped into the mix that alters the whole organism with **no untangling**: each combination produces its own bespoke set of controls, and mutating a combination mutates the controls too.
+- Two main implementation paths to research: (1) start with a small limited set of oscillator/filter/sequencer genes and **pre-compute** how combinations work, vs. (2) a **dynamic runtime-emergent** engine (more open-ended, more challenging under FM-1 CPU/SRAM constraints) — or a fixed-CPU hybrid chassis.
+
 
 
