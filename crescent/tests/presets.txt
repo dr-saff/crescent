@@ -228,7 +228,7 @@ wait 30
 expect preset_renaming 0
 expect preset_name0_ch0 81
 
-# --- 11. Clear confirmation on slot 02 ---
+# --- 11. Clear confirmation on slot 02: K4 left cancels (and stays cancelled), K4 right re-arms, SAVE clears ---
 turn K1 1
 wait 30
 expect preset_cursor 2
@@ -237,10 +237,21 @@ wait 30
 expect preset_confirm 2
 wait 1000
 shot preset_clear.ppm
+turn K4 -1
+wait 30
+expect preset_confirm 0
+expect preset_occ_1 1
+turn K4 -1
+wait 30
+expect preset_confirm 0
+turn K4 1
+wait 30
+expect preset_confirm 2
 tap SAVE
 wait 30
 expect preset_confirm 0
 expect preset_occ_1 0
+expect preset_erases 0
 
 # --- 12. Reboot persistence: slot 01 (renamed), slot 02 (cleared), and globals survive! ---
 reboot

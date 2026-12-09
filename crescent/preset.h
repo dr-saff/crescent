@@ -128,19 +128,26 @@ enum {
 
 /* ----------------------------------------------------- 64-Slot Flash Preset Bank Layout --- */
 /* PLAT_XDATA1 (0xE5000..0xFBFFF, 92 KiB): 100% outside app slot (<0x93000) & OTA staging (0xE0000..0xE4FFF).
- * 22 sectors (0xE5000..0xFAFFF) x 3 slots/sector (1024 B each) = 66 slots -> 64 user slots (0..63).
- * Bytes 0xC00..0xFFF of every preset sector remain permanently 0xFF (immune to loader's 0xF06 "AT" scan).
- * Sector 0xFB000 (4 KiB) is the power-loss-safe sector-rewrite backup journal (trailer at +0xC00). */
+ * Append-only CRP2 log across all 23 sectors x 7 slots/sector (512 B each) = 161 physical slots for 64 logical
+ * user presets: saving, overwriting, renaming, or clearing appends 1..2 paced 256 B pages with ZERO sector erases
+ * (up to ~97+ consecutive edits per session; dead sectors are garbage-collected silently at boot).
+ * Bytes 0xE00..0xFFF of every sector remain permanently 0xFF (immune to loader's 0xF06 "AT" scan). */
 #define PRESET_COUNT        64u
-#define PRESET_SLOT_SZ      1024u
-#define PRESET_PER_SEC      3u
+#define PRESET_SLOT_SZ      1024u       /* shared preset_buf[] size (also used by perf_cap.h) */
+#define PRESET_REC_SZ       512u        /* on-flash CRP2 record size (32 B header + <=480 B TLV) */
+#define PRESET_PER_SEC      7u          /* 7 x 512 = 3584 B (0x000..0xDFF); 0xE00..0xFFF stay 0xFF */
+#define PRESET_NSEC         23u         /* 0xE5000..0xFBFFF */
+#define PRESET_PHYS_N       (PRESET_NSEC * PRESET_PER_SEC) /* 161 physical records */
+#define PRESET_PHYS_NONE    0xFFFFu
 #define PRESET_BASE         0xE5000u
-#define PRESET_JOURNAL_SEC  0xFB000u
-#define PRESET_MAGIC        0x31505243u /* "CRP1" */
+#define PRESET_JOURNAL_SEC  0xFB000u    /* legacy CRP1 journal recovery only */
+#define PRESET_MAGIC_V1     0x31505243u /* "CRP1" legacy fixed-slot format */
+#define PRESET_MAGIC        0x32505243u /* "CRP2" append-only log format */
 #define PRESET_VER          1u
+#define PRESET_FLAG_CLEARED 1u          /* tombstone record: zero-erase slot clear */
 #define PRESET_NAME_MAX     14u         /* 14 visible ASCII chars + NUL in 16-byte field */
-#define PRESET_JRN_MAGIC    0x314A5250u /* "PRJ1" */
-#define PRESET_JRN_OFF      0xC00u      /* 3072: well below 0xF00 loader scan zone */
+#define PRESET_JRN_MAGIC    0x314A5250u /* "PRJ1" legacy journal */
+#define PRESET_JRN_OFF      0xC00u      /* legacy journal trailer offset */
 
 typedef struct {
     uint32_t magic;
@@ -149,7 +156,8 @@ typedef struct {
     uint16_t payload_len;
     uint32_t crc;       /* CRC-32 over bytes [12 .. 32 + payload_len) */
     char name[16];      /* null-terminated uppercase ASCII, max 14 chars */
-    uint8_t rsv[4];
+    uint8_t slot_idx;   /* CRP2: logical slot 0..63 */
+    uint8_t seq_b[3];   /* CRP2: 24-bit LE monotonic sequence >= 1 */
 } preset_hdr_t;
 
 typedef struct {
@@ -162,8 +170,13 @@ typedef struct {
 typedef char preset_hdr_chk_t[sizeof(preset_hdr_t) == 32u ? 1 : -1];
 typedef char preset_jrn_chk_t[sizeof(preset_jrn_t) == 16u ? 1 : -1];
 
-/* Shared 1 KiB serialization & SysEx staging buffer (also reused by save_log so SRAM cost is tiny). */
+/* Shared 1 KiB serialization & SysEx staging buffer (second 512 B half reused by GC relocation). */
 static uint8_t preset_buf[PRESET_SLOT_SZ];
+
+/* O(1) RAM directory mapping each logical slot 0..63 -> physical CRP2 record 0..160 (or PRESET_PHYS_NONE). */
+static uint16_t preset_phys[PRESET_COUNT];
+static uint32_t preset_max_seq;
+static uint16_t preset_wr_cur;
 
 /* Active preset tracking (1..64 when loaded/stored from a slot, 0 = unnamed/working). */
 static uint8_t active_preset_slot;
@@ -228,11 +241,17 @@ static void preset_default_name(char dst[16], uint8_t idx0)
     for (n = 9u; n < 16u; n++) dst[n] = 0;
 }
 
+static uint32_t preset_phys_addr(uint16_t phys)
+{
+    uint32_t sec = (uint32_t)phys / PRESET_PER_SEC;
+    uint32_t sub = (uint32_t)phys % PRESET_PER_SEC;
+    return PRESET_BASE + sec * 0x1000u + sub * PRESET_REC_SZ;
+}
+
 static uint32_t preset_slot_addr(uint8_t idx)
 {
-    uint32_t sec = (uint32_t)idx / PRESET_PER_SEC;
-    uint32_t sub = (uint32_t)idx % PRESET_PER_SEC;
-    return PRESET_BASE + sec * 0x1000u + sub * PRESET_SLOT_SZ;
+    return (idx < PRESET_COUNT && preset_phys[idx] != PRESET_PHYS_NONE)
+         ? preset_phys_addr(preset_phys[idx]) : 0u;
 }
 
 static int save_log_range_erased(uint32_t off, uint32_t len)
@@ -551,155 +570,280 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
     as->magic = ARP_SAVED_MAGIC;
 }
 
-/* ------------------------------------------- Power-Safe 64-Slot Flash Bank Operations --- */
-static int preset_copy_flash_range(uint32_t dst_sec, uint32_t src_sec, uint32_t len)
+/* ------------------------------------------- Power-Safe Append-Only 64-Slot Flash Bank (CRP2) --- */
+#ifdef PLAT_HOST
+static uint32_t dbg_preset_erases;
+#endif
+
+static uint32_t preset_hdr_seq(const preset_hdr_t *h)
 {
-    static uint8_t pg[256];
-    uint32_t off;
-    for (off = 0u; off < len; off += 256u) {
-        const uint8_t *sp = plat_data(src_sec + off);
-        uint32_t n = (len - off > 256u) ? 256u : (len - off);
-        uint32_t i, all_ff = 1u;
-        if (!sp) return -1;
-        for (i = 0; i < n; i++) { pg[i] = sp[i]; if (pg[i] != 0xFFu) all_ff = 0u; }
-        if (!all_ff && plat_data_write(dst_sec + off, pg, n) != 0) return -1;
+    return (uint32_t)h->seq_b[0] | ((uint32_t)h->seq_b[1] << 8) | ((uint32_t)h->seq_b[2] << 16);
+}
+
+static void preset_hdr_stamp(uint8_t *rec, preset_hdr_t *h, uint8_t idx, uint32_t seq)
+{
+    h->magic = PRESET_MAGIC;
+    h->ver = PRESET_VER;
+    h->slot_idx = idx;
+    h->seq_b[0] = (uint8_t)(seq & 0xFFu);
+    h->seq_b[1] = (uint8_t)((seq >> 8) & 0xFFu);
+    h->seq_b[2] = (uint8_t)((seq >> 16) & 0xFFu);
+    memcpy(rec, h, sizeof(*h));
+    h->crc = save_crc32(rec + 12u, (sizeof(*h) - 12u) + (uint32_t)h->payload_len);
+    memcpy(rec, h, sizeof(*h));
+}
+
+static int preset_parse_rec(uint16_t phys, preset_hdr_t *h, uint32_t *seq_out)
+{
+    const uint8_t *raw;
+    uint32_t seq;
+    if (phys >= PRESET_PHYS_N) return 0;
+    raw = plat_data(preset_phys_addr(phys));
+    if (!raw) return 0;
+    memcpy(h, raw, sizeof(*h));
+    if (h->magic != PRESET_MAGIC || h->ver != PRESET_VER || h->slot_idx >= PRESET_COUNT) return 0;
+    if (h->payload_len > PRESET_REC_SZ - sizeof(preset_hdr_t)) return 0;
+    seq = preset_hdr_seq(h);
+    if (seq == 0u) return 0;
+    if (save_crc32(raw + 12u, (sizeof(preset_hdr_t) - 12u) + (uint32_t)h->payload_len) != h->crc) return 0;
+    h->name[15] = 0;
+    if (seq_out) *seq_out = seq;
+    return 1;
+}
+
+/* Programs non-0xFF 256-byte pages of a 512-byte CRP2 record into an already-erased physical slot.
+ * Writes page 1 first and page 0 (magic + CRC) last for power-loss atomicity, paced onto audio block edges. */
+static int preset_write_rec_pages(uint32_t dst, const uint8_t *rec)
+{
+    const uint8_t *rd;
+    int p;
+    for (p = (int)PRESET_REC_SZ - 256; p >= 0; p -= 256) {
+        if (!save_log_range_erased(dst + (uint32_t)p, 256u)) return -1;
+        {
+            uint32_t i, all_ff = 1u;
+            for (i = 0u; i < 256u; i++) if (rec[p + (int)i] != 0xFFu) { all_ff = 0u; break; }
+            if (!all_ff && flash_write_paced(dst + (uint32_t)p, rec + p, 256u) != 0) return -1;
+        }
     }
-    return 0;
+    rd = plat_data(dst);
+    return (rd && memcmp(rd, rec, PRESET_REC_SZ) == 0) ? 0 : -1;
 }
 
-static int preset_verify_flash_range(uint32_t a, uint32_t b, uint32_t len)
+static int preset_find_erased(uint16_t *first_out, uint32_t *free_cnt, uint32_t skip_sec)
 {
-    const uint8_t *pa = plat_data(a), *pb = plat_data(b);
-    uint32_t i;
-    if (!pa || !pb) return -1;
-    for (i = 0; i < len; i++) if (pa[i] != pb[i]) return -1;
-    return 0;
+    uint32_t k, cnt = 0u;
+    int found = 0;
+    for (k = 0u; k < PRESET_PHYS_N; k++) {
+        uint16_t phys = (uint16_t)((preset_wr_cur + k) % PRESET_PHYS_N);
+        if ((uint32_t)(phys / PRESET_PER_SEC) == skip_sec) continue;
+        if (save_log_range_erased(preset_phys_addr(phys), PRESET_REC_SZ)) {
+            if (!found) {
+                if (first_out) *first_out = phys;
+                found = 1;
+            }
+            cnt++;
+            if (!free_cnt) break;
+        }
+    }
+    if (free_cnt) *free_cnt = cnt;
+    return found;
 }
 
-/* On boot: if a previous sector rewrite was interrupted by power loss, replay from 0xFB000. */
-static void preset_boot_recover(void)
+/* Garbage-collect the non-empty sector with the fewest live records (<=2 guaranteed since 64/23 < 2.8).
+ * Relocates live records to erased slots in other sectors BEFORE erasing (power-loss-safe, no journal).
+ * If dead_only != 0, only erases sectors with 0 live records (returns 1 if erased, 0 if none). */
+static int preset_gc_one(int live_audio, int dead_only)
+{
+    uint8_t live_cnt[PRESET_NSEC];
+    uint32_t s, k, best_sec = PRESET_NSEC, best_live = dead_only ? 1u : 255u;
+    uint32_t sec_addr;
+    int erc;
+    memset(live_cnt, 0, sizeof(live_cnt));
+    for (k = 0u; k < PRESET_COUNT; k++)
+        if (preset_phys[k] != PRESET_PHYS_NONE)
+            live_cnt[preset_phys[k] / PRESET_PER_SEC]++;
+    for (s = 0u; s < PRESET_NSEC; s++) {
+        if (save_log_range_erased(PRESET_BASE + s * 0x1000u, 4096u)) continue;
+        if (live_cnt[s] < best_live) {
+            best_live = live_cnt[s];
+            best_sec = s;
+            if (best_live == 0u) break;
+        }
+    }
+    if (best_sec >= PRESET_NSEC) return dead_only ? 0 : -1;
+
+    if (best_live > 0u) {
+        uint8_t *tmp = preset_buf + PRESET_REC_SZ;
+        for (k = 0u; k < PRESET_COUNT; k++) {
+            preset_hdr_t h;
+            uint16_t np;
+            if (preset_phys[k] == PRESET_PHYS_NONE || (uint32_t)(preset_phys[k] / PRESET_PER_SEC) != best_sec) continue;
+            if (!preset_parse_rec(preset_phys[k], &h, 0)) return -1;
+            memcpy(tmp, plat_data(preset_phys_addr(preset_phys[k])), PRESET_REC_SZ);
+            if (!preset_find_erased(&np, 0, best_sec)) return -1;
+            preset_hdr_stamp(tmp, &h, (uint8_t)k, ++preset_max_seq);
+            if (preset_write_rec_pages(preset_phys_addr(np), tmp) != 0) return -1;
+            preset_phys[k] = np;
+            preset_wr_cur = (uint16_t)((np + 1u) % PRESET_PHYS_N);
+        }
+    }
+    sec_addr = PRESET_BASE + best_sec * 0x1000u;
+    if (live_audio) flash_mute_begin();
+    erc = plat_data_erase(sec_addr);
+    if (live_audio) flash_mute_end();
+#ifdef PLAT_HOST
+    if (erc == 0 && live_audio) dbg_preset_erases++;
+#endif
+    return dead_only ? (erc == 0 ? 1 : 0) : erc;
+}
+
+/* One-time boot migration for legacy CRP1 fixed-slot sectors (and any interrupted PRJ1 journal). */
+static void preset_migrate_legacy_v1(void)
 {
     const uint8_t *jp = plat_data(PRESET_JOURNAL_SEC + PRESET_JRN_OFF);
     const uint8_t *jd = plat_data(PRESET_JOURNAL_SEC);
     preset_jrn_t j;
-    uint32_t i;
-    if (!jp || !jd) return;
-    for (i = 0; i < sizeof j; i++) ((uint8_t *)&j)[i] = jp[i];
-    if (j.magic == PRESET_JRN_MAGIC && j.inv_target == ~j.target_sec &&
-        j.target_sec >= PRESET_BASE && j.target_sec < PRESET_JOURNAL_SEC &&
-        (j.target_sec & 0xFFFu) == 0u &&
-        save_crc32(jd, PRESET_JRN_OFF) == j.crc) {
-        if (plat_data_erase(j.target_sec) == 0 &&
-            preset_copy_flash_range(j.target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) == 0 &&
-            preset_verify_flash_range(j.target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) == 0) {
+    uint32_t sec, sub;
+    if (jp && jd) {
+        memcpy(&j, jp, sizeof(j));
+        if (j.magic == PRESET_JRN_MAGIC && j.inv_target == ~j.target_sec &&
+            j.target_sec >= PRESET_BASE && j.target_sec < PRESET_JOURNAL_SEC &&
+            (j.target_sec & 0xFFFu) == 0u && save_crc32(jd, PRESET_JRN_OFF) == j.crc) {
+            if (plat_data_erase(j.target_sec) == 0) {
+                uint32_t off;
+                for (off = 0u; off < PRESET_JRN_OFF; off += 256u) {
+                    memcpy(preset_buf, jd + off, 256u);
+                    plat_data_write(j.target_sec + off, preset_buf, 256u);
+                }
+            }
             plat_data_erase(PRESET_JOURNAL_SEC);
         }
-    } else if (!save_log_range_erased(PRESET_JOURNAL_SEC, 4096u)) {
+    }
+    for (sec = 0u; sec < 22u; sec++) {
+        uint32_t sec_addr = PRESET_BASE + sec * 0x1000u;
+        int has_v1 = 0;
+        for (sub = 0u; sub < 3u; sub++) {
+            const uint8_t *raw = plat_data(sec_addr + sub * 1024u);
+            uint32_t mg;
+            if (raw) { memcpy(&mg, raw, 4u); if (mg == PRESET_MAGIC_V1) { has_v1 = 1; break; } }
+        }
+        if (!has_v1) continue;
+        if (!save_log_range_erased(PRESET_JOURNAL_SEC, 4096u)) plat_data_erase(PRESET_JOURNAL_SEC);
+        for (sub = 0u; sub < 3u; sub++) {
+            uint32_t idx = sec * 3u + sub;
+            const uint8_t *raw = plat_data(sec_addr + sub * 1024u);
+            preset_hdr_t h;
+            if (idx >= PRESET_COUNT || !raw) continue;
+            memcpy(&h, raw, sizeof(h));
+            if (h.magic != PRESET_MAGIC_V1 || h.ver != PRESET_VER ||
+                h.payload_len > PRESET_REC_SZ - sizeof(preset_hdr_t) ||
+                save_crc32(raw + 12u, (sizeof(preset_hdr_t) - 12u) + (uint32_t)h.payload_len) != h.crc) continue;
+            memset(preset_buf, 0xFF, PRESET_REC_SZ);
+            memcpy(preset_buf, raw, sizeof(preset_hdr_t) + (uint32_t)h.payload_len);
+            h.flags = 0u;
+            preset_hdr_stamp(preset_buf, &h, (uint8_t)idx, ++preset_max_seq);
+            preset_write_rec_pages(PRESET_JOURNAL_SEC + sub * PRESET_REC_SZ, preset_buf);
+        }
+        if (plat_data_erase(sec_addr) == 0) {
+            for (sub = 0u; sub < 3u; sub++) {
+                uint32_t joff = PRESET_JOURNAL_SEC + sub * PRESET_REC_SZ;
+                if (save_log_range_erased(joff, PRESET_REC_SZ)) continue;
+                memcpy(preset_buf, plat_data(joff), PRESET_REC_SZ);
+                preset_write_rec_pages(sec_addr + sub * PRESET_REC_SZ, preset_buf);
+            }
+        }
         plat_data_erase(PRESET_JOURNAL_SEC);
     }
 }
 
-/* Programs non-0xFF 256-byte pages of a 1024-byte slot into an already-erased range.
- * Writes pages 3..1 first and page 0 (containing magic + CRC) last for power-loss safety. */
-static int preset_write_slot_pages(uint32_t dst, const uint8_t *slot)
+/* On boot: migrate any legacy CRP1 presets, build the O(1) CRP2 RAM directory, and silently
+ * garbage-collect dead sectors so live preset saves/overwrites/clears need ZERO erases. */
+static void preset_boot_recover(void)
 {
-    int p;
-    for (p = (int)PRESET_SLOT_SZ - 256; p >= 0; p -= 256) {
-        uint32_t i, all_ff = 1u;
-        for (i = 0u; i < 256u; i++) if (slot[p + (int)i] != 0xFFu) { all_ff = 0u; break; }
-        if (!all_ff && plat_data_write(dst + (uint32_t)p, slot + p, 256u) != 0) return -1;
-    }
-    return 0;
-}
+    uint32_t best_seq[PRESET_COUNT];
+    uint16_t phys, max_phys = 0u;
+    uint32_t i, free_cnt = 0u;
+#ifdef PLAT_HOST
+    dbg_preset_erases = 0u;
+#endif
+    memset(preset_phys, 0xFF, sizeof(preset_phys));
+    memset(best_seq, 0, sizeof(best_seq));
+    preset_max_seq = 0u;
+    preset_wr_cur = 0u;
 
-/* Rewrites one 1024-byte slot (`new_slot` == NULL clears it to 0xFF) via power-safe journal 0xFB000.
- * Empty (0xFF) slots program in place with zero sector erases (glitch-free); occupied slots fade audio smoothly. */
-static int preset_write_slot_raw(uint8_t idx, const uint8_t *new_slot)
-{
-    uint32_t sec_idx, sub, target_sec, slot_addr, k;
-    preset_jrn_t j;
-    const uint8_t *jd;
-    int rc = -1;
-    if (idx >= PRESET_COUNT) return -1;
-    sec_idx = (uint32_t)idx / PRESET_PER_SEC;
-    sub = (uint32_t)idx % PRESET_PER_SEC;
-    target_sec = PRESET_BASE + sec_idx * 0x1000u;
-    slot_addr = target_sec + sub * PRESET_SLOT_SZ;
+    preset_migrate_legacy_v1();
 
-    if (save_log_range_erased(slot_addr, PRESET_SLOT_SZ)) {
-        const uint8_t *rd;
-        uint32_t i;
-        if (!new_slot) return 0;
-        if (preset_write_slot_pages(slot_addr, new_slot) != 0) return -1;
-        rd = plat_data(slot_addr);
-        if (!rd) return -1;
-        for (i = 0u; i < PRESET_SLOT_SZ; i++) if (rd[i] != new_slot[i]) return -1;
-        return 0;
-    }
-
-    flash_mute_begin();
-
-    /* 1. Stage updated 3-slot sector (0x000..0xBFF) into journal 0xFB000 (skip erase if already 0xFF) */
-    if (!save_log_range_erased(PRESET_JOURNAL_SEC, 4096u) && plat_data_erase(PRESET_JOURNAL_SEC) != 0) goto out;
-    for (k = 0u; k < PRESET_PER_SEC; k++) {
-        uint32_t off = k * PRESET_SLOT_SZ;
-        if (k == sub) {
-            if (new_slot && preset_write_slot_pages(PRESET_JOURNAL_SEC + off, new_slot) != 0) goto out;
-        } else {
-            if (preset_copy_flash_range(PRESET_JOURNAL_SEC + off, target_sec + off, PRESET_SLOT_SZ) != 0) goto out;
+    for (phys = 0u; phys < PRESET_PHYS_N; phys++) {
+        preset_hdr_t h;
+        uint32_t seq = 0u;
+        if (!preset_parse_rec(phys, &h, &seq)) continue;
+        if (seq > preset_max_seq) { preset_max_seq = seq; max_phys = phys; }
+        if (seq > best_seq[h.slot_idx]) {
+            best_seq[h.slot_idx] = seq;
+            preset_phys[h.slot_idx] = (h.flags & PRESET_FLAG_CLEARED) ? PRESET_PHYS_NONE : phys;
         }
     }
-    jd = plat_data(PRESET_JOURNAL_SEC);
-    if (!jd) goto out;
-    j.magic = PRESET_JRN_MAGIC;
-    j.target_sec = target_sec;
-    j.crc = save_crc32(jd, PRESET_JRN_OFF);
-    j.inv_target = ~target_sec;
-    if (plat_data_write(PRESET_JOURNAL_SEC + PRESET_JRN_OFF, &j, sizeof j) != 0) goto out;
+    preset_wr_cur = (preset_max_seq > 0u) ? (uint16_t)((max_phys + 1u) % PRESET_PHYS_N) : 0u;
 
-    /* 2. Erase target sector, copy from journal, verify, then clear journal while still smoothly muted */
-    if (plat_data_erase(target_sec) != 0) goto out;
-    if (preset_copy_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) goto out;
-    if (preset_verify_flash_range(target_sec, PRESET_JOURNAL_SEC, PRESET_JRN_OFF) != 0) goto out;
-    plat_data_erase(PRESET_JOURNAL_SEC);
-    rc = 0;
-out:
-    flash_mute_end();
-    return rc;
+    while (preset_gc_one(0, 1)) { }
+    preset_find_erased(0, &free_cnt, 0xFFu);
+    for (i = 0u; i < 4u && free_cnt < 21u; i++) {
+        if (preset_gc_one(0, 0) != 0) break;
+        preset_find_erased(0, &free_cnt, 0xFFu);
+    }
+}
+
+/* Appends one 512-byte CRP2 record (`new_slot` == NULL writes a 32-byte tombstone to clear it).
+ * Zero sector erases for ~97+ consecutive edits; paced onto audio block edges for glitch-free audio. */
+static int preset_write_slot_raw(uint8_t idx, const uint8_t *new_slot)
+{
+    uint16_t phys = 0u;
+    uint32_t free_cnt = 0u;
+    preset_hdr_t h;
+    if (idx >= PRESET_COUNT) return -1;
+    if (!new_slot && preset_phys[idx] == PRESET_PHYS_NONE) return 0;
+
+    if (!preset_find_erased(&phys, &free_cnt, 0xFFu) || free_cnt <= 3u) {
+        if (preset_gc_one(1, 0) != 0) return -1;
+        if (!preset_find_erased(&phys, &free_cnt, 0xFFu)) return -1;
+    }
+
+    if (new_slot) {
+        if (new_slot != preset_buf) memcpy(preset_buf, new_slot, PRESET_REC_SZ);
+        memcpy(&h, preset_buf, sizeof(h));
+        h.flags &= (uint8_t)~PRESET_FLAG_CLEARED;
+    } else {
+        memset(preset_buf, 0xFF, PRESET_REC_SZ);
+        memset(&h, 0, sizeof(h));
+        h.flags = PRESET_FLAG_CLEARED;
+    }
+    preset_hdr_stamp(preset_buf, &h, idx, ++preset_max_seq);
+    if (preset_write_rec_pages(preset_phys_addr(phys), preset_buf) != 0) return -1;
+    preset_phys[idx] = new_slot ? phys : PRESET_PHYS_NONE;
+    preset_wr_cur = (uint16_t)((phys + 1u) % PRESET_PHYS_N);
+    return 0;
 }
 
 static int preset_slot_read_hdr(uint8_t idx, preset_hdr_t *h)
 {
-    const uint8_t *raw;
-    uint32_t i;
-    if (idx >= PRESET_COUNT) return 0;
-    raw = plat_data(preset_slot_addr(idx));
-    if (!raw) return 0;
-    for (i = 0; i < sizeof *h; i++) ((uint8_t *)h)[i] = raw[i];
-    if (h->magic != PRESET_MAGIC || h->ver != PRESET_VER) return 0;
-    if (h->payload_len > PRESET_SLOT_SZ - sizeof(preset_hdr_t)) return 0;
-    if (save_crc32(raw + 12u, (sizeof(preset_hdr_t) - 12u) + (uint32_t)h->payload_len) != h->crc) return 0;
-    h->name[15] = 0;
-    return 1;
+    if (idx >= PRESET_COUNT || preset_phys[idx] == PRESET_PHYS_NONE) return 0;
+    if (!preset_parse_rec(preset_phys[idx], h, 0)) return 0;
+    return (h->flags & PRESET_FLAG_CLEARED) ? 0 : 1;
 }
 
 static int preset_slot_store_tlv(uint8_t idx, const char *name, const uint8_t *tlv, uint32_t tlv_len)
 {
     preset_hdr_t h;
     uint32_t i;
-    if (idx >= PRESET_COUNT || tlv_len > PRESET_SLOT_SZ - sizeof(preset_hdr_t)) return -1;
+    if (idx >= PRESET_COUNT || tlv_len > PRESET_REC_SZ - sizeof(preset_hdr_t)) return -1;
     for (i = 0; i < sizeof h; i++) ((uint8_t *)&h)[i] = 0;
-    h.magic = PRESET_MAGIC;
-    h.ver = PRESET_VER;
     h.flags = 0u;
     h.payload_len = (uint16_t)tlv_len;
     if (name && name[0]) preset_copy_name(h.name, name);
     else preset_default_name(h.name, idx);
-    for (i = 0; i < PRESET_SLOT_SZ; i++) preset_buf[i] = 0xFFu;
+    for (i = 0; i < PRESET_REC_SZ; i++) preset_buf[i] = 0xFFu;
     for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
     for (i = 0; i < tlv_len; i++) preset_buf[sizeof h + i] = tlv[i];
-    h.crc = save_crc32(preset_buf + 12u, (sizeof h - 12u) + tlv_len);
-    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
     return preset_write_slot_raw(idx, preset_buf);
 }
 
@@ -712,17 +856,13 @@ static int preset_slot_store_cur(uint8_t idx, const char *name)
     uint32_t i, len;
     if (idx >= PRESET_COUNT) return -1;
     arp_pack(&as);
-    for (i = 0; i < PRESET_SLOT_SZ; i++) preset_buf[i] = 0xFFu;
-    len = preset_tlv_pack(preset_buf + sizeof(h), PRESET_SLOT_SZ - sizeof(h), &patch, &as, 0, 1, 0u, 0);
+    for (i = 0; i < PRESET_REC_SZ; i++) preset_buf[i] = 0xFFu;
+    len = preset_tlv_pack(preset_buf + sizeof(h), PRESET_REC_SZ - sizeof(h), &patch, &as, 0, 1, 0u, 0);
     for (i = 0; i < sizeof h; i++) ((uint8_t *)&h)[i] = 0;
-    h.magic = PRESET_MAGIC;
-    h.ver = PRESET_VER;
     h.flags = 0u;
     h.payload_len = (uint16_t)len;
     if (name && name[0]) preset_copy_name(h.name, name);
     else preset_default_name(h.name, idx);
-    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
-    h.crc = save_crc32(preset_buf + 12u, (sizeof h - 12u) + len);
     for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
     if (preset_write_slot_raw(idx, preset_buf) != 0) return -1;
     active_preset_slot = (uint8_t)(idx + 1u);
@@ -739,11 +879,9 @@ static int preset_slot_rename(uint8_t idx, const char *new_name)
     if (!preset_slot_read_hdr(idx, &h)) return -1;
     raw = plat_data(preset_slot_addr(idx));
     if (!raw) return -1;
-    for (i = 0; i < PRESET_SLOT_SZ; i++) preset_buf[i] = raw[i];
+    for (i = 0; i < PRESET_REC_SZ; i++) preset_buf[i] = raw[i];
     preset_copy_name(h.name, new_name);
     if (!h.name[0]) preset_default_name(h.name, idx);
-    for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
-    h.crc = save_crc32(preset_buf + 12u, (sizeof h - 12u) + (uint32_t)h.payload_len);
     for (i = 0; i < sizeof h; i++) preset_buf[i] = ((const uint8_t *)&h)[i];
     if (preset_write_slot_raw(idx, preset_buf) != 0) return -1;
     if (active_preset_slot == (uint8_t)(idx + 1u))
@@ -919,10 +1057,10 @@ static int save_log_write_slot(uint32_t off, uint32_t total)
     const uint8_t *rd;
     uint32_t i;
     if (total > 256u) {
-        if (plat_data_write(off + 256u, preset_buf + 256u, total - 256u) != 0) return -1;
-        if (plat_data_write(off, preset_buf, 256u) != 0) return -1;
+        if (flash_write_paced(off + 256u, preset_buf + 256u, total - 256u) != 0) return -1;
+        if (flash_write_paced(off, preset_buf, 256u) != 0) return -1;
     } else {
-        if (plat_data_write(off, preset_buf, total) != 0) return -1;
+        if (flash_write_paced(off, preset_buf, total) != 0) return -1;
     }
     rd = plat_data(off);
     if (!rd) return -1;
@@ -1134,7 +1272,7 @@ static uint8_t sx_tx_buf[320];
 static uint8_t sx_put_idx = 0xFEu;
 static uint16_t sx_put_len;
 static char sx_put_name[16];
-static uint8_t sx_put_tlv[PRESET_SLOT_SZ - sizeof(preset_hdr_t)];
+static uint8_t sx_put_tlv[PRESET_REC_SZ - sizeof(preset_hdr_t)];
 
 static void sx_reply(uint8_t cmd, uint8_t seq, const uint8_t *body, uint32_t blen)
 {

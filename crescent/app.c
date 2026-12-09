@@ -652,11 +652,12 @@ static void perf_cap_on_enc(uint32_t role, int32_t delta, uint32_t now_ms);
 static void perf_cap_flush(uint32_t now_ms);
 static int  perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32_t rlen);
 
-/* Smooth anti-pop fade-out / mute hold / fade-in around unavoidable NOR 4 KiB sector erases (occupied preset
- * overwrites or 1-in-32 save-log sector wraps). app_render() ramps down over ~5.8 ms before plat_data_erase()
- * stalls XIP and ramps smoothly back up over ~11.6 ms afterward, eliminating digital DC clicks/stutter. */
+/* Smooth anti-pop fade-out / mute hold / fade-in around rare NOR 4 KiB sector erases (save-log or preset-log
+ * live compaction). app_render() ramps down over ~5.8 ms and waits 24 ms (4 blocks with audio_ahead) before
+ * plat_data_erase() stalls XIP, then ramps smoothly back up over ~11.6 ms afterward. */
 static volatile uint8_t flash_mute_req;
 static volatile uint8_t flash_audio_live;
+static volatile uint32_t audio_block_seq;
 static float flash_mute_gain = 1.0f;
 
 static void flash_mute_begin(void)
@@ -665,7 +666,7 @@ static void flash_mute_begin(void)
 #if !defined(PLAT_HOST) && !defined(PLAT_WEB)
     if (flash_audio_live) {
         uint32_t t0 = plat_ms();
-        while (plat_ms() - t0 < 18u) { }
+        while (plat_ms() - t0 < 24u) { }
     }
 #endif
 }
@@ -673,6 +674,28 @@ static void flash_mute_begin(void)
 static void flash_mute_end(void)
 {
     flash_mute_req = 0u;
+}
+
+/* Pace 256-byte NOR page programs onto the exact post-render idle window of each 5.8 ms audio block,
+ * at most one page per block, so combined with audio_ahead=true flash writes never drop an audio half. */
+static int flash_write_paced(uint32_t off, const void *src, uint32_t n)
+{
+    const uint8_t *p = (const uint8_t *)src;
+    while (n) {
+        uint32_t chunk = 256u - (off & 0xFFu);
+        if (chunk > n) chunk = n;
+#if !defined(PLAT_HOST) && !defined(PLAT_WEB)
+        if (flash_audio_live && !flash_mute_req) {
+            uint32_t s = audio_block_seq, t0 = plat_ms();
+            while (audio_block_seq == s && (plat_ms() - t0) < 12u) { }
+        }
+#endif
+        if (plat_data_write(off, p, chunk) != 0) return -1;
+        off += chunk;
+        p += chunk;
+        n -= chunk;
+    }
+    return 0;
 }
 
 #include "preset.h"
@@ -830,7 +853,9 @@ static int input_preset(uint32_t k, int32_t e)
         if (preset_cursor == 0u) app_say("CANNOT", "RENAME INIT");
         else preset_enter_rename((uint8_t)(preset_cursor - 1u));
     } else if (k == EN_K4) {
-        if (preset_cursor >= 1u && preset_cursor <= PRESET_COUNT) {
+        if (e < 0) {
+            if (preset_confirm != 0u) preset_confirm = 0u;
+        } else if (preset_cursor >= 1u && preset_cursor <= PRESET_COUNT) {
             preset_hdr_t h;
             if (preset_slot_read_hdr((uint8_t)(preset_cursor - 1u), &h)) {
                 preset_confirm = 2u;
@@ -2636,6 +2661,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         flash_mute_gain = mg;
     }
     fx_cur = (uint8_t)prev;
+    audio_block_seq++;
     {   /* budget: n samples at 44.1 kHz, in ticks. FX: its own core's share when it has one */
         uint32_t budget = (uint32_t)((float)n * (float)PLAT_TICKS_PER_US * (1000000.0f / 44100.0f));
         if (budget) {
@@ -3019,31 +3045,33 @@ static void draw_batt_bolt(int32_t cx, int32_t cy, uint16_t col)
     cv_pset(cx - 1, cy + 3, col);
 }
 
-static int draw_title_battery(void)
+static void draw_title_battery(int32_t x, int mode)
 {
-    int mode = batt_title_mode(0);
-    const int32_t x = 215, y = 9; /* 17x9 px (15x9 cell + 2x5 positive cap), centered on FONT_B title row */
-    uint16_t col;
-    if (!mode) return 0;
-    col = (mode == 1) ? CR_RED : (mode == 3 ? CR_GREEN : CR_YELLOW);
+    const int32_t y = 9; /* 17x9 px (15x9 cell + 2x5 positive cap), centered on FONT_B title row */
+    uint16_t col = (mode == 1) ? CR_RED : (mode == 3 ? CR_GREEN : CR_YELLOW);
     outline(x, y, 15, 9, col);
     cv_rect(x + 15, y + 2, 2, 5, col);
     if (mode == 2) draw_batt_bolt(x + 7, y + 4, CR_GREEN);
     else if (mode == 3) cv_rect(x + 2, y + 2, 11, 5, CR_GREEN);
-    return 1;
 }
 
 /* Top-right: what PRESET has picked on this screen (MARBLES, SAWX, STEP...), or nothing on a screen without
  * one (HOME, ENV, EDIT) -- the screen's own name is not shown (the user's call). When the battery indicator is
- * active (low <=15%, charging, or full while charging), it anchors at the top-right corner and the title shifts left. */
+ * active (low <=15%, charging, or full while charging), it sits just to the left of the top-right title (or at
+ * the top-right corner when there is no title). */
 static __attribute__((noinline)) void title(const char *algo)
 {
-    int batt_on = draw_title_battery();
+    int mode = batt_title_mode(0);
+    int32_t bx = 215;
     if (algo && !(msg_until && plat_ms() < msg_until)) {
-        int32_t rx = batt_on ? 209 : 232;
-        const felucca_font_t *f = text_w(&FONT_B, algo) > (rx - 8) ? &FONT_S : &FONT_B;
-        cv_text(rx - text_w(f, algo), 6, f, algo, CR_YELLOW);
+        int32_t max_w = mode ? (232 - 8 - 23) : (232 - 8);
+        const felucca_font_t *f = text_w(&FONT_B, algo) > max_w ? &FONT_S : &FONT_B;
+        int32_t tx = 232 - text_w(f, algo);
+        cv_text(tx, 6, f, algo, CR_YELLOW);
+        bx = tx - 23;
+        if (bx < 6) bx = 6;
     }
+    if (mode) draw_title_battery(bx, mode);
 }
 static __attribute__((noinline)) void draw_subtitle(const char *s, uint16_t col)
 {
@@ -7337,16 +7365,16 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         if (pad_w > (bw - 20) / 2) pad_w = (bw - 20) / 2;
         if (pad_w < 0) pad_w = 0;
 
-        /* Physical wooden acoustic soundbox casing (recessed soundboard + soundhole rosette + wood frame rails) */
+        /* Smoked Gold acoustic soundbox casing (pure-black interior + dim gold rails + gold rosette) */
         {
-            const uint16_t COL_WOOD_IN   = RGB(26, 17, 8);
-            const uint16_t COL_WOOD_GRN  = RGB(36, 24, 11);
-            const uint16_t COL_WOOD_DARK = RGB(56, 37, 16);
-            const uint16_t COL_WOOD_MID  = RGB(94, 64, 28);
-            const uint16_t COL_WOOD_HI   = RGB(144, 102, 46);
-            const uint16_t COL_FELT_BG   = RGB(58, 48, 36);
-            const uint16_t COL_FELT_HI   = RGB(92, 78, 58);
-            const uint16_t COL_FELT_RIM  = RGB(138, 120, 92);
+            const uint16_t COL_CASE_FILL = RGB(18, 14, 4);
+            const uint16_t COL_CASE_GRN  = RGB(24, 18, 4);
+            const uint16_t COL_CASE_SHD  = RGB(32, 24, 4);
+            const uint16_t COL_CASE_HI   = RGB(150, 112, 16);
+            const uint16_t COL_ROS_DARK  = RGB(26, 19, 2);
+            const uint16_t COL_FELT_BG   = RGB(20, 17, 10);
+            const uint16_t COL_FELT_HI   = RGB(74, 60, 30);
+            const uint16_t COL_FELT_RIM  = RGB(128, 106, 54);
             int32_t box_x0 = x0 - 4, box_x1 = x1 + 4, bw_box = box_x1 - box_x0 + 1;
             int32_t box_y0 = y_top - rail_pad - 4, box_y1 = y_top + span_y + rail_pad + 4, bh_box = box_y1 - box_y0 + 1;
             int32_t in_y0 = box_y0 + 5, in_y1 = box_y1 - 5;
@@ -7356,35 +7384,35 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
             int32_t r2_2 = (hole_r + 2) * (hole_r + 2), r3_2 = ro * ro;
             int32_t yy, xx;
 
-            /* 1. Hardwood outer frame + recessed soundboard interior + horizontal spruce wood grain */
-            cv_rect(box_x0, box_y0, bw_box, bh_box, COL_WOOD_DARK);
-            cv_rect(box_x0 + 4, in_y0, bw_box - 8, in_y1 - in_y0 + 1, COL_WOOD_IN);
+            /* 1. Smoked-gold outer frame + pure-black recessed soundboard + subtle horizontal pinstripe */
+            cv_rect(box_x0, box_y0, bw_box, bh_box, COL_CASE_FILL);
+            cv_rect(box_x0 + 4, in_y0, bw_box - 8, in_y1 - in_y0 + 1, C_BLACK);
             for (yy = in_y0 + 3; yy < in_y1; yy += 5)
-                cv_line(box_x0 + 5, yy, box_x1 - 5, yy, COL_WOOD_GRN);
+                cv_line(box_x0 + 5, yy, box_x1 - 5, yy, COL_CASE_GRN);
 
-            /* 2. Circular acoustic soundhole + inlaid triple-ring rosette (pure integer, gap-free) */
+            /* 2. Circular acoustic soundhole + inlaid gold triple-ring rosette */
             for (yy = -ro; yy <= ro; yy++) {
                 for (xx = -ro; xx <= ro; xx++) {
                     int32_t d2 = xx * xx + yy * yy;
                     if (d2 <= r3_2)
                         fx_pset(cx + xx, y_mid + yy,
                                 d2 < r0_2 ? C_BLACK :
-                                d2 < r1_2 ? COL_WOOD_HI :
-                                d2 < r2_2 ? COL_WOOD_DARK : COL_WOOD_MID);
+                                d2 < r1_2 ? CR_YELLOW :
+                                d2 < r2_2 ? COL_ROS_DARK : CR_YELLOW_DIM);
                 }
             }
 
-            /* 3. Frame bevels, wood beam highlights & recessed bridge slide tracks */
-            cv_line(box_x0 + 1, box_y0 + 1, box_x1 - 1, box_y0 + 1, COL_WOOD_MID);
-            cv_line(box_x0 + 1, box_y1 - 3, box_x1 - 1, box_y1 - 3, COL_WOOD_MID);
+            /* 3. Frame bevels, dim-gold rails & recessed bridge slide tracks */
+            cv_line(box_x0 + 1, box_y0 + 1, box_x1 - 1, box_y0 + 1, CR_YELLOW_DIM);
+            cv_line(box_x0 + 1, box_y1 - 3, box_x1 - 1, box_y1 - 3, CR_YELLOW_DIM);
             cv_line(x0, box_y0 + 3, x1, box_y0 + 3, C_BLACK);
             cv_line(x0, box_y1 - 2, x1, box_y1 - 2, C_BLACK);
-            outline(box_x0, box_y0, bw_box, bh_box, COL_WOOD_HI);
-            cv_line(box_x0, box_y1, box_x1, box_y1, RGB(32, 21, 9));
-            cv_line(box_x1, box_y0, box_x1, box_y1, RGB(32, 21, 9));
-            outline(box_x0 + 4, in_y0 - 1, bw_box - 8, (in_y1 - in_y0) + 3, COL_WOOD_MID);
+            outline(box_x0, box_y0, bw_box, bh_box, COL_CASE_HI);
+            cv_line(box_x0, box_y1, box_x1, box_y1, COL_CASE_SHD);
+            cv_line(box_x1, box_y0, box_x1, box_y1, COL_CASE_SHD);
+            outline(box_x0 + 4, in_y0 - 1, bw_box - 8, (in_y1 - in_y0) + 3, CR_YELLOW_DIM);
 
-            /* 4. Plush rounded felt damper cushions sliding inward from both bridges (drawn under strings) */
+            /* 4. Diagonally hatched smoked-gold damper cushions sliding inward from both bridges */
             if (pad_w > 3) {
                 int32_t py0 = in_y0 + 2, py1 = in_y1 - 2, ph = py1 - py0 + 1;
                 int32_t side;
@@ -7396,18 +7424,14 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                     int32_t dir = side ? 1 : -1;
                     int32_t rx0 = px0 + (side ? 2 : 0), rx1 = px1 - (side ? 0 : 2);
                     if (pw < 3) continue;
-                    /* Drop shadow on soundboard beside the cushion face */
                     cv_line(in_x - dir, py0 + 2, in_x - dir, py1 - 1, C_BLACK);
-                    /* Rounded pillow body (inner corners bevelled by 2 px) */
                     cv_rect(px0, py0 + 2, pw, ph - 4, COL_FELT_BG);
                     cv_rect(rx0, py0, pw - 2, ph, COL_FELT_BG);
-                    /* Plush bevel highlight & quilted felt tufting dots */
-                    cv_line(in_x + dir, py0 + 2, in_x + dir, py1 - 2, COL_FELT_HI);
-                    cv_line(rx0, py0 + 1, rx1, py0 + 1, COL_FELT_HI);
-                    for (yy = py0 + 4; yy <= py1 - 4; yy += 5)
-                        for (xx = px0 + 3 + ((yy & 1) ? 2 : 0); xx <= px1 - 3; xx += 5)
-                            fx_pset(xx, yy, COL_FELT_HI);
-                    /* Soft rounded cushion outline */
+                    /* Crisp diagonal hatch lines clipped inside cushion body */
+                    for (yy = py0 + 1; yy <= py1 - 1; yy++)
+                        for (xx = px0 + 1; xx <= px1 - 1; xx++)
+                            if (((xx + yy) % 5) == 0)
+                                fx_pset(xx, yy, COL_FELT_HI);
                     cv_line(rx0, py0, rx1, py0, COL_FELT_RIM);
                     cv_line(rx0, py1, rx1, py1, COL_FELT_HI);
                     cv_line(in_x, py0 + 2, in_x, py1 - 2, COL_FELT_RIM);
@@ -7520,16 +7544,16 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         }
         }
 
-        /* Carved wooden sliding bridges + ivory saddle ridges + brass string hitch pins */
+        /* Smoked-gold bronze sliding bridges + ivory saddle ridges + brass string hitch pins */
         {
-            const uint16_t COL_BRG_WOOD = RGB(106, 72, 32);
-            const uint16_t COL_BRG_DARK = RGB(48, 30, 12);
+            const uint16_t COL_BRG_FILL = RGB(60, 45, 8);
+            const uint16_t COL_BRG_DARK = RGB(26, 19, 2);
             int32_t by0 = y_top - rail_pad, bh = span_y + rail_pad * 2 + 1, side;
             for (side = 0; side < 2; side++) {
                 int32_t rx = side ? bx1 - 1 : bx0 - 3;
-                cv_rect(rx, by0, 5, bh, COL_BRG_WOOD);
+                cv_rect(rx, by0, 5, bh, COL_BRG_FILL);
                 cv_line(side ? rx + 4 : rx, by0, side ? rx + 4 : rx, by0 + bh - 1, COL_BRG_DARK);
-                cv_line(side ? rx : rx + 4, by0, side ? rx : rx + 4, by0 + bh - 1, C_GRAY);
+                cv_line(side ? rx : rx + 4, by0, side ? rx : rx + 4, by0 + bh - 1, CR_WHITE);
             }
             for (s = 0; s < n_str; s++) {
                 int32_t sy = y_top + (n_str > 1 ? (s * span_y) / (n_str - 1) : 0);
@@ -8323,7 +8347,10 @@ static void draw_preset_screen(void)
     knob(0, "SLOT", (float)preset_cursor / (float)PRESET_COUNT, nbuf);
     knob_at_ex(knob_col_cx(1), KNOB_CY, KNOB_R, "LOAD", 0.0f, pb_valid ? "REV/LD" : "TURN>", 1);
     knob(2, "RENAME", cur_occ ? 1.0f : 0.0f, cur_occ ? "EDIT" : "---");
-    knob(3, "CLEAR", preset_confirm == 2u ? 1.0f : 0.0f, cur_occ ? "DEL" : "---");
+    if (preset_confirm != 0u)
+        knob(3, "CANCEL", 1.0f, "<TURN");
+    else
+        knob(3, "CLEAR", 0.0f, cur_occ ? "DEL" : "---");
 }
 
 /* The host simulator has no device/main_fm1.c (APP_SPLASH's app_splash() is device-only, never called here),
@@ -8843,6 +8870,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "rec_led_dim")) *got = (dbg_dim_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "key_leds")) *got = (int)dbg_lit_keys;
     else if (!strcmp(what, "save_erases")) *got = (int)dbg_save_erases;
+    else if (!strcmp(what, "preset_erases")) *got = (int)dbg_preset_erases;
     else if (!strcmp(what, "save_writes")) *got = (int)dbg_save_writes;
     else if (!strcmp(what, "save_seq")) *got = (int)save_log_seq;
     else if (!strcmp(what, "preset_cursor")) *got = (int)preset_cursor;

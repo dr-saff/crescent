@@ -34,6 +34,7 @@ cpu2_fallback = true
 cpu2_stack = 5120              # extra headroom for dual FX slots + offloaded voice 3 on Core 2
 input_hz = 10000               # 10 kHz GPIO scan (1.1 ms/frame): 2x encoder speed ceiling (~225-450 clicks/s, prevents fast-spin aliasing reversal)
 audio_aside = true             # render each audio half aside (2 KiB RAM, 0 latency): prevents tearing on late spikes
+audio_ahead = true             # commit pre-rendered aside half first (0 extra RAM): absorbs flash page-write windows cleanly
 # USB audio in (FM-1 -> computer 44.1 kHz stereo recording as "CRESCENT FM-1"); usb_audio_out stays off.
 usb_audio_in = true
 usb_audio_out = false
