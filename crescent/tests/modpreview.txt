@@ -1,7 +1,7 @@
 # SEL's waveform preview follows the modulation on the oscillator's knobs (the LFO on OSC K1), not only the knob
 wait 2500
 tap LFO
-turn SELECT 2
+turn SELECT -9
 turn K4 25
 wait 30
 tap SEL
@@ -12,7 +12,7 @@ expect sel_prev_moved_pmil >20
 shot modpreview.png
 # no modulation: the preview is the knob's own again
 tap LFO
-turn SELECT -2
+turn SELECT 9
 tap SEL
 wait 300
 expect sel_prev_mod_pmil 0

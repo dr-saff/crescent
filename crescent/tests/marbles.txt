@@ -104,13 +104,13 @@ tap PLAY
 wait 100
 expect arp_held_n 0
 expect rt_excited 0
-turn PRESET -3
+turn PRESET -4
 wait 300
 expect arp_mode 0
 expect arp_held_n 0
 
 # 64-step MARBLY: verify L=16 and L=64 across page boundaries + SAVE+reboot
-turn PRESET 2
+turn PRESET 3
 wait 1200
 expect arp_mode 4
 turn SELECT 8

@@ -210,7 +210,7 @@ static const uint8_t FILTER_ORDER[N_FILTER] = {
 };
 static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
 static const uint8_t ARP_ORDER[N_ARPMODE] = {
-    ARP_ARPEGGIATE, ARP_DISABLED, ARP_DRONE, ARP_MARBLES, ARP_RAINTREE, ARP_TURING
+    ARP_DISABLED, ARP_ARPEGGIATE, ARP_DRONE, ARP_MARBLES, ARP_RAINTREE, ARP_TURING
 };
 static const uint8_t RT_ORDER[N_RT_TOPOLOGY] = {
     RT_ASYMMETRIC_BONSAI, RT_BROAD_OAK, RT_DESERT_SCRUB, RT_LIGHTNING_CORAL, RT_TALL_CONIFER, RT_WEEPING_WILLOW
@@ -290,6 +290,7 @@ static const char *const LFODEST_NAMES[N_LFODEST] = {
     "FX1 FRZ", "FX2 FRZ"
 };
 static const uint8_t LFODEST_ORDER[N_LFODEST] = {
+    LFODEST_NONE,
     LFODEST_ARPK1, LFODEST_ARPK2, LFODEST_ARPK3, LFODEST_ARPK4, LFODEST_ARPKS,
     LFODEST_CUTOFF,
     LFODEST_ENV_ATK, LFODEST_ENV_DCY, LFODEST_ENV_REL, LFODEST_ENV_SHP, LFODEST_ENV_SUS,
@@ -297,7 +298,6 @@ static const uint8_t LFODEST_ORDER[N_LFODEST] = {
     LFODEST_FX1_FRZ, LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4, LFODEST_FXKA, LFODEST_FXKS,
     LFODEST_FX2_FRZ, LFODEST_REV_DCY, LFODEST_REV_LO, LFODEST_REV_HI, LFODEST_REV_WID, LFODEST_FX2_KA, LFODEST_REV_MIX,
     LFODEST_LFOK1, LFODEST_LFOK2, LFODEST_LFOK3, LFODEST_LFOK4, LFODEST_LFOKA,
-    LFODEST_NONE,
     LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4, LFODEST_OSCKA, LFODEST_OSCKS,
     LFODEST_SEQ_LEN, LFODEST_SEQ_RATE
 };
@@ -306,8 +306,9 @@ static const char *const FX_NAMES[N_FX] = {
     "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY"
 }; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Ringy restricted to one slot. */
 static const uint8_t FX_ORDER[N_FX] = {
+    FX_NONE,
     FX_GRAIN_BEADS, FX_GRAIN_CLOUD, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL, FX_CLOUDY_STRETCH,
-    FX_DISTORT, FX_NONE, FX_PINGPONG, FX_REVERB, FX_RING_MOD, FX_RINGS, FX_TAPE_DELAY
+    FX_DISTORT, FX_PINGPONG, FX_REVERB, FX_RING_MOD, FX_RINGS, FX_TAPE_DELAY
 };
 static inline int fx_is_exclusive(uint8_t algo)
 {
@@ -2256,12 +2257,11 @@ static void input(void)
         };
         static uint32_t arp_led_prev, arp_key_t0[NKEYS];
         uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
-        int fx1_frz = fx_slot_freeze(0) && fx_has_pitch_freeze(patch.fx_algo);
-        int fx2_frz = fx_slot_freeze(1) && fx_has_pitch_freeze(patch.fx2_algo);
-        uint32_t freeze_leds = ((screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) ? fx2_frz : (fx1_frz || fx2_frz))
-                             ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
+        int cur_frz = (screen == SCR_FX && fx_slot_freeze(0) && fx_has_pitch_freeze(patch.fx_algo))
+                   || (screen == SCR_HOME && fx_slot_freeze(1) && fx_has_pitch_freeze(patch.fx2_algo));
+        uint32_t freeze_leds = cur_frz ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
         uint32_t oct_lit = 0u, oct_mid = 0u;
-        if (octave != 0) {
+        if (!cur_frz && octave != 0) {
             uint32_t ob = octave < 0 ? (1u << B_OCTDN) : (1u << B_OCTUP);
             int ao = octave < 0 ? -octave : octave;
             if (ao == 1) oct_mid = ob;
@@ -3952,10 +3952,13 @@ static void draw_marbles(void)
     const int32_t wy = 84, r_in = 13, DRUM_H = 10, HUB_H = 4, KB_H = 8;
     const int32_t py_top = 28, py_bot = 150;
     const int32_t iy0 = py_top + 1, iy1 = py_bot, ih = iy1 - iy0;
-    const uint16_t COL_WHITE_KEY = RGB(116, 112, 104); /* warm neutral grey matching Crescent palette */
-    const uint16_t COL_WHITE_HI  = RGB(144, 140, 130); /* subtle 3D key-top catchlight */
-    const uint16_t COL_BLACK_KEY = RGB(24, 23, 20);    /* subtle raised dark key top */
-    const uint16_t COL_WALL_DARK = RGB(36, 34, 28);    /* subtle 3D chassis side/front wall */
+    const uint16_t COL_WHITE_KEY = RGB(204, 196, 182); /* Plaity Chord Crisp Modern warm ivory key top */
+    const uint16_t COL_WHITE_LIP = RGB(134, 126, 114); /* Plaity Chord 3D shaded ivory front/bottom lip */
+    const uint16_t COL_BLACK_KEY = RGB(12, 12, 14);    /* Plaity Chord deep ebony key top */
+    const uint16_t COL_BLACK_LIP = RGB(44, 44, 50);    /* Plaity Chord cool slate 3D front chamfer */
+    const uint16_t COL_HIT_DEEP  = RGB(24, 42, 30);    /* deep green 3D bevel for glowing hit keys */
+    const uint16_t COL_WALL_DARK = RGB(26, 26, 30);    /* sleek obsidian-slate 3D chassis side/front wall */
+    const uint16_t COL_WALL_SIDE = RGB(18, 18, 22);    /* slightly darker left chassis face for 3D plane separation */
 #define MB_KB_XL(y_) (120 + (int32_t)fm_floorf(82.0f * (1.0f + ((float)(y_) - (float)wy) * 0.0022f) + 0.5f))
 #define MB_KB_XR(y_) (120 + (int32_t)fm_floorf(98.0f * (1.0f + ((float)(y_) - (float)wy) * 0.0022f) + 0.5f))
     const marbles_t *m = &arp.mb;
@@ -4306,7 +4309,7 @@ static void draw_marbles(void)
         for (y = py_top + 1; y < py_bot + KB_H; y++) {
             int32_t x_a = (y <= py_top + KB_H) ? xl_top : MB_KB_XL(y - KB_H);
             int32_t x_b = (y <= py_bot) ? MB_KB_XL(y) : xl_bot;
-            if (x_a < x_b) cv_line(x_a, y, x_b, y, COL_WALL_DARK);
+            if (x_a < x_b) cv_line(x_a, y, x_b, y, COL_WALL_SIDE);
         }
         /* Left-side wall outline + front-bottom skirt outline */
         cv_line(xl_top, py_top, xl_top, py_top + KB_H, C_DIM);
@@ -4315,7 +4318,7 @@ static void draw_marbles(void)
         cv_line(xr_bot, py_bot, xr_bot, py_bot + KB_H, C_DIM);
         cv_line(xl_bot, py_bot + KB_H, xr_bot, py_bot + KB_H, C_DIM);
 
-        /* Top keybed surface: fill black interior first, then draw trapezoidal chromatic tiles */
+        /* Top keybed surface: fill black interior first, then draw trapezoidal Crisp Modern 3D chromatic tiles */
         for (y = py_top + 1; y < py_bot; y++)
             cv_line(MB_KB_XL(y) + 1, y, MB_KB_XR(y) - 1, y, C_BLACK);
 
@@ -4332,7 +4335,7 @@ static void draw_marbles(void)
             uint32_t best_dt = 9999u;
             uint8_t h;
             int sounding, hit_hot, hit_glow;
-            uint16_t col;
+            uint16_t body_col, lip_col;
 
             if (kh < 1) kh = 1;
             if (fh < 1) fh = 1;
@@ -4349,17 +4352,36 @@ static void draw_marbles(void)
             hit_hot = sounding || (best_dt < 220u);
             hit_glow = (best_dt < 380u);
 
-            col = hit_hot ? CR_GREEN
-                : hit_glow ? CR_GREEN_DIM
-                : black ? COL_BLACK_KEY
-                : COL_WHITE_KEY;
+            body_col = hit_hot ? CR_GREEN
+                     : hit_glow ? CR_GREEN_DIM
+                     : black ? COL_BLACK_KEY
+                     : COL_WHITE_KEY;
+            lip_col  = hit_hot ? CR_GREEN_DIM
+                     : hit_glow ? COL_HIT_DEEP
+                     : black ? COL_BLACK_LIP
+                     : COL_WHITE_LIP;
             for (y = yt; y < yt + fh; y++) {
-                int32_t xl = MB_KB_XL(y) + 1;
+                int32_t xl = MB_KB_XL(y) + 1 + (hit_hot ? 1 : 0);
                 int32_t xr = MB_KB_XR(y) - 1;
-                uint16_t rc = col;
-                if (!hit_hot && !hit_glow && y == yt && fh >= 3)
-                    rc = black ? C_LINE : COL_WHITE_HI;
-                if (xl <= xr) cv_line(xl, y, xr, y, rc);
+                int is_bot = (fh >= 4 && y == yt + fh - 1);
+                if (xl > xr) continue;
+                if (black && !hit_hot && !hit_glow) {
+                    /* Deep ebony key with Plaity Chord's crisp cool-slate 3D front chamfer */
+                    cv_line(xl, y, xr, y, body_col);
+                    if ((fh < 4 || (y > yt && y < yt + fh - 1)) && xl + 2 <= xr)
+                        cv_line(xl + 1, y, xl + 2, y, lip_col);
+                } else {
+                    /* Warm ivory (or lit green) key with Plaity Chord's 2px shaded front lip & subtle bottom bevel */
+                    cv_line(xl, y, xr, y, is_bot ? lip_col : body_col);
+                    if (!is_bot && xl + 1 <= xr)
+                        cv_line(xl, y, xl + 1, y, lip_col);
+                }
+            }
+            /* Crisp Plaity Chord active-key indicator pip on struck keys */
+            if (hit_hot && fh >= 3) {
+                int32_t px = MB_KB_XL(ymid) + 5;
+                int32_t pxr = MB_KB_XR(ymid) - 2;
+                if (px + 1 <= pxr) cv_line(px, ymid, px + 1, ymid, CR_WHITE);
             }
 
             /* 3D Intake mouth on the slanted left edge for notes in the active held pool */
@@ -4387,11 +4409,11 @@ static void draw_marbles(void)
                 cv_line(xm_r + 2, ymid, xm_r + 4, ymid, C_GRAY);
         }
 
-        /* Crisp perspective frame around the keybed top surface (back edge dim, front edge bright) */
+        /* Crisp perspective frame around the keybed top surface (recessed dark edges, subtle front lip) */
         cv_line(xl_top, py_top, xr_top, py_top, C_DIM);
-        cv_line(xl_top, py_top, xl_bot, py_bot, C_GRAY);
-        cv_line(xr_top, py_top, xr_bot, py_bot, C_GRAY);
-        cv_line(xl_bot, py_bot, xr_bot, py_bot, CR_WHITE);
+        cv_line(xl_top, py_top, xl_bot, py_bot, C_DIM);
+        cv_line(xr_top, py_top, xr_bot, py_bot, C_DIM);
+        cv_line(xl_bot, py_bot, xr_bot, py_bot, C_GRAY);
     }
 #undef MB_KB_XL
 #undef MB_KB_XR
@@ -5265,7 +5287,10 @@ static void draw_sel_screen(void)
             if (rings_hit > env) env = rings_hit;
             if (rings_hit > 0.02f) live = 1;
             draw_rings_viz(rm, k[0], k[1], k[2], k[3], env, live, pv_anim_t, 2);
-            rings_hit *= (0.76f + 0.19f * k[2]); /* decay rate follows DAMP (K3) */
+            {
+                float ring_open = (rm == RINGS_MODEL_SYMPATHETIC || rm == RINGS_MODEL_STRING) ? (1.0f - k[2]) : k[2];
+                rings_hit *= (0.76f + 0.19f * ring_open); /* decay rate follows DAMP (K3) */
+            }
             if (rings_hit < 0.01f) rings_hit = 0.0f;
             pv_anim_t += 0.055f;
             if (pv_anim_t > 3600.0f) pv_anim_t -= 3600.0f;
@@ -7358,8 +7383,8 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         /* TUNE shortens/lengthens the strings by sliding both bridge bars inward/outward along outer rails */
         int32_t inset = (int32_t)fm_floorf(tn * 46.0f + 0.5f);
         int32_t bx0 = x0 + inset, bx1 = x1 - inset, bw = bx1 - bx0;
-        /* DAMP (0% = heavily muted, 100% = open/ringing): transparent damping ramps slide inward from bridges */
-        float mute = 1.0f - dp;
+        /* DAMP (0% = open/ringing, 100% = heavily muted): damper cushions slide inward from bridges */
+        float mute = dp;
         int32_t pad_w = mute > 0.04f ? (int32_t)fm_floorf(6.0f + mute * mute * ((float)bw * 0.25f) + 0.5f) : 0;
         int32_t rail_pad = (n_str == 6) ? 8 : 16;
         if (pad_w > (bw - 20) / 2) pad_w = (bw - 20) / 2;
@@ -7460,7 +7485,7 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                 : ((1.0f - br) * 1.8f);
             int32_t gauge = clampi(1 + (int32_t)(g_f + 0.5f), 1, 3);
             float max_a = (n_str == 6) ? 7.5f : (n_str == 1 ? 13.5f : 10.5f);
-            float amp = max_a * env * (0.30f + 0.70f * dp);
+            float amp = max_a * env * (0.30f + 0.70f * (1.0f - dp));
             float harm = (n_str == 6)
                 ? (1.0f + (float)((s + (int)(st * 4.9f)) % 4))
                 : (1.0f + (disp > 0.06f ? (float)(int)(1.0f + disp * 4.2f) : 0.0f));
@@ -8868,6 +8893,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "seq_recording")) *got = seq.recording;
     else if (!strcmp(what, "rec_led_lit")) *got = (dbg_lit_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "rec_led_dim")) *got = (dbg_dim_btn & (1u << B_REC)) ? 1 : 0;
+    else if (!strcmp(what, "oct_both_lit")) *got = ((dbg_lit_btn & ((1u << B_OCTDN) | (1u << B_OCTUP))) == ((1u << B_OCTDN) | (1u << B_OCTUP))) ? 1 : 0;
     else if (!strcmp(what, "key_leds")) *got = (int)dbg_lit_keys;
     else if (!strcmp(what, "save_erases")) *got = (int)dbg_save_erases;
     else if (!strcmp(what, "preset_erases")) *got = (int)dbg_preset_erases;

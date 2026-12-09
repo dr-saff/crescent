@@ -3,7 +3,7 @@
 # even while PLAY is running:  crescent/build/host/crescent_host crescent/tests/step.txt OUTDIR
 wait 2200
 tap ARP
-turn PRESET -5
+turn PRESET -4
 wait 30
 tap SEQ
 turn PRESET 2

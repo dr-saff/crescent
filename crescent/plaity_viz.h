@@ -691,9 +691,12 @@ static void pv_grain(const pv_ctx_t *p)
                 float maxS = poolW - 2.0f;
                 if (sp > maxS) sp = maxS;
                 if (sp < -maxS) sp = -maxS;
-                pv_orb(PV_CX + sp, pv_lerp(82.0f, poolY, ph * ph),
-                       (ph > 0.72f || p->k4 > 0.65f) ? 2.0f : 1.5f,
-                       ph < (0.30f + p->k4 * 0.35f) ? PV_W_C : PV_Y, PV_YD, 1);
+                int32_t gx = pv_irnd(PV_CX + sp);
+                int32_t gy = pv_irnd(pv_lerp(82.0f, poolY, ph * ph));
+                uint16_t gc = ph < (0.30f + p->k4 * 0.35f) ? PV_W_C : PV_Y;
+                pv_pset(gx, gy, gc);
+                if (ph > 0.35f) pv_pset(gx, gy - 1, PV_YD);
+                if ((i & 3) == 0 && p->k4 > 0.50f) pv_pset(gx + 1, gy, gc);
             }
         }
     }
@@ -904,7 +907,7 @@ static void pv_swarm(const pv_ctx_t *p)
 typedef struct {
     float u1, u2, u3, sqPow, aspectY, R, depth, bowlCurve, cxShift;
     float cr, sr, cy, sy, cp, sp, frontA, frontSpan;
-    float vibAmp, vibPh;
+    float blurDx, blurDy;
     const int16_t *clipX, *clipY;
 } pv_modal_p_t;
 
@@ -930,12 +933,6 @@ static PV_NOINLINE pv_p3_t pv_modal_pt(const pv_modal_p_t *mp, float u, float th
     }
     rad = mp->R * prof * rScale;
     lx = (mp->cxShift - u) * mp->depth;
-    if (mp->vibAmp > 0.001f && rScale > 0.01f) {
-        /* Subtle 3D flexural standing-wave vibration across the entire wireframe (meridians, hoops, rim & interior) */
-        float mode = pv_sin(theta * 2.0f + u * 4.5f + mp->vibPh) * (1.0f - u * 0.35f);
-        rad *= 1.0f + mp->vibAmp * mode;
-        lx += mp->vibAmp * mp->R * 0.35f * pv_cos(u * 5.0f - mp->vibPh * 1.25f);
-    }
     ly = y0 * rad;
     lz = z0 * rad;
     x1 = lx * mp->cr + ly * mp->sr;
@@ -970,13 +967,20 @@ static PV_NOINLINE void pv_modal_ring(const pv_modal_p_t *mp, float u, float rSc
     int n = (mode == 1) ? 18 : 28;
     float a0 = (mode == 1) ? mp->frontA : 0.0f;
     float step = ((mode == 1) ? mp->frontSpan : FM_TWO_PI) / (float)n;
+    int doBlur = (mode == 1 && (fm_fabsf(mp->blurDx) + fm_fabsf(mp->blurDy)) > 0.35f);
     pv_p3_t prev = pv_modal_pt(mp, u, a0, rScale);
     int prevIn = (mode == 2) ? pv_in_poly36(pv_irnd(prev.x), pv_irnd(prev.y), mp->clipX, mp->clipY) : 1;
     int i;
     for (i = 1; i <= n; i++) {
         pv_p3_t cur = pv_modal_pt(mp, u, a0 + (float)i * step, rScale);
         int curIn = (mode == 2) ? pv_in_poly36(pv_irnd(cur.x), pv_irnd(cur.y), mp->clipX, mp->clipY) : 1;
-        if (prevIn && curIn) pv_linef(prev.x, prev.y, cur.x, cur.y, col);
+        if (prevIn && curIn) {
+            if (doBlur) {
+                pv_linef(prev.x + mp->blurDx, prev.y + mp->blurDy, cur.x + mp->blurDx, cur.y + mp->blurDy, PV_YF);
+                pv_linef(prev.x - mp->blurDx, prev.y - mp->blurDy, cur.x - mp->blurDx, cur.y - mp->blurDy, PV_YF);
+            }
+            pv_linef(prev.x, prev.y, cur.x, cur.y, col);
+        }
         prev = cur;
         prevIn = curIn;
     }
@@ -998,8 +1002,9 @@ static void pv_modal(const pv_ctx_t *p)
     const uint16_t *mpal = MPAL[bt];
     float sz = 0.62f + p->k2 * 0.50f; /* DECAY -> physical size: compact block (0%) .. full-canvas resonator (100%) */
     float pivot, yaw, roll;
-    float energy = p->hit * (0.35f + p->k2 * 0.65f);
-    float fuzz = energy * (1.8f + br * 0.8f);
+    /* Restrained blur intensity (DECAY already scales size; blur scales only gently with k2) */
+    float energy = p->hit * (0.65f + p->k2 * 0.35f);
+    float fuzz = energy * (1.7f + br * 0.7f);
     int n_mer = 1 + bt * 2;
     int n_hoops = 2 + (int)(br * 4.5f);
     int16_t rimX[N_RIM], rimY[N_RIM];
@@ -1019,8 +1024,8 @@ static void pv_modal(const pv_ctx_t *p)
     mp.depth = (pv_lerp(180.0f, 156.0f, mp.u1) * (1.0f - mp.u2) + pv_lerp(25.0f, 64.0f, mp.u3) * mp.u2) * sz;
     mp.bowlCurve = mp.u3;
     mp.cxShift = pv_lerp(0.50f, 0.45f, mp.u3);
-    mp.vibAmp = energy * 0.032f;
-    mp.vibPh = p->t * 46.0f;
+    mp.blurDx = (fuzz > 0.30f) ? (fuzz * 0.65f * pv_sin(p->t * 53.0f)) : 0.0f;
+    mp.blurDy = (fuzz > 0.30f) ? (fuzz * 0.65f * pv_cos(p->t * 47.0f)) : 0.0f;
     mp.clipX = rimX;
     mp.clipY = rimY;
 
@@ -1091,12 +1096,13 @@ static void pv_modal(const pv_ctx_t *p)
         arcX[j] = (int16_t)pv_irnd(pa.x); arcY[j] = (int16_t)pv_irnd(pa.y);
     }
 
-    /* 1. Subtle Ghost Blur behind crisp hidden-line solid (main vibration lives on the whole 3D wireframe) */
+    /* 1. Subtle stationary Ghost Blur behind outer contours & across all front wireframe lines */
     {
         int hit_hi = (p->hit > 0.35f);
         int layers = 2;
         int hot = (hit_hi || bt == 2);
-        if (fuzz > 0.25f) {
+        int doBlur = (fuzz > 0.30f);
+        if (doBlur) {
             pv_blur_poly_ex(s1X, s1Y, M_SIL + 1, 0, p->t, fuzz, layers, 0, hot, 0);
             pv_blur_poly_ex(s2X, s2Y, M_SIL + 1, 0, p->t + 0.4f, fuzz, layers, 0, hot, 0);
             pv_blur_poly_ex(arcX, arcY, N_ARC + 1, 0, p->t + 0.8f, fuzz * 0.75f, layers, 0, hot, 0);
@@ -1113,19 +1119,23 @@ static void pv_modal(const pv_ctx_t *p)
         for (j = M_SIL; j >= 0; j--) { bodyX[bn] = s2X[j]; bodyY[bn] = s2Y[j]; bn++; }
         pv_fill_poly(bodyX, bodyY, bn, PV_BG, PV_BG);
 
-        /* 3. Longitudinal 3D surface flutes & specular sheen streaks (density & luster driven by BRIGHT) */
+        /* 3. Longitudinal 3D surface flutes & specular sheen streaks (with subtle ghost blur on strike) */
         for (r = 1; r <= n_mer; r++) {
             float th = mp.frontA + mp.frontSpan * ((float)r / (float)(n_mer + 1));
             uint16_t mCol = (r == bt + 1) ? ((bt == 1 && !hit_hi) ? PV_YD : mpal[0]) : mpal[1];
             pv_p3_t prev = pv_modal_pt(&mp, 0.0f, th, 1.0f);
             for (j = 1; j <= M_SIL; j++) {
                 pv_p3_t cur = pv_modal_pt(&mp, (float)j * (1.0f / (float)M_SIL), th, 1.0f);
+                if (doBlur) {
+                    pv_linef(prev.x + mp.blurDx, prev.y + mp.blurDy, cur.x + mp.blurDx, cur.y + mp.blurDy, PV_YF);
+                    pv_linef(prev.x - mp.blurDx, prev.y - mp.blurDy, cur.x - mp.blurDx, cur.y - mp.blurDy, PV_YF);
+                }
                 pv_linef(prev.x, prev.y, cur.x, cur.y, mCol);
                 prev = cur;
             }
         }
 
-        /* 4. Exact silhouette-to-silhouette front contour hoops (2 sparse matte -> 6 bright metallic ribs) */
+        /* 4. Exact silhouette-to-silhouette front contour hoops (with subtle ghost blur on strike) */
         for (r = 1; r <= n_hoops; r++) {
             float u = (float)r / (float)(n_hoops + 1);
             uint16_t ribCol = (r == 1 && hot) ? mpal[0]
@@ -1763,7 +1773,7 @@ static void pv_snare(const pv_ctx_t *p)
     float topY = PV_CY - depth * 0.5f - 2.0f, botY = topY + depth;
     float midY = (topY + botY) * 0.5f;
     float la = -0.85f + p->k3 * 1.15f;
-    float wireBuzz = (p->k3 > 0.05f) ? ((0.9f + p->k3 * 4.5f) * (0.35f + p->hit * 1.35f)) : 0.0f;
+    float wireBuzz = (p->k3 > 0.05f && p->hit > 0.01f) ? (p->hit * (0.8f + p->k3 * 2.6f)) : 0.0f;
     float fuzz = p->hit * (1.2f + p->k2 * 0.8f);
     int32_t it = pv_irnd(topY), ib = pv_irnd(botY), im = pv_irnd(midY);
     int16_t topX[N_RIM], topYpts[N_RIM], botFX[N_HALF + 1], botFY[N_HALF + 1];
@@ -1821,11 +1831,11 @@ static void pv_snare(const pv_ctx_t *p)
             float wPh = p->t * (36.0f + (float)w * 4.3f) + (float)w * 1.3f;
             float wStep = FM_TWO_PI * (1.0f + p->k3 * 2.5f) * (1.0f / 24.0f);
             for (i = 0; i <= 24; i++) {
-                float vib = pv_sin(wPh + (float)i * wStep) * envW[i];
+                float vib = (wireBuzz > 0.0f) ? (pv_sin(wPh + (float)i * wStep) * envW[i]) : 0.0f;
                 ys[i] = (int16_t)pv_irnd(wy + coil[i] + vib);
                 gy[i] = (int16_t)pv_irnd(wy + coil[i] - vib * 0.85f);
             }
-            if (wireBuzz > 1.2f) pv_poly(xs, gy, 25, cYF, 0);
+            if (wireBuzz > 0.8f) pv_poly(xs, gy, 25, cYF, 0);
             pv_poly(xs, ys, 25, wCol, 0);
         }
     }

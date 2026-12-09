@@ -41,9 +41,11 @@ wait 30
 expect octave 0
 expect fx_freeze 1
 expect fx2_freeze 0
+expect oct_both_lit 1
 
 tap SEL
 wait 30
+expect oct_both_lit 0
 press OCT+
 wait 30
 press OCT-
@@ -53,9 +55,11 @@ wait 30
 release OCT-
 wait 30
 expect fx_freeze 1
+expect oct_both_lit 0
 
 tap FX
 wait 30
+expect oct_both_lit 1
 press OCT+
 wait 30
 press OCT-
@@ -66,6 +70,7 @@ release OCT-
 wait 30
 expect octave 0
 expect fx_freeze 0
+expect oct_both_lit 0
 
 # Disable default TURING arp and use sustained VA so FX buffers fill cleanly
 tap ARP

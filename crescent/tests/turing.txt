@@ -153,7 +153,7 @@ expect tm_pos_moved 0
 
 # SEQ KEYS chord hold (ARP DISABLED): fresh press from idle releases old chord first; re-tapping during initial hold deselects
 tap ARP
-turn PRESET 3
+turn PRESET 2
 wait 30
 expect arp_mode 0
 tap SEQ
@@ -211,7 +211,7 @@ expect active_gate_voices 0
 
 # 64-step TURING, scaled-down grid (L=16 & L=64), sub-1% PROB taper, and 64-bit register SAVE+reboot
 tap ARP
-turn PRESET -3
+turn PRESET -2
 wait 30
 expect arp_mode 2
 # L=16 screenshot (4x4 padded grid)

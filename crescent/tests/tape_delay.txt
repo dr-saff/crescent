@@ -4,16 +4,16 @@ wait 2200
 
 # Turn off default MARBLY arp and key hold so manual notes cleanly excite the tape loop
 tap ARP
-turn PRESET -3
+turn PRESET -4
 wait 30
 expect arp_mode 0
 tap SEQ
 turn K4 -1
 wait 30
 
-# Open FX1 (default FX_GRAIN_CLOUD at pos 1) and wrap backward to FX_TAPE_DELAY (pos 11 -> -3 clicks incl peek)
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward to FX_TAPE_DELAY (pos 11 -> -4 clicks incl peek)
 tap FX
-turn PRESET -3
+turn PRESET -4
 wait 30
 expect fx_algo 9
 shot fx_tape_delay_menu.png

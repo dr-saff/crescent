@@ -4,16 +4,16 @@ wait 2200
 
 # Turn off default MARBLY arp and key hold for clean manual notes
 tap ARP
-turn PRESET -3
+turn PRESET -4
 wait 30
 expect arp_mode 0
 tap SEQ
 turn K4 -1
 wait 30
 
-# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 4 steps (incl peek -> -5) -> pos 10 (FX_RING_MOD = 10)
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 5 steps (incl peek -> -6) -> pos 9 (FX_RING_MOD = 10)
 tap FX
-turn PRESET -5
+turn PRESET -6
 wait 30
 expect fx_algo 10
 shot fx_ring_mod_menu.png

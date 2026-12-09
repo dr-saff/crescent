@@ -5,7 +5,7 @@ wait 2200
 
 # Turn off default MARBLY arp and key hold, and lengthen ADSR sustain/release so resonator rings cleanly
 tap ARP
-turn PRESET -3
+turn PRESET -4
 wait 30
 expect arp_mode 0
 tap SEQ
@@ -80,9 +80,9 @@ wait 1100
 expect osc_algo 0
 
 # --- 2. Rings FX Mode (FX_RINGS = 11) ---
-# Open FX1 (default FX_GRAIN_CLOUD at pos 1) and wrap backward -4 (peek, 0, 11, 10) -> FX_RINGS (11)
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward -5 (peek, 1, 0, 11, 10) -> FX_RINGS (11)
 tap FX
-turn PRESET -4
+turn PRESET -5
 wait 30
 expect fx_algo 11
 shot fx_rings_menu.png

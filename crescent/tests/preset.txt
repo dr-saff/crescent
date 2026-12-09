@@ -97,8 +97,8 @@ expect fx_k3_pct 50
 expect fx_k4_pct 75
 expect fx_mix_pct 60
 expect fx_pitch 5
-# DISTORT (pos 5) -> PING PONG (pos 7) is +2 steps while open
-turn PRESET 2
+# DISTORT (pos 6) -> PING PONG (pos 7) is +1 step while open
+turn PRESET 1
 wait 30
 expect fx_algo 6
 expect fx_k1_pct 50

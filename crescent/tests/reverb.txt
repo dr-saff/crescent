@@ -3,7 +3,7 @@
 #   crescent/build/host/crescent_host crescent/tests/reverb.txt OUTDIR
 wait 2200
 tap ARP
-turn PRESET -3
+turn PRESET -4
 wait 30
 tap SEQ
 turn K4 -1
@@ -66,14 +66,14 @@ tapkey 7
 wait 800
 expect peak_db_max -0.3
 expect peak_db_min -40
-# Put FX1 on Cloudy Spectral (pos 3, +2 steps from CLOUDY GRAN pos 1 -> +3 from closed),
-# then scroll FX2 backward from PING PONG (pos 7) -> 6(NONE) -> 5(DIST) -> 4(STRETCH) -> skips 3(SPEC) -> 2(LOOP) (-5 from closed)
+# Put FX1 on Cloudy Spectral (pos 4, +2 steps from CLOUDY GRAN pos 2 -> +3 from closed),
+# then scroll FX2 backward from PING PONG (pos 7) -> 6(DIST) -> 5(STRETCH) -> skips 4(SPEC) -> 3(LOOP) (-4 from closed)
 tap FX
 turn PRESET 3
 wait 30
 expect fx_algo 4
 tap HOME
-turn PRESET -5
+turn PRESET -4
 wait 30
 expect fx2_algo 3
 # OCT- + OCT+ chord on HOME freezes FX2 when FX2 supports freeze (Cloudy Loop)
@@ -87,7 +87,7 @@ release OCT+
 wait 30
 expect fx2_freeze 1
 expect fx_freeze 0
-# From CLOUDY LOOP (pos 2), +1 skips CLOUDY SPECTRAL (pos 3) -> CLOUDY STRETCH (pos 4, fx_algo 2), -1 skips back to LOOP (3)
+# From CLOUDY LOOP (pos 3), +1 skips CLOUDY SPECTRAL (pos 4) -> CLOUDY STRETCH (pos 5, fx_algo 2), -1 skips back to LOOP (3)
 turn PRESET 1
 wait 30
 expect fx2_algo 2
@@ -101,9 +101,9 @@ tapkey 7
 wait 1200
 expect peak_db_max -0.3
 expect peak_db_min -40
-# Put FX1 on Reverb (pos 8, +5 steps from SPEC pos 3 -> +6 from closed) and FX2 on Distort (pos 5, +3 steps from LOOP pos 2 -> +4 from closed)
+# Put FX1 on Reverb (pos 8, +4 steps from SPEC pos 4 -> +5 from closed) and FX2 on Distort (pos 6, +3 steps from LOOP pos 3 -> +4 from closed)
 tap FX
-turn PRESET 6
+turn PRESET 5
 wait 30
 expect fx_algo 7
 tap HOME
@@ -142,16 +142,16 @@ turn K4 1
 wait 30
 expect fx_route 0
 
-# Both FX2 (HOME) and FX1 (FX) can be disabled via PRESET -> NONE (pos 6, fx_algo 8), passing clean dry audio through
+# Both FX2 (HOME) and FX1 (FX) can be disabled via PRESET -> NONE (pos 0, fx_algo 8), passing clean dry audio through
 tap HOME
-turn PRESET 2
+turn PRESET -7
 wait 30
 expect fx2_algo 8
 shot home_fx2_menu.png
 wait 1100
 shot home_fx2_none.png
 tap FX
-turn PRESET -3
+turn PRESET 5
 wait 30
 expect fx_algo 8
 peakreset
