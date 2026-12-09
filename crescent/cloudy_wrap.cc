@@ -561,19 +561,21 @@ static void loop_render_block(LoopState *st, const cloudy_params_t *p) {
 }
 
 // ---------------------------------------------------------------------------
-// Mode 2: Cloudy Spectral (2x decimated 22.05 kHz, 1024-pt ShyFFT + FrameTransformation)
-// 50% overlap (sine^2 COLA: sin^2(x) + sin^2(x + pi/2) = 1.0), pipelined across 4 audio
-// blocks per 512-sample decimated hop (1024 samples @ 44.1 kHz):
-//   Stage 0 (hop_pos ==   0): Window + Forward 1024-pt FFT
-//   Stage 1 (hop_pos == 128): clouds::FrameTransformation::Process (496 bins) + 16-bar viz
-//   Stage 2 (hop_pos == 256): Inverse 1024-pt FFT
-//   Stage 3 (hop_pos == 384): Window + Overlap-Add into synthesis ring
+// Mode 2: Cloudy Spectral (2x decimated 22.05 kHz, 2048-pt ShyFFT + FrameTransformation)
+// 50% overlap (sine^2 COLA: sin^2(x) + sin^2(x + pi/2) = 1.0), pipelined across 6 of the
+// 8 audio blocks per 1024-sample decimated hop (2048 samples @ 44.1 kHz, 46.4 ms):
+//   Stage 0 (hop_pos ==   0): Analysis window -> buf_a
+//   Stage 1 (hop_pos == 128): Forward 2048-pt FFT (dedicated Core-2 block)
+//   Stage 2 (hop_pos == 256): clouds::FrameTransformation::Process (1008 bins, dedicated block)
+//   Stage 3 (hop_pos == 384): 16-band spectrum viz snapshot
+//   Stage 4 (hop_pos == 512): Inverse 2048-pt FFT (dedicated Core-2 block)
+//   Stage 5 (hop_pos == 640): Synthesis window + Overlap-Add into synthesis ring
 // ---------------------------------------------------------------------------
-static const size_t kSpecFftSize = 1024;
-static const size_t kSpecHopSize = 512;
-static const size_t kSpecRingSize = kSpecFftSize + 2 * kSpecHopSize;  // 2048 = 4 hops
+static const size_t kSpecFftSize = 2048;
+static const size_t kSpecHopSize = 1024;
+static const size_t kSpecRingSize = kSpecFftSize + 2 * kSpecHopSize;  // 4096 = 4 hops
 static const int32_t kSpecTextures = 7;  // 6 magnitude frames + 1 phase/delta slot
-static const int32_t kSpecBins = (kSpecFftSize >> 1) - clouds::kHighFrequencyTruncation;  // 496
+static const int32_t kSpecBins = (kSpecFftSize >> 1) - clouds::kHighFrequencyTruncation;  // 1008
 
 typedef stmlib::ShyFFT<float, kSpecFftSize, CloudyRotationPhasor> SpectralFFT;
 
@@ -597,12 +599,12 @@ struct SpectralState {
   size_t hop_pos;
   size_t ana_start;
   size_t syn_start;
-  uint8_t stage_armed;  // bitmask of pending stages 0..3
+  uint8_t stage_armed;  // bitmask of pending stages 1..5
 
   // Live 16-band spectrum visualization
   uint8_t viz_spec[16];
 
-  // Buffers (total ~32 KiB, well inside 155 KiB workspace)
+  // Buffers (total ~61 KiB, comfortably inside each FX slot's 96 KiB workspace)
   float buf_a[kSpecFftSize];
   float buf_b[kSpecFftSize];
   int16_t analysis[kSpecRingSize];
@@ -640,9 +642,9 @@ static CW_MINSIZE void spectral_init(void *base, size_t bytes) {
   st->transform.Init(st->texture_mem, static_cast<int32_t>(kSpecFftSize), kSpecTextures);
 }
 
-// Log-spaced bin edges across 1..495 for 16 crisp spectrum bars (shared by live output & 6-slot viz).
+// Log-spaced bin edges across 1..1007 for 16 crisp spectrum bars (shared by live output & 6-slot viz).
 static const uint16_t kSpecVizEdges[17] = {
-  1, 2, 4, 7, 11, 16, 23, 33, 46, 64, 88, 120, 165, 225, 305, 400, 495
+  1, 3, 6, 11, 18, 28, 42, 62, 90, 128, 178, 246, 338, 460, 620, 810, 1007
 };
 
 static inline uint8_t spec_compress_u8(float peak, float norm) {
@@ -674,7 +676,7 @@ static CW_MINSIZE void spectral_snapshot_viz(SpectralState *st) {
 
 static void spectral_run_stage(SpectralState *st, int stage) {
   const float *win = clouds::lut_sine_window_4096;
-  const size_t win_stride = 4096 / kSpecFftSize;  // 4
+  const size_t win_stride = 4096 / kSpecFftSize;  // 2
   switch (stage) {
     case 0: {
       size_t src = st->ana_start;
@@ -684,19 +686,25 @@ static void spectral_run_stage(SpectralState *st, int stage) {
         if (++src >= kSpecRingSize) src = 0;
         w += win_stride;
       }
-      st->fft.Direct(st->buf_a, st->buf_b);
       break;
     }
     case 1: {
-      st->transform.Process(st->latched_params, st->buf_b, st->buf_a);
-      spectral_snapshot_viz(st);
+      st->fft.Direct(st->buf_a, st->buf_b);
       break;
     }
     case 2: {
-      st->fft.Inverse(st->buf_a, st->buf_b);
+      st->transform.Process(st->latched_params, st->buf_b, st->buf_a);
       break;
     }
     case 3: {
+      spectral_snapshot_viz(st);
+      break;
+    }
+    case 4: {
+      st->fft.Inverse(st->buf_a, st->buf_b);
+      break;
+    }
+    case 5: {
       // ShyFFT Direct + Inverse scales by N; 2 overlapping 50%-hop sin^2 windows sum to 1.0.
       const float inv_scale = 1.0f / static_cast<float>(kSpecFftSize);
       size_t dst = st->syn_start;
@@ -729,8 +737,8 @@ static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, fl
     st->dec_phase = 0;
     float dec_in = 0.5f * (st->dec_prev + st->dec_lp);
 
-    // Trigger pipelined FFT stages at evenly spaced hop_pos checkpoints:
-    // 1 stage per 128 decimated samples (= 256 samples @ 44.1 kHz = 1 FM-1 audio block!).
+    // Trigger pipelined STFT stages at 128-decimated-sample checkpoints (= 256 @ 44.1 kHz = 1 FM-1 block).
+    // Heavy stages (Direct FFT, FrameTransformation, Inverse FFT) each get an isolated 5.8 ms Core-2 block.
     if (st->hop_pos == 0) {
       st->ana_start = (st->io_ptr + kSpecRingSize - kSpecFftSize) % kSpecRingSize;
       st->syn_start = (st->io_ptr + kSpecHopSize) % kSpecRingSize;
@@ -753,16 +761,13 @@ static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, fl
       lp.spectral.phase_randomization = rnd;
 
       spectral_run_stage(st, 0);
-      st->stage_armed = 0x0Eu;  // stages 1, 2, 3 armed
-    } else if (st->hop_pos == (kSpecHopSize / 4) && (st->stage_armed & 0x02u)) {
-      spectral_run_stage(st, 1);
-      st->stage_armed &= ~0x02u;
-    } else if (st->hop_pos == (kSpecHopSize / 2) && (st->stage_armed & 0x04u)) {
-      spectral_run_stage(st, 2);
-      st->stage_armed &= ~0x04u;
-    } else if (st->hop_pos == (3 * kSpecHopSize / 4) && (st->stage_armed & 0x08u)) {
-      spectral_run_stage(st, 3);
-      st->stage_armed &= ~0x08u;
+      st->stage_armed = 0x3Eu;  // stages 1..5 armed
+    } else if ((st->hop_pos & 127u) == 0u) {
+      int stg = static_cast<int>(st->hop_pos >> 7);
+      if (stg >= 1 && stg <= 5 && (st->stage_armed & (1u << stg))) {
+        spectral_run_stage(st, stg);
+        st->stage_armed &= static_cast<uint8_t>(~(1u << stg));
+      }
     }
 
     // Write analysis sample & read+clear synthesis sample

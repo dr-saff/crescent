@@ -3,11 +3,12 @@
 # drive + resonance width on BP 12, frequency response screenshots, and SAVE/reboot persistence.
 wait 2100
 
-# Disable default TURING arp, pick SWARM (rich harmonic content), and raise sustain so held notes ring cleanly
+# Disable default MARBLY arp, pick SWARM (rich harmonic content), and raise sustain so held notes ring cleanly
 tap ARP
 wait 30
-turn PRESET -3
+turn PRESET -5
 wait 30
+expect arp_mode 0
 tap SEL
 wait 30
 turn ALGO 12

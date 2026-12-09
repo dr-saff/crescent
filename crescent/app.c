@@ -7585,6 +7585,8 @@ static void draw_fx_cloudy_spectral(int slot)
     int32_t fold = k3i > 135 ? (k3i - 135) * 2 : 0;
     uint32_t anim = plat_ms() >> 5;
     uint32_t keep = hold ? (196u + (((uint32_t)hold * 52u) >> 8)) : 128u;
+    uint8_t slot_loaded[6];
+    int live_loaded = 0, any_loaded = 0;
     int32_t s, b;
 
     cloudy_fx_viz(fs->mem.grain_buf, CLOUDY_MODE_SPECTRAL, &viz);
@@ -7593,21 +7595,44 @@ static void draw_fx_cloudy_spectral(int slot)
         uint8_t cur = viz.active ? viz.spec[b] : 0u;
         uint8_t dec = (uint8_t)(((uint32_t)spec_ghost[slot][b] * keep) >> 8);
         spec_ghost[slot][b] = cur > dec ? cur : dec;
+        if (cur > 2u) live_loaded = 1;
     }
+    for (s = 0; s < 6; s++) {
+        uint8_t has = 0u;
+        if (viz.active) {
+            for (b = 0; b < 16; b++) {
+                if (viz.slot_spec[s][b] > 2u) { has = 1u; break; }
+            }
+        }
+        slot_loaded[s] = has;
+        if (has) any_loaded = 1;
+    }
+    if (live_loaded) any_loaded = 1;
 
     for (s = 5; s >= 0; s--) {
         int32_t dist = s * 16 - sf16;
         if (dist < 0) dist = -dist;
         int is_act = dist < 9, is_near = dist < 16;
+        int loaded = slot_loaded[s] || (is_act && live_loaded);
         int32_t bx = 22 + s * 11, by = 152 - s * 16, bw = 148 - s * 4;
-        uint16_t edge_col = is_act ? (frozen ? CR_GREEN : CR_YELLOW)
-                          : (is_near ? (frozen ? CR_GREEN_DIM : CR_YELLOW_DIM) : C_DIM);
+        uint16_t edge_col;
+        if (!loaded) {
+            edge_col = is_act ? (frozen ? CR_GREEN_DIM : CR_YELLOW_DIM) : C_LINE;
+        } else {
+            edge_col = is_act ? (frozen ? CR_GREEN : CR_YELLOW)
+                     : (is_near ? (frozen ? CR_GREEN_DIM : CR_YELLOW_DIM) : C_DIM);
+        }
 
         cv_line(bx, by, bx + bw, by, edge_col);
         cv_line(bx + bw, by, bx + bw + 14, by - 11, edge_col);
         cv_line(bx + bw + 14, by - 11, bx + 14, by - 11, edge_col);
         cv_line(bx + 14, by - 11, bx, by, edge_col);
-        cv_rect(bx - 6, by - 2, 3, 3, is_act ? (frozen ? CR_GREEN : CR_WHITE) : C_DIM);
+        if (loaded)
+            cv_rect(bx - 6, by - 2, 3, 3, is_act ? (frozen ? CR_GREEN : CR_WHITE) : C_GRAY);
+        else
+            outline(bx - 6, by - 2, 3, 3, is_act ? (frozen ? CR_GREEN_DIM : C_GRAY) : C_DIM);
+
+        if (!loaded) continue;
 
         for (b = 0; b < 16; b++) {
             int32_t u = b * 17;
@@ -7656,6 +7681,14 @@ static void draw_fx_cloudy_spectral(int slot)
                 }
             }
         }
+    }
+
+    if (!any_loaded) {
+        const char *m = "BUFFERS EMPTY";
+        int32_t mw = text_w(&FONT_XS, m) + 12, mx = 120 - mw / 2, my = 96;
+        cv_rect(mx, my, mw, 16, C_BLACK);
+        outline(mx, my, mw, 16, C_DIM);
+        cv_text(mx + 6, my + 2, &FONT_XS, m, C_GRAY);
     }
 }
 
