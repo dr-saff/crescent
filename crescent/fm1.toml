@@ -21,6 +21,7 @@ credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / H
 o2 = ["voice.c", "seq.c", "arp.c", "fx.c"]
 unity_opt = "z"                # compile UI/control unity build at -Oz for Flash headroom (all o2 + cxx DSP stays -O2)
 font_trim = true               # store only each glyph's lit box: identical pixels, faster text blitting, ~20 KiB Flash saved
+font_pack = true               # Huffman-pack trimmed glyph alphas (with APP_FONT_CACHE in app.h): pixel-identical, ~8 KiB Flash saved
 
 # One SRAM budget instead of fixed 32/96/336 KiB regions -- see docs/HARDWARE_BRINGUP.md Phase 2: needed to
 # fit the vendored Plaits engines' voice arenas and the FX grain buffer in POOL on real hardware.

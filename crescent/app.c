@@ -256,7 +256,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"POSITION", "SIZE", "DENSITY", "TEXTURE"},  /* CLOUDY GRANULAR */
     {"POSITION", "SIZE", "FEEDBACK", "TEXTURE"}, /* CLOUDY STRETCH */
     {"TIME", "SIZE", "FEEDBACK", "TEXTURE"},     /* CLOUDY LOOPING DELAY */
-    {"POSITION", "WARP", "DENSITY", "TEXTURE"},  /* CLOUDY SPECTRAL */
+    {"SLOT",     "WARP",    "BLUR",     "TEXTURE"},  /* CLOUDY SPECTRAL */
     {"TIME", "SIZE", "DENSITY", "FEEDBACK"},     /* BEADY (SIZE fully up = delay mode) */
     {"TIME", "FEEDBACK", "", "TONE"},            /* PING PONG (KA = WIDTH) */
     {"DECAY", "LO DAMP", "HI DAMP", "DIFFUSE"},  /* REVERB (KA = WIDTH) */
@@ -6032,24 +6032,32 @@ static void draw_cloudy_loop_knobs(int slot)
     knob_pct(2, "FEEDBACK", k2);
     draw_cloudy_tex_knob(3, k3);
 }
+static void knob_bp_split(int32_t col, const char *lbl, float k, const char *lo, const char *mid, const char *hi)
+{
+    char t[16];
+    if (k < 0.47f) sel_pfx_int(t, lo, (int32_t)((0.47f - k) * (100.0f / 0.47f) + 0.5f), 0);
+    else if (k > 0.53f) sel_pfx_int(t, hi, (int32_t)((k - 0.53f) * (100.0f / 0.47f) + 0.5f), 0);
+    else str_set(t, mid);
+    knob_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, lbl, k * 2.0f - 1.0f, t, 1);
+}
 static void draw_cloudy_spectral_knobs(int slot)
 {
     char t[16];
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
-    int32_t tex_slot = clampi(1 + (int32_t)(k0 * 5.0f + 0.5f), 1, 6);
-    sel_pfx_int(t, "TEX ", tex_slot, 0);
-    knob(0, "POSITION", k0, t);
+    int32_t sf16 = (int32_t)(k0 * 80.0f + 0.5f);
+    int32_t s1 = clampi((sf16 >> 4) + 1, 1, 6), fr = sf16 & 15;
+    if (fr < 3 || s1 >= 6) sel_pfx_int(t, "SLOT ", s1, 0);
+    else if (fr > 13) sel_pfx_int(t, "SLOT ", s1 + 1, 0);
+    else { char n2[4]; sel_pfx_int(t, "S", s1, "-"); itoa_dec(s1 + 1, n2); str_append(t, n2); }
+    knob(0, "SLOT", k0, t);
     {
         int32_t w = (int32_t)((k1 - 0.5f) * 200.0f);
         if (w > -5 && w < 5) str_set(t, "FLAT");
         else sel_pfx_int(t, w > 0 ? "+" : 0, w, "%");
-        knob(1, "WARP", k1, t);
+        knob_at_ex(knob_col_cx(1), KNOB_CY, KNOB_R, "WARP", k1 * 2.0f - 1.0f, t, 1);
     }
-    knob_pct(2, "DENSITY", k2);
-    if (k3 < 0.48f) sel_pfx_int(t, "Q ", (int32_t)((0.48f - k3) / 0.48f * 100.0f + 0.5f), "%");
-    else if (k3 > 0.52f) sel_pfx_int(t, "F ", (int32_t)((k3 - 0.52f) / 0.48f * 100.0f + 0.5f), "%");
-    else str_set(t, "CLEAN");
-    knob(3, "TEXTURE", k3, t);
+    knob_bp_split(2, "BLUR", k2, "HOLD ", "LIVE", "SMR ");
+    knob_bp_split(3, "TEXTURE", k3, "CRSH ", "CLEAN", "FOLD ");
 }
 
 static void fmt_hz_short(char *t, float hz)
@@ -7557,48 +7565,97 @@ static void draw_fx_cloudy_loop(int slot)
     }
 }
 
-/* CLOUDY SPECTRAL: 16-band live FFT spectrum from cloudy_fx_viz(), polynomial WARP curve overlay,
- * 6 texture-slot indicators along the bottom rail, and crystalline green peak caps when FROZEN. */
+/* CLOUDY SPECTRAL: 6 tilted 3D glass plates stacked back-to-front showing Clouds' 6 internal
+ * spectral memory slots (viz.slot_spec) plus live output (viz.spec) on the active plate(s).
+ * K1 SLOT glides front-to-back, K2 WARP bends spire spacing, K3 BLUR adds HOLD trails / SMEAR sparks,
+ * K4 TEXTURE quantizes spires (CRUSH) or lights white overtone caps (FOLD), FREEZE locks in green. */
 static void draw_fx_cloudy_spectral(int slot)
 {
+    static uint8_t spec_ghost[2][16];
     const fx_slot_t *fs = &fx.slot[slot];
     const uint8_t frozen = fx_slot_freeze(slot);
     cloudy_viz_t viz;
-    const int32_t x0 = FX_VIZ_X0 + 4, x1 = FX_VIZ_X1 - 4, w = x1 - x0;
-    const int32_t y0 = FX_VIZ_Y0 + 18, y1 = FX_VIZ_Y1 - 10, h = y1 - y0;
-    int32_t b, bw = (w - 15 * 2) / 16;
-    int32_t tex_slot = (int32_t)(fx_slot_k_eff(slot, 0) * 5.0f + 0.5f);
-    float warp = (fx_slot_k_eff(slot, 1) - 0.5f) * 2.0f;
+    int32_t sf16 = (int32_t)(fx_slot_k_eff(slot, 0) * 80.0f + 0.5f);
+    int32_t warp_i = (int32_t)((fx_slot_k_eff(slot, 1) - 0.5f) * 400.0f);
+    int32_t k2i = (int32_t)(fx_slot_k_eff(slot, 2) * 255.0f);
+    int32_t k3i = (int32_t)(fx_slot_k_eff(slot, 3) * 255.0f);
+    int32_t hold = k2i < 120 ? (120 - k2i) * 2 : 0;
+    int32_t smear = k2i > 135 ? (k2i - 135) * 2 : 0;
+    int32_t crush = k3i < 120 ? (120 - k3i) * 2 : 0;
+    int32_t fold = k3i > 135 ? (k3i - 135) * 2 : 0;
+    uint32_t anim = plat_ms() >> 5;
+    uint32_t keep = hold ? (196u + (((uint32_t)hold * 52u) >> 8)) : 128u;
+    int32_t s, b;
+
     cloudy_fx_viz(fs->mem.grain_buf, CLOUDY_MODE_SPECTRAL, &viz);
-    if (bw < 6) bw = 6;
 
-    /* Subtle WARP tilt line behind the spectrum */
-    {
-        int32_t wy0 = y0 + h / 2 + (int32_t)(warp * (float)(h / 3));
-        int32_t wy1 = y0 + h / 2 - (int32_t)(warp * (float)(h / 3));
-        cv_line(x0, wy0, x1, wy1, C_LINE);
-    }
-
-    /* 16 real FFT magnitude bars */
     for (b = 0; b < 16; b++) {
-        int32_t bx = x0 + b * (bw + 2);
-        int32_t bh = viz.active ? ((int32_t)viz.spec[b] * h) / 255 : 0;
-        if (bh < 2) bh = 2;
-        if (bh > h) bh = h;
-        {
-            uint16_t bar_col = frozen ? CR_GREEN_DIM : (bh > h / 2 ? CR_YELLOW : CR_YELLOW_DIM);
-            uint16_t cap_col = frozen ? CR_GREEN : (bh > 4 ? CR_WHITE : CR_YELLOW_DIM);
-            cv_rect(bx, y1 - bh, bw, bh, bar_col);
-            cv_rect(bx, y1 - bh, bw, 2, cap_col);
-        }
+        uint8_t cur = viz.active ? viz.spec[b] : 0u;
+        uint8_t dec = (uint8_t)(((uint32_t)spec_ghost[slot][b] * keep) >> 8);
+        spec_ghost[slot][b] = cur > dec ? cur : dec;
     }
 
-    /* 6 spectral texture slots along the bottom rail */
-    for (b = 0; b < 6; b++) {
-        int32_t sx = x0 + 18 + b * ((w - 36) / 5);
-        int on = (b == tex_slot);
-        if (on) cv_rect(sx - 3, y1 + 4, 7, 4, frozen ? CR_GREEN : CR_YELLOW);
-        else outline(sx - 3, y1 + 4, 7, 4, C_DIM);
+    for (s = 5; s >= 0; s--) {
+        int32_t dist = s * 16 - sf16;
+        if (dist < 0) dist = -dist;
+        int is_act = dist < 9, is_near = dist < 16;
+        int32_t bx = 22 + s * 11, by = 152 - s * 16, bw = 148 - s * 4;
+        uint16_t edge_col = is_act ? (frozen ? CR_GREEN : CR_YELLOW)
+                          : (is_near ? (frozen ? CR_GREEN_DIM : CR_YELLOW_DIM) : C_DIM);
+
+        cv_line(bx, by, bx + bw, by, edge_col);
+        cv_line(bx + bw, by, bx + bw + 14, by - 11, edge_col);
+        cv_line(bx + bw + 14, by - 11, bx + 14, by - 11, edge_col);
+        cv_line(bx + 14, by - 11, bx, by, edge_col);
+        cv_rect(bx - 6, by - 2, 3, 3, is_act ? (frozen ? CR_GREEN : CR_WHITE) : C_DIM);
+
+        for (b = 0; b < 16; b++) {
+            int32_t u = b * 17;
+            int32_t uw = u + ((warp_i * u * (255 - u)) >> 16);
+            int32_t px = bx + 10 + ((uw * (bw - 12)) >> 8);
+            int32_t py = by - 4;
+            int32_t h_max = is_act ? 38 : (is_near ? 24 : 17);
+            uint8_t raw = viz.active ? (is_act ? viz.spec[b] : viz.slot_spec[s][b]) : 0u;
+            int32_t amp = ((int32_t)raw * h_max) >> 8;
+            int32_t jit = 0, sp_w = is_act ? 3 : 2;
+            uint16_t bar_col = edge_col;
+
+            if (is_act && crush > 12 && amp > 0) {
+                int32_t sh = 2 + (crush >> 7);
+                amp = (amp + (1 << (sh - 1))) & ~((1 << sh) - 1);
+                if (amp > h_max) amp = h_max;
+            }
+            if (is_act && smear > 12 && amp > 1) {
+                uint32_t h = (anim * 2654435761u) ^ ((uint32_t)b * 2246822519u);
+                int32_t mag = 1 + (smear >> 5);
+                jit = (((int32_t)((h >> 16) & 15u) * mag) >> 3) - mag;
+            }
+            if (is_act && hold > 20) {
+                int32_t gh = ((int32_t)spec_ghost[slot][b] * h_max) >> 8;
+                if (gh > amp) {
+                    int32_t gtop = py - gh;
+                    if (gtop < 26) gtop = 26;
+                    cv_rect(px, gtop, 3, py - gtop + 1, frozen ? CR_GREEN_DIM : CR_YELLOW_DIM);
+                }
+            }
+            if (is_act && !frozen && fold > 48 && (b % 3) == 0 && amp > 4)
+                bar_col = CR_WHITE;
+
+            {
+                int32_t bh = amp > 0 ? amp : (is_act ? 1 : 0);
+                if (bh > 0) {
+                    int32_t top = py - bh + jit;
+                    if (top < 26) top = 26;
+                    if (top + bh > by - 2) bh = (by - 2) - top;
+                    if (bh < 1) bh = 1;
+                    cv_rect(px, top, sp_w, bh, bar_col);
+                    if (is_act && fold > 36 && amp > 6)
+                        cv_rect(px, top, sp_w, 2, CR_WHITE);
+                    if (is_act && smear > 52 && amp > 3 && top > 29)
+                        cv_rect(px + 1, top - 3, 1, 2, CR_WHITE);
+                }
+            }
+        }
     }
 }
 

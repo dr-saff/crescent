@@ -26,6 +26,16 @@
 #include "clouds/dsp/pvoc/frame_transformation.h"
 #include "clouds/resources.h"
 
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define CW_MINSIZE __attribute__((minsize))
+#else
+#define CW_MINSIZE
+#endif
+#else
+#define CW_MINSIZE
+#endif
+
 namespace {
 
 static const uint32_t kCloudyMagic = 0x434C4459u; // "CLDY"
@@ -289,7 +299,7 @@ struct StretchState {
   int32_t audio_samples;
 };
 
-static void stretch_init(void *base, size_t bytes) {
+static CW_MINSIZE void stretch_init(void *base, size_t bytes) {
   StretchState *st = new (base) StretchState();
   st->hdr.magic = kCloudyMagic;
   st->hdr.mode = CLOUDY_MODE_STRETCH;
@@ -466,7 +476,7 @@ struct LoopState {
   int32_t audio_samples;
 };
 
-static void loop_init(void *base, size_t bytes) {
+static CW_MINSIZE void loop_init(void *base, size_t bytes) {
   LoopState *st = new (base) LoopState();
   st->hdr.magic = kCloudyMagic;
   st->hdr.mode = CLOUDY_MODE_LOOP;
@@ -600,7 +610,7 @@ struct SpectralState {
   float texture_mem[kSpecTextures * kSpecBins];
 };
 
-static void spectral_init(void *base, size_t bytes) {
+static CW_MINSIZE void spectral_init(void *base, size_t bytes) {
   (void)bytes;
   SpectralState *st = new (base) SpectralState();
   st->hdr.magic = kCloudyMagic;
@@ -630,28 +640,32 @@ static void spectral_init(void *base, size_t bytes) {
   st->transform.Init(st->texture_mem, static_cast<int32_t>(kSpecFftSize), kSpecTextures);
 }
 
-static void spectral_snapshot_viz(SpectralState *st) {
-  // Log-spaced bin edges across 1..495 for 16 crisp spectrum bars.
-  static const uint16_t kEdges[17] = {
-    1, 2, 4, 7, 11, 16, 23, 33, 46, 64, 88, 120, 165, 225, 305, 400, 495
-  };
+// Log-spaced bin edges across 1..495 for 16 crisp spectrum bars (shared by live output & 6-slot viz).
+static const uint16_t kSpecVizEdges[17] = {
+  1, 2, 4, 7, 11, 16, 23, 33, 46, 64, 88, 120, 165, 225, 305, 400, 495
+};
+
+static inline uint8_t spec_compress_u8(float peak, float norm) {
+  float v = peak * norm;
+  if (v > 1.0f) v = 1.0f;
+  v = v * (1.8f - 0.8f * v);
+  if (v > 1.0f) v = 1.0f;
+  return static_cast<uint8_t>(v * 255.0f);
+}
+
+static CW_MINSIZE void spectral_snapshot_viz(SpectralState *st) {
   const float *re = &st->buf_a[0];
   const float *im = &st->buf_a[kSpecFftSize >> 1];
   const float norm = 1.0f / (static_cast<float>(kSpecFftSize) * 4200.0f);
   for (int b = 0; b < 16; ++b) {
     float peak = 0.0f;
-    for (int i = kEdges[b]; i < kEdges[b + 1]; ++i) {
+    for (int i = kSpecVizEdges[b]; i < kSpecVizEdges[b + 1]; ++i) {
       float a = re[i] < 0.0f ? -re[i] : re[i];
       float c = im[i] < 0.0f ? -im[i] : im[i];
       float m = a + c;
       if (m > peak) peak = m;
     }
-    float v = peak * norm;
-    // Soft sqrt-like perceptual compression without calling sqrtf
-    if (v > 1.0f) v = 1.0f;
-    v = v * (1.8f - 0.8f * v);
-    if (v > 1.0f) v = 1.0f;
-    uint8_t target = static_cast<uint8_t>(v * 255.0f);
+    uint8_t target = spec_compress_u8(peak, norm);
     // Smooth falloff, instant rise
     uint8_t cur = st->viz_spec[b];
     st->viz_spec[b] = target >= cur ? target : static_cast<uint8_t>((cur * 3u + target) >> 2);
@@ -781,16 +795,6 @@ static_assert(sizeof(SpectralState) + 16 <= 96000, "SpectralState exceeds FX slo
 
 }  // namespace
 
-#if defined(__clang__) && defined(__has_attribute)
-#if __has_attribute(minsize)
-#define CW_MINSIZE __attribute__((minsize))
-#else
-#define CW_MINSIZE
-#endif
-#else
-#define CW_MINSIZE
-#endif
-
 extern "C" CW_MINSIZE void cloudy_fx_init(void *workspace, size_t workspace_bytes, int mode) {
   uintptr_t raw = reinterpret_cast<uintptr_t>(workspace);
   uintptr_t aligned = align8(raw);
@@ -903,7 +907,18 @@ extern "C" CW_MINSIZE void cloudy_fx_viz(const void *workspace, int mode, cloudy
     }
     case CLOUDY_MODE_SPECTRAL: {
       const SpectralState *st = static_cast<const SpectralState *>(base);
+      const float norm = 1.0f / (static_cast<float>(kSpecFftSize) * 3200.0f);
       std::memcpy(out->spec, st->viz_spec, sizeof(out->spec));
+      for (int s = 0; s < 6; ++s) {
+        const float *mag = &st->texture_mem[s * kSpecBins];
+        for (int b = 0; b < 16; ++b) {
+          float peak = 0.0f;
+          for (int i = kSpecVizEdges[b]; i < kSpecVizEdges[b + 1]; ++i) {
+            if (mag[i] > peak) peak = mag[i];
+          }
+          out->slot_spec[s][b] = spec_compress_u8(peak, norm);
+        }
+      }
       break;
     }
     default:

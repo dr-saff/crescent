@@ -34,7 +34,10 @@ typedef struct {
 
 typedef struct {
     uint8_t spec[16];   /* Spectral: 16 log-spaced output magnitude bars (0..255) */
-    uint8_t wave[CLOUDY_WAVE_BINS]; /* Stretch: captured buffer peak envelope (0..255, oldest..newest) */
+    union {
+        uint8_t wave[CLOUDY_WAVE_BINS]; /* Stretch: captured buffer peak envelope (0..255, oldest..newest) */
+        uint8_t slot_spec[6][16];       /* Spectral: 6 stored memory slots x 16 log-spaced bands (0..255) */
+    };
     float head01;       /* Stretch/Loop: write head position 0..1 */
     float play01;       /* Stretch/Loop: active play/splice position 0..1 */
     float loop_len01;   /* Loop frozen: normalized loop duration 0..1 */
