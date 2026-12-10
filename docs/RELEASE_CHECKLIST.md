@@ -59,13 +59,15 @@ and listing on FM-1 firmware hubs.
 - [ ] **`[NEEDS INPUT]` Unconventional Chorus / Phaser FX** — needs brainstorming & direction pick (BBD/tape-drift ensemble, barber-pole endless phaser, pitch/envelope resonator phaser, through-zero asymmetric flanger).
 - [ ] **`[NEEDS INPUT]` Unquantized Tape Sequencer (`SEQ`)** — needs UX/workflow alignment (screen placement, live `REC`/overdub/clear/loop-length flow, varispeed/reverse).
 - [ ] **`[NEEDS INPUT]` Curated factory sampler bank** — needs user-curated original / CC0 / license-safe recordings to replace/expand `crescent/sampler_bank.h`.
-- [ ] **`[NEEDS INPUT]` Multi-slot preset bank** — needs UX decision for slot browsing/naming/saving alongside 1-button `SAVE` and flash sector allocation.
-- [ ] **`[NEEDS INPUT]` `v1.0` launch & showcase video** — needs musical direction, preset selection, and script approval.
-- [ ] **`[NEEDS INPUT]` RemoteFM1 (`.rfm1`) iOS verification & listing** — requires physical iOS testing of `crescent-0.8.2.rfm1` and listing on `Quixotic7/RemoteFM1FW`.
+- [ ] **`[NEEDS INPUT]` RemoteFM1 (`.rfm1`) iOS verification & listing** — requires physical iOS testing of `crescent-1.0.0.rfm1` and listing on `Quixotic7/RemoteFM1FW`.
 - [ ] **`[NEEDS INPUT]` Plaity Modal `MALLET` (`K4` / `AUX`) audibility tweak** — boost/shape or crossfade the 1–3 ms Plaits Modal mallet impulse so it stays audible even with non-zero `ENV ATTACK`.
-- [ ] **`[READY]` Bugfix: Animations slow down in polyphonic mode** — convert fixed per-frame animation/decay steps (`pv_anim_t`, `rings_hit`, Plaity/FX/Arp visuals) to real wall-clock `dt_s` from `plat_ms()` and audit per-frame UI cost when multiple voices compete with `app_frame()`.
+- [ ] **`[NEEDS INPUT]` Default / template patch on creating a new patch (`SAVE` / `GLO`)** — option on empty slots in `SAVE` to start fresh from a configurable default/template patch; needs UX decision on where to specify the template (`SAVE` vs `GLO`).
 
-### Completed Post-Alpha Work
+### Completed Post-Alpha & Post-v1.0 Work
+
+- [x] **Filter `5 Hz` floor & subtle V/Oct `ENV AMT` sweep** — lowered cutoff floor to `5 Hz` (`LP 12`/`LP 24` close cleanly on bass), switched positive ADSR envelope modulation to 11.5-octave V/Oct exponential sweep, added fine `0.5%`/`1%` low-end `ENV AMT` stepping with `.5%` readout.
+- [x] **Reverb `0%` send visual freeze fix** — replaced raw wall-clock `now_ms` in `draw_fx_reverb()` with accumulated `rev_t[slot]` gated on `mix > 0%` and live audio, eliminating periodic redraw jumps at `0%` send.
+- [x] **Polyphonic animation slowdown fix** — converted `OSC_RINGS`, `RAINTREE`, and `EDIT` FFT animations/decays to wall-clock `dt_s`, raised visualizer `dt` clamps to `0.25s`, and stopped `sel_preview` from spinning redraws while polyphonic voices are busy in Live mode.
 
 - [x] **Live `STEP` sequencer editing while running** — edit cursor steps via `K1` independently of the playhead while transport plays, alongside `REC` live recording & LED feedback (`f7cea7f`), plus glitch-free append-only NOR `SAVE` (`40fc30f`).
 - [x] **Sampler multi-zone & portamento keyzone bugfix** — loads instrument defaults on `OSC_SAMPLER` entry, stashes/restores Plaity knobs, and picks keyzone from target note during portamento (`114eeb0`).

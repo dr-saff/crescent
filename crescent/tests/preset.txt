@@ -114,7 +114,7 @@ wait 30
 turn K2 25
 turn K3 25
 turn K4 20
-turn SELECT 25
+turn SELECT 39
 wait 30
 expect filter_cutoff_hz 18000
 expect filter_reso_pct 50

@@ -58,12 +58,13 @@ Full second stereo FX slot running after `FX` (FX1; routing configurable via `GL
 - **`ALGORITHM` (`KA`):** Sets **Portamento / Glide** time (`OFF`, `5 ms – 1.5 s`) across both `ADSR` and `GATE` in Poly, Mono, and Unison modes.
 
 ### EDIT — 6-Mode Resonant Filter & Analogue Overdrive
-`PRESET` picks `BP 12`, `COMB`, `HP 12`, `LP 12`, `LP 24`, or `NOTCH`. `K1` Cutoff, `K2` Resonance (pushes into
+`PRESET` picks `BP 12`, `COMB`, `HP 12`, `LP 12`, `LP 24`, or `NOTCH`. `K1` Cutoff (`5 Hz – 18 kHz`, closing all the
+way below the audible band on `LP 12`/`LP 24`), `K2` Resonance (pushes into
 screaming self-oscillation at high settings, lighting the filter curve electric green with live key-tracked resonance
 cutoff position; **bipolar `-100%..+100%`** on `COMB` for hollow odd-harmonic clarinet resonances and on `NOTCH` for
 inverted resonant formant peaks), `K3` Drive (split pre+post analogue overdrive so screaming resonance feeds directly
-into asymmetric grit), `K4` Key Tracking; `SELECT` sets **bipolar Filter Envelope Amount (`-100%..+100%`)** for both
-upward and inverted/ducking filter sweeps.
+into asymmetric grit), `K4` Key Tracking; `SELECT` sets **bipolar Filter Envelope Amount (`-100%..+100%`)** with fine
+`0.5%`/`1%` stepping around `0%` and musical exponential V/Oct sweeps for both upward and inverted/ducking filter sweeps.
 
 ### LFO — 5-Shape Modulator
 `PRESET` picks **`ASR`**, **`SQUARE`**, **`STEPS`**, **`TRI`**, or **`WARBLY`**. `SELECT` picks destination from an alphabetical list (`NONE` at top; **43 destinations** across Oscillator, Filter, Envelope, LFO, FX1 incl. `FX1 FRZ`, FX2 incl. `FX2 FRZ`, Arp/Drone, and Step Sequencer — freeze targets engage when modulation is `≥ 0` and release when `< 0`); `K4` sets Depth (or `SPREAD` on `WARBLY`, with fine 0.5% low-end stepping below 6%):

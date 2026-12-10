@@ -39,7 +39,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **74** | Cutoff (`K1`) | `0–127` → **log** `20 Hz – 18,000 Hz` |
+| **74** | Cutoff (`K1`) | `0–127` → **log** `5 Hz – 18,000 Hz` |
 | **71** | Resonance (`K2`) | **NOTCH / COMB:** **bipolar** `-100%..+100%` (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) · **LP / BP / HP:** `0–127` → `0–100%` |
 | **76** | Drive (`K3`) | `0–127` → `0–100%` |
 | **77** | Env Amount (`SELECT`) | **bipolar** `-100%..+100%` (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |

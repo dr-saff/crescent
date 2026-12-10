@@ -103,7 +103,7 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
         f->type = type;
         filter_multi_reset(f);
     }
-    if (cutoff_hz < 20.0f) cutoff_hz = 20.0f;
+    if (cutoff_hz < 5.0f) cutoff_hz = 5.0f;
     if (cutoff_hz > nyquist_guard) cutoff_hz = nyquist_guard;
 
     if (type == FILTER_COMB) {
@@ -259,7 +259,7 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
 static inline float filter_multi_comb_mag(float cutoff_hz, float resonance, float freq_hz, float sample_rate)
 {
     float abs_r, inv, d, fb_mag, fb, out_gain, w, cw, sw, a, lp_den, lp_re, lp_im, wd, cd, sd, re, im, den;
-    if (cutoff_hz < 20.0f) cutoff_hz = 20.0f;
+    if (cutoff_hz < 5.0f) cutoff_hz = 5.0f;
     if (cutoff_hz > sample_rate * 0.49f) cutoff_hz = sample_rate * 0.49f;
     resonance = fm_clampf(resonance, -1.0f, 1.0f);
     abs_r = fm_fabsf(resonance);

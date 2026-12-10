@@ -61,7 +61,7 @@ static inline float voice_filter_cutoff_hz(uint8_t env_mode, float base_cutoff, 
     }
     return eff_env_amt < 0.0f
         ? (base_cutoff * fm_exp2f(eff_env_amt * flt_env * 6.0f) + lfo_cutoff_hz)
-        : (base_cutoff + eff_env_amt * flt_env * 8000.0f + lfo_cutoff_hz);
+        : (base_cutoff * fm_exp2f(eff_env_amt * flt_env * 11.5f) + lfo_cutoff_hz);
 }
 
 /* note: MIDI note number. velocity01: 0..1. Steals the oldest active voice past POLY simultaneous notes.

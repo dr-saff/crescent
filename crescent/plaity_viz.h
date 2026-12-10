@@ -2691,7 +2691,7 @@ static void draw_plaity_viz(int algo)
     pv_ctx_t p;
 
     pv_last_ms = now;
-    if (dt > 0.1f) dt = 0.1f;
+    if (dt > 0.25f) dt = 0.25f;
     pv_anim_t += dt;
     if (pv_anim_t > 10000.0f) pv_anim_t -= 10000.0f;
     if (voice_attacks != pv_last_attacks) {
@@ -2711,7 +2711,7 @@ static void draw_plaity_viz(int algo)
         }
     }
     if (env > pv_hit_env) pv_hit_env = env;
-    else pv_hit_env *= (1.0f - fm_clampf(dt * 2.8f, 0.0f, 0.5f));
+    else pv_hit_env *= fm_exp2f(-4.1f * dt);
     if (pv_hit_env < 0.005f) pv_hit_env = 0.0f;
 
     if (eng == PLAITS_CHORD) {

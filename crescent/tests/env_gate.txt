@@ -69,13 +69,13 @@ wait 500
 expect peak_db_max -0.3
 expect peak_db_min -48
 
-# Back to LP 12 and check negative AMT (-75%): rests at 18 kHz, ducks downward on strike
+# Back to LP 12 and check negative AMT (-76%): rests at 18 kHz, ducks downward on strike
 turn PRESET 2
 wait 30
 expect filter_type 0
-turn SELECT -75
+turn SELECT -103
 wait 30
-expect filter_env_amt_pct -75
+expect filter_env_amt_pct -76
 expect edit_live_cutoff_hz >17000
 key 7 down
 wait 40
@@ -86,9 +86,9 @@ wait 600
 # Return to ENV GATE, verify KA still controls PORTA and K1..K4 control RISE/FALL/HOLD/RING
 tap ENV
 shot env_gate_neg.png
-turn SELECT 75
+turn SELECT 104
 wait 30
-expect filter_env_amt_pct 75
+expect filter_env_amt_pct 76
 turn ALGO 25
 wait 30
 expect portamento_pct 50
@@ -127,5 +127,5 @@ expect gate_rise_ms 10
 expect gate_fall_ms 500
 expect gate_hold_pct 40
 expect gate_ring_pct 75
-expect filter_env_amt_pct 75
+expect filter_env_amt_pct 76
 expect portamento_pct 50

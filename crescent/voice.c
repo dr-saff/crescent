@@ -828,7 +828,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                     cutoff += base_cutoff * voice_kt_mul(vv, eff_keytrack);
                 if (vv->accent > 0.0f) /* an accent opens the filter, with the envelope (as a 303's): up to 2 octaves + 4 kHz */
                     cutoff = cutoff * (1.0f + 3.0f * vv->accent * flt_env) + 4000.0f * vv->accent * flt_env;
-                cutoff = fm_clampf(cutoff, 20.0f, 18000.0f);
+                cutoff = fm_clampf(cutoff, 5.0f, 18000.0f);
                 if (is_gate && eff_g_ring > 0.02f && fm_fabsf(eff_env_amt) > 0.02f &&
                     ftype != FILTER_COMB && ftype != FILTER_NOTCH) {
                     /* Subtle organic Buchla vactrol knock/resonance bloom at low filter RESO */

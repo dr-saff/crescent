@@ -165,9 +165,24 @@ expect filter_type 0
 expect filter_reso_pct 100
 turn K2 -30
 wait 30
+# Verify 5 Hz LP12 cutoff floor and subtle V/Oct positive ENV AMOUNT micro-sweep from fully closed
+turn K1 -400
+turn SELECT 2
+wait 30
+expect filter_cutoff_hz 5
+expect filter_env_amt_pct 1
+key 7 down
+wait 40
+expect edit_live_cutoff_hz <15
+key 7 up
+wait 150
+turn SELECT -2
+wait 30
+expect filter_env_amt_pct 0
+
 # Bipolar ENV AMOUNT (-100%): cutoff ducks smoothly downward while envelope is active
-turn K1 80
-turn SELECT -50
+turn K1 275
+turn SELECT -64
 wait 30
 expect filter_env_amt_pct -100
 shot filter_env_neg.png

@@ -66,6 +66,10 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 10. **`[DONE]` Hosted Web Sample Bank Manager (`web/sampler/` on `gh-pages`)** (`1415be4`) — verified `web/sampler/index.html` (`CRSB` v1, `0x9D000..0xE0000`), bundled into `tools/make_site.py` (`out/sampler/`) with GoatCounter analytics and landing-page link in `crescent/site/landing.md`.
 11. **`[DONE]` Tabled Bugfix: Sampler Multi-Zone Discontinuity & Portamento Keyzone Selection** (`114eeb0`) — `osc_handle_sampler_transition()` stashes/restores Plaity knobs and loads instrument defaults on entering `OSC_SAMPLER`; `osc_sampler_note_on_glide()` selects keyzone from target note; tested in `sampler.txt`.
 12. **`[DONE]` 64-Slot Glitch-Free `CRP2` Preset Bank, Web Preset Manager & v1.0 Factory Bank** (`v0.9.0`–`v1.0.0`) — 64 OTA-safe TLV preset slots (`CRP2` append-only zero-erase log + `audio_ahead`), `00 INIT PATCH`, Quick-Save/Restore/Undo, `ORGANIC ARP` blank-unit first-boot default, and built-in 3-preset v1.0 Factory Bank + Performance Capture in `web/presets/index.html`.
+13. **`[DONE]` `v1.0` Launch & Showcase Videos** — rendered 4-scene emulator-only promo cuts (`16:9` 48s, `9:16` 48s, `1:1` 22s) via `crescent_host` + `Pillow` + `ffmpeg`.
+14. **`[DONE]` Polyphonic Animation Slowdown Fix** — converted `OSC_RINGS` SEL phase/decay, `RAINTREE` spring sub-stepping + excitation decay, and `EDIT` FFT falloff to wall-clock `dt_s`, raised visualizer `dt` clamps to `0.25s`, and stopped `sel_preview` from spinning full-screen redraws when polyphonic voices are busy in Live mode.
+15. **`[DONE]` Filter `5 Hz` Floor & Subtle V/Oct Filter Envelope Amount** — lowered filter cutoff floor to `5 Hz` across `lib/filter_multi.h`, `voice.c`, `app.c`, and MIDI CC 74; switched positive ADSR filter envelope sweep to exponential V/Oct (`11.5` octaves); added `step_bipolar_fine_zero()` (`0.5%` <6%, `1%` 6–16%, `2%` above) with fractional `.5%` dial readout.
+16. **`[DONE]` Reverb `0%` Send Visual Freeze Bugfix** — replaced wall-clock `now_ms` inside `draw_fx_reverb()` with accumulated `rev_t[slot]` that only advances when `mix > 0%` and audio is live, and gated both `FX1`/`FX2` Reverb animation checks on `fx_slot_mix_eff(slot) > 0.001f`.
 
 ---
 
@@ -106,31 +110,26 @@ Replace/expand the 6 procedural factory instruments in `crescent/sampler_bank.h`
 - **Open Questions:**
   - User needs to select/provide the source recordings (and verify licenses/credits for `CREDITS.md`), target instruments, and flash budget split.
 
-### [NEEDS INPUT] 5. `v1.0` Launch & Showcase Video
-Scripted musical performances rendered frame-locked via `crescent_host` (audio + pixel-sharp 240×240 screen visualizations) and composited with titles/callouts (`Pillow` + `ffmpeg`).
-
-- **Open Questions:**
-  - Musical direction, tempo/key/vibe, which engines/FX/sequencers to highlight, and target video length/aspect ratio (YouTube landscape vs Shorts/Reels).
-
-### [NEEDS INPUT] 7. RemoteFM1 (`.rfm1`) iOS Hardware Verification & Listing
-`crescent-0.8.2.rfm1` is already built and attached to the `v0.8.2` GitHub Release.
+### [NEEDS INPUT] 5. RemoteFM1 (`.rfm1`) iOS Hardware Verification & Listing
+`crescent-1.0.0.rfm1` is already built and published on `gh-pages`.
 
 - **Open Questions / Manual Steps:**
-  - Test `crescent-0.8.2.rfm1` on physical iOS/macOS RemoteFM1 to verify audio, UI, and touch responsiveness.
+  - Test `crescent-1.0.0.rfm1` on physical iOS/macOS RemoteFM1 to verify audio, UI, and touch responsiveness.
   - Submit listing request/PR to `Quixotic7/RemoteFM1FW` once verified.
 
-### [NEEDS INPUT] 8. Plaity Modal `MALLET` (`K4` / `AUX`) Audibility Tweak
+### [NEEDS INPUT] 6. Plaity Modal `MALLET` (`K4` / `AUX`) Audibility Tweak
 In Plaits' `ModalVoice::Render`, `aux` is the raw 0.5–3 ms filtered mallet impulse at note-on. Under Crescent's default `10 ms` ADSR attack and 1:1 pre-limiter blend in `crescent/plaits_wrap.cc`, `MALLET` is mostly attenuated/masked unless `ENV ATTACK` is turned down near `0 ms`.
 
 - **Open Questions:**
   - Preferred way to make `MALLET` clearly audible across normal patches: boost `aux` makeup gain (e.g. `2.5–3×`) and/or crossfade against `out` in `plaits_voice_render()`, shape/lengthen the mallet transient slightly, or let the `MALLET` impulse bypass slow `ENV` attack ramps?
 
-### [READY] 9. Bugfix: Animations Slow Down in Polyphonic Mode
-When playing polyphonically (multiple voices active simultaneously), screen animations visibly slow down as the audio ISR consumes more CPU time and lowers the main-loop `app_frame()` FPS.
+### [NEEDS INPUT] 7. Default / Template Patch When Creating a New Patch (`SAVE` / `GLO`)
+Provide a clean starting point when creating a new patch on an empty slot in `SAVE` (instead of keeping all parameters from whatever patch was previously loaded), with a user-configurable default/template preset.
 
-- **Root Cause & Fix Direction:**
-  - Several visualizers advance phase/decay by fixed per-frame constants instead of real elapsed wall-clock `dt_s` from `plat_ms()` (for example `pv_anim_t += 0.055f`, `rings_hit *= ...`, and `pv_tk[]` / `pv_hit` steps in `crescent/app.c` & `crescent/plaity_viz.h`, whereas `draw_fx_reverb()` already integrates with real `dt_s`).
-  - Audit all visualizers (`draw_plaity_viz`, `draw_sel_screen`, `draw_fx_*`, `draw_raintree`, `draw_marbles`, `draw_lfo_screen`) to step animations and decay envelopes using clamped wall-clock `dt_s` (from `plat_ms()`, e.g. `fm_clampf(dt_ms * 0.001f, 0.005f, 0.12f)`) so visual motion keeps consistent real-time speed even when UI FPS dips under polyphony; also profile polyphonic CPU headroom (`PERF` load %) to check whether any unnecessary per-frame redraw work (`sel_preview`, full-screen clears, etc.) is compounding the FPS drop.
+- **Open Questions:**
+  - **Where to configure the template patch?** Option A: inside **`GLO`** (new `NEW PATCH` / `TEMPLATE` item picking `00 INIT` or any saved preset slot `01..63`); Option B: inside **`SAVE`** (e.g. a `SET DEFAULT` action on an occupied slot); Option C: both (set in `GLO`, with a badge in `SAVE`).
+  - **Empty-slot workflow in `SAVE`:** When scrolling to an empty slot (`(EMPTY)`), should `K4` (or a dedicated knob) offer `NEW` (load the template patch immediately into RAM for editing without saving yet) alongside `SAVE` (save the current working patch into that empty slot)?
+  - **What should the out-of-the-box template be** before the user picks one? (`00 INIT` — simple Virtual Analog sawtooth, `LP 12` open, `ARP OFF`, `FX1 OFF`, light `REVERB` — or a user-specified slot?)
 
 ---
 

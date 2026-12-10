@@ -483,7 +483,7 @@ static void patch_apply_loaded(int n)
             { (uint16_t)__builtin_offsetof(patch_t, lfo_asr_attack), 0.005f, 4.0f },
             { (uint16_t)__builtin_offsetof(patch_t, lfo_asr_sustain), 0.0f, 4.0f },
             { (uint16_t)__builtin_offsetof(patch_t, lfo_asr_release), 0.005f, 4.0f },
-            { (uint16_t)__builtin_offsetof(patch_t, filter_cutoff_hz), 20.0f, 18000.0f },
+            { (uint16_t)__builtin_offsetof(patch_t, filter_cutoff_hz), 5.0f, 18000.0f },
             { (uint16_t)__builtin_offsetof(patch_t, gate_rise), 0.001f, 1.0f },
             { (uint16_t)__builtin_offsetof(patch_t, gate_fall), 0.015f, 4.0f },
             { (uint16_t)__builtin_offsetof(patch_t, lfo_fade), -1.0f, 1.0f },
@@ -1054,7 +1054,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         if (patch.env_mode == ENVMODE_GATE) patch.gate_rise = fm_clampf(0.001f * fm_exp2f(v01 * 9.965784f), 0.001f, 1.0f);
         else { patch.env_a = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); }
         break;
-    case 74: patch.filter_cutoff_hz = fm_clampf(20.0f * fm_exp2f(v01 * 9.8137812f), 20.0f, 18000.0f); break;
+    case 74: patch.filter_cutoff_hz = fm_clampf(5.0f * fm_exp2f(v01 * 11.8137812f), 5.0f, 18000.0f); break;
     case 75:
         if (patch.env_mode == ENVMODE_GATE) patch.gate_fall = fm_clampf(0.015f * fm_exp2f(v01 * 8.058894f), 0.015f, 4.0f);
         else { patch.env_d = midi_log_time(val); voice_apply_env_times(voices, &patch, 44100.0f); }
@@ -1424,21 +1424,31 @@ static float tm_prob_to_knob01(float p)
     return 1.0f;
 }
 
-/* Fine low-end stepping: 0.5% below 6%, 1% for 6..16%, 2% above 16% (even percentages 18..100%).
- * Keeps stored patch/arp values linear 0..1. */
-static float step_fine_low(float cur, int32_t e)
+/* Fine stepping around 0%: 0.5% within +/-6%, 1% within +/-6..16%, 2% beyond +/-16%.
+ * Keeps stored patch/arp values linear while giving silky micro-sweeps near 0%. */
+static __attribute__((noinline)) float step_bipolar_fine_zero(float cur, int32_t e)
 {
     int32_t dir = e > 0 ? 1 : -1;
     int32_t n = e > 0 ? e : -e;
     int32_t i;
-    float v = fm_clampf(cur, 0.0f, 1.0f);
+    float v = fm_clampf(cur, -1.0f, 1.0f);
     for (i = 0; i < n; i++) {
+        float av = fm_fabsf(v);
+        int away = (v == 0.0f) || ((v > 0.0f) == (dir > 0));
         float step;
-        if (dir > 0) step = v < 0.0599f ? 0.005f : (v < 0.1599f ? 0.01f : 0.02f);
-        else         step = v <= 0.0601f ? 0.005f : (v <= 0.1601f ? 0.01f : 0.02f);
-        v = fm_clampf(v + (float)dir * step, 0.0f, 1.0f);
+        if (away) step = av < 0.0599f ? 0.005f : (av < 0.1599f ? 0.01f : 0.02f);
+        else      step = av <= 0.0601f ? 0.005f : (av <= 0.1601f ? 0.01f : 0.02f);
+        v = fm_clampf(v + (float)dir * step, -1.0f, 1.0f);
+        if (fm_fabsf(v) < 0.0025f) v = 0.0f;
     }
-    return (float)(int32_t)(v * 200.0f + 0.5f) * 0.005f;
+    if (v == 0.0f) return 0.0f;
+    return (float)(int32_t)(v * 200.0f + (v > 0.0f ? 0.5f : -0.5f)) * 0.005f;
+}
+
+static __attribute__((noinline)) float step_fine_low(float cur, int32_t e)
+{
+    float v = step_bipolar_fine_zero(fm_clampf(cur, 0.0f, 1.0f), e);
+    return v < 0.0f ? 0.0f : v;
 }
 
 /* Marbles DEJA VU stepping: 1% resolution around the 46..54% LOCK notch (25..75%) for slow mutation/shuffle, 2% outside. */
@@ -1706,7 +1716,7 @@ static int input_env(uint32_t k, int32_t e)
     }
     if (patch.env_mode == ENVMODE_GATE) {
         if (k == EN_SELECT && e) {
-            patch.filter_env_amt = step_bipolar(patch.filter_env_amt, e, 0.02f);
+            patch.filter_env_amt = step_bipolar_fine_zero(patch.filter_env_amt, e);
             touch_param("ENV AMOUNT");
             return 1;
         }
@@ -1753,8 +1763,8 @@ static int input_edit(uint32_t k, int32_t e)
             return 1;
         }
     }
-    if (k == EN_SELECT && e) { patch.filter_env_amt = step_bipolar(patch.filter_env_amt, e, 0.02f); touch_param("ENV AMOUNT"); return 1; }
-    if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 20.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
+    if (k == EN_SELECT && e) { patch.filter_env_amt = step_bipolar_fine_zero(patch.filter_env_amt, e); touch_param("ENV AMOUNT"); return 1; }
+    if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 5.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
     if (k == EN_K2) {
         patch.filter_reso = filter_has_bipolar_reso(patch.filter_type)
             ? step_bipolar(patch.filter_reso, e, 0.02f)
@@ -2835,39 +2845,42 @@ static __attribute__((noinline)) void knob(int32_t col, const char *label, float
 
 /* Every knob shows both its name and its current value (docs/ALPHA.md) -- for a generic 0..1 control with no
  * more meaningful unit (most of ARP/SEL/EDIT/LFO/FX's dials), that value is a plain percentage. */
-static void knob_pct_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01)
+static __attribute__((noinline)) void knob_pct_at_ex(int32_t cx, int32_t cy, int32_t r, const char *label, float val, int bipolar)
 {
-    char t[8];
-    int32_t tenths = (int32_t)(fm_clampf(value01, 0.0f, 1.0f) * 1000.0f + 0.5f);
-    if (tenths < 100 && (tenths % 10) != 0) {
+    char t[12];
+    float cv = bipolar ? fm_clampf(val, -1.0f, 1.0f) : fm_clampf(val, 0.0f, 1.0f);
+    int32_t tenths = (int32_t)(cv * 1000.0f + (cv < 0.0f ? -0.5f : 0.5f));
+    int32_t at = tenths < 0 ? -tenths : tenths;
+    int32_t p = 0;
+    if (bipolar && tenths > 0) t[p++] = '+';
+    else if (tenths < 0) t[p++] = '-';
+    if (at < 100 && (at % 10) != 0) {
         char frac[4];
-        itoa_dec(tenths / 10, t);
+        itoa_dec(at / 10, t + p);
         str_append(t, ".");
-        itoa_dec(tenths % 10, frac);
+        itoa_dec(at % 10, frac);
         str_append(t, frac);
     } else {
-        itoa_dec((tenths + 5) / 10, t);
+        itoa_dec((at + 5) / 10, t + p);
     }
     str_append(t, "%");
-    knob_at(cx, cy, r, label, value01, t);
+    knob_at_ex(cx, cy, r, label, val, t, bipolar);
+}
+static void knob_pct_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01)
+{
+    knob_pct_at_ex(cx, cy, r, label, value01, 0);
 }
 static __attribute__((noinline)) void knob_pct(int32_t col, const char *label, float value01)
 {
-    knob_pct_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value01);
+    knob_pct_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, label, value01, 0);
 }
-
 static void knob_bipolar_pct_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value_m11)
 {
-    char t[10];
-    int32_t pct = (int32_t)(value_m11 * 100.0f + (value_m11 < 0.0f ? -0.5f : 0.5f));
-    if (pct > 0) { t[0] = '+'; itoa_dec(pct, t + 1); }
-    else itoa_dec(pct, t);
-    str_append(t, "%");
-    knob_at_ex(cx, cy, r, label, value_m11, t, 1);
+    knob_pct_at_ex(cx, cy, r, label, value_m11, 1);
 }
 static __attribute__((noinline)) void knob_bipolar_pct(int32_t col, const char *label, float value_m11)
 {
-    knob_bipolar_pct_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value_m11);
+    knob_pct_at_ex(knob_col_cx(col), KNOB_CY, KNOB_R, label, value_m11, 1);
 }
 
 static void knob_tm_prob(int32_t col, float p)
@@ -3544,7 +3557,7 @@ static void draw_raintree(void)
     }
     dt = rt_sway_ms ? (float)(now_ms - rt_sway_ms) * 0.001f : (1.0f / 30.0f);
     if (dt < 0.004f) dt = 0.004f;
-    if (dt > 0.045f) dt = 0.045f;
+    if (dt > 0.25f) dt = 0.25f;
     rt_sway_ms = now_ms;
 
     /* growth stops at RT_MAX_BRANCHES, usually well before the crown reaches its topology's full extent: scale the
@@ -3575,68 +3588,77 @@ static void draw_raintree(void)
         }
     }
 
-    /* Pass 2: Step damped spring oscillators & draw connected kinematic tree with subtle 3D bark bevel */
-    for (i = 0; i < n_live; i++) {
-        rt_branch_t *b = &arp.rt_branches[i];
-        int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
-        int16_t p = arp.rt_branch_parent[i];
-        float omega = 22.0f + (1.0f - b->thickness) * 12.0f;
-        float c_damp = 4.2f + b->thickness * 1.4f;
-        float acc = -(omega * omega) * rt_ang[i] - c_damp * rt_vel[i];
-        float parent_ang, local_scale, ang, sx0, sy0, sx1, sy1, dx, dy, ca, sa;
-        float exc = b->excitation;
-        int in_zone = (b->y_pos >= z_lo && b->y_pos <= z_hi);
-        int32_t ix0, iy0, ix1, iy1;
-        uint16_t color, sh_col;
+    /* Pass 2: Sub-step damped spring oscillators (stable even at low polyphonic FPS) & draw connected kinematic tree */
+    {
+        int n_sub = (int)(dt * 31.25f) + 1; /* sub_dt <= 32 ms */
+        float sub_dt = dt / (float)n_sub;
+        if (n_sub > 8) { n_sub = 8; sub_dt = dt * 0.125f; }
+        for (i = 0; i < n_live; i++) {
+            rt_branch_t *b = &arp.rt_branches[i];
+            int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
+            int16_t p = arp.rt_branch_parent[i];
+            float omega = 22.0f + (1.0f - b->thickness) * 12.0f;
+            float omega2 = omega * omega;
+            float c_damp = 4.2f + b->thickness * 1.4f;
+            float parent_ang, local_scale, ang, sx0, sy0, sx1, sy1, dx, dy, ca, sa;
+            float exc = b->excitation;
+            int in_zone = (b->y_pos >= z_lo && b->y_pos <= z_hi);
+            int32_t ix0, iy0, ix1, iy1;
+            uint16_t color, sh_col;
+            int s;
 
-        rt_vel[i] += acc * dt;
-        rt_ang[i] = fm_clampf(rt_ang[i] + rt_vel[i] * dt, -0.26f, 0.26f);
-        if (fm_fabsf(rt_ang[i]) < 0.0015f && fm_fabsf(rt_vel[i]) < 0.015f) {
-            rt_ang[i] = 0.0f;
-            rt_vel[i] = 0.0f;
-        } else {
-            any_sway = 1;
-        }
+            for (s = 0; s < n_sub; s++) {
+                float acc = -omega2 * rt_ang[i] - c_damp * rt_vel[i];
+                rt_vel[i] += acc * sub_dt;
+                rt_ang[i] = fm_clampf(rt_ang[i] + rt_vel[i] * sub_dt, -0.26f, 0.26f);
+            }
+            if (fm_fabsf(rt_ang[i]) < 0.0015f && fm_fabsf(rt_vel[i]) < 0.015f) {
+                rt_ang[i] = 0.0f;
+                rt_vel[i] = 0.0f;
+            } else {
+                any_sway = 1;
+            }
 
-        parent_ang = (p >= 0 && p < n_live) ? rt_buf[p] : 0.0f;
-        local_scale = (p < 0) ? 0.12f : (0.55f + 0.45f * (1.0f - b->thickness));
-        ang = fm_clampf(parent_ang * 0.94f + rt_ang[i] * local_scale, -0.58f, 0.58f);
-        rt_buf[i] = ang;
+            parent_ang = (p >= 0 && p < n_live) ? rt_buf[p] : 0.0f;
+            local_scale = (p < 0) ? 0.12f : (0.55f + 0.45f * (1.0f - b->thickness));
+            ang = fm_clampf(parent_ang * 0.94f + rt_ang[i] * local_scale, -0.58f, 0.58f);
+            rt_buf[i] = ang;
 
-        sx0 = (p >= 0 && p < n_live) ? rt_tip_x[p] : (root_x + b->x0 * scale);
-        sy0 = (p >= 0 && p < n_live) ? rt_tip_y[p] : (root_y - b->y0 * scale);
-        if (sy0 > root_y) sy0 = root_y; /* nothing under the ground: the knobs stay clear */
-        dx = (b->x1 - b->x0) * scale;
-        dy = -(b->y1 - b->y0) * scale;
-        ca = fm_cosf(ang);
-        sa = fm_sinf(ang);
-        sx1 = sx0 + dx * ca - dy * sa;
-        sy1 = sy0 + dx * sa + dy * ca;
-        if (sy1 > root_y) sy1 = root_y;
-        rt_tip_x[i] = sx1;
-        rt_tip_y[i] = sy1;
+            sx0 = (p >= 0 && p < n_live) ? rt_tip_x[p] : (root_x + b->x0 * scale);
+            sy0 = (p >= 0 && p < n_live) ? rt_tip_y[p] : (root_y - b->y0 * scale);
+            if (sy0 > root_y) sy0 = root_y; /* nothing under the ground: the knobs stay clear */
+            dx = (b->x1 - b->x0) * scale;
+            dy = -(b->y1 - b->y0) * scale;
+            ca = fm_cosf(ang);
+            sa = fm_sinf(ang);
+            sx1 = sx0 + dx * ca - dy * sa;
+            sy1 = sy0 + dx * sa + dy * ca;
+            if (sy1 > root_y) sy1 = root_y;
+            rt_tip_x[i] = sx1;
+            rt_tip_y[i] = sy1;
 
-        if (tip) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
-        else if (exc > 0.76f) { color = CR_WHITE; sh_col = CR_GREEN; }
-        else if (exc > 0.30f) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
-        else if (exc > 0.14f) { color = CR_GREEN_DIM; sh_col = RGB(24, 42, 30); }
-        else if (in_zone) { color = b->thickness > 0.35f ? CR_YELLOW : RGB(180, 128, 0); sh_col = CR_YELLOW_DIM; }
-        else { color = b->thickness > 0.35f ? CR_YELLOW_DIM : C_DIM; sh_col = C_LINE; }
+            if (tip) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
+            else if (exc > 0.76f) { color = CR_WHITE; sh_col = CR_GREEN; }
+            else if (exc > 0.30f) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
+            else if (exc > 0.14f) { color = CR_GREEN_DIM; sh_col = RGB(24, 42, 30); }
+            else if (in_zone) { color = b->thickness > 0.35f ? CR_YELLOW : RGB(180, 128, 0); sh_col = CR_YELLOW_DIM; }
+            else { color = b->thickness > 0.35f ? CR_YELLOW_DIM : C_DIM; sh_col = C_LINE; }
 
-        ix0 = (int32_t)sx0; iy0 = (int32_t)sy0; ix1 = (int32_t)sx1; iy1 = (int32_t)sy1;
-        /* Subtle 3D shadow edge (+1,+1) behind lit bark face */
-        cv_line(ix0 + 1, iy0 + 1, ix1 + 1, iy1 + 1, sh_col);
-        if (b->thickness > 0.70f || exc > 0.80f)
-            cv_line(ix0 + 2, iy0 + 1, ix1 + 2, iy1 + 1, sh_col);
-        cv_line(ix0, iy0, ix1, iy1, color);
-        if (b->thickness > 0.35f || exc > 0.42f) {
-            uint16_t hi = (b->thickness > 0.70f && in_zone && exc <= 0.14f) ? CR_WHITE : color;
-            cv_line(ix0 - 1, iy0, ix1 - 1, iy1, hi);
+            ix0 = (int32_t)sx0; iy0 = (int32_t)sy0; ix1 = (int32_t)sx1; iy1 = (int32_t)sy1;
+            /* Subtle 3D shadow edge (+1,+1) behind lit bark face */
+            cv_line(ix0 + 1, iy0 + 1, ix1 + 1, iy1 + 1, sh_col);
+            if (b->thickness > 0.70f || exc > 0.80f)
+                cv_line(ix0 + 2, iy0 + 1, ix1 + 2, iy1 + 1, sh_col);
+            cv_line(ix0, iy0, ix1, iy1, color);
+            if (b->thickness > 0.35f || exc > 0.42f) {
+                uint16_t hi = (b->thickness > 0.70f && in_zone && exc <= 0.14f) ? CR_WHITE : color;
+                cv_line(ix0 - 1, iy0, ix1 - 1, iy1, hi);
+            }
         }
     }
     rt_sway_active = (uint8_t)any_sway;
 
-    /* Pass 3: Gentle 1-hop propagation & crisp decay (halfway green highlight) */
+    /* Pass 3: Gentle 1-hop propagation & dt-scaled crisp decay (halfway green highlight) */
     for (i = 0; i < n_live; i++) rt_buf[i] = arp.rt_branches[i].excitation;
     for (i = 0; i < n_live; i++) {
         int16_t p = arp.rt_branch_parent[i];
@@ -3647,11 +3669,14 @@ static void draw_raintree(void)
             if (ce > rt_buf[p]) rt_buf[p] = ce;
         }
     }
-    for (i = 0; i < n_live; i++) {
-        float e = rt_buf[i] * 0.88f;
-        if (e <= 0.03f) e = 0.0f;
-        arp.rt_branches[i].excitation = e;
-        rt_prev_exc[i] = (uint8_t)(e * 255.0f);
+    {
+        float exc_decay = fm_exp2f(-5.5f * dt);
+        for (i = 0; i < n_live; i++) {
+            float e = rt_buf[i] * exc_decay;
+            if (e <= 0.03f) e = 0.0f;
+            arp.rt_branches[i].excitation = e;
+            rt_prev_exc[i] = (uint8_t)(e * 255.0f);
+        }
     }
 }
 
@@ -5262,10 +5287,14 @@ static void draw_sel_screen(void)
         select_knob("MODEL", frac, mname);
         algo_knob("MODEL", frac, mname);
         if (patch.sel_viz == 0u) {
-            static uint32_t rings_last_atk;
+            static uint32_t rings_last_atk, rings_last_ms;
             static float rings_hit;
+            uint32_t now_r = plat_ms();
+            float dt_r = rings_last_ms ? (float)(now_r - rings_last_ms) * 0.001f : (1.0f / 30.0f);
             float k[4], env = 0.0f;
             int live = voice_any_active(voices) || fx.slot[0].env_in > 0.003f;
+            rings_last_ms = now_r;
+            if (dt_r > 0.25f) dt_r = 0.25f;
             if (voice_attacks != rings_last_atk) {
                 rings_last_atk = voice_attacks;
                 rings_hit = 1.0f;
@@ -5273,7 +5302,7 @@ static void draw_sel_screen(void)
             sel_osc_k_now(k);
             for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
             sel_preview_dirty = 0;
-            sel_prev_at = plat_ms();
+            sel_prev_at = now_r;
             for (i = 0; i < POLY; i++) {
                 if (voices[i].note != NOTE_NONE) {
                     float e = (patch.env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
@@ -5289,10 +5318,10 @@ static void draw_sel_screen(void)
             draw_rings_viz(rm, k[0], k[1], k[2], k[3], env, live, pv_anim_t, 2);
             {
                 float ring_open = (rm == RINGS_MODEL_SYMPATHETIC || rm == RINGS_MODEL_STRING) ? (1.0f - k[2]) : k[2];
-                rings_hit *= (0.76f + 0.19f * ring_open); /* decay rate follows DAMP (K3) */
+                rings_hit *= fm_exp2f(-(11.9f - 9.6f * ring_open) * dt_r); /* decay rate follows DAMP (K3) in real time */
             }
             if (rings_hit < 0.01f) rings_hit = 0.0f;
-            pv_anim_t += 0.055f;
+            pv_anim_t += dt_r * 1.65f;
             if (pv_anim_t > 3600.0f) pv_anim_t -= 3600.0f;
         } else {
             draw_sel_waveform();
@@ -5720,7 +5749,7 @@ static float edit_live_cutoff_hz(int *live)
         if (acc > 0.0f)
             cut = cut * (1.0f + 3.0f * acc * env01) + 4000.0f * acc * env01;
     }
-    return fm_clampf(cut, 20.0f, 18000.0f);
+    return fm_clampf(cut, 5.0f, 18000.0f);
 }
 
 /* Live 512-pt real FFT (via half-size 256-pt complex FFT, UI thread only) of post-filter voice output,
@@ -5735,10 +5764,18 @@ static uint8_t edit_spec_init, edit_spec_active;
 
 static void draw_edit_spectrum(int live)
 {
+    static uint32_t spec_last_ms;
     const int32_t x0 = 8, y0 = CONTENT_Y0, y1 = CONTENT_Y1, h = y1 - y0;
     const float inv_s16 = 1.0f / 32768.0f;
+    uint32_t now_s = plat_ms();
+    float dt_s = spec_last_ms ? (float)(now_s - spec_last_ms) * 0.001f : (1.0f / 30.0f);
+    float spec_decay;
     int i, j, len, b;
     int any = 0;
+
+    spec_last_ms = now_s;
+    if (dt_s > 0.25f) dt_s = 0.25f;
+    spec_decay = fm_exp2f(-10.8f * dt_s); /* matches 0.78 per frame at 30 fps */
 
     if (!edit_spec_init) {
         float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
@@ -5857,7 +5894,7 @@ static void draw_edit_spectrum(int live)
         }
         {
             float cur = edit_spec[b];
-            cur = h01 >= cur ? h01 : cur * 0.78f + h01 * 0.22f;
+            cur = h01 >= cur ? h01 : cur * spec_decay + h01 * (1.0f - spec_decay);
             if (cur < 0.01f) cur = 0.0f;
             edit_spec[b] = cur;
             if (cur > 0.0f) {
@@ -5878,7 +5915,7 @@ static void fmt_hz_short(char *t, float hz);
 static void draw_edit_screen(void)
 {
     char t[16];
-    float cutoff01 = (fm_log2f(patch.filter_cutoff_hz) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f));
+    float cutoff01 = (fm_log2f(patch.filter_cutoff_hz) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f));
     title(FILTER_NAMES[patch.filter_type]);
     select_bipolar_pct("AMT", patch.filter_env_amt);
     {
@@ -5890,8 +5927,8 @@ static void draw_edit_screen(void)
     fmt_hz_short(t, patch.filter_cutoff_hz);
     knob(0, "CUT", cutoff01, t);
     if (lfo_mods(LFODEST_CUTOFF)) { /* voice.c adds lfo x 6000 Hz to the cutoff */
-        float c = fm_clampf(patch.filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 20.0f, 18000.0f);
-        mod_dot(0, (fm_log2f(c) - fm_log2f(20.0f)) / (fm_log2f(18000.0f) - fm_log2f(20.0f)));
+        float c = fm_clampf(patch.filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 5.0f, 18000.0f);
+        mod_dot(0, (fm_log2f(c) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f)));
     }
     if (filter_has_bipolar_reso(patch.filter_type)) {
         knob_bipolar_pct(1, "RES", patch.filter_reso);
@@ -6605,7 +6642,7 @@ static void draw_fx_reverb(int slot)
     static const float TILT_K[MAX_R]   = { 0.08f,  0.85f, -0.92f,  0.52f, -0.68f,  0.98f, -0.40f};
     static const float BASE_YAW[MAX_R] = { 0.00f,  0.55f, -0.62f,  1.15f, -1.05f,  0.28f, -0.88f};
     static const float ORB_SPD[MAX_R]  = { 0.90f, -0.68f,  0.54f, -0.42f,  0.34f, -0.26f,  0.20f};
-    static float rev_orb_ph[2];
+    static float rev_orb_ph[2], rev_t[2];
     static uint32_t rev_orb_ms[2];
     const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cx = (FX_VIZ_X0 + FX_VIZ_X1) / 2, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
@@ -6615,12 +6652,13 @@ static void draw_fx_reverb(int slot)
     float diff    = fx_slot_k_eff(slot, 3);
     float width   = fx_slot_width_eff(slot);
     float mix     = fx_slot_mix_eff(slot);
-    float env_in  = fm_clampf(fs->env_in * 2.2f, 0.0f, 1.0f);
-    float env_wet = fm_clampf(fs->env_wet * 2.4f, 0.0f, 1.0f);
-    int live = (env_in > 0.02f || env_wet > 0.02f);
+    int active    = (mix > 0.001f);
+    float env_in  = active ? fm_clampf(fs->env_in * 2.2f, 0.0f, 1.0f) : 0.0f;
+    float env_wet = active ? fm_clampf(fs->env_wet * 2.4f, 0.0f, 1.0f) : 0.0f;
+    int live = active && (env_in > 0.02f || env_wet > 0.02f);
     uint32_t now_ms = plat_ms();
     float dt_s = rev_orb_ms[slot] ? (float)(now_ms - rev_orb_ms[slot]) * 0.001f : 0.0f;
-    float t = (float)(now_ms % 120000u) * 0.001f;
+    float t;
     const float cos_cam = 0.9553f, sin_cam = 0.2955f, persp_d = 320.0f;
     /* High DECAY expands the satellite cloud well past the 240x240 screen limits */
     float reach = 0.40f + 0.60f * decay + 0.95f * decay * decay;
@@ -6634,9 +6672,14 @@ static void draw_fx_reverb(int slot)
     float r_rad[MAX_R], r_ci[MAX_R], r_si[MAX_R], r_cy[MAX_R], r_sy[MAX_R];
     int32_t k, i, pass;
     rev_orb_ms[slot] = now_ms;
-    if (dt_s > 0.1f) dt_s = 0.1f;
-    rev_orb_ph[slot] += dt_s * (0.55f + 0.45f * (1.0f - decay * 0.4f));
-    if (rev_orb_ph[slot] > 10000.0f) rev_orb_ph[slot] -= 10000.0f;
+    if (dt_s > 0.25f) dt_s = 0.25f;
+    if (active && live) {
+        rev_orb_ph[slot] += dt_s * (0.55f + 0.45f * (1.0f - decay * 0.4f));
+        if (rev_orb_ph[slot] > 10000.0f) rev_orb_ph[slot] -= 10000.0f;
+        rev_t[slot] += dt_s;
+        if (rev_t[slot] > 10000.0f) rev_t[slot] -= 10000.0f;
+    }
+    t = rev_t[slot];
     if (n_rings > MAX_R) n_rings = MAX_R;
 
     for (k = 0; k < n_rings; k++) {
@@ -7613,7 +7656,7 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         float dt_s = orb_ms[orb_slot] ? (float)(now_ms - orb_ms[orb_slot]) * 0.001f : 0.0f;
         float t_yaw = (float)(now_ms % 120000u) * 0.001f;
         orb_ms[orb_slot] = now_ms;
-        if (dt_s > 0.1f) dt_s = 0.1f;
+        if (dt_s > 0.25f) dt_s = 0.25f;
         orb_ph[orb_slot] += dt_s * (0.18f + 2.40f * dp * dp + (live ? 0.90f * env : 0.0f));
         if (orb_ph[orb_slot] > 600.0f) orb_ph[orb_slot] -= 600.0f;
 
@@ -8526,8 +8569,9 @@ void app_frame(void)
     perf_cap_flush(now);
     param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
     splash_done = boot_splash_until && now >= boot_splash_until;
-    if (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER)
-        sel_preview_follow_mod(now); /* the waveform follows modulation */
+    if (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER &&
+        (patch.sel_viz != 0u || (osc_is_plaits(patch.osc_algo) && osc_to_plaits_engine(patch.osc_algo) == PLAITS_CHORD)))
+        sel_preview_follow_mod(now); /* waveform preview follows modulation only when displayed */
     /* A handful of screens keep redrawing on their own while shown, the deliberate exceptions to this alpha's
      * general no-animation rule (docs/ALPHA.md): Raintree's branch-vibrate feedback; ARPEGGIATE's score view
      * and TURING's register grid, both of which change on their own clock, not just on a knob turn; and LFO's
@@ -8539,7 +8583,7 @@ void app_frame(void)
         float dt_s;
         int sl;
         fx_anim_ms = now;
-        if (dt_ms > 100u) dt_ms = 100u;
+        if (dt_ms > 250u) dt_ms = 250u;
         dt_s = (float)dt_ms * 0.001f;
         for (sl = 0; sl < 2; sl++) {
             if (fx.slot[sl].env_in > 0.002f) {
@@ -8574,11 +8618,14 @@ void app_frame(void)
         int v_live = voice_any_active(voices);
         int fx1_live = fx_slot_audio_active(0) || v_live;
         int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
-        int fx_anim = screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live;
-        int home_anim = screen == SCR_HOME && patch.fx2_algo != FX_NONE && fx2_live
-                     && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f);
+        int fx1_rev_on = (patch.fx_algo != FX_REVERB || fx_slot_mix_eff(0) > 0.001f);
+        int fx2_rev_on = (patch.fx2_algo != FX_REVERB || fx_slot_mix_eff(1) > 0.001f);
+        int fx_anim = screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live && fx1_rev_on;
+        int home_anim = screen == SCR_HOME && patch.fx2_algo != FX_NONE && fx2_live && fx2_rev_on;
         int arp_anim = 0, lfo_anim = 0, seq_anim = 0, glo_anim = 0;
         int event_anim = 0;
+        int sel_needs_prev = (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER &&
+            (patch.sel_viz != 0u || (osc_is_plaits(patch.osc_algo) && osc_to_plaits_engine(patch.osc_algo) == PLAITS_CHORD)));
 
         if (screen == SCR_ARP) {
             uint8_t held_nz = (uint8_t)(arp.held_n > 0);
@@ -8642,10 +8689,10 @@ void app_frame(void)
         }
 
         if (!(boot_splash_until && now < boot_splash_until)) {
-            if (event_anim || seq_anim || glo_anim ||
-                (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && sel_preview_dirty))
+            if (event_anim || seq_anim || glo_anim)
                 ui_redraw = 1;
             screen_animating = arp_anim || lfo_anim || fx_anim || home_anim ||
+                (sel_needs_prev && sel_preview_dirty) ||
                 (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && patch.sel_viz == 0u) ||
                 (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
                 (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (v_live || gate_vis_active)) ||
@@ -8664,9 +8711,10 @@ void app_frame(void)
         int fx1_live = fx_slot_audio_active(0) || v_live;
         int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
         uint8_t live = (screen == SCR_EDIT && (v_live || edit_spec_active))
-                    || (screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live)
+                    || (screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live
+                        && (patch.fx_algo != FX_REVERB || fx_slot_mix_eff(0) > 0.001f))
                     || (screen == SCR_HOME && patch.fx2_algo != FX_NONE && fx2_live
-                        && (patch.fx2_algo != FX_REVERB || patch.reverb_send > 0.001f));
+                        && (patch.fx2_algo != FX_REVERB || fx_slot_mix_eff(1) > 0.001f));
         if (live_was_active && !live) ui_redraw = 1;
         live_was_active = live;
     }

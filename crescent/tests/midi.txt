@@ -62,8 +62,8 @@ midi B0 4D 7F
 midi B0 4E 20
 midi B0 4F 01
 wait 10
-expect filter_cutoff_hz >550
-expect filter_cutoff_hz <700
+expect filter_cutoff_hz >280
+expect filter_cutoff_hz <350
 expect filter_reso_pct 50
 expect filter_drive_pct 76
 expect filter_env_amt_pct 100
