@@ -3016,3 +3016,483 @@ static void draw_riftia_viz(float eff_bumps, float eff_twist)
     pv_riftia(k[0], k[1], k[2], k[3], eff_bumps, eff_twist, pv_anim_t, pv_hit_env);
 }
 
+/* =================================================== 26. RAINS (PHYSICS & BODY) === */
+/* Shared compact visualizer state (<600 B BSS):
+ * - PHYSICS RAIN (P1): 18 staggered suspended pegs whose geometry morphs per local TONAL+SPREAD
+ *   (rough stone shards -> beveled chime bars -> tilted 3D micro-cymbal plates), vibrating and
+ *   shifting color on bead ricochet with zero shiny cross-flashes or halo rings.
+ * - BODY RAIN (C1): 62 deg high isometric dark Obsidian Geode Crater (~110 micro-facets) with
+ *   2 faceted hexagonal quartz spires inside the basin and bouncing quartz grains strictly
+ *   clamped inside the geode rim so no grain ever bounces outside. */
+enum { RV_PEGS = 18, RV_DROPS = 26, RV_HOTS = 10 };
+typedef struct {
+    float x, y, vx, vy, tx, ty, tonal, rel;
+    uint8_t active, bounces;
+} rv_drop_t;
+typedef struct {
+    float x, y, glow, tonal, rel;
+} rv_hot_t;
+static struct {
+    rv_drop_t drops[RV_DROPS];
+    float peg_glow[RV_PEGS], peg_tonal[RV_PEGS], peg_rel[RV_PEGS], peg_wob[RV_PEGS];
+    rv_hot_t hots[RV_HOTS];
+    uint8_t hot_rr, last_mode_kind;
+    uint32_t rng, last_seq;
+    float acc;
+} rv;
+
+static PV_NOINLINE float rv_rand01(void)
+{
+    uint32_t x = rv.rng ? rv.rng : 0x5241494Eu;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    rv.rng = x;
+    return (float)(x & 0xFFFFu) * (1.0f / 65536.0f);
+}
+
+static PV_NOINLINE uint16_t rv_tone_col(float tonal, float bright)
+{
+    if (bright < 0.28f) return (tonal > 0.62f) ? PV_GF : ((tonal > 0.34f) ? PV_YF : PV_L);
+    if (bright < 0.58f) return (tonal > 0.62f) ? PV_GD : ((tonal > 0.34f) ? PV_YD : PV_D);
+    if (tonal < 0.34f)  return PV_W_C;
+    if (tonal < 0.66f)  return PV_Y;
+    return PV_G;
+}
+
+static PV_NOINLINE void rv_rot_poly(const int8_t *lx, const int8_t *ly, int n,
+                                    float cx, float cy, float ang, int16_t *ox, int16_t *oy)
+{
+    float ca = pv_cos(ang), sa = pv_sin(ang);
+    int i;
+    for (i = 0; i < n; i++) {
+        float x = (float)lx[i] * 0.25f, y = (float)ly[i] * 0.25f;
+        ox[i] = (int16_t)pv_irnd(cx + x * ca - y * sa);
+        oy[i] = (int16_t)pv_irnd(cy + x * sa + y * ca);
+    }
+}
+
+static PV_NOINLINE void pv_physics_rain(float tonal, float rel, float spread, float dens,
+                                        float width, int mode, float dt, float t, float hit,
+                                        int new_strikes, float s_u, float s_tonal, float s_rel)
+{
+    /* Local peg polygon shapes in 0.25 px units */
+    static const int8_t SH_BLK_X[5] = { -17,  5, 18, 10, -13 };
+    static const int8_t SH_BLK_Y[5] = {  -6, -10, -2,  8,   7 };
+    static const int8_t SH_BAR_X[6] = { -21, 21, 24, 21, -21, -24 };
+    static const int8_t SH_BAR_Y[6] = {  -6, -6,  0,  6,   6,   0 };
+    static const int8_t SH_CYM_X[10] = { 24, 19,  7, -7, -19, -24, -19, -7,  7, 19 };
+    static const int8_t SH_CYM_Y[10] = {  0,  5,  8,  8,   5,   0,  -5, -8, -8, -5 };
+    float mult = 1.0f, wind_vx = 0.0f, sweep_u = -1.0f;
+    int i, j;
+
+    if (rv.last_mode_kind != 1u) {
+        for (i = 0; i < RV_DROPS; i++) rv.drops[i].active = 0;
+        for (i = 0; i < RV_PEGS; i++) rv.peg_glow[i] = rv.peg_wob[i] = 0.0f;
+        rv.last_mode_kind = 1u;
+    }
+
+    if (mode == RAINS_MODE_DRIZZLE) {
+        mult = 0.72f + 0.24f * pv_sin(t * 1.1f);
+    } else if (mode == RAINS_MODE_CASCADE) {
+        mult = 0.75f + 0.75f * (0.5f + 0.5f * pv_sin(t * 2.5f));
+        wind_vx = 12.0f;
+        sweep_u = pv_frac(t * 0.40f);
+    } else if (mode == RAINS_MODE_SHAKER) {
+        float sb = fm_fabsf(pv_sin(t * 5.0f));
+        float sb3 = sb * sb * sb;
+        mult = 0.35f + 1.80f * sb3;
+        wind_vx = pv_sin(t * 15.0f) * 28.0f * sb3;
+    } else if (mode == RAINS_MODE_GUSTS) {
+        float g = pv_sin(t * 1.4f);
+        mult = 0.55f + 1.05f * (0.5f + 0.5f * g);
+        wind_vx = g * 32.0f;
+    } else {
+        mult = 1.42f;
+        wind_vx = pv_sin(t * 2.1f) * 10.0f;
+    }
+
+    /* Spawn beads from live audio strikes + ambient preview cadence */
+    rv.acc += ((6.0f + dens * 28.0f) * mult * (hit > 0.04f ? 1.25f : 0.72f)) * dt + (float)(new_strikes > 2 ? 2 : new_strikes);
+    while (rv.acc >= 1.0f) {
+        int slot = -1;
+        rv.acc -= 1.0f;
+        for (i = 0; i < RV_DROPS; i++) if (!rv.drops[i].active) { slot = i; break; }
+        if (slot < 0) break;
+        {
+            rv_drop_t *d = &rv.drops[slot];
+            float ti = new_strikes > 0 ? s_tonal : fm_clampf(tonal + (rv_rand01() - 0.5f) * 1.64f * spread, 0.0f, 1.0f);
+            float ri = new_strikes > 0 ? s_rel   : fm_clampf(rel   + (rv_rand01() - 0.5f) * 1.16f * spread, 0.04f, 1.0f);
+            float u;
+            if (new_strikes > 0) {
+                u = fm_clampf(0.5f + (s_u - 0.5f) * (width > 0.08f ? width : 0.08f), 0.05f, 0.95f);
+                new_strikes--;
+            } else if (sweep_u >= 0.0f && rv_rand01() < 0.58f) {
+                u = fm_clampf(0.5f + (sweep_u - 0.5f) * (width > 0.10f ? width : 0.10f) + (rv_rand01() - 0.5f) * 0.16f, 0.05f, 0.95f);
+            } else {
+                u = fm_clampf(0.5f + (rv_rand01() - 0.5f) * (width > 0.08f ? width : 0.08f), 0.05f, 0.95f);
+            }
+            d->x = 14.0f + u * 212.0f;
+            d->y = 14.0f + rv_rand01() * 8.0f;
+            d->vx = wind_vx + (rv_rand01() - 0.5f) * 14.0f;
+            d->vy = 86.0f + rv_rand01() * 64.0f + dens * 42.0f;
+            d->tonal = ti; d->rel = ri; d->bounces = 0; d->active = 1u;
+        }
+    }
+
+    /* Update & draw falling/ricocheting seed-beads */
+    for (i = 0; i < RV_DROPS; i++) {
+        rv_drop_t *d = &rv.drops[i];
+        if (!d->active) continue;
+        d->x += d->vx * dt;
+        d->y += d->vy * dt;
+        if (d->bounces > 0u) d->vy += 220.0f * dt;
+        for (j = 0; j < RV_PEGS; j++) {
+            int row = j % 3, col = j / 3;
+            float pu = ((float)col + 0.5f + (row == 1 ? 0.45f : 0.0f)) * (1.0f / 6.5f);
+            float px = 16.0f + pu * 208.0f;
+            float py = 34.0f + (float)row * 30.0f + (float)(((j * 11) % 9) - 4);
+            if (fm_fabsf(d->x - px) < 7.5f && fm_fabsf(d->y - py) < 5.5f && d->vy > 0.0f) {
+                float tilt = ((j & 1) == 0 ? 1.0f : -1.0f) * (0.28f + (float)(j % 3) * 0.14f);
+                rv.peg_glow[j] = 1.0f;
+                rv.peg_tonal[j] = d->tonal;
+                rv.peg_rel[j] = d->rel;
+                rv.peg_wob[j] = 1.0f;
+                if (d->bounces < 2u) {
+                    d->bounces++;
+                    d->vx = tilt * 118.0f + (rv_rand01() - 0.5f) * 38.0f;
+                    d->vy = -34.0f - rv_rand01() * 32.0f;
+                    d->y = py - 5.0f;
+                } else {
+                    d->active = 0u;
+                }
+                break;
+            }
+        }
+        if (!d->active || d->y > 148.0f || d->x < 2.0f || d->x > 238.0f) {
+            d->active = 0u;
+            continue;
+        }
+        {
+            int32_t bx = pv_irnd(d->x), by = pv_irnd(d->y);
+            uint16_t bc = d->bounces > 0u ? PV_W_C : rv_tone_col(d->tonal, 0.95f);
+            pv_rect(bx - 1, by - 1, 2, 2, bc);
+            if (d->bounces == 0u)
+                pv_line(bx, by, pv_irnd(d->x - d->vx * 0.025f), by - 4, rv_tone_col(d->tonal, 0.42f));
+        }
+    }
+
+    /* Draw 18 tonality-morphing pegs: lively vibration + color shift ONLY (zero shiny flashes or halos!) */
+    for (j = 0; j < RV_PEGS; j++) {
+        int row = j % 3, col = j / 3;
+        float pu = ((float)col + 0.5f + (row == 1 ? 0.45f : 0.0f)) * (1.0f / 6.5f);
+        float px = 16.0f + pu * 208.0f;
+        float py = 34.0f + (float)row * 30.0f + (float)(((j * 11) % 9) - 4);
+        float bias = (float)((j * 37) % 19) * (1.0f / 18.0f) - 0.5f;
+        float tilt = ((j & 1) == 0 ? 1.0f : -1.0f) * (0.28f + (float)(j % 3) * 0.14f);
+        float dec = pv_lerp(7.5f, 0.72f, rv.peg_rel[j]);
+        float local_shape, ang, vib_y;
+        int in_w;
+        uint16_t stroke;
+        int16_t vx[10], vy[10];
+
+        rv.peg_glow[j] = fm_clampf(rv.peg_glow[j] - dec * dt, 0.0f, 1.0f);
+        rv.peg_wob[j]  = fm_clampf(rv.peg_wob[j]  - 3.6f * dt, 0.0f, 1.0f);
+
+        in_w = fm_fabsf(pu - 0.5f) <= (width * 0.52f > 0.06f ? width * 0.52f : 0.06f);
+        local_shape = fm_clampf(tonal + bias * spread * 1.4f, 0.0f, 1.0f);
+        ang = tilt + pv_sin(t * 32.0f + (float)j * 1.37f) * rv.peg_wob[j] * 0.44f;
+        vib_y = py + rv.peg_wob[j] * 1.8f * pv_cos(t * 38.0f + (float)j);
+        stroke = (rv.peg_glow[j] > 0.06f)
+               ? rv_tone_col(rv.peg_tonal[j], 0.30f + rv.peg_glow[j] * 0.70f)
+               : (in_w ? PV_YD : PV_YF);
+
+        if (local_shape < 0.34f) {
+            rv_rot_poly(SH_BLK_X, SH_BLK_Y, 5, px, vib_y, ang, vx, vy);
+            pv_fill_poly(vx, vy, 5, PV_BG, stroke);
+        } else if (local_shape < 0.66f) {
+            rv_rot_poly(SH_BAR_X, SH_BAR_Y, 6, px, vib_y, ang, vx, vy);
+            pv_fill_poly(vx, vy, 6, PV_BG, stroke);
+        } else {
+            rv_rot_poly(SH_CYM_X, SH_CYM_Y, 10, px, vib_y, ang, vx, vy);
+            pv_fill_poly(vx, vy, 10, PV_BG, stroke);
+            /* Crisp center micro-cymbal bell dome */
+            pv_rect(pv_irnd(px) - 1, pv_irnd(vib_y) - 1, 2, 2, stroke);
+        }
+    }
+}
+
+/* Deterministic micro-jitter for hyper-faceted Obsidian Geode Crater vertices */
+static PV_NOINLINE float rv_geode_jh(int c, int r, int k)
+{
+    return pv_hash(c * 127 + r * 311 + k * 74) - 0.5f;
+}
+
+static PV_NOINLINE void rv_geode_vert(int c, int r, float *ox, float *oy, float *oz)
+{
+    float u = (float)c * (2.0f / 10.0f) - 1.0f;
+    float v = (float)r * (2.0f / 6.0f) - 1.0f;
+    float rad = pv_sqrt(u * u + v * v);
+    float rc = rad < 1.12f ? rad : 1.12f;
+    float z = rc * rc * 34.0f + rv_geode_jh(c, r, 1) * 11.0f;
+    *ox = 120.0f + (u + rv_geode_jh(c, r, 2) * 0.12f) * 102.0f;
+    *oy = 104.0f + (v + rv_geode_jh(c, r, 3) * 0.12f) * 41.0f - z * 0.62f;
+    *oz = z;
+}
+
+static PV_NOINLINE void rv_draw_facet(float x0, float y0, float x1, float y1, float x2, float y2,
+                                      float lit, int body_mat)
+{
+    float cx = (x0 + x1 + x2) * (1.0f / 3.0f);
+    float cy = (y0 + y1 + y2) * (1.0f / 3.0f);
+    float gmax = 0.0f, gton = 0.5f;
+    int i;
+    int16_t px[3], py[3];
+    uint16_t fill, edge;
+
+    for (i = 0; i < RV_HOTS; i++) {
+        if (rv.hots[i].glow > 0.04f) {
+            float dx = cx - rv.hots[i].x, dy = cy - rv.hots[i].y;
+            float rad = rv.hots[i].tonal < 0.36f ? 15.0f : (18.0f + rv.hots[i].tonal * 18.0f);
+            float d2 = dx * dx + dy * dy;
+            if (d2 < rad * rad) {
+                float w = 1.0f - pv_sqrt(d2) / rad;
+                float g = w * rv.hots[i].glow * (0.60f + 0.40f * rv.hots[i].tonal);
+                if (g > gmax) { gmax = g; gton = rv.hots[i].tonal; }
+            }
+        }
+    }
+
+    px[0] = (int16_t)pv_irnd(x0); py[0] = (int16_t)pv_irnd(y0);
+    px[1] = (int16_t)pv_irnd(x1); py[1] = (int16_t)pv_irnd(y1);
+    px[2] = (int16_t)pv_irnd(x2); py[2] = (int16_t)pv_irnd(y2);
+
+    /* Pitch-black solid obsidian face; subtle dark glassy sheen ONLY on strong tonal crystal resonance */
+    if (gmax > 0.34f && gton > 0.42f) {
+        fill = (gton > 0.68f || body_mat == RAINS_BODY_ICE) ? PV_GF : PV_YF;
+    } else {
+        fill = PV_BG;
+    }
+
+    if (gmax > 0.08f) {
+        edge = rv_tone_col(gton, 0.32f + gmax * 0.68f);
+    } else {
+        edge = (lit > 0.62f) ? PV_D : ((lit > 0.34f) ? PV_L : PV_FILL);
+    }
+    pv_fill_poly(px, py, 3, fill, edge);
+}
+
+static PV_NOINLINE void rv_draw_spire(float sx, float sy, float sh, float sr, int body_mat)
+{
+    float r1x[6], r1y[6], rbx[6], rby[6];
+    float ax = sx, ay = sy - sh * 0.72f;
+    float mid_r = sr * 0.72f, mid_z = sh * 0.46f;
+    int s;
+    for (s = 0; s < 6; s++) {
+        float a = (float)s * (6.2831853f / 6.0f) + 0.30f;
+        float ca = pv_cos(a), sa = pv_sin(a);
+        r1x[s] = sx + ca * mid_r;
+        r1y[s] = sy + sa * mid_r * 0.46f - mid_z * 0.72f;
+        rbx[s] = sx + ca * sr;
+        rby[s] = sy + sa * sr * 0.48f;
+    }
+    /* Draw back faces (s=3,4,5) then front faces (s=0,1,2) for crisp 3D solid occlusion */
+    {
+        static const uint8_t S_ORD[6] = { 4, 3, 5, 2, 0, 1 };
+        int k;
+        for (k = 0; k < 6; k++) {
+            int sn;
+            float lit;
+            s = S_ORD[k];
+            sn = (s + 1) % 6;
+            lit = (s == 1 || s == 2) ? 0.85f : ((s == 0 || s == 3) ? 0.48f : 0.18f);
+            rv_draw_facet(ax, ay, r1x[s], r1y[s], r1x[sn], r1y[sn], lit + 0.12f, body_mat);
+            rv_draw_facet(r1x[s], r1y[s], rbx[s], rby[s], rbx[sn], rby[sn], lit, body_mat);
+            rv_draw_facet(r1x[s], r1y[s], rbx[sn], rby[sn], r1x[sn], r1y[sn], lit, body_mat);
+        }
+    }
+}
+
+/* Clamp any point strictly inside the concave Obsidian Geode basin ellipse (cx=120, cy=98, rx=78, ry=26). */
+static PV_NOINLINE void rv_clamp_in_geode(float *x, float *y)
+{
+    float dx = (*x - 120.0f) * (1.0f / 78.0f);
+    float dy = (*y - 98.0f)  * (1.0f / 26.0f);
+    float d2 = dx * dx + dy * dy;
+    if (d2 > 0.76f) {
+        float sc = pv_sqrt(0.76f / d2);
+        *x = 120.0f + (*x - 120.0f) * sc;
+        *y = 98.0f  + (*y - 98.0f)  * sc;
+    }
+}
+
+static PV_NOINLINE void pv_body_rain(float tonal, float rel, float spread, float flow,
+                                     float width, int body_mat, float dt, float t, float hit,
+                                     int new_strikes, float s_u, float s_tonal, float s_rel)
+{
+    int i, r, c;
+    float vx[11 * 7], vy[11 * 7], vz[11 * 7];
+    (void)t;
+
+    if (rv.last_mode_kind != 2u) {
+        for (i = 0; i < RV_DROPS; i++) rv.drops[i].active = 0;
+        for (i = 0; i < RV_HOTS; i++) rv.hots[i].glow = 0.0f;
+        rv.last_mode_kind = 2u;
+    }
+
+    /* Decay facet resonance hotspots smoothly over REL */
+    for (i = 0; i < RV_HOTS; i++) {
+        if (rv.hots[i].glow > 0.0f) {
+            float dec = pv_lerp(7.5f, 0.65f, rv.hots[i].rel);
+            rv.hots[i].glow = fm_clampf(rv.hots[i].glow - dec * dt, 0.0f, 1.0f);
+        }
+    }
+
+    /* Spawn falling quartz grains aimed strictly inside the concave geode basin */
+    rv.acc += ((6.0f + flow * 28.0f) * (hit > 0.04f ? 1.25f : 0.72f)) * dt + (float)(new_strikes > 2 ? 2 : new_strikes);
+    while (rv.acc >= 1.0f) {
+        int slot = -1;
+        rv.acc -= 1.0f;
+        for (i = 0; i < RV_DROPS; i++) if (!rv.drops[i].active) { slot = i; break; }
+        if (slot < 0) break;
+        {
+            rv_drop_t *d = &rv.drops[slot];
+            float ti = new_strikes > 0 ? s_tonal : fm_clampf(tonal + (rv_rand01() - 0.5f) * 1.64f * spread, 0.0f, 1.0f);
+            float ri = new_strikes > 0 ? s_rel   : fm_clampf(rel   + (rv_rand01() - 0.5f) * 1.16f * spread, 0.04f, 1.0f);
+            float u = (new_strikes > 0)
+                    ? fm_clampf(0.5f + (s_u - 0.5f) * (width > 0.12f ? width : 0.12f), 0.12f, 0.88f)
+                    : fm_clampf(0.5f + (rv_rand01() - 0.5f) * (width > 0.12f ? width : 0.12f), 0.12f, 0.88f);
+            float tx = 48.0f + u * 144.0f;
+            float ty = 78.0f + rv_rand01() * 38.0f;
+            if (new_strikes > 0) new_strikes--;
+            rv_clamp_in_geode(&tx, &ty);
+            d->tx = tx; d->ty = ty;
+            d->x = tx + (rv_rand01() - 0.5f) * 6.0f;
+            d->y = 14.0f + rv_rand01() * 14.0f;
+            d->vx = (tx - d->x) * 1.4f;
+            d->vy = 86.0f + rv_rand01() * 58.0f + flow * 36.0f;
+            d->tonal = ti; d->rel = ri; d->bounces = 0; d->active = 1u;
+        }
+    }
+
+    /* Precompute 11x7 concave geode vertex lattice on stack (~924 B stack, 0 B BSS!) */
+    for (r = 0; r <= 6; r++) {
+        for (c = 0; c <= 10; c++) {
+            int id = r * 11 + c;
+            rv_geode_vert(c, r, &vx[id], &vy[id], &vz[id]);
+        }
+    }
+
+    /* Painter's pass: back geode wall (rows 0..2), then 2 quartz spires inside the crater, then front wall (rows 3..5) */
+    for (r = 0; r < 6; r++) {
+        if (r == 3) {
+            /* Two faceted hexagonal quartz spires rising organically out of the concave geode cavity */
+            rv_draw_spire(90.0f,  96.0f, 54.0f, 16.0f, body_mat);
+            rv_draw_spire(156.0f, 100.0f, 42.0f, 14.0f, body_mat);
+        }
+        for (c = 0; c < 10; c++) {
+            float mu = ((float)c + 0.5f) * (2.0f / 10.0f) - 1.0f;
+            float mv = ((float)r + 0.5f) * (2.0f / 6.0f) - 1.0f;
+            if (mu * mu + mv * mv > 1.06f) continue;
+            {
+                int a = r * 11 + c, b = a + 1, d = a + 11, e = d + 1;
+                float lit1 = (r < 3) ? (0.45f + (float)c * 0.04f) : (0.20f + (float)(10 - c) * 0.05f);
+                float lit2 = lit1 * 0.72f;
+                if (((c + r) & 1) == 0) {
+                    rv_draw_facet(vx[a], vy[a], vx[b], vy[b], vx[e], vy[e], lit1, body_mat);
+                    rv_draw_facet(vx[a], vy[a], vx[e], vy[e], vx[d], vy[d], lit2, body_mat);
+                } else {
+                    rv_draw_facet(vx[a], vy[a], vx[b], vy[b], vx[d], vy[d], lit1, body_mat);
+                    rv_draw_facet(vx[b], vy[b], vx[e], vy[e], vx[d], vy[d], lit2, body_mat);
+                }
+            }
+        }
+    }
+
+    /* Update & draw falling and strictly-contained bouncing quartz grains */
+    for (i = 0; i < RV_DROPS; i++) {
+        rv_drop_t *d = &rv.drops[i];
+        if (!d->active) continue;
+        d->x += d->vx * dt;
+        d->y += d->vy * dt;
+        if (d->bounces > 0u) {
+            d->vy += 240.0f * dt;
+            /* Keep horizontal trajectory strictly inside the geode cavity while airborne on bounces */
+            if (d->x < 46.0f) { d->x = 46.0f; if (d->vx < 0.0f) d->vx = -d->vx * 0.6f; }
+            if (d->x > 194.0f) { d->x = 194.0f; if (d->vx > 0.0f) d->vx = -d->vx * 0.6f; }
+        }
+        if (d->y >= d->ty) {
+            /* Clamp impact & excite nearest crystal/spire facets */
+            rv_clamp_in_geode(&d->x, &d->ty);
+            {
+                rv_hot_t *h = &rv.hots[rv.hot_rr];
+                rv.hot_rr = (uint8_t)((rv.hot_rr + 1u) % RV_HOTS);
+                h->x = d->x; h->y = d->ty;
+                h->glow = 1.0f; h->tonal = d->tonal; h->rel = d->rel;
+            }
+            if (d->bounces < 2u) {
+                /* Bounce & skitter strictly inside the concave geode bowl (steered inward from the rim!) */
+                float nx = d->x + (120.0f - d->x) * 0.28f + (rv_rand01() - 0.5f) * 32.0f;
+                float ny = d->ty + (98.0f - d->ty) * 0.25f + (rv_rand01() - 0.5f) * 14.0f;
+                float hop_t = 0.24f + rv_rand01() * 0.14f;
+                rv_clamp_in_geode(&nx, &ny);
+                d->bounces++;
+                d->y = d->ty - 1.5f;
+                d->tx = nx; d->ty = ny;
+                d->vx = (nx - d->x) / hop_t;
+                d->vy = (ny - d->y - 0.5f * 240.0f * hop_t * hop_t) / hop_t;
+                if (d->vy > -26.0f) d->vy = -26.0f;
+                if (d->vy < -58.0f) d->vy = -58.0f;
+            } else {
+                pv_rect(pv_irnd(d->x) - 1, pv_irnd(d->ty) - 1, 2, 2, PV_W_C);
+                d->active = 0u;
+                continue;
+            }
+        }
+        {
+            int32_t gx = pv_irnd(d->x), gy = pv_irnd(d->y);
+            uint16_t gc = d->bounces > 0u ? PV_W_C : rv_tone_col(d->tonal, 0.95f);
+            pv_rect(gx - 1, gy - 1, 2, 2, gc);
+        }
+    }
+}
+
+static void draw_rains_viz(int is_body, float eff_width, int eff_variant)
+{
+    float k[4], env = 0.0f, su = 0.5f, st = 0.5f, sr = 0.5f;
+    uint32_t now = plat_ms();
+    float dt = pv_last_ms ? (float)(now - pv_last_ms) * 0.001f : (1.0f / 30.0f);
+    uint32_t seq;
+    int new_strikes = 0, i;
+    pv_last_ms = now;
+    if (dt > 0.25f) dt = 0.25f;
+    pv_anim_t += dt;
+    if (pv_anim_t > 10000.0f) pv_anim_t -= 10000.0f;
+    if (voice_attacks != pv_last_attacks) {
+        pv_last_attacks = voice_attacks;
+        pv_hit_env = 1.0f;
+    }
+    for (i = 0; i < POLY; i++) {
+        if (voices[i].note != NOTE_NONE) {
+            float e = (patch.env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
+            if (e > env) env = e;
+        }
+    }
+    if (env > pv_hit_env) pv_hit_env = env;
+    else pv_hit_env *= fm_exp2f(-4.1f * dt);
+    if (pv_hit_env < 0.005f) pv_hit_env = 0.0f;
+    seq = voice_rains_telemetry(voices, &su, &st, &sr);
+    if (seq != rv.last_seq) {
+        uint32_t diff = seq - rv.last_seq;
+        new_strikes = diff > 3u ? 3 : (int)diff;
+        rv.last_seq = seq;
+    }
+    sel_osc_k_now(k);
+    for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
+    sel_preview_dirty = 0;
+    sel_prev_at = now;
+    if (is_body)
+        pv_body_rain(k[0], k[1], k[2], k[3], eff_width, eff_variant, dt, pv_anim_t, pv_hit_env, new_strikes, su, st, sr);
+    else
+        pv_physics_rain(k[0], k[1], k[2], k[3], eff_width, eff_variant, dt, pv_anim_t, pv_hit_env, new_strikes, su, st, sr);
+}
+
+

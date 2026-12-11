@@ -12,37 +12,47 @@
 #include "rings_dsp.h"
 
 #define RIFTIA_N          16
-#define RIFTIA_N_TUNINGS  13
+#define RIFTIA_N_TUNINGS  18
 
-/* 13 curated partial ratio tables (Q8.8 fixed-point: ratio * 256, 416 B Flash):
- * Western 12-TET temperament & modal/symmetric variations (0..4) morphing into
- * non-Western & inharmonic partial worlds (5..12, with #8 OASIS as pure integer overtones). */
+/* 18 curated partial ratio tables (Q8.8 fixed-point: ratio * 256, 576 B Flash):
+ * Western 12-TET + non-tempered historical tunings (JUST, PYTHAG, MEANTN) + modal/symmetric/chromatic
+ * (12-TET CHROM & 5-limit Just J.CHRM) morphing into non-Western & inharmonic partial worlds (10..17). */
 static const uint16_t RIFTIA_RATIOS[RIFTIA_N_TUNINGS][RIFTIA_N] = {
-    /* 0 12-TET  Western 12-TET Major/Ionian harmonic voicing (0,4,7,12,14,16,19,23,24,26,28,31,35,36,40,43 st) */
+    /* 0  12-TET  Western 12-TET Major/Ionian harmonic voicing */
     { 256, 323, 384,  512,  575,  645,  767,  967, 1024, 1149, 1290, 1534, 1933, 2048, 2580, 3069 },
-    /* 1 MINOR   Western 12-TET Natural Minor/m9 voicing (0,3,7,12,14,15,19,22,24,26,27,31,34,36,39,43 st) */
+    /* 1  JUST    Non-tempered 5-limit Just Intonation (beatless 5/4 M3, 3/2 P5, 9/4, 15/4) */
+    { 256, 320, 384,  512,  576,  640,  768,  960, 1024, 1152, 1280, 1536, 1920, 2048, 2560, 3072 },
+    /* 2  PYTHAG  Non-tempered 3-limit Pythagorean (pure 3/2 fifths & bright 81/64 thirds) */
+    { 256, 288, 324,  384,  512,  576,  648,  768,  864, 1024, 1152, 1296, 1536, 1728, 2048, 3072 },
+    /* 3  MEANTN  Non-tempered Quarter-Comma Meantone (pure 5/4 thirds, warm narrow 5^(1/4) fifths) */
+    { 256, 320, 383,  512,  572,  640,  766,  957, 1024, 1145, 1280, 1531, 1914, 2048, 2560, 3062 },
+    /* 4  MINOR   Western 12-TET Natural Minor/m9 voicing */
     { 256, 304, 384,  512,  575,  609,  767,  912, 1024, 1149, 1218, 1534, 1825, 2048, 2435, 3069 },
-    /* 2 FIFTHS  Western 12-TET open stacked 4ths/5ths & octaves (0,5,7,12,14,17,19,24,26,29,31,36,38,41,43,48 st) */
+    /* 5  FIFTHS  Western 12-TET open stacked 4ths/5ths & octaves */
     { 256, 342, 384,  512,  575,  683,  767, 1024, 1149, 1367, 1534, 2048, 2299, 2734, 3069, 4096 },
-    /* 3 WHOLE   Western 12-TET Whole-Tone / impressionist symmetric scale (0,2,4..24,28,32,36 st) */
+    /* 6  WHOLE   Western 12-TET Whole-Tone / impressionist symmetric scale */
     { 256, 287, 323,  362,  406,  456,  512,  575,  645,  724,  813,  912, 1024, 1290, 1625, 2048 },
-    /* 4 DIMIN   Western 12-TET Diminished / symmetric minor-3rds (0,3,6,9..45 st) */
+    /* 7  DIMIN   Western 12-TET Diminished / symmetric minor-3rds */
     { 256, 304, 362,  431,  512,  609,  724,  861, 1024, 1218, 1448, 1722, 2048, 2435, 2896, 3444 },
-    /* 5 GOURD   (k+1)^0.76 compressed hollow wood/marimba */
+    /* 8  CHROM   Western 12-TET Chromatic (all 12 semitones + upper extensions) */
+    { 256, 271, 287,  304,  323,  342,  362,  384,  406,  431,  456,  483,  512,  575,  645,  767 },
+    /* 9  J.CHRM  Non-tempered 5-limit Just Chromatic (1/1, 16/15, 9/8, 6/5, 5/4, 4/3, 45/32, 3/2, 8/5, 5/3, 9/5, 15/8, 2, 9/4, 5/2, 3) */
+    { 256, 273, 288,  307,  320,  341,  360,  384,  410,  427,  461,  480,  512,  576,  640,  768 },
+    /* 10 GOURD   (k+1)^0.76 compressed hollow wood/marimba */
     { 256, 379, 517,  643,  778,  916, 1052, 1190, 1336, 1485, 1644, 1805, 1974, 2145, 2330, 2522 },
-    /* 6 PELOG   asymmetric Javanese Pelog shadow ratios */
+    /* 11 PELOG   asymmetric Javanese Pelog shadow ratios */
     { 256, 276, 317,  384,  417,  507,  550,  635,  771,  835, 1014, 1101, 1272, 1541, 2022, 2547 },
-    /* 7 SLENDRO equidistant 5-tone stretched metallophone */
+    /* 12 SLENDRO equidistant 5-tone stretched metallophone */
     { 256, 294, 338,  389,  448,  515,  591,  681,  783,  901, 1037, 1193, 1372, 1577, 1815, 2086 },
-    /* 8 OASIS   pure consonant harmonic overtone series 1..16 */
+    /* 13 OASIS   pure consonant harmonic overtone series 1..16 */
     { 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096 },
-    /* 9 BOHLEN  Bohlen-Pierce 3^(k/13) tritave non-octave */
+    /* 14 BOHLEN  Bohlen-Pierce 3^(k/13) tritave non-octave */
     { 256, 302, 358,  422,  502,  594,  704,  768,  909, 1075, 1270, 1503, 1779, 2107, 2304, 2714 },
-    /* 10 CHLADNI physical circular plate & free-bar modes */
+    /* 15 CHLADNI physical circular plate & free-bar modes */
     { 256, 407, 548,  589,  678,  748,  809,  896,  922, 1039, 1085, 1178, 1306, 1395, 1567, 1766 },
-    /* 11 PRIME   dense prime & 7/11/13-limit metallic clang */
+    /* 16 PRIME   dense prime & 7/11/13-limit metallic clang */
     { 256, 340, 428,  596,  684,  940, 1108, 1452, 1620, 1964, 2476, 2637, 3149, 3507, 3661, 4019 },
-    /* 12 GOLDEN  irrational phi-spiral partial cloud */
+    /* 17 GOLDEN  irrational phi-spiral partial cloud */
     { 256, 325, 414,  527,  670,  852, 1084, 1379, 1755, 2022, 2232, 2586, 2839, 3226, 3610, 4070 }
 };
 

@@ -7,6 +7,7 @@
 //   - Cloudy Spectral:       2x decimated (22.05 kHz) 2048-pt stmlib::ShyFFT + clouds::FrameTransformation,
 //                            pipelined across 4 audio blocks per 512-sample hop so peak Core-2 work stays ~1 ms.
 #include "cloudy_fx.h"
+#include "rings_dsp.h"
 
 #include <cstring>
 #include <new>
@@ -675,8 +676,9 @@ static CW_MINSIZE void spectral_snapshot_viz(SpectralState *st) {
 }
 
 static void spectral_run_stage(SpectralState *st, int stage) {
-  const float *win = clouds::lut_sine_window_4096;
-  const size_t win_stride = 4096 / kSpecFftSize;  // 2
+  // rings::lut_sine[0..2047] == sin(pi * i / 2048): exact 50%-hop COLA sin^2 window, saves 16 KiB Flash.
+  const float *win = rings_sine_lut();
+  const size_t win_stride = 1;
   switch (stage) {
     case 0: {
       size_t src = st->ana_start;

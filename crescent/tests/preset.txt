@@ -44,9 +44,9 @@ expect osc_k2_pct 35
 expect osc_k3_pct 60
 expect osc_k4_pct 40
 expect osc_aux_mix_pct 40
-# Step to SAMPLER (PLAITY fam 0 -> -2 wraps to SAMPLER fam 2 = algo 24):
+# Step to SAMPLER (PLAITY fam 2 -> +4: peek + 3 steps = SAMPLER fam 5 = algo 24):
 # loads instrument defaults (E.PIANO: 0/32/92/35%) so loop points are valid immediately
-turn PRESET -2
+turn PRESET 4
 wait 30
 expect osc_algo 24
 expect osc_k1_pct 0
@@ -54,12 +54,12 @@ expect osc_k2_pct 32
 expect osc_k3_pct 92
 expect osc_k4_pct 35
 expect osc_aux_mix_pct 35
-# Adjust K4 on SAMPLER (1% per click -> +15 = 50%) and step back to PLAITY (fam 2 -> +2 wraps to fam 0, restoring MODAL=7):
+# Adjust K4 on SAMPLER (1% per click -> +15 = 50%) and step back to PLAITY (fam 5 -> -4: peek - 3 steps = fam 2, restoring MODAL=7):
 # Plaits K1-K4 & AUX are restored cleanly from before entering SAMPLER, and ALGO picks ADDITIVE (pos 0 = algo 8)
 turn K4 15
 wait 30
 expect osc_k4_pct 50
-turn PRESET 2
+turn PRESET -4
 wait 30
 expect osc_algo 7
 expect osc_k1_pct 70
