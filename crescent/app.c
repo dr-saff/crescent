@@ -5350,10 +5350,11 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         else if (col == 2 && v >= 0.995f) txt = "INF";
         else if (col == 3 && rm == RINGS_MODEL_FM) fmt = KF_BPCT;
     } else if (algo == OSC_RIFTIA && col == 2) {
-        static const char *const RT_N[8] = {
+        static const char *const RT_N[13] = {
+            "12-TET", "MINOR", "FIFTHS", "WHOLE", "DIMIN",
             "GOURD", "PELOG", "SLENDRO", "OASIS", "BOHLEN", "CHLADNI", "PRIME", "GOLDEN"
         };
-        txt = RT_N[clampi((int)(v * 7.0f + 0.5f), 0, 7)];
+        txt = RT_N[clampi((int)(v * 12.0f + 0.5f), 0, 12)];
     } else if (algo == OSC_PLAITS_SPEECH && (col == 1 || col == 2)) {
         if (col == 2) {
             txt = speech_bank_name(speech_bank_from_h(v));
