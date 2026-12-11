@@ -145,11 +145,12 @@ Because `RAINS` can live as its own top-level oscillator on `SEL` (like `RINGY`/
 ### Concept
 **`RIFTIA`** is an **additive synthesizer** whose partials are tuned to **dissonant, non-Western, and inharmonic temperament intervals** rather than the standard Western harmonic series ($1, 2, 3, 4\dots$).
 
-- **Core character:** Uncanny, metallic, wooden, gong-like, glassy, and microtonally alive — morphing across mostly **non-consonant** partial ratio systems (with only the occasional brief consonant sweet spot as the exception).
-- **Coarse spectral shaping:** Controls stay close to `PLAITY ADDITIVE` (controlling the number and coarse distribution of partials: centroid, tilt/width, and bump/cluster structure).
+- **Core character:** Uncanny, metallic, wooden, vocal-brass, gong-like, glassy, and microtonally alive — morphing across mostly **non-consonant** partial ratio systems (with only the occasional brief consonant sweet spot as the exception).
+- **Sound-palette inspiration — 4ms Ensemble Oscillator:** Like the 4ms Ensemble Oscillator's 16-oscillator core, pure sine additive alone can feel polite; adding lightweight **EnOsc-inspired `TWIST`** waveshaping across the 16 partials (asymmetric **Phase-Warp** → **Wavefold** → adjacent-partial **Cross-FM / Feedback**) transforms the non-Western partial cluster from pure glass/organ into lush brassy choirs, woody reeds, liquid metal, and snarling alien bells — all at ~2–3 extra FLOPs/partial and **0 B extra SRAM**.
+- **Coarse spectral shaping:** Controls stay close to `PLAITY ADDITIVE` (controlling the number and coarse distribution of partials: centroid, shape/tilt, and bump/cluster structure — mirroring EnOsc's *Warp* spectral windowing).
 - **Relative tuning morph:** A dedicated knob morphs continuously across a curated bank of non-Western & inharmonic partial ratio sets.
-- **Divergent per-partial detune (bonus feature):** A detune control that shifts every partial in a **different direction** (bipolar per-partial offset / organic cross-drift), breaking octave fusion into shimmering *ombak* beating or chaotic opposing pitch shears.
-- **Placement:** Pure **`SEL` oscillator** under `OSCFAM_SAFFISMS` (pairs naturally with Crescent's self-oscillating filter, Buchla vactrol `GATE`, `RINGY`, and `CLOUDY` FX).
+- **Divergent per-partial detune:** Shifts every partial in a **different direction** (bipolar per-partial offset / organic cross-drift), breaking octave fusion into shimmering *ombak* beating or chaotic opposing pitch shears.
+- **Placement:** Top-level **`SEL` oscillator** (alongside `PLAITY`, `RINGY`, `SAMPLER`, freeing `ALGORITHM` for `TWIST`!) — pairs naturally with Crescent's self-oscillating filter, Buchla vactrol `GATE`, `RINGY`, and `CLOUDY` FX.
 
 ### Preliminary Research
 
@@ -182,25 +183,24 @@ Because `RAINS` can live as its own top-level oscillator on `SEL` (like `RINGY`/
   - Frequency: `f_k = f0 * ratio_k * 2^(detune_amt * dir[k] * max_cents / 1200)`.
   - Optional bipolar mode: negative = frozen opposing detune; positive = slow organic cross-drift (each partial subtly wandering along its own LFO phase like gamelan *ombak*).
 
-#### 3. Control Layout (**Chosen: Option 2 + `ALGORITHM` Note**)
-- **Option 2 *(selected)* — All 4 Core Shaping + Detune Front-and-Center:**
-  - `K1` **`CENTR`** (spectral center), `K2` **`SHAPE`** (continuous tilt/density/count sweep), `K3` **`TUNING`** (non-Western ratio morph), `K4` **`DETUNE`** (divergent per-partial detune), `SELECT` **`BUMPS`** (1..6 spectral peaks).
-- **Extra `ALGORITHM` (`KA`) knob:** If this oscillator is exposed directly on `SEL` (like `RINGY`) rather than sharing `ALGORITHM` as a sub-engine selector under `SAFFISMS`, `ALGORITHM` is also available — e.g., to pick between tuning families / temperament banks, detune modes (frozen opposing shear vs. live *ombak* drift), or partial-count/harmonicity sub-modes (freeing `K3` for continuous morph inside each bank!).
-- *(Option 1 — `K1 CENTR`, `K2 TILT`, `K3 BUMPS`, `K4 TUNING`, `SELECT DETUNE` — rejected in favor of keeping divergent detune on `K4`.)*
+#### 3. Control Layout (**6 Knobs: Option 2 + 4ms EnOsc–Inspired `ALGORITHM = TWIST`**)
+- `K1` **`CENTR`** — Spectral center / formant focus across the 16 partials
+- `K2` **`SHAPE`** — Continuous tilt / bandwidth / partial count sweep (broad 16-partial choir ↔ narrow spire)
+- `K3` **`TUNING`** — Continuous non-Western & inharmonic partial ratio morph
+- `K4` **`DETUNE`** — Divergent per-partial detune (opposing shifts / *ombak* shimmer → wild pitch shear)
+- `SELECT` (`KS`) **`BUMPS`** — 1..6 spectral comb clusters (matches `PLAITY ADDITIVE` muscle memory)
+- `ALGORITHM` (`KA`) **`TWIST`** *(4ms Ensemble Oscillator–inspired!)* — Morphs (or selects flavors) across pure glass sines (`0%`) → asymmetric **Phase-Warp** (reedy/vocal warmth, ~2 FLOPs/partial) → **Wavefold** (brassy harmonics via shared sine LUT) → adjacent-partial **Cross-FM / Feedback** (`lut(ph[i] + fm * prev[i-1])`, liquid metal / alien bells, ~2 FLOPs/partial, 0 B extra SRAM).
 
-#### 4. Visual Direction (**Chosen Theme: `RIFTIA` Alien Tube Colony — Exploring 5 Weird Tube Variants**)
-Each partial sits at its **true log-frequency horizontal position** (`x_k ∝ log2(ratio_k * detune_k)`), with **height = partial amplitude** — so dissonant intervals visually crowd into uneasy clusters while the rare consonant oasis snaps into calm even spacing, and divergent detune wrenches/shears neighboring tubes in opposing directions. Five weird/alien tube-colony variations sketched:
-1. **Split-Jaw Riftia:** Segmented hydrothermal chitin tubes with climbing bioluminescent nerve pulses whose luminous crown **cleaves into twin opposing feathered jaws** as `K4 DETUNE` increases.
-2. **Helix-Spore Riftia:** Counter-twisting **double-helix glass tubes** flaring into trumpet mouths with **levitating tethered spore-orbs** whipping off-axis in opposing directions under detune.
-3. **Vertebrae Stalks:** Crooked, **knuckled exoskeleton tubes** kinking sharply at discrete joints, sprouting glowing lateral **gill-cilia spines** and pincer calyx tips.
-4. **Bladder-Hydra Tubes:** Swollen translucent **throat-sac tubes** with out-of-phase pulsing internal organ nuclei (*ombak* beating) and **3-pronged forked feelers** unfurling from dormant seafloor pods.
-5. **X-Ray Siphon-Cores:** Hollow wireframe vent cylinders containing a glowing internal **nerve-cord with rising harmonic beads** that physically **shears out of its own outer tube housing** under `K4 DETUNE`.
-- *(Earlier comparisons explored: Kelp Forest, Chimney Tube Sponges, Plumose Sea Anemones, Deep-Sea Pens, Trees in the Wind, Garden Eels.)*
+#### 4. Visual Direction (**Chosen: Dark 3D Calcite Tumor-Chimneys — Seamless Merged Amorphous Lobes**)
+Solid pitch-black 3D-occluded silhouettes with directional chiaroscuro rim-lighting (bright ivory/amber lit rim vs. dark shadowed rim), **no grids, waves, or flashy body animations** — pure brooding organic form with crooks, bulges, and fused deformities:
+- **True log-frequency X spacing** (`x_k ∝ log2(ratio_k * detune_k)`), **height = partial amplitude**, **opposing lean/crook = `K4 DETUNE`**.
+- **Seamless merged amorphous lobes:** Rather than separate pasted circles, asymmetrical bulging lumps / melted-wax burls are sculpted directly into the continuous tube silhouette with tapered fillets and subtle open skin-fold creases.
+- **Refinements being compared:** (A) Fused Calcite Lobes, (B) heavier drooping Melted-Wax Burls, (C) Eroded/notched jagged crater rims, and (D) `KA TWIST`–reactive lobe deformation & crater rim heat (ivory → amber → mint).
 
 #### 5. Remaining Open Questions for Future Implementation
-1. **Final `RIFTIA` tube visual:** Pick one of the 5 alien tube variants above (or hybridize, e.g. Split-Jaw crowns on Helix/X-Ray tubes).
-2. **Extra `ALGORITHM` (`KA`) role:** Bank selector (different xenharmonic worlds), detune flavor (static opposing shear vs. live *ombak* drift), or spectral harmonicity sub-mode?
-3. **Partial count vs. polyphony:** `16` partials × `4` voices vs. `20–24` partials × `3` voices?
+1. **`KA TWIST` feel:** Single continuous morph (`0%` Sine → `33%` Phase-Warp → `66%` Wavefold → `100%` Cross-FM) vs. stepped EnOsc-style Twist algorithm selector?
+2. **Crater rim style:** Smooth lopsided ovals (A/B/D) vs. jagged notched mineral rims (C), and should `KA TWIST` subtly sculpt lobe lumpiness & rim glow (D)?
+3. **Partial count vs. polyphony:** `16` partials × `4` voices vs. `16` partials × `3` voices with heavier per-partial Cross-FM + wavefold?
 
 ---
 
