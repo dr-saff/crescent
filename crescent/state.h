@@ -50,10 +50,11 @@ enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_SAMPLER, OSC_RINGS, OSC_RIFTIA,
        OSC_BODY_RAIN, OSC_PHYSICS_RAIN,
        N_OSC };
+#define OSC_RAINS OSC_BODY_RAIN
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG && algo <= OSC_PLAITS_SIX_OP_3; }
 static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRTUAL_ANALOG; }
 static inline int osc_is_rains(int algo) { return algo == OSC_BODY_RAIN || algo == OSC_PHYSICS_RAIN; }
-enum { RAINS_BODY_CRYSTAL, RAINS_BODY_GLASS, RAINS_BODY_WOOD, RAINS_BODY_METAL, RAINS_BODY_ICE, N_RAINS_BODY };
+enum { RAINS_BODY_ICE, RAINS_BODY_METAL, RAINS_BODY_CRYSTAL, RAINS_BODY_GLASS, RAINS_BODY_WOOD, N_RAINS_BODY };
 enum { RAINS_MODE_DRIZZLE, RAINS_MODE_CASCADE, RAINS_MODE_SHAKER, RAINS_MODE_GUSTS, RAINS_MODE_SWARM, N_RAINS_MODE };
 
 /* LFO_ASR: a free-running, self-looping ASR envelope used as an LFO shape (K1-4 remap to Attack/Sustain/

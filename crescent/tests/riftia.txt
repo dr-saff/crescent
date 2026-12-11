@@ -20,9 +20,9 @@ turn K3 30
 turn K4 15
 wait 30
 
-# Select RIFTIA on SEL: from default PLAITY (fam 0), PRESET 2 (peek + step 1) -> RIFTIA (OSC_RIFTIA = 26)
+# Select RIFTIA on SEL: from default PLAITY (fam 0), PRESET 3 (peek + 2 steps across RAINS) -> RIFTIA (OSC_RIFTIA = 26)
 tap SEL
-turn PRESET 2
+turn PRESET 3
 wait 1100
 expect osc_algo 26
 expect riftia_twist 30
