@@ -123,7 +123,7 @@ static inline float envelope_adsr_shape(float t, float shape01)
 
 /* Fast stage-curve evaluator: linear shape needs zero transcendentals; nonlinear shapes evaluate t^shape_p
  * every 8 samples (0.18 ms) and interpolate linearly in between, cutting fm_powf cost by 8x. */
-static inline float envelope_adsr_eval_shape(envelope_adsr_t *e, float inc)
+static __attribute__((noinline)) float envelope_adsr_eval_shape(envelope_adsr_t *e, float inc)
 {
     if (e->shape_linear) return e->t;
     if (e->sh_rem == 0u) {

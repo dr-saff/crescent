@@ -109,7 +109,7 @@ static inline float sampler_read_raw(const uint8_t *bank, const sampler_zone_t *
 }
 
 /* 4-point Hermite cubic interpolation at fractional frame position `pos` */
-static inline float sampler_read_cubic(const uint8_t *bank, const sampler_zone_t *z, float pos)
+static __attribute__((noinline)) float sampler_read_cubic(const uint8_t *bank, const sampler_zone_t *z, float pos)
 {
     uint32_t n = z->num_frames;
     uint32_t i1;
