@@ -47,7 +47,7 @@ enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_SPEECH, OSC_PLAITS_VIRTUAL_ANALOG_VCF, OSC_PLAITS_PHASE_DISTORTION,
        OSC_PLAITS_WAVE_TERRAIN, OSC_PLAITS_STRING_MACHINE, OSC_PLAITS_CHIPTUNE,
        OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
-       OSC_SAMPLER, OSC_RINGS,
+       OSC_SAMPLER, OSC_RINGS, OSC_RIFTIA,
        N_OSC };
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG && algo <= OSC_PLAITS_SIX_OP_3; }
 static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRTUAL_ANALOG; }
@@ -396,8 +396,10 @@ typedef struct {
      * Also fits in existing tail padding so sizeof(patch_t) is unchanged. */
     uint8_t env_legato;
     /* Default/template preset slot loaded by PRESETS K4 NEW on empty slots (0 = 00 INIT PATCH, 1..64 = user slot).
-     * Fits in the 4th byte of existing tail padding so sizeof(patch_t) is unchanged. */
+     * Fits in existing tail padding alongside riftia_twist. */
     uint8_t default_preset_slot;
+    /* OSC_RIFTIA ALGORITHM (KA) TWIST: 0..100 (0%..100% 4ms EnOsc-inspired Phase-Warp -> Cross-FM -> Fold). */
+    uint8_t riftia_twist;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

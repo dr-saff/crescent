@@ -825,7 +825,7 @@ extern "C" void cloudy_fx_process(void *workspace, const cloudy_params_t *p, flo
   cloudy_fx_process_block(workspace, p, &in, out_l, out_r, 1u);
 }
 
-extern "C" void cloudy_fx_process_block(void *workspace, const cloudy_params_t *p, const float *in,
+extern "C" CW_MINSIZE void cloudy_fx_process_block(void *workspace, const cloudy_params_t *p, const float *in,
                                         float *out_l, float *out_r, uint32_t n) {
   void *base = reinterpret_cast<void *>(align8(reinterpret_cast<uintptr_t>(workspace)));
   const CloudyHeader *hdr = static_cast<const CloudyHeader *>(base);

@@ -2773,3 +2773,213 @@ static void draw_plaity_viz(int algo)
     p.t = pv_anim_t; p.hit = pv_hit_env; p.age = pv_note_age; p.note = pv_last_note; p.atk = pv_last_attacks;
     if (eng >= 0 && eng < 24) TBL[eng](&p);
 }
+
+/* RIFTIA: Dark 3D sculptural Melted-Wax Burl hydrothermal tube colony.
+ * - True log-frequency X spacing from voice_riftia_spectrum() (1:1 with DSP).
+ * - Pitch-black 3D occlusion with chiaroscuro rim lighting (ivory/amber lit left, dim shadow right),
+ *   seamless drooping amorphous burls (zero pasted circles), and high negative-space contrast so active
+ *   tubes stand out individually rather than forming a solid wall.
+ * - Roots pinned rigidly to the seabed while stalks bend fluidly in deep-sea current, escalating into
+ *   chaotic multi-frequency opposing eddies as K4 DETUNE increases. */
+static PV_NOINLINE float pv_riftia_lobe(float f, float c, float w, float skew)
+{
+    float d = f - c;
+    float sw = d < 0.0f ? w * (1.0f + skew) : w * (1.0f - skew * 0.55f);
+    float z = d / (sw > 0.03f ? sw : 0.03f);
+    float z2 = z * z;
+    return 1.0f / (1.0f + z2 * (1.0f + 0.85f * z2));
+}
+
+static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float bumps, float twist, float t, float hit)
+{
+    static const int8_t DET_DIR[16] = {
+        0, -85, 92, -64, 100, -95, 72, -58, 88, -100, 68, -82, 96, -74, 84, -90
+    };
+    float ratios[16], amps[16], xs[16];
+    uint8_t ord[16];
+    int i, j;
+    const int32_t base_y = 143;
+
+    voice_riftia_spectrum(k1, k2, k3, k4, bumps, ratios, amps);
+
+    /* Subtle dark seabed vent contour + sediment dashes */
+    {
+        int32_t px = 0, py = 143;
+        for (i = 0; i <= 240; i += 8) {
+            int32_t sy = 142 + pv_irnd(pv_sin((float)i * 0.011f) * 2.2f + pv_cos((float)i * 0.025f) * 1.1f);
+            if (i > 0) pv_line(px, py, i, sy, PV_L);
+            px = i; py = sy;
+        }
+        for (i = 10; i < 230; i += 20)
+            pv_line(i, 148 + (i & 1), i + 7, 148 + (i & 1), PV_FILL);
+    }
+
+    for (i = 0; i < 16; i++) {
+        float lr = fm_log2f(ratios[i] > 0.8f ? ratios[i] : 0.8f) * (1.0f / 4.05f);
+        xs[i] = 12.0f + fm_clampf(lr, 0.0f, 1.0f) * 216.0f;
+        ord[i] = (uint8_t)i;
+    }
+    /* Back-to-front painter's sort: dormant buds & dimmer tubes first, tallest foreground tubes occlude cleanly */
+    for (i = 1; i < 16; i++) {
+        uint8_t key = ord[i];
+        float kv = amps[key] + (float)((key * 7) & 15) * 0.008f;
+        j = i - 1;
+        while (j >= 0 && (amps[ord[j]] + (float)((ord[j] * 7) & 15) * 0.008f) > kv) {
+            ord[j + 1] = ord[j];
+            j--;
+        }
+        ord[j + 1] = key;
+    }
+
+    for (i = 0; i < 16; i++) {
+        int idx = ord[i];
+        float a = amps[idx];
+        /* High visual contrast: quiet partials stay small dormant buds so active tubes stand out individually */
+        float vis_a = a * a * (0.45f + 0.55f * a);
+        float h = 6.0f + vis_a * 108.0f + hit * a * 4.5f;
+        int32_t top_y = base_y - pv_irnd(h);
+        int32_t y, step_y;
+        float x0 = xs[idx];
+        float det_s = (float)DET_DIR[idx] * 0.01f;
+        float h1 = pv_hash(idx * 17 + 3);
+        float h2 = pv_hash(idx * 31 + 7);
+        float h3 = pv_hash(idx * 47 + 11);
+        float lobe1_f = 0.25f + h1 * 0.34f;
+        float lobe2_f = 0.56f + h2 * 0.26f;
+        float side1 = (h3 > 0.5f) ? 1.0f : -1.0f;
+        float crook_s = ((idx & 1) ? -1.0f : 1.0f) * (0.6f + h1 * 0.7f);
+        float h_sc = fm_clampf(h * (1.0f / 75.0f), 0.12f, 1.35f);
+        /* Fluid underwater current + chaotic multi-frequency opposing eddies scaling aggressively with K4 DETUNE! */
+        float calm_sway = pv_sin(pv_frac(t * 0.16f + x0 * 0.0045f) * 6.2831853f) * (7.5f + 5.0f * vis_a) * h_sc;
+        float chaos_w1  = pv_sin(pv_frac(t * (0.29f + (float)idx * 0.071f) + h1) * 6.2831853f);
+        float chaos_w2  = pv_sin(pv_frac(t * (0.53f + (float)idx * 0.113f) + h2) * 6.2831853f);
+        float chaos_mid = pv_sin(pv_frac(t * (0.41f + (float)idx * 0.089f) + h3) * 6.2831853f);
+        float det_lean  = det_s * k4 * (12.0f + 9.0f * vis_a) * h_sc;
+        float det_chaos = k4 * (0.35f + 0.65f * k4) * (chaos_w1 * 12.0f + chaos_w2 * 7.5f) * h_sc;
+        float total_tip = calm_sway + det_lean + det_chaos;
+        float mid_whip  = (chaos_mid * k4 * 8.5f + crook_s * (2.2f + k4 * 2.0f)) * h_sc;
+        float deform    = 0.85f + 0.55f * twist;
+
+        uint16_t c_lit, c_shd, c_crs, c_rim;
+        int32_t prev_xl = 0, prev_xr = 0, prev_y = base_y;
+        int32_t fold1_y = base_y - pv_irnd(h * lobe1_f);
+        int32_t fold2_y = base_y - pv_irnd(h * lobe2_f);
+        int32_t f1_xl = 0, f1_xr = 0, f2_xl = 0, f2_xr = 0;
+
+        if (top_y < 21) top_y = 21; /* clear top-right RIFTIA title bar */
+        if (a < 0.24f) {
+            c_lit = PV_D; c_shd = PV_L; c_crs = PV_FILL; c_rim = PV_D;
+        } else if (a > 0.64f) {
+            c_lit = PV_W_C; c_shd = PV_GR; c_crs = PV_L;
+            c_rim = twist > 0.68f ? PV_G : (twist > 0.32f ? PV_Y : PV_W_C);
+        } else {
+            c_lit = PV_Y; c_shd = PV_YD; c_crs = PV_YF; c_rim = PV_Y;
+        }
+
+        step_y = (h > 36.0f) ? 2 : 1;
+        for (y = base_y; y >= top_y; y -= step_y) {
+            float f = (float)(base_y - y) / (float)(base_y - top_y > 0 ? base_y - top_y : 1);
+            if (f > 1.0f) f = 1.0f;
+            /* Root is strictly fixed at f = 0 (dx == 0)! Cantilever f^2 bend + mid-shaft organic crook/whip */
+            float cx = x0 + total_tip * f * f + mid_whip * f * (1.0f - f) * 2.2f;
+            /* Slimmer individual stalk + root flare + prominent drooping melted-wax burls */
+            float rflare = (f < 0.18f) ? (1.0f - f * (1.0f / 0.18f)) * (1.3f + vis_a * 1.3f) : 0.0f;
+            float bw = pv_lerp(2.2f + vis_a * 1.5f, 1.5f + vis_a * 1.1f, f) + rflare;
+            /* Melted-wax drooping blisters (skew > 0 -> steeper upper shoulder, sagging drooping belly!) */
+            float b1 = pv_riftia_lobe(f, lobe1_f, 0.11f, 0.62f) * (2.6f + vis_a * 3.8f) * deform;
+            float b2 = pv_riftia_lobe(f, lobe2_f, 0.095f, 0.45f) * (1.8f + vis_a * 2.7f) * deform;
+            float wL = bw + (side1 > 0.0f ? b1 : b2 * 0.85f);
+            float wR = bw + (side1 < 0.0f ? b1 : b2 * 0.85f);
+            int32_t xl = pv_irnd(cx - wL);
+            int32_t xr = pv_irnd(cx + wR);
+            if (xr <= xl) xr = xl + 1;
+
+            /* Pitch-black solid 3D occlusion band (masks all rear tubes cleanly) */
+            pv_rect(xl, y - step_y + 1, xr - xl + 1, step_y, PV_BG);
+
+            if (y < base_y) {
+                pv_line(prev_xr, prev_y, xr, y, c_shd);
+                pv_line(prev_xl, prev_y, xl, y, c_lit);
+            }
+            if (y <= fold1_y && prev_y >= fold1_y) { f1_xl = xl; f1_xr = xr; }
+            if (y <= fold2_y && prev_y >= fold2_y) { f2_xl = xl; f2_xr = xr; }
+            prev_xl = xl; prev_xr = xr; prev_y = y;
+            if (y == top_y) break;
+            if (y - step_y < top_y) step_y = y - top_y;
+        }
+
+        /* Delicate open crescent skin-fold crease inside the biggest drooping burls (no closed circles!) */
+        if (vis_a > 0.22f && f1_xr > f1_xl + 4) {
+            int32_t w = f1_xr - f1_xl;
+            if (side1 > 0.0f) {
+                int32_t fx = f1_xl + (w * 38) / 100;
+                pv_line(fx, fold1_y - 3, fx + 1, fold1_y + 1, c_crs);
+                pv_line(fx + 1, fold1_y + 1, fx - 1, fold1_y + 4, c_crs);
+            } else {
+                int32_t fx = f1_xr - (w * 38) / 100;
+                pv_line(fx, fold1_y - 3, fx - 1, fold1_y + 1, c_crs);
+                pv_line(fx - 1, fold1_y + 1, fx + 1, fold1_y + 4, c_crs);
+            }
+        }
+        if (vis_a > 0.48f && f2_xr > f2_xl + 4) {
+            int32_t w = f2_xr - f2_xl;
+            int32_t fx = side1 > 0.0f ? (f2_xr - (w * 36) / 100) : (f2_xl + (w * 36) / 100);
+            pv_line(fx, fold2_y - 2, fx, fold2_y + 3, c_crs);
+        }
+
+        /* Dark-filled lopsided rimmed crater mouth at apex */
+        {
+            int32_t mx = (prev_xl + prev_xr) / 2;
+            int32_t mr = (prev_xr - prev_xl) / 2;
+            if (mr < 2) mr = 2;
+            pv_rect(mx - mr + 1, top_y - 1, mr * 2 - 1, 3, PV_BG);
+            pv_line(mx - mr, top_y, mx - mr + 2, top_y - 2, c_rim);
+            pv_line(mx - mr + 2, top_y - 2, mx + mr - 2, top_y - 2, c_rim);
+            pv_line(mx + mr - 2, top_y - 2, mx + mr, top_y, c_rim);
+            pv_line(mx - mr, top_y, mx - mr + 2, top_y + 2, c_shd);
+            pv_line(mx - mr + 2, top_y + 2, mx + mr - 2, top_y + 2, c_shd);
+            pv_line(mx + mr - 2, top_y + 2, mx + mr, top_y, c_shd);
+            /* Sparse quiet mineral specks drifting above tallest active craters */
+            if (vis_a > 0.45f) {
+                uint16_t sp_c = twist > 0.68f ? PV_G : PV_Y;
+                int k;
+                for (k = 0; k < 2; k++) {
+                    int32_t dy = 4 + (int32_t)(pv_frac(t * 0.22f + h1 + (float)k * 0.5f) * 12.0f);
+                    int32_t dx = pv_irnd(pv_sin(pv_frac(t * 0.25f + h2 + (float)k * 0.37f) * 6.2831853f) * 2.5f);
+                    if (top_y - dy >= 16) pv_pset(mx + dx, top_y - dy, sp_c);
+                }
+            }
+        }
+    }
+}
+
+static void draw_riftia_viz(float eff_bumps, float eff_twist)
+{
+    float k[4], env = 0.0f;
+    uint32_t now = plat_ms();
+    float dt = pv_last_ms ? (float)(now - pv_last_ms) * 0.001f : (1.0f / 30.0f);
+    int i;
+    pv_last_ms = now;
+    if (dt > 0.25f) dt = 0.25f;
+    pv_anim_t += dt;
+    if (pv_anim_t > 10000.0f) pv_anim_t -= 10000.0f;
+    if (voice_attacks != pv_last_attacks) {
+        pv_last_attacks = voice_attacks;
+        pv_hit_env = 1.0f;
+    }
+    for (i = 0; i < POLY; i++) {
+        if (voices[i].note != NOTE_NONE) {
+            float e = (patch.env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
+            if (e > env) env = e;
+        }
+    }
+    if (env > pv_hit_env) pv_hit_env = env;
+    else pv_hit_env *= fm_exp2f(-4.1f * dt);
+    if (pv_hit_env < 0.005f) pv_hit_env = 0.0f;
+    sel_osc_k_now(k);
+    for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
+    sel_preview_dirty = 0;
+    sel_prev_at = now;
+    pv_riftia(k[0], k[1], k[2], k[3], eff_bumps, eff_twist, pv_anim_t, pv_hit_env);
+}
+

@@ -60,6 +60,10 @@ void voice_sampler_resolve(const uint8_t *bank, const sampler_zone_t *z,
 void voice_sampler_preview(const uint8_t *bank, uint8_t inst,
                            float k0, float k1, float k2, float k3,
                            float *out, int n);
+void voice_riftia_preview(float k0, float k1, float k2, float k3,
+                          float bumps, float twist, float *out, int n);
+void voice_riftia_spectrum(float k0, float k1, float k2, float k3, float bumps,
+                           float out_ratio[16], float out_amp[16]);
 
 /* Shared ADSR / GATE filter-cutoff modulation formula used by both voice.c and EDIT's live curve. */
 static inline float voice_filter_cutoff_hz(uint8_t env_mode, float base_cutoff, float eff_env_amt,
