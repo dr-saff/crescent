@@ -508,6 +508,20 @@ button.rec-btn.recording .rec-dot {
   font-size: 11px;
   max-width: 240px;
 }
+.perf-audio-note {
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding: 7px 10px;
+  border-radius: 5px;
+  background: rgba(255, 184, 0, 0.08);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  color: var(--yellow);
+}
+.perf-audio-note.err {
+  background: rgba(255, 92, 92, 0.09);
+  border-color: rgba(255, 92, 92, 0.45);
+  color: #ff9a9a;
+}
 .perf-stats {
   display: flex;
   align-items: center;
@@ -773,6 +787,7 @@ button.rec-btn.recording .rec-dot {
             <select id="selAudioDev" class="perf-select" style="display:none" title="Audio input device"></select>
             <button id="btnLoadPerf" class="sm">Load .crescent-perf.json</button>
           </div>
+          <div id="perfAudioNote" class="perf-audio-note" style="display:none"></div>
           <div class="perf-stats">
             <span><span id="perfTimer" class="perf-timer">00:00.0</span> &middot; <span id="perfCounts">Idle — connect FM-1 and click Record Performance</span></span>
             <span class="vu-wrap" id="vuWrap" style="display:none"><span>AUDIO</span><span class="vu-bar"><span id="vuFill" class="vu-fill"></span></span></span>
@@ -2392,21 +2407,46 @@ class UsbAudioRecorder {
     this.left = [];
     this.right = [];
     this.sampleRate = 44100;
+    this.armed = false;
   }
   async start(deviceId) {
-    const constraints = {
-      audio: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-        channelCount: 2,
-        sampleRate: 44100,
-      },
+    const rawBase = {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
     };
-    this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const attempts = [];
+    if (deviceId) {
+      attempts.push({ audio: { ...rawBase, deviceId: { exact: deviceId }, channelCount: { ideal: 2 }, sampleRate: { ideal: 44100 } } });
+      attempts.push({ audio: { ...rawBase, deviceId: { ideal: deviceId } } });
+    }
+    attempts.push({ audio: { ...rawBase, channelCount: { ideal: 2 }, sampleRate: { ideal: 44100 } } });
+    attempts.push({ audio: rawBase });
+    attempts.push({ audio: true });
+
+    let lastErr = null;
+    for (const c of attempts) {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia(c);
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError" || e.name === "SecurityError")) {
+          throw e;
+        }
+      }
+    }
+    if (!this.stream) throw lastErr || new Error("Could not open audio input");
+
     const AC = window.AudioContext || window.webkitAudioContext;
-    this.ctx = new AC({ sampleRate: 44100 });
+    try {
+      this.ctx = new AC({ sampleRate: 44100 });
+    } catch (_) {
+      this.ctx = new AC();
+    }
+    if (this.ctx.state === "suspended") {
+      try { await this.ctx.resume(); } catch (_) {}
+    }
     this.sampleRate = this.ctx.sampleRate;
     this.src = this.ctx.createMediaStreamSource(this.stream);
     this.proc = this.ctx.createScriptProcessor(4096, 2, 2);
@@ -2414,11 +2454,14 @@ class UsbAudioRecorder {
     this.gain.gain.value = 0; // silent monitor so browser doesn't double-echo FM-1 audio
     this.left = [];
     this.right = [];
+    this.armed = false;
     this.proc.onaudioprocess = (e) => {
       const ch0 = e.inputBuffer.getChannelData(0);
       const ch1 = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : ch0;
-      this.left.push(new Float32Array(ch0));
-      this.right.push(new Float32Array(ch1));
+      if (this.armed) {
+        this.left.push(new Float32Array(ch0));
+        this.right.push(new Float32Array(ch1));
+      }
       if (this.onLevel) {
         let pk = 0;
         for (let i = 0; i < ch0.length; i += 8) {
@@ -2432,7 +2475,13 @@ class UsbAudioRecorder {
     this.proc.connect(this.gain);
     this.gain.connect(this.ctx.destination);
   }
+  arm() {
+    this.left = [];
+    this.right = [];
+    this.armed = true;
+  }
   async stop() {
+    this.armed = false;
     if (this.proc) { this.proc.onaudioprocess = null; this.proc.disconnect(); }
     if (this.src) this.src.disconnect();
     if (this.gain) this.gain.disconnect();
@@ -2443,39 +2492,159 @@ class UsbAudioRecorder {
   }
 }
 
-async function populateAudioDevices() {
+let audioPermUnlocked = false;
+
+function setPerfAudioNote(msg, isErr = false) {
+  const el = $("perfAudioNote");
+  if (!el) return;
+  if (!msg) {
+    el.style.display = "none";
+    el.textContent = "";
+    el.classList.remove("err");
+    return;
+  }
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+  el.style.display = "";
+}
+
+function describeAudioError(e) {
+  const name = (e && e.name) ? e.name : "Error";
+  const detail = (e && e.message) ? `: ${e.message}` : "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+    return `Microphone / USB audio permission blocked (${name}). Allow Microphone access in your browser's site settings (lock/tune icon in the address bar) and OS privacy settings, then tick again.`;
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return `No audio input device detected (${name}). Plug in Crescent FM-1 over USB (or connect a mic/interface) and try again.`;
+  }
+  if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") {
+    return `Default audio input could not be opened (${name}${detail}) — it may be busy in another app or need a different device selected below.`;
+  }
+  return `Audio input error (${name}${detail}).`;
+}
+
+async function fillAudioDeviceSelect() {
   const sel = $("selAudioDev");
-  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
-  try {
-    // Request permission briefly if labels are hidden so CRESCENT FM-1 is discoverable
-    let devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
-    if (devs.length && !devs.some(d => d.label)) {
-      const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
-      tmp.getTracks().forEach(t => t.stop());
-      devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
-    }
-    sel.innerHTML = "";
-    let pickId = "";
-    for (const d of devs) {
-      const opt = document.createElement("option");
-      opt.value = d.deviceId;
-      opt.textContent = d.label || `Audio Input (${d.deviceId.slice(0, 6)})`;
-      if (/crescent|fm-1|fm1/i.test(opt.textContent)) pickId = d.deviceId;
-      sel.appendChild(opt);
-    }
-    if (pickId) sel.value = pickId;
-  } catch (e) {
-    setStatus("Audio input permission denied — MIDI performance capture still works without audio.", "err");
+  const prevVal = sel.value;
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+  sel.innerHTML = "";
+  let pickId = "";
+  let hasPrev = false;
+  for (let i = 0; i < devs.length; i++) {
+    const d = devs[i];
+    const opt = document.createElement("option");
+    opt.value = d.deviceId;
+    opt.textContent = d.label || `Audio Input ${i + 1}${d.deviceId ? ` (${d.deviceId.slice(0, 6)})` : ""}`;
+    if (d.deviceId && d.deviceId === prevVal) hasPrev = true;
+    if (/crescent|fm-1|fm1/i.test(opt.textContent)) pickId = d.deviceId;
+    sel.appendChild(opt);
+  }
+  if (pickId && !hasPrev) sel.value = pickId;
+  else if (hasPrev) sel.value = prevVal;
+  return devs;
+}
+
+async function populateAudioDevices(requestPermission = true) {
+  const sel = $("selAudioDev");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const msg = window.isSecureContext
+      ? "This browser does not support Web Audio input recording (navigator.mediaDevices.getUserMedia unavailable)."
+      : "USB Audio recording requires HTTPS (or localhost). Open the Preset Manager over HTTPS to record audio.";
+    setPerfAudioNote(msg, true);
+    setStatus(msg, "err");
     $("chkCapAudio").checked = false;
     sel.style.display = "none";
+    return;
+  }
+
+  let probeErr = null;
+  if (requestPermission && !audioPermUnlocked) {
+    // Request permission immediately inside the click gesture using raw (non-APM) audio first so
+    // UAC1 44.1 kHz stereo interfaces like CRESCENT FM-1 don't trip WebRTC echo-cancellation errors.
+    const probeAttempts = [
+      { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+      { audio: true },
+    ];
+    let tmp = null;
+    for (const c of probeAttempts) {
+      try {
+        tmp = await navigator.mediaDevices.getUserMedia(c);
+        probeErr = null;
+        break;
+      } catch (e) {
+        probeErr = e;
+        if (e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError" || e.name === "SecurityError")) {
+          break;
+        }
+      }
+    }
+    if (tmp) {
+      tmp.getTracks().forEach(t => t.stop());
+      audioPermUnlocked = true;
+    }
+  }
+
+  // Always enumerate devices (even if the default input threw NotReadableError/AbortError)
+  let devs = [];
+  try {
+    if (navigator.mediaDevices.enumerateDevices) {
+      devs = await fillAudioDeviceSelect();
+    }
+  } catch (e) {
+    if (!probeErr) probeErr = e;
+  }
+
+  if (probeErr) {
+    const msg = describeAudioError(probeErr);
+    setPerfAudioNote(msg, true);
+    setStatus(msg, "err");
+    // Only uncheck on hard permission/not-found failures; on NotReadableError keep checked if devices exist so user can pick CRESCENT FM-1
+    const recoverable = (probeErr.name === "NotReadableError" || probeErr.name === "TrackStartError" || probeErr.name === "AbortError") && devs.length > 0;
+    if (!recoverable) {
+      $("chkCapAudio").checked = false;
+      sel.style.display = "none";
+      return;
+    }
+    sel.style.display = "";
+    return;
+  }
+
+  if (devs.length === 0) {
+    const msg = "No audio input devices reported by the browser. Plug in Crescent FM-1 via USB and toggle again.";
+    setPerfAudioNote(msg, false);
+    sel.style.display = "none";
+  } else {
+    sel.style.display = "";
+    const chosen = sel.options[sel.selectedIndex]?.textContent || "Default input";
+    const foundFm1 = /crescent|fm-1|fm1/i.test(chosen);
+    setPerfAudioNote(foundFm1 ? `USB Audio ready: ${chosen}` : `Audio input: ${chosen} (pick CRESCENT FM-1 if listed)`, false);
   }
 }
 
 $("chkCapAudio").onchange = async () => {
   const on = $("chkCapAudio").checked;
-  $("selAudioDev").style.display = on ? "" : "none";
-  if (on) await populateAudioDevices();
+  if (!on) {
+    $("selAudioDev").style.display = "none";
+    setPerfAudioNote("");
+    return;
+  }
+  await populateAudioDevices(true);
 };
+
+$("selAudioDev").onchange = () => {
+  const sel = $("selAudioDev");
+  const chosen = sel.options[sel.selectedIndex]?.textContent || "Default input";
+  const foundFm1 = /crescent|fm-1|fm1/i.test(chosen);
+  setPerfAudioNote(foundFm1 ? `USB Audio ready: ${chosen}` : `Audio input: ${chosen}`, false);
+};
+
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener("devicechange", () => {
+    if ($("chkCapAudio").checked && !perfCap.recording) {
+      populateAudioDevices(false);
+    }
+  });
+}
 
 function updatePerfStatsUI() {
   const c = perfCap.counts;
@@ -2548,6 +2717,7 @@ midi.onPerfBatch = (buf) => {
 
 async function startPerformanceCapture() {
   if (!midi.connected || perfCap.recording) return;
+  let audioRec = null;
   try {
     state.busy = true; updateControls();
     setStatus("Snapshotting FM-1 full patch, globals & sequencer pattern...", "busy");
@@ -2557,24 +2727,26 @@ async function startPerformanceCapture() {
     perfCap.audioBlob = null;
     $("perfAudioWrap").style.display = "none";
 
-    // 1. Read full live TLV WITH globals (0xFD) + sparse step sequencer pattern
-    const full = await midi.getSlot(0xFD);
-    const seqSteps = await midi.capGetSeq();
-
-    // 2. Optionally open USB Audio recorder BEFORE CAP_START so t=0 aligns cleanly
-    let audioRec = null;
+    // 1. Open USB Audio input immediately inside the click gesture (avoids mobile/desktop AudioContext
+    //    auto-suspend), but keep it unarmed until CAP_START resolves so t=0 aligns cleanly.
     if ($("chkCapAudio").checked) {
       $("vuWrap").style.display = "inline-flex";
       audioRec = new UsbAudioRecorder((pk) => {
         $("vuFill").style.width = Math.min(100, Math.round(Math.pow(pk, 0.55) * 100)) + "%";
       });
       await audioRec.start($("selAudioDev").value || undefined);
+      perfCap.audioRec = audioRec;
     } else {
       $("vuWrap").style.display = "none";
     }
 
+    // 2. Read full live TLV WITH globals (0xFD) + sparse step sequencer pattern
+    const full = await midi.getSlot(0xFD);
+    const seqSteps = await midi.capGetSeq();
+
     // 3. Arm firmware capture stream & snapshot context (screen, octave, RNG seeds, held notes)
     const ctx = await midi.capStart();
+    if (audioRec) audioRec.arm();
 
     perfCap.recording = true;
     perfCap.startedAtMs = performance.now();
@@ -2595,9 +2767,12 @@ async function startPerformanceCapture() {
     perfCap.timerId = setInterval(updatePerfStatsUI, 100);
     setStatus(`Recording performance from ${midi.portName}${audioRec ? " + USB Audio" : ""}... Play FM-1 and click Stop Capture when done.`, "busy");
   } catch (e) {
-    if (perfCap.audioRec) { try { await perfCap.audioRec.stop(); } catch (_) {} perfCap.audioRec = null; }
+    if (audioRec) { try { await audioRec.stop(); } catch (_) {} }
+    perfCap.audioRec = null;
     $("vuWrap").style.display = "none";
-    setStatus("Capture start failed: " + e.message, "err");
+    const msg = "Capture start failed: " + (e && e.name ? describeAudioError(e) : e.message);
+    setPerfAudioNote(msg, true);
+    setStatus(msg, "err");
   } finally {
     state.busy = false;
     updatePerfStatsUI();
