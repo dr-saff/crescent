@@ -104,17 +104,17 @@ static const uint16_t RAINS_RATIOS[RAINS_N_BODIES][8] = {
 static const uint16_t RAINS_OV_RATIO[RAINS_N_BODIES] = {
     504, /* 0 ICE:     1.97x brittle frost overtone */
     706, /* 1 METAL:   2.76x clangorous FM modulator */
-    768, /* 2 CRYSTAL: 3.00x pure twelfth shimmer bloom */
+    512, /* 2 CRYSTAL: 2.00x pure octave shimmer bloom (no phantom 5th!) */
     660, /* 3 GLASS:   2.58x wineglass rim partial */
     640  /* 4 WOOD:    2.50x fast-damping woody overtone */
 };
 
-/* Register pitch multiplier per material (Q8.8): ICE high, WOOD -1 octave dark */
+/* Register pitch multiplier per material (Q8.8, strictly octaves of root!): ICE +1 oct, WOOD -1 oct */
 static const uint16_t RAINS_REG_MUL[RAINS_N_BODIES] = {
-    416, /* 0 ICE:     1.625x high frost glints */
-    256, /* 1 METAL:   1.00x */
-    320, /* 2 CRYSTAL: 1.25x sparkling upper mid */
-    256, /* 3 GLASS:   1.00x */
+    512, /* 0 ICE:     2.00x (+1 octave crisp frost) */
+    256, /* 1 METAL:   1.00x (root) */
+    256, /* 2 CRYSTAL: 1.00x (root) */
+    256, /* 3 GLASS:   1.00x (root) */
     128  /* 4 WOOD:    0.50x (-1 octave deep dark woody!) */
 };
 
@@ -212,7 +212,8 @@ static RAINS_MINSIZE void rains_spawn_drop(osc_rains_t *s, float f0, float inv_s
     float chaos = 1.0f - ti;
     float shatter = fm_clampf((0.55f - ti) * (1.0f / 0.55f), 0.0f, 1.0f);
     float ri = fm_clampf(decay_base + (r_b - 0.5f) * 0.85f * spread, 0.01f, 1.0f);
-    float u = fm_clampf(u_bias + (r_c - 0.5f) * (0.18f + 0.80f * spread), 0.03f, 0.97f);
+    float u = fm_clampf(0.5f + (u_bias - 0.5f) * spread + (r_c - 0.5f) * (0.12f + 0.86f * spread), 0.03f, 0.97f);
+    float pitch_u = fm_clampf(r_c + (u_bias - 0.5f) * 0.65f, 0.0f, 1.0f);
     int slot = -1, i, mode_idx;
     rains_drop_t *d;
     float ratio, ov_rat, freq, freq2, tau_s, ov_tau, vel, fold_drv;
@@ -231,13 +232,14 @@ static RAINS_MINSIZE void rains_spawn_drop(osc_rains_t *s, float f0, float inv_s
     }
     d = &s->drops[slot < 0 ? 0 : slot];
 
-    mode_idx = (int)(u * 7.99f);
+    /* Pitch mode: strictly root (mode 0 = 1.0x) at SPREAD=0%, expanding across modes 0..7 as SPREAD rises */
+    mode_idx = (int)(pitch_u * spread * 7.99f);
     if (mode_idx < 0) mode_idx = 0;
     if (mode_idx > 7) mode_idx = 7;
     ratio = rains_q8_lerp(RAINS_RATIOS[b0][mode_idx], RAINS_RATIOS[b0 + 1][mode_idx], bm)
           * rains_q8_lerp(RAINS_REG_MUL[b0], RAINS_REG_MUL[b0 + 1], bm);
     ov_rat = rains_q8_lerp(RAINS_OV_RATIO[b0], RAINS_OV_RATIO[b0 + 1], bm);
-    ratio *= 1.0f + (r_d - 0.5f) * (0.010f + (0.045f + 0.035f * (w[1] + w[0]) + 0.16f * shatter) * spread);
+    ratio *= 1.0f + (r_d - 0.5f) * (0.004f + (0.045f + 0.035f * (w[1] + w[0]) + 0.16f * shatter) * spread);
 
     freq = fm_clampf(f0 * ratio, 55.0f, 13500.0f);
 
