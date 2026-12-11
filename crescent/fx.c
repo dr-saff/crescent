@@ -352,7 +352,7 @@ static int16_t fx_pp_sat(float x)
     x = x * (27.0f + x * x) / (27.0f + 9.0f * x * x); /* tanh, near enough */
     return (int16_t)(x * 32767.0f);
 }
-static FX_NOINLINE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
+static FX_NOINLINE FX_MINSIZE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
                         float dry_l, float dry_r, float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     int16_t *bl = s->mem.grain_buf, *br = s->mem.grain_buf + FX_PP_LEN;
@@ -471,7 +471,7 @@ static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, 
     p->c_hp = chp;
     p->out_g = (1.25f + dark_comp + chp * 1.6f) / (1.0f + 1.35f * drv * drv);
 }
-static FX_NOINLINE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *p, float mix, float dry_l, float dry_r,
+static FX_NOINLINE FX_MINSIZE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *p, float mix, float dry_l, float dry_r,
                           float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     float wear = p->wear, c_lp = p->c_lp, c_hp = p->c_hp;
@@ -580,7 +580,7 @@ static inline float fx_rm_ch(float in, float ph, float wave)
         return ideal + (diode_v - ideal) * w;
     }
 }
-static FX_NOINLINE void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
+static FX_NOINLINE FX_MINSIZE void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
                         float dry_l, float dry_r, float *l_out, float *r_out, float *wet_aud)
 {
     float ph_l = s->rm_phase;
@@ -891,7 +891,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_prep(fx_prep_t *pr, uint8_t fx_algo, 
     }
 }
 
-static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_dist, int8_t pitch_i,
+static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_dist, int8_t pitch_i,
                                   uint8_t fx_freeze, const float base_k[4], float base_mix, float base_width,
                                   float tempo_bpm, float track_hz, float track_note,
                                   float *buf_l, float *buf_r, int mono_in,
@@ -1138,7 +1138,7 @@ static void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint8_t base_di
     }
 }
 
-void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, float *out_l,
+FX_MINSIZE void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry_and_r, float *out_l,
                       const float *lfo, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest, uint32_t n)
 {
     uint8_t fx1_algo = p_in->fx_algo < N_FX ? p_in->fx_algo : FX_GRAIN_CLOUD;

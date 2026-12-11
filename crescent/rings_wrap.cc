@@ -291,7 +291,7 @@ extern "C" RW_MINSIZE void rings_voice_set_params(void *storage, float structure
     v->position = clamp01(position);
 }
 
-extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
+extern "C" RW_MINSIZE void rings_voice_render(void *storage, float *out, uint32_t n)
 {
     RingsVoice *v = static_cast<RingsVoice *>(storage);
     float exc[RINGS_RENDER_BLOCK];
@@ -396,7 +396,7 @@ extern "C" RW_MINSIZE void rings_fx_init(void *workspace, size_t workspace_bytes
     fx_init_model(fx, model);
 }
 
-extern "C" void rings_fx_process_block(void *workspace, const rings_fx_params_t *p,
+extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_fx_params_t *p,
                                        const float *in, float *out_l, float *out_r, uint32_t n)
 {
     RingsFx *fx = static_cast<RingsFx *>(workspace);

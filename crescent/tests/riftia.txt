@@ -1,0 +1,101 @@
+# OSC_RIFTIA (26): 16-partial non-Western / dissonant additive & 4ms Ensemble Oscillator-inspired synth
+# Tests selection via SEL PRESET (alphabetical: PLAITY -> RIFTIA), all 6 knobs (K1 CENTR, K2 SHAPE,
+# K3 TUNING, K4 DETUNE, SELECT BUMPS, ALGORITHM TWIST), audio output across tunings & Twist stages,
+# dark 3D Melted-Wax Burl screenshots, and SAVE+reboot persistence.
+wait 2200
+
+# Turn off default MARBLY arp and key hold, open filter & lengthen sustain so RIFTIA rings cleanly
+tap ARP
+turn PRESET -4
+wait 30
+expect arp_mode 0
+tap SEQ
+turn K4 -1
+wait 30
+tap EDIT
+turn K1 40
+wait 30
+tap ENV
+turn K3 30
+turn K4 15
+wait 30
+
+# Select RIFTIA on SEL: from default PLAITY (fam 0), PRESET 2 (peek + step 1) -> RIFTIA (OSC_RIFTIA = 26)
+tap SEL
+turn PRESET 2
+wait 1100
+expect osc_algo 26
+expect riftia_twist 30
+
+# State 1: Pelog Shadow (calm current sway, low detune, warm phase-warp Twist 30%)
+turn K1 -15
+turn K2 -10
+turn K3 -20
+turn K4 -20
+wait 1100
+peakreset
+key 12 down
+wait 450
+shot riftia_01_pelog.png
+key 12 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -35
+
+# State 2: Bohlen-Pierce + BUMPS (SELECT) + mid Cross-FM TWIST (ALGO) + moderate detune
+turn K1 12
+turn K2 10
+turn K3 24
+turn K4 18
+turn SELECT 28
+turn ALGO 15
+wait 1100
+expect riftia_twist 60
+peakreset
+key 12 down
+key 19 down
+wait 450
+shot riftia_02_bohlen_bumps.png
+key 12 up
+key 19 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -35
+
+# State 3: Prime Clang + High Chaotic DETUNE + High Wavefold/Cross-FM TWIST (90%)
+turn K1 8
+turn K2 6
+turn K3 18
+turn K4 35
+turn ALGO 15
+wait 1100
+expect riftia_twist 90
+peakreset
+key 7 down
+key 14 down
+wait 550
+shot riftia_03_prime_chaos.png
+key 7 up
+key 14 up
+wait 300
+expect peak_db_max -0.3
+expect peak_db_min -35
+
+# State 4: Golden Spiral + high BUMPS + narrow spire SHAPE + visible ALGO TWIST dial
+turn K2 18
+turn K3 14
+turn SELECT 12
+turn ALGO -1
+turn ALGO 1
+wait 60
+shot riftia_04_golden_twist.png
+wait 1100
+
+# Confirm SAVE + reboot preserves OSC_RIFTIA and riftia_twist = 90
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 50
+expect osc_algo 26
+expect riftia_twist 90

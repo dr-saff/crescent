@@ -2,6 +2,7 @@
  * Copyright (C) 2026 the Crescent project */
 #include "voice.h"
 #include "fastmath.h"
+#include "osc_riftia.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define V_NOINLINE __attribute__((noinline))
@@ -45,7 +46,8 @@ static uint8_t env_legato = 0;
 static uint8_t cur_poly_cap = POLY;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
-static volatile uint8_t storage_is_rings = 0;
+enum { STOR_PLAITS = 0, STOR_RINGS = 1, STOR_RIFTIA = 2 };
+static volatile uint8_t storage_kind = STOR_PLAITS;
 
 const uint8_t PLAITS_ORDER[N_PLAITS_ALGOS] = {
     OSC_PLAITS_ADDITIVE, OSC_PLAITS_BASS_DRUM, OSC_PLAITS_CHIPTUNE, OSC_PLAITS_CHORD,
@@ -95,7 +97,7 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
     cur_poly_cap = POLY;
     cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     cur_rings_model = RINGS_MODEL_MODAL;
-    storage_is_rings = 0;
+    storage_kind = STOR_PLAITS;
     porta_amt = 0.0f;
     last_played_note = -1.0f;
     for (i = 0; i < POLY; i++) {
@@ -163,6 +165,32 @@ V_MINSIZE void voice_sampler_preview(const uint8_t *bank, uint8_t inst,
     for (si = 0; si < n; si++) out[si] = osc_sampler_process(&prev_s);
 }
 
+V_MINSIZE void voice_riftia_preview(float k0, float k1, float k2, float k3,
+                                    float bumps, float twist, float *out, int n)
+{
+    osc_riftia_t prev_r;
+    float dummy[PLAITS_RENDER_BLOCK];
+    int pos = 0;
+    osc_riftia_init(&prev_r);
+    osc_riftia_set_params(&prev_r, k0, k1, k2, k3, bumps, twist);
+    osc_riftia_note_on(&prev_r, 48.0f);
+    /* Warm up 2 blocks so amplitude smoothing settles cleanly before capturing the preview wave */
+    osc_riftia_render(&prev_r, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
+    osc_riftia_render(&prev_r, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
+    while (pos < n) {
+        int chunk = n - pos;
+        if (chunk > PLAITS_RENDER_BLOCK) chunk = PLAITS_RENDER_BLOCK;
+        osc_riftia_render(&prev_r, out + pos, chunk, 44100.0f);
+        pos += chunk;
+    }
+}
+
+V_MINSIZE void voice_riftia_spectrum(float k0, float k1, float k2, float k3, float bumps,
+                                     float out_ratio[16], float out_amp[16])
+{
+    riftia_eval_spectrum(k0, k1, k2, k3, bumps, out_ratio, out_amp);
+}
+
 V_MINSIZE void voice_set_rings_model(voice_t v[POLY], uint8_t model)
 {
     int i;
@@ -182,8 +210,8 @@ V_MINSIZE void voice_set_algo(voice_t v[POLY], int algo)
 {
     int i;
     /* Main loop, the audio ISR able to interrupt at any point: mark EVERY voice busy up front BEFORE changing
-     * storage_is_rings, cur_osc_algo, or any voice's storage so no ISR tick can ever interpret RingsVoice as
-     * plaits::Voice (or vice versa) while slow engines like SIX-OP unpack DX7 banks across voices. */
+     * storage_kind, cur_osc_algo, or any voice's storage so no ISR tick can ever misinterpret a voice's union
+     * while slow engines like SIX-OP unpack DX7 banks across voices. */
     for (i = 0; i < POLY; i++) v[i].engine_busy = 1;
     __asm__ volatile("" ::: "memory");
 
@@ -205,12 +233,22 @@ V_MINSIZE void voice_set_algo(voice_t v[POLY], int algo)
                 rings_voice_note_on(v[i].plaits_storage.bytes,
                                     v[i].pitch_cur >= 0.0f ? v[i].pitch_cur : (float)v[i].note, v[i].vel);
         }
-        storage_is_rings = 1;
+        storage_kind = STOR_RINGS;
         cur_osc_algo = OSC_RINGS;
+    } else if (algo == OSC_RIFTIA) {
+        for (i = 0; i < POLY; i++) {
+            osc_riftia_t *r = (osc_riftia_t *)(void *)v[i].plaits_storage.bytes;
+            osc_riftia_init(r);
+            v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
+            if (v[i].gate_on && v[i].note >= 0)
+                osc_riftia_note_on(r, v[i].pitch_cur >= 0.0f ? v[i].pitch_cur : (float)v[i].note);
+        }
+        storage_kind = STOR_RIFTIA;
+        cur_osc_algo = OSC_RIFTIA;
     } else if (osc_is_plaits(algo)) {
         int peng = osc_to_plaits_engine(algo);
         for (i = 0; i < POLY; i++) {
-            if (storage_is_rings) plaits_voice_init(v[i].plaits_storage.bytes);
+            if (storage_kind != STOR_PLAITS) plaits_voice_init(v[i].plaits_storage.bytes);
             plaits_voice_set_engine(v[i].plaits_storage.bytes, peng);
             v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
             /* Re-trigger any already-held voice so SixOpEngine loads its active patch immediately instead
@@ -219,7 +257,7 @@ V_MINSIZE void voice_set_algo(voice_t v[POLY], int algo)
                 plaits_voice_note_on(v[i].plaits_storage.bytes,
                                      v[i].pitch_cur >= 0.0f ? v[i].pitch_cur : (float)v[i].note);
         }
-        storage_is_rings = 0;
+        storage_kind = STOR_PLAITS;
         cur_osc_algo = (uint8_t)algo;
     } else {
         cur_osc_algo = (uint8_t)algo;
@@ -233,14 +271,21 @@ V_MINSIZE void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
     int i;
     for (i = 0; i < POLY; i++) {
         if (osc_is_plaits(p->osc_algo)) {
-            if (!v[i].engine_busy && !storage_is_rings)
+            if (!v[i].engine_busy && storage_kind == STOR_PLAITS)
                 plaits_voice_set_params(v[i].plaits_storage.bytes, p->osc_k[0], p->osc_k[1], p->osc_k[2]);
             continue;
         }
         if (p->osc_algo == OSC_RINGS) {
-            if (!v[i].engine_busy && storage_is_rings)
+            if (!v[i].engine_busy && storage_kind == STOR_RINGS)
                 rings_voice_set_params(v[i].plaits_storage.bytes,
                                        p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
+            continue;
+        }
+        if (p->osc_algo == OSC_RIFTIA) {
+            if (!v[i].engine_busy && storage_kind == STOR_RIFTIA)
+                osc_riftia_set_params((osc_riftia_t *)(void *)v[i].plaits_storage.bytes,
+                                      p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3],
+                                      p->osc_aux_mix, (float)p->riftia_twist * 0.01f);
             continue;
         }
         if (p->osc_algo == OSC_SAMPLER) {
@@ -357,9 +402,11 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
             vv->filter_div = 0;
             voice_freq(vv, vv->pitch_cur, 44100.0f);
             if (!vv->engine_busy) {
-                if (cur_osc_algo == OSC_RINGS && storage_is_rings)
+                if (cur_osc_algo == OSC_RINGS && storage_kind == STOR_RINGS)
                     rings_voice_note_on(vv->plaits_storage.bytes, vv->pitch_cur, vv->vel);
-                else if (osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+                else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
+                    osc_riftia_note_on((osc_riftia_t *)(void *)vv->plaits_storage.bytes, vv->pitch_cur);
+                else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
                     plaits_voice_note_on(vv->plaits_storage.bytes, vv->pitch_cur);
                 else if (cur_osc_algo == OSC_SAMPLER)
                     osc_sampler_note_on_glide(&vv->sampler, vv->pitch_target, vv->pitch_cur, 44100.0f);
@@ -369,9 +416,11 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
         } else if (!glide) {
             voice_freq(vv, note_f, 44100.0f);
             if (!vv->engine_busy) {
-                if (cur_osc_algo == OSC_RINGS && storage_is_rings)
+                if (cur_osc_algo == OSC_RINGS && storage_kind == STOR_RINGS)
                     rings_voice_set_note(vv->plaits_storage.bytes, note_f);
-                else if (osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+                else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
+                    osc_riftia_set_note((osc_riftia_t *)(void *)vv->plaits_storage.bytes, note_f);
+                else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
                     plaits_voice_set_note(vv->plaits_storage.bytes, note_f);
             }
         }
@@ -444,9 +493,11 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     if (!any_held) voice_phrase_starts++;
     voice_freq(&v[i], v[i].pitch_cur, 44100.0f);
     if (!v[i].engine_busy) {
-        if (cur_osc_algo == OSC_RINGS && storage_is_rings)
+        if (cur_osc_algo == OSC_RINGS && storage_kind == STOR_RINGS)
             rings_voice_note_on(v[i].plaits_storage.bytes, v[i].pitch_cur, v[i].vel);
-        else if (osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+        else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
+            osc_riftia_note_on((osc_riftia_t *)(void *)v[i].plaits_storage.bytes, v[i].pitch_cur);
+        else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
             plaits_voice_note_on(v[i].plaits_storage.bytes, v[i].pitch_cur);
         else if (cur_osc_algo == OSC_SAMPLER)
             osc_sampler_note_on_glide(&v[i].sampler, v[i].pitch_target, v[i].pitch_cur, 44100.0f);
@@ -471,7 +522,7 @@ V_MINSIZE void voice_note_off(voice_t v[POLY], int8_t note)
     for (i = 0; i < POLY; i++)
         if (v[i].note == note && v[i].gate_on) {
             v[i].gate_on = 0;
-            if (!v[i].engine_busy && osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+            if (!v[i].engine_busy && osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
                 plaits_voice_note_off(v[i].plaits_storage.bytes);
             envelope_adsr_gate_off(&v[i].env);
         }
@@ -498,9 +549,11 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
                 v[i].pitch_cur = (float)to;
                 voice_freq(&v[i], (float)to, 44100.0f);
                 if (!v[i].engine_busy) {
-                    if (cur_osc_algo == OSC_RINGS && storage_is_rings)
+                    if (cur_osc_algo == OSC_RINGS && storage_kind == STOR_RINGS)
                         rings_voice_set_note(v[i].plaits_storage.bytes, (float)to);
-                    else if (osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+                    else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
+                        osc_riftia_set_note((osc_riftia_t *)(void *)v[i].plaits_storage.bytes, (float)to);
+                    else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
                         plaits_voice_set_note(v[i].plaits_storage.bytes, (float)to);
                 }
             }
@@ -526,7 +579,7 @@ V_MINSIZE void voice_all_off(voice_t v[POLY])
         v[i].pitch_cur = -1.0f;
         v[i].pitch_target = -1.0f;
         v[i].sampler.active = 0;
-        if (!v[i].engine_busy && osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+        if (!v[i].engine_busy && osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
             plaits_voice_note_off(v[i].plaits_storage.bytes);
         filter_multi_reset(&v[i].filter);
         envelope_adsr_silence(&v[i].env); /* not envelope_adsr_init: that also zeroes the coefficients this
@@ -544,26 +597,61 @@ int voice_any_active(const voice_t v[POLY])
     return 0;
 }
 
-static inline float voice_osc_sample(voice_t *vv, int algo, float aux_mix, const float *mk)
+static V_NOINLINE void voice_osc_block(voice_t *vv, int algo, float aux_mix, float r_twist, float sr, const float *mk)
+{
+    if (algo == OSC_RINGS) {
+        if (mk) rings_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2], mk[3]);
+        rings_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK);
+    } else if (algo == OSC_RIFTIA) {
+        osc_riftia_t *r = (osc_riftia_t *)(void *)vv->plaits_storage.bytes;
+        if (mk) osc_riftia_set_params(r, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
+        osc_riftia_render(r, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
+    } else {
+        if (mk) plaits_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2]); /* the LFO on OSC K1-3,
+            once a Plaits block (24 samples); voice_apply_osc_k puts the knobs back when it leaves */
+        plaits_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK, aux_mix);
+    }
+    vv->plaits_block_pos = 0;
+}
+
+static inline float voice_osc_sample(voice_t *vv, int algo, float aux_mix, float r_twist, float sr, const float *mk)
 {
     if (algo == OSC_SAMPLER) return osc_sampler_process(&vv->sampler);
     if (vv->engine_busy) return 0.0f; /* its engine half rebuilt (voice_set_algo, interrupted): not rendered */
-    if (algo == OSC_RINGS ? !storage_is_rings : storage_is_rings) return 0.0f;
-    if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK) {
-        if (algo == OSC_RINGS) {
-            if (mk) rings_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2], mk[3]);
-            rings_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK);
-        } else {
-            if (mk) plaits_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2]); /* the LFO on OSC K1-3,
-                once a Plaits block (24 samples); voice_apply_osc_k puts the knobs back when it leaves */
-            plaits_voice_render(vv->plaits_storage.bytes, vv->plaits_block, PLAITS_RENDER_BLOCK, aux_mix);
-        }
-        vv->plaits_block_pos = 0;
+    if (algo == OSC_RINGS) {
+        if (storage_kind != STOR_RINGS) return 0.0f;
+    } else if (algo == OSC_RIFTIA) {
+        if (storage_kind != STOR_RIFTIA) return 0.0f;
+    } else {
+        if (storage_kind != STOR_PLAITS) return 0.0f;
     }
+    if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK)
+        voice_osc_block(vv, algo, aux_mix, r_twist, sr, mk);
     return vv->plaits_block[vv->plaits_block_pos++];
 }
 
-static inline float voice_kt_mul(voice_t *vv, float eff_keytrack)
+static V_NOINLINE V_MINSIZE void voice_filter_set_wrap(filter_multi_t *f, uint8_t type, float cutoff, float reso, float sr)
+{
+    filter_multi_set(f, type, cutoff, reso, sr);
+}
+
+static V_NOINLINE float voice_filter_proc(filter_multi_t *f, float x)
+{
+    return filter_multi_process(f, x);
+}
+
+static V_NOINLINE float voice_tanh(float x)
+{
+    return filter_fast_tanh(x);
+}
+
+static V_NOINLINE V_MINSIZE void voice_env_set_wrap(envelope_adsr_t *e, float a, float d, float s, float r, float sr, float shp)
+{
+    envelope_adsr_set(e, a, d, s, r, sr);
+    envelope_adsr_set_shape(e, shp);
+}
+
+static V_NOINLINE V_MINSIZE float voice_kt_mul(voice_t *vv, float eff_keytrack)
 {
     if (vv->kt_note != vv->note || fm_fabsf(vv->kt_amt - eff_keytrack) > 1e-4f) {
         vv->kt_note = vv->note;
@@ -582,8 +670,8 @@ static inline int voice_mod_dest(uint8_t d)
            (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
 }
 
-static inline void voice_gate_step(voice_t *vv, float a_rise, float a_fall, float hold, float ring,
-                                   float eff_rise, float *vca_out, float *flt_out)
+static V_NOINLINE V_MINSIZE void voice_gate_step(voice_t *vv, float a_rise, float a_fall, float hold, float ring,
+                                                 float eff_rise, float *vca_out, float *flt_out)
 {
     if (vv->gate_stage == 1u) {
         float a_flt_r = a_rise * 1.25f;
@@ -668,17 +756,22 @@ static V_NOINLINE V_MINSIZE int voice_block_prep(voice_t v[POLY], int v0, int v1
                 osc_sampler_set_params(&v[i].sampler, p->sampler_inst,
                                        p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
             else if (algo == OSC_RINGS) {
-                if (!v[i].engine_busy && storage_is_rings) {
+                if (!v[i].engine_busy && storage_kind == STOR_RINGS) {
                     rings_voice_set_model(v[i].plaits_storage.bytes, want_rm);
                     rings_voice_set_params(v[i].plaits_storage.bytes,
                                            p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
                 }
+            } else if (algo == OSC_RIFTIA) {
+                if (!v[i].engine_busy && storage_kind == STOR_RIFTIA)
+                    osc_riftia_set_params((osc_riftia_t *)(void *)v[i].plaits_storage.bytes,
+                                          p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3],
+                                          p->osc_aux_mix, (float)p->riftia_twist * 0.01f);
             }
             v[i].osc_was_mod = 0;
         }
         if (v[i].note != NOTE_NONE && v[i].note != VOICE_CLAIMED) {
             active_mask |= (1 << i);
-            if (plaits && (osc_algo_mod || v[i].osc_was_mod) && !v[i].engine_busy && !storage_is_rings) {
+            if (plaits && (osc_algo_mod || v[i].osc_was_mod) && !v[i].engine_busy && storage_kind == STOR_PLAITS) {
                 if (plaits_voice_get_engine(v[i].plaits_storage.bytes) != want_eng) {
                     plaits_voice_set_engine(v[i].plaits_storage.bytes, want_eng);
                     plaits_voice_set_params(v[i].plaits_storage.bytes, p->osc_k[0], p->osc_k[1], p->osc_k[2]);
@@ -688,9 +781,11 @@ static V_NOINLINE V_MINSIZE int voice_block_prep(voice_t v[POLY], int v0, int v1
                     v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
                 }
                 v[i].osc_was_mod = (uint8_t)(osc_algo_mod != 0);
-            } else if (algo == OSC_RINGS && (osc_algo_mod || v[i].osc_was_mod) && !v[i].engine_busy && storage_is_rings) {
+            } else if (algo == OSC_RINGS && (osc_algo_mod || v[i].osc_was_mod) && !v[i].engine_busy && storage_kind == STOR_RINGS) {
                 rings_voice_set_model(v[i].plaits_storage.bytes, want_rm);
                 v[i].osc_was_mod = (uint8_t)(osc_algo_mod != 0);
+            } else if (algo == OSC_RIFTIA && (osc_mod || osc_algo_mod)) {
+                v[i].osc_was_mod = 1;
             } else if (algo == OSC_SAMPLER && v[i].sampler.inst_idx != want_inst) {
                 osc_sampler_set_params(&v[i].sampler, want_inst,
                                        p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
@@ -771,7 +866,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
         float s_post_gain = base_post_gain, s_post_asym = base_post_asym, s_post_dc = base_post_dc, s_post_norm = base_post_norm;
         float eff_g_rise = base_g_rise, eff_g_hold = base_g_hold, eff_g_ring = base_g_ring;
         float eff_a_rise = base_a_rise, eff_a_fall = base_a_fall;
-        float mk[4], aux_mix = p->osc_aux_mix;
+        float mk[4], aux_mix = p->osc_aux_mix, r_twist = (float)p->riftia_twist * 0.01f;
         const float *pmk = 0;
         float ea = 0.0f, ed = 0.0f, es = 0.0f, er = 0.0f, eshp = 0.0f;
         int env_ready = 0;
@@ -791,10 +886,10 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 eff_drive = fm_clampf(base_drive + md, 0.0f, 1.0f);
                 s_pre_gain = 1.0f + 4.5f * eff_drive;
                 s_pre_asym = 0.16f * eff_drive;
-                s_pre_dc = eff_drive > 0.0f ? filter_fast_tanh(s_pre_asym) : 0.0f;
+                s_pre_dc = eff_drive > 0.0f ? voice_tanh(s_pre_asym) : 0.0f;
                 s_post_gain = eff_drive > 0.0f ? fm_exp2f(eff_drive * 4.5f) : 1.0f;
                 s_post_asym = 0.28f * eff_drive;
-                s_post_dc = eff_drive > 0.0f ? filter_fast_tanh(s_post_asym) : 0.0f;
+                s_post_dc = eff_drive > 0.0f ? voice_tanh(s_post_asym) : 0.0f;
                 s_post_norm = (1.0f + 0.35f * eff_drive) / (1.0f + s_post_dc);
             }
             eff_keytrack = fm_clampf(base_kt + mod_at(&m, LFODEST_FLT_KEY), 0.0f, 1.0f);
@@ -808,11 +903,16 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 eff_a_rise = fm_clampf(3.22f / (eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
                 eff_a_fall = fm_clampf(3.0f / (gf * sr + 3.0f), 1e-6f, 0.5f);
             }
-            if (osc_mod) {
+            if (osc_mod || (algo == OSC_RIFTIA && osc_algo_mod)) {
                 mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2];
                 mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
                 for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(&m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
                 if (plaits || algo == OSC_RINGS) { aux_mix = mk[3]; pmk = mk; }
+                else if (algo == OSC_RIFTIA) {
+                    aux_mix = fm_clampf(p->osc_aux_mix + mod_at(&m, LFODEST_OSCKS), 0.0f, 1.0f);
+                    r_twist = fm_clampf((float)p->riftia_twist * 0.01f + mod_at(&m, LFODEST_OSCKA), 0.0f, 1.0f);
+                    pmk = mk;
+                }
             }
         }
 
@@ -833,10 +933,12 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 else
                     vv->pitch_cur += diff * porta_alpha;
                 if (!vv->engine_busy) {
-                    if (plaits && !storage_is_rings)
+                    if (plaits && storage_kind == STOR_PLAITS)
                         plaits_voice_set_note(vv->plaits_storage.bytes, vv->pitch_cur);
-                    else if (algo == OSC_RINGS && storage_is_rings)
+                    else if (algo == OSC_RINGS && storage_kind == STOR_RINGS)
                         rings_voice_set_note(vv->plaits_storage.bytes, vv->pitch_cur);
+                    else if (algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
+                        osc_riftia_set_note((osc_riftia_t *)(void *)vv->plaits_storage.bytes, vv->pitch_cur);
                     else if (algo == OSC_SAMPLER)
                         osc_sampler_set_pitch(&vv->sampler, vv->pitch_cur, sr);
                 }
@@ -851,8 +953,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                     eshp = fm_clampf(p->env_shape + mod_at(&m, LFODEST_ENV_SHP), 0.0f, 1.0f);
                     env_ready = 1;
                 }
-                envelope_adsr_set(&vv->env, ea, ed, es, er, sr);
-                envelope_adsr_set_shape(&vv->env, eshp);
+                voice_env_set_wrap(&vv->env, ea, ed, es, er, sr, eshp);
                 vv->env_was_mod = 1;
             }
 
@@ -864,7 +965,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 }
             }
 
-            raw = voice_osc_sample(vv, algo, aux_mix, pmk);
+            raw = voice_osc_sample(vv, algo, aux_mix, r_twist, sr, pmk);
 
             if (is_gate) {
                 voice_gate_step(vv, eff_a_rise, eff_a_fall, eff_g_hold, eff_g_ring, eff_g_rise, &env_val, &flt_env);
@@ -882,8 +983,8 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                  * entering the filter without starving self-oscillation at high resonance. */
                 float pre_g = s_pre_gain + 2.5f * vv->accent;
                 float pre_a = s_pre_asym + 0.08f * vv->accent;
-                float pre_dc = vv->accent > 0.0f ? filter_fast_tanh(pre_a) : s_pre_dc;
-                raw = 0.58f * (filter_fast_tanh(raw * pre_g + pre_a) - pre_dc);
+                float pre_dc = vv->accent > 0.0f ? voice_tanh(pre_a) : s_pre_dc;
+                raw = 0.58f * (voice_tanh(raw * pre_g + pre_a) - pre_dc);
             }
 
             if (do_filter) {
@@ -899,20 +1000,20 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                     /* Subtle organic Buchla vactrol knock/resonance bloom at low filter RESO */
                     f_reso = fm_clampf(f_reso + 0.18f * eff_g_ring * fm_fabsf(eff_env_amt) * (1.0f - f_reso), 0.0f, 0.85f);
                 }
-                filter_multi_set(&vv->filter, ftype, cutoff, f_reso, sr);
+                voice_filter_set_wrap(&vv->filter, ftype, cutoff, f_reso, sr);
             }
-            filtered = filter_multi_process(&vv->filter, raw);
+            filtered = voice_filter_proc(&vv->filter, raw);
             if (eff_drive > 0.0f || vv->accent > 0.0f) {
                 /* Post-filter asymmetric analogue overdrive (Sub 37 Multidrive / MS-20 / 303-into-overdrive):
                  * feeds both the bassline AND screaming filter resonance straight into heavy grit (1x..22.6x,
                  * up to 56x with accent), producing singing intermodulated acid overdrive. */
                 float post_g = s_post_gain * (1.0f + 1.5f * vv->accent);
                 float post_a = s_post_asym + 0.12f * vv->accent;
-                float post_dc = vv->accent > 0.0f ? filter_fast_tanh(post_a) : s_post_dc;
+                float post_dc = vv->accent > 0.0f ? voice_tanh(post_a) : s_post_dc;
                 float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : s_post_norm;
-                filtered = (filter_fast_tanh(filtered * post_g + post_a) - post_dc) * post_norm;
+                filtered = (voice_tanh(filtered * post_g + post_a) - post_dc) * post_norm;
             } else if (fm_fabsf(eff_reso) > 0.70f) {
-                filtered = 1.25f * filter_fast_tanh(filtered * 0.8f); /* clean VCA soft-limiter for 0%-drive self-osc */
+                filtered = 1.25f * voice_tanh(filtered * 0.8f); /* clean VCA soft-limiter for 0%-drive self-osc */
             }
             sum += filtered * env_val * vv->vel;
         }

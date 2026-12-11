@@ -17,9 +17,9 @@ turn K4 15
 wait 30
 
 # --- 1. Rings Voice Mode (OSC_RINGS = 25) ---
-# From default PLAITY (fam 0), turn PRESET 2 (peek + step 1) -> RINGY (25)
+# From default PLAITY (fam 0), turn PRESET 3 (peek + step 2 across RIFTIA) -> RINGY (25)
 tap SEL
-turn PRESET 2
+turn PRESET 3
 wait 1100
 expect osc_algo 25
 expect rings_model 0
@@ -71,8 +71,8 @@ wait 350
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Switch back to PLAITY via PRESET (-2 -> fam 0, restores MODAL pos 7), then ALGO to VA (pos 21 = 7 - 10 mod 24)
-turn PRESET -2
+# Switch back to PLAITY via PRESET (-3 -> fam 0, restores MODAL pos 7), then ALGO to VA (pos 21 = 7 - 10 mod 24)
+turn PRESET -3
 wait 30
 expect osc_algo 7
 turn ALGO -11
@@ -154,7 +154,7 @@ expect fx2_algo 9
 
 # Switch SEL back to OSC_RINGS (model 1 SYMPATH), SAVE + reboot, and confirm full persistence
 tap SEL
-turn PRESET 5
+turn PRESET 3
 wait 30
 expect osc_algo 25
 turn SELECT -2
