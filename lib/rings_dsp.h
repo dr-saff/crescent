@@ -49,6 +49,9 @@ void rings_fx_init(void *workspace, size_t workspace_bytes, int model);
 void rings_fx_process_block(void *workspace, const rings_fx_params_t *p,
                             const float *in, float *out_l, float *out_r, uint32_t n);
 
+/* Shared 4096-point pre-scaled float sine LUT already resident in Flash (0..4095 = 0..2*pi, 1024-sample cosine overlap). */
+const float *rings_sine_lut(void);
+
 #ifdef __cplusplus
 }
 #endif

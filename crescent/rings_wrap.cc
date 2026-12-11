@@ -529,3 +529,8 @@ extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_f
         off += chunk;
     }
 }
+
+extern "C" RW_MINSIZE const float *rings_sine_lut(void)
+{
+    return rings::lut_sine;
+}
