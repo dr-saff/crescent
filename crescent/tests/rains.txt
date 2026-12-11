@@ -1,7 +1,7 @@
 # OSC_RAINS (27): unified 5-material continuous morphing oscillator (ICE -> METAL -> CRYSTAL -> GLASS -> WOOD)
-# Tests: selection via SEL PRESET (PLAITY -> RAINS), all 6 orthogonal knobs (K1 TONAL pure noise <-> tone,
-# K2 DECAY, K3 SPREAD, K4 FLOW, KS ATTACK 0%=clickless <-> 100%=crisp, KA BODY 0..100%),
-# all 5 material bodies + ICE->METAL levitation morph screenshots, audio headroom, and SAVE+reboot persistence.
+# Tests: selection via SEL PRESET (PLAITY -> RAINS), all 6 orthogonal knobs (K1 TONAL FM/wavefold <-> pure tone,
+# K2 DECAY, K3 SPREAD, K4 FLOW organic stochastic density, KS ATTACK 0%=short crisp <-> 100%=long clickless swell,
+# KA BODY 0..100%), all 5 bodies + all 4 continuous morph midpoints, audio headroom, and SAVE+reboot persistence.
 wait 2200
 
 # Disable default MARBLY arp and key hold, open filter & lengthen ADSR sustain so RAINS rings cleanly
@@ -27,84 +27,115 @@ wait 1100
 expect osc_algo 27
 expect rains_body 50
 
-# 1. CRYSTAL (50%): Obsidian Geode + 5 diverse internal crystal formations + blooming shimmer tail
-turn K1 15
+# 1. ICE (0%) with LONG KS ATTACK (80% -> inverted knob: drifting snowflakes + clickless swell)
+turn ALGO -25
+turn SELECT 40
+turn K1 10
 turn K2 15
 turn K3 15
-turn K4 15
-wait 1100
-peakreset
-key 12 down
-wait 550
-shot rains_03_crystal.png
-key 12 up
-wait 250
-expect peak_db_max -0.3
-expect peak_db_min -38
-
-# 2. ICE (0%) with clickless KS ATTACK = 0% (drifting snowflakes + open-water ripples + acoustic chirp)
-turn ALGO -25
-turn SELECT -20
+turn K4 10
 wait 1100
 expect rains_body 0
 peakreset
 key 12 down
-wait 550
+wait 650
 shot rains_01_ice_snow.png
 key 12 up
 wait 250
 expect peak_db_max -0.3
 expect peak_db_min -42
 
-# 3. ICE -> METAL mid-morph (12%): floating ice plates levitating & extruding bismuth steps!
+# 2. ICE -> METAL mid-morph (12%): floating ice plates levitating & extruding bismuth steps
 turn ALGO 6
-turn SELECT 25
+turn SELECT -40
 wait 1100
 expect rains_body 12
 key 12 down
-wait 450
-shot rains_06_ice_metal_morph.png
+wait 500
+shot rains_02_ice_metal.png
 key 12 up
 wait 200
 
-# 4. METAL (26%): 9 irregular suspended stepped bismuth plates + 2-op FM + wavefolder clang
+# 3. METAL (26%): 9 irregular suspended stepped bismuth plates + 2-op FM + wavefolder clang
 turn ALGO 7
 wait 1100
 expect rains_body 26
 peakreset
 key 12 down
-wait 550
-shot rains_02_metal.png
+wait 600
+shot rains_03_metal.png
 key 12 up
 wait 250
 expect peak_db_max -0.3
 expect peak_db_min -38
 
-# 5. GLASS (76%): 5 diverse glass curiosities (fishbowl orb, wineglass, prism, decanter, coupe)
-turn ALGO 25
-turn SELECT -25
+# 4. METAL -> CRYSTAL mid-morph (36%): metal plates expanding & locking into obsidian geode hull!
+turn ALGO 5
+wait 1100
+expect rains_body 36
+key 12 down
+wait 500
+shot rains_04_metal_crystal.png
+key 12 up
+wait 200
+
+# 5. CRYSTAL (50%): Obsidian Geode + 5 diverse internal crystal formations + blooming shimmer tail
+turn ALGO 7
+wait 1100
+expect rains_body 50
+peakreset
+key 12 down
+wait 650
+shot rains_05_crystal.png
+key 12 up
+wait 250
+expect peak_db_max -0.3
+expect peak_db_min -38
+
+# 6. CRYSTAL -> GLASS mid-morph (62%): geode hull flattening into table as crystals morph into glasses!
+turn ALGO 6
+wait 1100
+expect rains_body 62
+key 12 down
+wait 500
+shot rains_06_crystal_glass.png
+key 12 up
+wait 200
+
+# 7. GLASS (76%): 5 diverse glass curiosities (fishbowl orb, wineglass, prism, decanter, coupe)
+turn ALGO 7
 wait 1100
 expect rains_body 76
 peakreset
 key 12 down
-wait 550
-shot rains_04_glass.png
+wait 600
+shot rains_07_glass.png
 key 12 up
 wait 250
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# 6. WOOD (100%): packed 18-mushroom woodland colony + pure TONAL=0% bamboo rainstick/maraca noise!
-turn ALGO 12
+# 8. GLASS -> WOOD mid-morph (88%): glasses morphing into mushrooms as gnarled tree & bough sprout!
+turn ALGO 6
+wait 1100
+expect rains_body 88
+key 12 down
+wait 500
+shot rains_08_glass_wood.png
+key 12 up
+wait 200
+
+# 9. WOOD (100%): tree-trunk & bough mushroom clusters + woodland floor + K1=0% FM/wavefold atonal rain!
+turn ALGO 6
 turn K1 -50
 turn K2 -25
-turn SELECT 35
+turn K4 20
 wait 1100
 expect rains_body 100
 peakreset
 key 12 down
-wait 550
-shot rains_05_wood.png
+wait 650
+shot rains_09_wood_fm_rain.png
 key 12 up
 wait 250
 expect peak_db_max -0.3
