@@ -193,6 +193,25 @@ Each partial sits at its **true log-frequency horizontal position** (`x_k ∝ lo
 
 ---
 
+## Idea #4 — Coupled Physical Models with Strong Mutual Feedback & Analog Overdrive *(working name TBD)*
+
+### 1. Concept
+A physical-modeling oscillator built from **multiple coupled physical resonators** (e.g. strings, membranes/plates, tubes/reeds, or modal bodies) wired with **strong mutual cross-feedback** and **analog-style overdrive / soft saturation** inside the feedback loops. Rather than behaving as clean isolated acoustic resonators, driving the mutual coupling and saturation pushes the bodies into howling sympathetic resonance, nonlinear pitch-pulling, chaotic self-oscillation, and gritty harmonic bloom.
+
+### 2. Initial Notes & Direction
+- **Core ingredients:**
+  - Coupled physical models (2+ interacting resonators whose outputs excite each other).
+  - **Strong mutual feedback** (cross-coupling gain high enough to cross from subtle sympathy into lock-in, beating, subharmonics, and wild self-excitation).
+  - **Analog overdrive** embedded inside the feedback paths (soft clipping / asymmetric tube- or diode-like saturation + DC blocking / gentle damping so runaway feedback turns into warm, musical, snarling sustain rather than digital blowup).
+- **Hardware fit:** Delay-line waveguides or lightweight 2-body / coupled-modal resonators with fast `tanh` / asymmetric soft-clip saturation fit cleanly inside existing per-voice `plaits_storage` SRAM (zero extra static SRAM), single-precision FPU only.
+
+### 3. Open Questions for Future Design
+1. **Resonator pairing:** Two identical coupled strings/waveguides, hybrid pairs (e.g. string ↔ plate, reed ↔ pipe, bowed string ↔ membrane), or selectable coupling topologies on `ALGORITHM`?
+2. **Exciter:** Impulse/pluck/noise burst on note-on, continuous bow/breath excitation, or self-starting from thermal noise when feedback crosses threshold?
+3. **Controls & Visuals:** Candidate parameters (coupling/feedback, overdrive/saturation, detune/ratio between bodies, damping/material) and visual metaphor to be designed when promoted to active exploration.
+
+---
+
 ## Future Saffisms (Placeholder)
 
 *(Add additional ideas below as they emerge, using the same structure: Concept, Proposed Controls, Overlap with Existing Engines, DSP/Hardware Feasibility, and Open Questions.)*

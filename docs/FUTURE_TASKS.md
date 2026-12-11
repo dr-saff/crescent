@@ -143,6 +143,8 @@ A new top-level instrument category on `SEL` (alongside `PLAITY`, `RINGY`, and `
 - **Idea #3 — Dissonant / Non-Western Additive Oscillator *(working name TBD)*:**
   - Additive synth whose partials are tuned to dissonant, non-Western & inharmonic intervals (Compressed Gourd, Pelog, Slendro, rare Consonant Oasis, Bohlen-Pierce, Chladni Plate, Prime Clang, Golden Spiral) with **Option 2 controls** (`K1 CENTR`, `K2 SHAPE`, `K3 TUNING`, `K4 DETUNE` divergent per-partial detune, `SELECT BUMPS`, plus the free `ALGORITHM` (`KA`) knob).
   - Uses independent phase accumulators + shared 256-entry sine LUT (0 B extra SRAM inside `plaits_storage`, ~16–20 partials/voice); **visual candidates:** Kelp Forest vs. standing marine-pillar creatures (Giant Tube Worms, Chimney Tube Sponges, Plumose Sea Anemones, Deep-Sea Pens) with true log-frequency X spacing, amplitude height, and opposing eddies for divergent detune. See **[`docs/SAFFISMS.md`](SAFFISMS.md)**.
+- **Idea #4 — Coupled Physical Models with Strong Mutual Feedback & Analog Overdrive *(working name TBD)*:**
+  - Physical-modeling oscillator combining multiple coupled resonators with strong mutual cross-feedback and embedded analog-style overdrive/saturation inside the feedback paths (pushing from sympathetic resonance into nonlinear lock-in, pitch-pulling, and gritty self-oscillation). See **[`docs/SAFFISMS.md`](SAFFISMS.md)**.
 
 ### [RESEARCH] 2. New FM-1 Firmware Concept — Single Organic System / DNA-Mix Synth
 A **completely separate firmware idea** (sibling to Crescent on `fm1-base`), tracked in **[`docs/ORGANIC_FIRMWARE_IDEA.md`](ORGANIC_FIRMWARE_IDEA.md)**:
