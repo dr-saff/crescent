@@ -279,3 +279,71 @@ wait 30
 expect preset_occ_0 0
 # Reply for CLEAR(0) ok: cmd=0x49, seq=0x03, body=[0x00, 0x00] -> pack7=[0x00, 0x00, 0x00]
 expect_sysex F0 7D 43 52 49 03 00 00 00 F7
+
+# --- 14. Default/Template Patch: K4 NEW on empty slots + SELECT TEMPLATE picker & persistence ---
+# Create a distinctive template patch (filter_reso = 50%) and store in slot 01
+tap EDIT
+turn K2 25
+wait 30
+expect filter_reso_pct 50
+press SAVE
+wait 500
+release SAVE
+wait 50
+turn K1 -1
+wait 30
+expect preset_cursor 1
+tap SAVE
+wait 30
+expect preset_occ_0 1
+expect default_preset_slot 0
+# Modify current patch (filter_reso = 90%) so we can verify K4 NEW resets from template
+tap EDIT
+turn K2 20
+wait 30
+expect filter_reso_pct 90
+# Open PRESETS, move to empty slot 02, and press K4 NEW (>): loads default template (00 INIT -> reso 0%)
+press SAVE
+wait 500
+release SAVE
+wait 50
+turn K1 1
+wait 30
+expect preset_cursor 2
+expect preset_occ_1 0
+shot preset_new_empty.png
+turn K4 1
+wait 30
+expect filter_reso_pct 0
+expect active_preset_slot 0
+expect tempo 140
+expect midi_channel 3
+# Turn SELECT +1 to set slot 01 as the default template (skips empty slots), then K4 NEW loads slot 01 (reso 50%)
+turn SELECT 1
+wait 30
+expect default_preset_slot 1
+shot preset_template_01.png
+turn K4 1
+wait 30
+expect filter_reso_pct 50
+expect active_preset_slot 0
+expect tempo 140
+# Reboot and verify default_preset_slot persists globally
+reboot
+wait 2200
+expect default_preset_slot 1
+# Clearing the template slot resets default_preset_slot cleanly back to 00 INIT (0)
+press SAVE
+wait 500
+release SAVE
+wait 50
+turn K1 -1
+wait 30
+expect preset_cursor 1
+turn K4 1
+wait 30
+tap SAVE
+wait 30
+expect preset_occ_0 0
+expect default_preset_slot 0
+

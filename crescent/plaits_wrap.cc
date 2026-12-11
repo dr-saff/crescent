@@ -305,8 +305,11 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
             for (uint32_t i = 0; i < n; i++)
                 out[i] = fast_soft_limit(out[i] * gain);
         } else {
+            /* Modal's raw mallet exciter impulse (~0.15-0.25) is much quieter than the 24-mode resonator output,
+             * so boost PLAITS_MODAL's aux by 3.5x to make the mallet strike clearly audible at normal attack times. */
+            float ag = (v->active_type == PLAITS_MODAL) ? (aux_mix01 * 3.5f) : aux_mix01;
             for (uint32_t i = 0; i < n; i++)
-                out[i] = fast_soft_limit((out[i] + aux[i] * aux_mix01) * gain);
+                out[i] = fast_soft_limit((out[i] + aux[i] * ag) * gain);
         }
     }
 }

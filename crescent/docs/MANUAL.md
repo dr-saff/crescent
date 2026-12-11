@@ -121,11 +121,12 @@ Hold **`SAVE`** (`≥ 450 ms`) from any screen to open the **`PRESETS`** browser
 - **What presets store:** All synth parameters (`SEL`, `ENV`/`GATE`, `EDIT`, `LFO`, `FX1`, `FX2`, `FX ROUTE`, `LEGATO`, `VOICES`) and `ARP` settings. **`TEMPO`, `CLOCK`, `MIDI CH`, and the `SEQ` pattern stay untouched** when loading a preset.
 - **Direct knob controls:**
   - `PRESET` or `K1` (`SLOT`): scroll `00 INIT PATCH` and `01..64`.
+  - `SELECT` (`TEMPLATE`): choose the default template patch (`00 INIT` or any occupied slot, marked `D` in the list; persisted globally).
   - `ALGORITHM`: jump in banks of 8 (`01, 09, 17…`).
   - `K2` (`LOAD`): turn **right** to load the highlighted slot live (keyboard stays active for auditioning); turn **left** to revert to the patch you had before opening `PRESETS`.
   - `SAVE` tap: store the current Working Patch to the highlighted slot (stores immediately to an empty slot as `PRESET NN`, or prompts `OVERWRITE NN? SAVE` for 3 s if occupied, keeping the existing custom name).
   - `K3` (`RENAME`): inline 14-character renamer (`K1` cursor `1..14`, `K2` character `A–Z 0–9 - + / space`, `K3` backspace, `K4` trim to end, `SAVE` commits, any page button cancels).
-  - `K4` (`CLEAR` / `CANCEL`): turn **right** to arm `CLEAR NN? SAVE` to erase the highlighted slot; turn **left** (`CANCEL`) to cancel clearing cleanly.
+  - `K4` (`NEW` on empty slots / `CLEAR` or `CANCEL` on occupied slots): on an empty slot, turn **right** (`NEW`) to start fresh from your configured default template (`SELECT TEMPLATE`) without overwriting any slot until you tap `SAVE`; on an occupied slot, turn **right** to arm `CLEAR NN? SAVE` and turn **left** (`CANCEL`) to cancel cleanly.
 - **Quick-Save & Quick-Restore (Elektron-style):** Short-tap `SAVE` on any other screen for a glitch-free Working Patch save (0 sector erases); press **`HOME` + `SAVE`** to reload from the last Quick-Save or loaded preset without leaving your current screen, and press **`HOME` + `SAVE`** a second time to **Undo Reload**.
 - **Web Preset Manager & `CR1:` Share Strings:** Open the **[Web Preset Manager](https://dr-saff.github.io/crescent/presets/)** in Chrome or Edge to browse, rename, drag-to-swap, audition live, load the **v1.0 Factory Bank**, capture performances (`.crescent-perf.json` + USB `.wav`), export/import `.crescent.json` presets & full 64-slot `.crescentbank.json` backups over live USB-MIDI, and copy/paste compact **`CR1:`** clipboard strings (name-free, CRC-16 verified) for sharing on forums and chat.
 

@@ -60,6 +60,7 @@ enum {
     PTAG_MIDI_CH        = 0x39,
     PTAG_ACTIVE_SLOT    = 0x3A,
     PTAG_SEL_VIZ        = 0x3B,
+    PTAG_DEF_PRESET     = 0x3C,
 
     /* f32 preset parameters (0x40..0xB7) */
     PTAG_OSC_K0         = 0x40,
@@ -362,6 +363,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),
+    PD_PG(PTAG_DEF_PRESET,   default_preset_slot),
 
     /* f32 params (0x40..0xBF) */
     PD_P(PTAG_OSC_K0,        osc_k[0]),
@@ -495,23 +497,24 @@ static uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, co
     return pos;
 }
 
+static void preset_copy_globals(patch_t *dst, const patch_t *src)
+{
+    dst->tempo_bpm = src->tempo_bpm;
+    dst->clock_source = src->clock_source;
+    dst->midi_channel = src->midi_channel;
+    dst->sel_viz = src->sel_viz;
+    dst->default_preset_slot = src->default_preset_slot;
+}
+
 static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as,
                               int accept_globals, uint8_t *act_slot_out, char *act_name_out)
 {
-    float saved_tempo = p->tempo_bpm;
-    uint8_t saved_clock = p->clock_source;
-    uint8_t saved_midi = p->midi_channel;
-    uint8_t saved_sel_viz = p->sel_viz;
+    patch_t saved = *p;
     uint32_t pos = 0u, i;
 
     patch_defaults(p);
     arp_saved_defaults(as);
-    if (!accept_globals) {
-        p->tempo_bpm = saved_tempo;
-        p->clock_source = saved_clock;
-        p->midi_channel = saved_midi;
-        p->sel_viz = saved_sel_viz;
-    }
+    if (!accept_globals) preset_copy_globals(p, &saved);
     if (act_slot_out) *act_slot_out = 0u;
     if (act_name_out) act_name_out[0] = 0;
 
@@ -945,16 +948,35 @@ static void preset_load_init_live(void)
 {
     patch_t np = patch;
     arp_saved_t na;
-    float t = patch.tempo_bpm;
-    uint8_t cl = patch.clock_source, mc = patch.midi_channel;
     patch_defaults(&np);
     arp_saved_defaults(&na);
-    np.tempo_bpm = t;
-    np.clock_source = cl;
-    np.midi_channel = mc;
+    preset_copy_globals(&np, &patch);
     preset_apply_state(&np, &na, 0u, "");
     qr_capture_cur();
     patch_dirty = 1u;
+}
+
+/* Load the user's configured default/template patch (0 = 00 INIT PATCH, 1..64 = user preset slot,
+ * falling back to 00 INIT PATCH if that slot is empty) into RAM as a fresh patch ready to edit. */
+static void preset_load_default_live(char out_lbl[16])
+{
+    uint8_t tpl = patch.default_preset_slot;
+    preset_hdr_t h;
+    if (tpl >= 1u && tpl <= PRESET_COUNT && preset_slot_read_hdr((uint8_t)(tpl - 1u), &h)) {
+        const uint8_t *raw = plat_data(preset_slot_addr((uint8_t)(tpl - 1u)));
+        if (raw) {
+            patch_t np = patch;
+            arp_saved_t na;
+            preset_tlv_unpack(raw + sizeof(preset_hdr_t), h.payload_len, &np, &na, 0, 0, 0);
+            preset_apply_state(&np, &na, 0u, "");
+            qr_capture_cur();
+            patch_dirty = 1u;
+            if (out_lbl) preset_copy_name(out_lbl, h.name);
+            return;
+        }
+    }
+    preset_load_init_live();
+    if (out_lbl) preset_copy_name(out_lbl, "INIT PATCH");
 }
 
 static void qr_toggle_restore(void)
@@ -966,12 +988,10 @@ static void qr_toggle_restore(void)
         arp_pack(&qr_undo_arp);
         qr_undo_slot = active_preset_slot;
         preset_copy_name(qr_undo_name, active_preset_name);
-        /* Keep current globals (tempo/clock/midi_ch) untouched on reload */
+        /* Keep current globals untouched on reload */
         {
             patch_t np = qr_patch;
-            np.tempo_bpm = patch.tempo_bpm;
-            np.clock_source = patch.clock_source;
-            np.midi_channel = patch.midi_channel;
+            preset_copy_globals(&np, &patch);
             preset_apply_state(&np, &qr_arp, qr_slot, qr_name);
         }
         qr_in_undo = 1u;
@@ -980,9 +1000,7 @@ static void qr_toggle_restore(void)
     } else {
         /* Second HOME+SAVE swaps back (Undo Reload) */
         patch_t np = qr_undo_patch;
-        np.tempo_bpm = patch.tempo_bpm;
-        np.clock_source = patch.clock_source;
-        np.midi_channel = patch.midi_channel;
+        preset_copy_globals(&np, &patch);
         preset_apply_state(&np, &qr_undo_arp, qr_undo_slot, qr_undo_name);
         qr_in_undo = 0u;
         patch_dirty = 1u;

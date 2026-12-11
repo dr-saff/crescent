@@ -205,4 +205,15 @@ turn K3 -1
 expect va_detune_cents -50
 turn K3 -1
 expect va_detune_cents -111
+# Plaity Modal (osc 7) with 3.5x MALLET aux makeup gain at 100%: clean, finite, non-clipping strike
+midi B0 14 07
+midi B0 18 7F
+wait 50
+peakreset
+key 7 down
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+key 7 up
+
 

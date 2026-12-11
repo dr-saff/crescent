@@ -394,6 +394,9 @@ typedef struct {
     /* GLO LEGATO: 0 = OFF (always retrigger envelope), 1 = ON (respect legato in MONO/UNI2/UNI3; not POLY).
      * Also fits in existing tail padding so sizeof(patch_t) is unchanged. */
     uint8_t env_legato;
+    /* Default/template preset slot loaded by PRESETS K4 NEW on empty slots (0 = 00 INIT PATCH, 1..64 = user slot).
+     * Fits in the 4th byte of existing tail padding so sizeof(patch_t) is unchanged. */
+    uint8_t default_preset_slot;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

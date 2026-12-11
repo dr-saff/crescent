@@ -114,6 +114,7 @@ static void patch_defaults(patch_t *p)
     gate_defaults(p);
     p->sel_viz = 0;
     p->env_legato = 0;
+    p->default_preset_slot = 0;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -433,6 +434,7 @@ static void patch_apply_loaded(int n)
         static const struct { uint16_t off; uint8_t lim, def; } U8[] = {
             { (uint16_t)__builtin_offsetof(patch_t, sel_viz),       2, 0 },
             { (uint16_t)__builtin_offsetof(patch_t, env_legato),    2, 0 },
+            { (uint16_t)__builtin_offsetof(patch_t, default_preset_slot), 65, 0 }, /* 0=INIT, 1..64=user slots */
             { (uint16_t)__builtin_offsetof(patch_t, osc_algo),      N_OSC, OSC_PLAITS_VIRTUAL_ANALOG },
             { (uint16_t)__builtin_offsetof(patch_t, rings_model),   N_RINGS_MODEL, RINGS_MODEL_MODAL },
             { (uint16_t)__builtin_offsetof(patch_t, env_mode),      N_ENVMODE, ENVMODE_ADSR },
@@ -783,8 +785,15 @@ static void preset_screen_save_btn(uint32_t now)
         preset_fmt_num(nbuf, preset_cursor);
         if (preset_confirm == 2u) {
             preset_confirm = 0u;
-            if (preset_slot_clear(idx0) == 0) app_say("CLEARED", nbuf);
-            else app_say("CLEAR", "FAILED");
+            if (preset_slot_clear(idx0) == 0) {
+                if (patch.default_preset_slot == preset_cursor) {
+                    patch.default_preset_slot = 0u;
+                    save_log_save();
+                }
+                app_say("CLEARED", nbuf);
+            } else {
+                app_say("CLEAR", "FAILED");
+            }
             return;
         }
         if (preset_confirm == 1u || !occ) {
@@ -803,6 +812,22 @@ static void preset_screen_save_btn(uint32_t now)
         preset_confirm = 1u;
         preset_confirm_at = now;
     }
+}
+
+/* Step patch.default_preset_slot through 0 (00 INIT PATCH) and all currently occupied preset slots 1..64. */
+static uint8_t preset_step_default_slot(uint8_t cur, int32_t e)
+{
+    int dir = e > 0 ? 1 : -1;
+    int32_t n = e > 0 ? e : -e;
+    int32_t s = (int32_t)cur, k, step;
+    for (k = 0; k < n; k++) {
+        for (step = 0; step < (int32_t)PRESET_COUNT + 1; step++) {
+            preset_hdr_t h;
+            s = (s + dir + (int32_t)PRESET_COUNT + 1) % ((int32_t)PRESET_COUNT + 1);
+            if (s == 0 || preset_slot_read_hdr((uint8_t)(s - 1), &h)) break;
+        }
+    }
+    return (uint8_t)s;
 }
 
 static int input_preset(uint32_t k, int32_t e)
@@ -831,6 +856,13 @@ static int input_preset(uint32_t k, int32_t e)
         if (v < 0) v += (int)(PRESET_COUNT + 1u);
         preset_cursor = (uint8_t)v;
         preset_confirm = 0u;
+    } else if (k == EN_SELECT) {
+        preset_hdr_t h;
+        patch.default_preset_slot = preset_step_default_slot(patch.default_preset_slot, e);
+        save_log_save();
+        if (patch.default_preset_slot == 0u) app_say("TEMPLATE", "INIT PATCH");
+        else if (preset_slot_read_hdr((uint8_t)(patch.default_preset_slot - 1u), &h)) app_say("TEMPLATE", h.name);
+        else app_say("TEMPLATE", "");
     } else if (k == EN_ALGO) {
         /* Jump by banks of 8 slots with wrap: 0 -> 1 -> 9 -> 17 -> ... -> 57 -> 0 */
         int32_t bank = preset_cursor == 0u ? 0 : (1 + ((int32_t)preset_cursor - 1) / 8);
@@ -850,9 +882,7 @@ static int input_preset(uint32_t k, int32_t e)
             }
         } else if (pb_valid) {
             patch_t np = pb_patch;
-            np.tempo_bpm = patch.tempo_bpm;
-            np.clock_source = patch.clock_source;
-            np.midi_channel = patch.midi_channel;
+            preset_copy_globals(&np, &patch);
             preset_apply_state(&np, &pb_arp, pb_slot, pb_name);
             qr_capture_cur();
             app_say("REVERTED", "");
@@ -869,7 +899,9 @@ static int input_preset(uint32_t k, int32_t e)
                 preset_confirm = 2u;
                 preset_confirm_at = now;
             } else {
-                app_say("EMPTY", "SLOT");
+                char tpl_lbl[16];
+                preset_load_default_live(tpl_lbl);
+                app_say("NEW PATCH", tpl_lbl);
             }
         }
     }
@@ -8469,6 +8501,8 @@ static void draw_preset_screen(void)
             }
             if (on) cv_rect(6, ry, 228, ROW_H - 2, CR_YELLOW);
             cv_text(10, ry + 2, &FONT_S, line, fg);
+            if (row == (int32_t)patch.default_preset_slot)
+                cv_text(211, ry + 2, &FONT_S, "D", on ? C_BLACK : CR_YELLOW_DIM);
             if (row > 0 && row == (int32_t)active_preset_slot)
                 cv_text(222, ry + 2, &FONT_S, "*", on ? C_BLACK : CR_GREEN);
         }
@@ -8491,6 +8525,8 @@ static void draw_preset_screen(void)
     knob(2, "RENAME", cur_occ ? 1.0f : 0.0f, cur_occ ? "EDIT" : "---");
     if (preset_confirm != 0u)
         knob(3, "CANCEL", 1.0f, "<TURN");
+    else if (!cur_occ && preset_cursor >= 1u)
+        knob(3, "NEW", 0.0f, "TURN>");
     else
         knob(3, "CLEAR", 0.0f, cur_occ ? "DEL" : "---");
 }
@@ -8933,6 +8969,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "lfo_phase_pct")) *got = (int)(lfo_phase * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_asr_done") || !strcmp(what, "lfo_oneshot_done")) *got = lfo_oneshot_done;
     else if (!strcmp(what, "env_legato")) *got = patch.env_legato;
+    else if (!strcmp(what, "default_preset_slot")) *got = patch.default_preset_slot;
     else if (!strcmp(what, "lfo_mb_dejavu_pct")) *got = (int)(patch.lfo_mb_dejavu * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_mb_bias_pct")) *got = (int)(patch.lfo_mb_bias * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_mb_length")) *got = patch.lfo_mb_length;

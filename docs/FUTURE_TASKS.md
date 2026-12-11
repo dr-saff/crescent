@@ -74,6 +74,8 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 16. **`[DONE]` Reverb `0%` Send Visual Freeze Bugfix** — replaced wall-clock `now_ms` inside `draw_fx_reverb()` with accumulated `rev_t[slot]` that only advances when `mix > 0%` and audio is live, and gated both `FX1`/`FX2` Reverb animation checks on `fx_slot_mix_eff(slot) > 0.001f`.
 17. **`[DONE]` Plaity Virtual Analog Sub-Semitone Detune & Centralized Modulation Bus (`MOD_SOURCES`)** — added symmetric `±5c`, `±12c`, `±25c`, `±50c` stops around `UNI` on `PLAITY VIRT AN` `K3 DETUNE` (`step_va_detune` + unified cent/semitone formatter `fmt_st_ex`, zero preset/MIDI breakage); parameterized `mod_t` with `MOD_SOURCES` and shared `mod_at()` / `mod_targets()` over the single `LFODEST_*` / `LFODEST_ORDER` target list so `LFO`, `DRONE`, and any upcoming sequencer/modulator share the exact same 43 destinations.
 18. **`[DONE]` 5-Mode LFO Triggers (ASR/TRIANGLE/SQUARE) & `GLO → LEGATO` (Mono/Unison)** — expanded `LFO` `MODE` on `ASR`, `TRIANGLE`, and `SQUARE` to `FREE`, `NOTE`, `NOTE LEG`, `FREE RST`, and `FREE LEG` (bipolar single-cycle one-shot on `TRIANGLE`/`SQUARE`, unipolar on `ASR`, legato-aware across overlapping keys & Turing/Arp glides); added alphabetical `GLO → LEGATO` (`OFF`/`ON`, `PTAG_ENV_LEGATO`, MIDI CC 68) skipping envelope retrigger on overlapping keys in `MONO` and `UNISON` modes only (not `POLY`).
+19. **`[DONE]` Plaity Modal `MALLET` (`K4` / `AUX`) Makeup Gain Boost** — applied a `3.5×` aux makeup boost for `PLAITS_MODAL` in `crescent/plaits_wrap.cc` (protected by `fast_soft_limit`), making the raw mallet strike impulse clearly audible over the 24-mode resonator at normal attack times.
+20. **`[DONE]` Default / Template Patch When Creating a New Patch (`PRESETS`)** — added global `patch.default_preset_slot` (`PTAG_DEF_PRESET = 0x3C`, `0` = `00 INIT PATCH`, `1..64` = user slot, `0 B` extra SRAM), `SELECT` `TEMPLATE` picker (cycles `00 INIT` + occupied slots, marked `D` in the list, auto-resets if cleared), and `K4` `NEW` (`TURN>`) on empty slots to start fresh from the template without overwriting any slot until `SAVE`.
 
 ---
 
@@ -115,25 +117,11 @@ Replace/expand the 6 procedural factory instruments in `crescent/sampler_bank.h`
   - User needs to select/provide the source recordings (and verify licenses/credits for `CREDITS.md`), target instruments, and flash budget split.
 
 ### [NEEDS INPUT] 5. RemoteFM1 (`.rfm1`) iOS Hardware Verification & Listing
-`crescent-1.0.0.rfm1` is already built and published on `gh-pages`.
+`crescent-1.1.0.rfm1` is already built and published on `gh-pages`.
 
 - **Open Questions / Manual Steps:**
-  - Test `crescent-1.0.0.rfm1` on physical iOS/macOS RemoteFM1 to verify audio, UI, and touch responsiveness.
+  - Test `crescent-1.1.0.rfm1` on physical iOS/macOS RemoteFM1 to verify audio, UI, and touch responsiveness.
   - Submit listing request/PR to `Quixotic7/RemoteFM1FW` once verified.
-
-### [NEEDS INPUT] 6. Plaity Modal `MALLET` (`K4` / `AUX`) Audibility Tweak
-In Plaits' `ModalVoice::Render`, `aux` is the raw 0.5–3 ms filtered mallet impulse at note-on. Under Crescent's default `10 ms` ADSR attack and 1:1 pre-limiter blend in `crescent/plaits_wrap.cc`, `MALLET` is mostly attenuated/masked unless `ENV ATTACK` is turned down near `0 ms`.
-
-- **Open Questions:**
-  - Preferred way to make `MALLET` clearly audible across normal patches: boost `aux` makeup gain (e.g. `2.5–3×`) and/or crossfade against `out` in `plaits_voice_render()`, shape/lengthen the mallet transient slightly, or let the `MALLET` impulse bypass slow `ENV` attack ramps?
-
-### [NEEDS INPUT] 7. Default / Template Patch When Creating a New Patch (`SAVE` / `GLO`)
-Provide a clean starting point when creating a new patch on an empty slot in `SAVE` (instead of keeping all parameters from whatever patch was previously loaded), with a user-configurable default/template preset.
-
-- **Open Questions:**
-  - **Where to configure the template patch?** Option A: inside **`GLO`** (new `NEW PATCH` / `TEMPLATE` item picking `00 INIT` or any saved preset slot `01..63`); Option B: inside **`SAVE`** (e.g. a `SET DEFAULT` action on an occupied slot); Option C: both (set in `GLO`, with a badge in `SAVE`).
-  - **Empty-slot workflow in `SAVE`:** When scrolling to an empty slot (`(EMPTY)`), should `K4` (or a dedicated knob) offer `NEW` (load the template patch immediately into RAM for editing without saving yet) alongside `SAVE` (save the current working patch into that empty slot)?
-  - **What should the out-of-the-box template be** before the user picks one? (`00 INIT` — simple Virtual Analog sawtooth, `LP 12` open, `ARP OFF`, `FX1 OFF`, light `REVERB` — or a user-specified slot?)
 
 ---
 
