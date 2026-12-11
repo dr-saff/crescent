@@ -286,4 +286,138 @@ wait 60
 expect lfo_dest 0
 expect fx1_frz_eff 0
 key 7 up
+wait 30
+
+# 5-mode LFO trigger / reset tests: NOTE (1), NOTE LEG (2), FREE RST (3), FREE LEG (4) on SQUARE, TRIANGLE, and ASR
+# SQUARE (shape 1) in NOTE (1) at 2 Hz (500ms cycle), depth 100%: bipolar +1 -> -1 -> rests at 0; overlapping legato retriggers
+turn K4 80
+wait 30
+expect lfo_shape 1
+expect lfo_trig 1
+key 7 down
+wait 100
+expect lfo_oneshot_done 0
+expect lfo_out_pct 100
+wait 250
+expect lfo_oneshot_done 0
+expect lfo_out_pct -100
+wait 250
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+# Overlapping key retriggers in NOTE mode
+key 9 down
+wait 60
+expect lfo_oneshot_done 0
+expect lfo_out_pct 100
+key 9 up
+key 7 up
+wait 30
+
+# SQUARE in NOTE LEG (2): overlapping legato key does NOT retrigger; fresh note after release DOES retrigger
+turn K2 1
+wait 30
+expect lfo_trig 2
+key 7 down
+wait 600
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+key 9 down
+wait 60
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+key 9 up
+key 7 up
+wait 30
+key 7 down
+wait 60
+expect lfo_oneshot_done 0
+expect lfo_out_pct 100
+key 7 up
+wait 30
+
+# TRIANGLE (shape 0) in NOTE (1): bipolar single cycle 0 -> +1 (25%) -> 0 (50%) -> -1 (75%) -> 0 (100% done)
+midi B0 51 00
+midi B0 54 01
+wait 30
+expect lfo_shape 0
+expect lfo_trig 1
+key 7 down
+wait 125
+expect lfo_oneshot_done 0
+expect lfo_out_pct >80
+shot lfo_tri_note.png
+wait 250
+expect lfo_oneshot_done 0
+expect lfo_out_pct <-80
+wait 250
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+key 7 up
+wait 30
+
+# TRIANGLE in FREE RST (3): loops continuously and resets phase to 0 on overlapping legato notes
+turn K2 2
+wait 30
+expect lfo_trig 3
+key 7 down
+wait 250
+key 9 down
+wait 20
+expect lfo_phase_pct <15
+wait 600
+expect lfo_oneshot_done 0
+key 9 up
+key 7 up
+wait 30
+
+# TRIANGLE in FREE LEG (4): loops continuously, ignores overlapping legato, resets on fresh note
+turn K2 1
+wait 30
+expect lfo_trig 4
+key 7 down
+wait 250
+key 9 down
+wait 20
+expect lfo_phase_pct >40
+key 9 up
+key 7 up
+wait 30
+key 7 down
+wait 20
+expect lfo_phase_pct <15
+key 7 up
+wait 30
+
+# ASR (shape 4) in NOTE LEG (2), FREE RST (3), FREE LEG (4)
+midi B0 51 04
+midi B0 56 02
+wait 30
+expect lfo_shape 4
+expect lfo_trig 2
+key 7 down
+wait 750
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+key 9 down
+wait 100
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+key 9 up
+key 7 up
+wait 30
+key 7 down
+wait 100
+expect lfo_oneshot_done 0
+expect lfo_out_pct >70
+key 7 up
+wait 30
+turn ALGO 1
+wait 30
+expect lfo_trig 3
+shot lfo_asr_freerst.png
+turn ALGO 1
+wait 30
+expect lfo_trig 4
+shot lfo_asr_freeleg.png
+
 

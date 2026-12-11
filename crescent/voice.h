@@ -13,8 +13,11 @@ void voice_init_all(voice_t v[POLY]);
 /* VMODE_* (state.h): hard-stops every voice, then plays POLY (independent voices, oldest stolen) or MONO/UNISON
  * (every note on 1/2/3 detuned voices together; a released note returns to one still held, without a new attack). */
 void voice_set_mode(voice_t v[POLY], uint8_t mode);
+void voice_set_legato(uint8_t on); /* GLO LEGATO: skip envelope retrigger on overlapping notes in MONO/UNI2/UNI3 */
 
-extern uint32_t voice_attacks; /* note-ons so far (a legato glide is not one): for the host tests */
+extern uint32_t voice_attacks;       /* envelope attacks so far (a legato glide/overlap is not one) */
+extern uint32_t voice_note_events;   /* every note played, including overlapping keys and legato glides */
+extern uint32_t voice_phrase_starts; /* non-legato phrase starts (no voice was gated on beforehand) */
 
 /* Alphabetical display & ALGORITHM-scroll order for the 24 Plaity engines (OSC_* IDs stay stable for presets). */
 #define N_PLAITS_ALGOS 24

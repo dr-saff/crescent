@@ -54,6 +54,7 @@ enum {
     PTAG_ARP_PATTERN    = 0x24,
     PTAG_LFO_MB_RATE    = 0x25,
     PTAG_ARP_DR_RATE    = 0x26,
+    PTAG_ENV_LEGATO     = 0x27,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -357,6 +358,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_A(PTAG_ARP_PATTERN,   pattern),
     PD_P(PTAG_LFO_MB_RATE,   lfo_mb_rate),
     PD_A(PTAG_ARP_DR_RATE,   dr_rate),
+    PD_P(PTAG_ENV_LEGATO,    env_legato),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),

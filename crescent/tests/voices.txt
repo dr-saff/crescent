@@ -121,3 +121,80 @@ turn ALGO -40
 wait 30
 expect portamento_pct 0
 
+# GLO LEGATO (OFF/ON): applies to MONO and UNISON modes (skipping envelope retrigger on overlapping keys), NOT POLY
+expect env_legato 0
+expect voice_mode 1
+expect attacks_mark 0
+key 0 down
+wait 30
+key 12 down
+wait 30
+expect attacks_since 2
+key 12 up
+key 0 up
+wait 30
+# Enable GLO LEGATO (glo_item 3: from VOICES=9, -6 -> 3)
+tap GLO
+turn PRESET -6
+wait 30
+expect glo_item 3
+turn SELECT 1
+wait 30
+expect env_legato 1
+shot glo_legato_on.png
+# MONO with LEGATO ON: overlapping key does not retrigger envelope; fresh note after release does
+expect attacks_mark 0
+key 0 down
+wait 30
+key 12 down
+wait 30
+expect attacks_since 1
+key 12 up
+key 0 up
+wait 30
+key 4 down
+wait 30
+expect attacks_since 2
+key 4 up
+wait 30
+# UNISON x2 with LEGATO ON: overlapping key does not retrigger envelope
+midi B0 70 02
+wait 30
+expect voice_mode 2
+expect attacks_mark 0
+key 0 down
+wait 30
+key 12 down
+wait 30
+expect attacks_since 1
+key 12 up
+key 0 up
+wait 30
+# POLY x4 with LEGATO ON: overlapping keys STILL retrigger each voice normally
+midi B0 70 00
+wait 30
+expect voice_mode 0
+expect attacks_mark 0
+key 0 down
+wait 30
+key 12 down
+wait 30
+expect attacks_since 2
+key 12 up
+key 0 up
+wait 30
+# MIDI CC 68 (Legato Footswitch) toggles env_legato, and SAVE + reboot persists it
+midi B0 44 00
+wait 20
+expect env_legato 0
+midi B0 44 7F
+wait 20
+expect env_legato 1
+tap SAVE
+wait 100
+expect dirty 0
+reboot
+wait 2500
+expect env_legato 1
+
+

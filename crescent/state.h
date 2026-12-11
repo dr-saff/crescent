@@ -57,6 +57,10 @@ static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRT
 /* TURING and MARBLES: the arps' generators as stepped modulation, one step per LFO_DIV of the tempo. MARBLES took
  * RANDOM's place: with DEJA VU fully right and SPREAD at 50% it is a plain sample & hold. */
 enum { LFO_TRIANGLE, LFO_SQUARE, LFO_TURING, LFO_MARBLES, LFO_ASR, LFO_STEPS, N_LFOSHAPE };
+/* LFO trigger / reset modes for ASR, TRIANGLE, and SQUARE (stored in patch.lfo_trig, backward-compatible with 0/1):
+ * FREE: continuous loop, never resets; NOTE: one-shot on every note; NOTE_LEG: one-shot respecting legato;
+ * FREE_RST: continuous loop, resets phase on every note; FREE_LEG: continuous loop, resets except on legato. */
+enum { LFOMODE_FREE, LFOMODE_NOTE, LFOMODE_NOTE_LEG, LFOMODE_FREE_RST, LFOMODE_FREE_LEG, N_LFOMODE };
 #define LFO_STEPS_MAX 16
 enum { LFODIV_16TH, LFODIV_8TH, LFODIV_4TH, LFODIV_HALF, LFODIV_1BAR, LFODIV_2BAR, LFODIV_4BAR, N_LFODIV };
 /* LFO TRI / SQUARE tempo-synced rate divisions (slow -> fast so K1 clockwise always speeds up, matching Hz). */
@@ -372,7 +376,7 @@ typedef struct {
     /* added 2026-12-06: LFO WARBLY (LFO_MARBLES) Beta-distribution BIAS (0..1, default 0.5).
      * Patches saved before (PATCH_SIZE_V7 bytes) load with lfo_mb_bias = 0.5f. */
     float lfo_mb_bias;
-    /* added 2026-12-06: LFO FREE/TRIG mode (0=FREE, 1=TRIG) and bipolar FADE (-1=fade out..0=off..+1=fade in).
+    /* added 2026-12-06: LFO trigger mode (LFOMODE_*, 0..4) and bipolar FADE (-1=fade out..0=off..+1=fade in).
      * Patches saved before (PATCH_SIZE_V8 bytes) load with lfo_trig = 0, lfo_fade = 0.0f. */
     uint8_t lfo_trig;
     float lfo_fade;
@@ -387,6 +391,9 @@ typedef struct {
     /* Warbly (LFO_MARBLES) hybrid K1 RATE: 1..101 -> 0.00..1.00 (<0.495 SYNC 4BAR..1/64, >=0.495 FREE 15ms..8s;
      * 0 = legacy lfo_div). Fits in existing tail padding so sizeof(patch_t) is unchanged. */
     uint8_t lfo_mb_rate;
+    /* GLO LEGATO: 0 = OFF (always retrigger envelope), 1 = ON (respect legato in MONO/UNI2/UNI3; not POLY).
+     * Also fits in existing tail padding so sizeof(patch_t) is unchanged. */
+    uint8_t env_legato;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

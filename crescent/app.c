@@ -113,6 +113,7 @@ static void patch_defaults(patch_t *p)
     p->rings_model = RINGS_MODEL_MODAL;
     gate_defaults(p);
     p->sel_viz = 0;
+    p->env_legato = 0;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -128,9 +129,10 @@ static fx_state_t fx PLAT_POOL;
 
 static float lfo_phase;    /* 0..1 turns */
 static float lfo_asr_t;    /* LFO_ASR: seconds into the attack + hold + release loop */
-static float lfo_fade_env = 1.0f; /* TRI/SQUARE: live fade-in/fade-out envelope (0..1) */
-static uint32_t lfo_last_attacks; /* voice_attacks snapshot for TRIG phase reset & FADE restart */
-static uint8_t lfo_asr_done;      /* LFO_ASR in TRIG mode: 1 once one-shot cycle has finished */
+static float lfo_fade_env = 1.0f; /* TRIANGLE/SQUARE: live fade-in/fade-out envelope (0..1) */
+static uint32_t lfo_last_events;  /* voice_note_events snapshot for every-note LFO reset/trigger */
+static uint32_t lfo_last_phrase;  /* voice_phrase_starts snapshot for legato-respecting LFO reset/trigger */
+static uint8_t lfo_oneshot_done;  /* ASR/TRIANGLE/SQUARE in NOTE/NOTE LEG mode: 1 once one-shot cycle finished */
 static float lfo_last, lfo_mark; /* test hooks: the last output (app_render), and one kept by "lfo_mark" */
 static mod_t mod_last; /* the last sample's modulation, both sources (the knobs' green dots) */
 static float lfo_step_phase; /* WARBLY/STEPS: 0..1 of one LFO_DIV step */
@@ -148,7 +150,7 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
 #define BOOT_SPLASH_MS 2000u
 #define BOOT_SPLASH_OTA_MS 7000u         /* post-OTA hold: covers Stage 1 -> Stage 2 bootloader handoff without flashing HOME */
 #define BOOT_SPLASH_OTA_DISMISS_MS 2500u /* earliest time a key/button press can dismiss the post-OTA splash */
-enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VISUALS, GLO_VOICES, N_GLOITEM };
+enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_LEGATO, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VISUALS, GLO_VOICES, N_GLOITEM };
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
 static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
 
@@ -224,6 +226,7 @@ static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
 #define N_LFO_MENU 5
 static const uint8_t LFO_MENU_ORDER[N_LFO_MENU] = { LFO_ASR, LFO_SQUARE, LFO_STEPS, LFO_TRIANGLE, LFO_MARBLES };
+static const char *const LFOMODE_NAMES[N_LFOMODE] = {"FREE", "NOTE", "NOTE LEG", "FREE RST", "FREE LEG"};
 static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
 static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
 static const float LFODIV_INV_S[N_LFODIV] = {
@@ -341,7 +344,7 @@ static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
     if (fx_algo == FX_DISTORT && dist_type == DIST_CRUSH) return DIST_CRUSH_LABELS[idx];
     return FX_K_LABELS[fx_algo][idx];
 }
-static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "MIDI CH", "PANIC", "PERF", "TEMPO", "VISUALS", "VOICES"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "LEGATO", "MIDI CH", "PANIC", "PERF", "TEMPO", "VISUALS", "VOICES"};
 static const char *const FXROUTE_NAMES[N_FXROUTE] = {"SERIES", "PARALLEL", "FX2 WET"};
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY x4", "MONO", "UNISON x2", "UNISON x3"};
 
@@ -429,11 +432,13 @@ static void patch_apply_loaded(int n)
     {
         static const struct { uint16_t off; uint8_t lim, def; } U8[] = {
             { (uint16_t)__builtin_offsetof(patch_t, sel_viz),       2, 0 },
+            { (uint16_t)__builtin_offsetof(patch_t, env_legato),    2, 0 },
             { (uint16_t)__builtin_offsetof(patch_t, osc_algo),      N_OSC, OSC_PLAITS_VIRTUAL_ANALOG },
             { (uint16_t)__builtin_offsetof(patch_t, rings_model),   N_RINGS_MODEL, RINGS_MODEL_MODAL },
             { (uint16_t)__builtin_offsetof(patch_t, env_mode),      N_ENVMODE, ENVMODE_ADSR },
             { (uint16_t)__builtin_offsetof(patch_t, lfo_shape),     N_LFOSHAPE, LFO_TRIANGLE },
             { (uint16_t)__builtin_offsetof(patch_t, lfo_dest),      N_LFODEST, LFODEST_NONE },
+            { (uint16_t)__builtin_offsetof(patch_t, lfo_trig),      N_LFOMODE, LFOMODE_FREE },
             { (uint16_t)__builtin_offsetof(patch_t, lfo_sync_div),  N_LFOSYNC, LFOSYNC_4TH },
             { (uint16_t)__builtin_offsetof(patch_t, voice_mode),    N_VMODE, VMODE_POLY },
             { (uint16_t)__builtin_offsetof(patch_t, filter_type),   N_FILTER, FILTER_LP12 },
@@ -454,7 +459,6 @@ static void patch_apply_loaded(int n)
     if (osc_is_plaits(patch.osc_algo)) last_plaits_algo = patch.osc_algo;
     if (patch.lfo_mb_rate > 101u) patch.lfo_mb_rate = 0u;
     if (patch.lfo_st_length < 1 || patch.lfo_st_length > LFO_STEPS_MAX) patch.lfo_st_length = 8;
-    patch.lfo_trig = patch.lfo_trig ? 1u : 0u;
     patch.lfo_sync = patch.lfo_sync ? 1u : 0u;
     if (!fx_pitch_valid(patch.fx_pitch)) patch.fx_pitch = 0;
     if (!fx_pitch_valid(patch.fx2_pitch)) patch.fx2_pitch = 0;
@@ -505,12 +509,13 @@ static void patch_apply_loaded(int n)
             (patch.filter_type == FILTER_COMB || patch.filter_type == FILTER_NOTCH) ? -1.0f : 0.0f, 1.0f);
     }
     lfo_fade_env = (patch.lfo_fade > 0.005f) ? 0.0f : 1.0f;
-    lfo_asr_done = 0;
+    lfo_oneshot_done = 0;
     patch.fx_freeze = 0; /* never boot frozen onto an empty audio buffer */
     patch.fx2_freeze = 0;
     if (n_inst > 0u && patch.sampler_inst >= n_inst) patch.sampler_inst = 0;
     voice_set_sampler_bank(voices, bank);
     voice_set_mode(voices, patch.voice_mode);
+    voice_set_legato(patch.env_legato);
     voice_set_filter_type(voices, patch.filter_type);
     voice_set_rings_model(voices, patch.rings_model);
     voice_set_algo(voices, patch.osc_algo);
@@ -1033,9 +1038,13 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 23: patch.osc_k[2] = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
     case 24: patch.osc_k[3] = v01; patch.osc_aux_mix = v01; voice_apply_osc_k(voices, &patch); sel_preview_dirty = 1; break;
     case 25: midi_pending_sampler = (int8_t)val; break;
-    /* Sustain / Hold (standard CC 64): 0-42 OFF, 43-84 NOTE, 85-127 CHORD */
+    /* Sustain / Hold (standard CC 64): 0-42 OFF, 43-84 NOTE, 85-127 CHORD; Legato (standard CC 68): Mono/Unison */
     case 64:
         seq_set_hold_mode(&seq, &arp, voices, val < 43u ? HOLD_OFF : (val < 85u ? HOLD_NOTE : HOLD_CHORD), now_ms);
+        break;
+    case 68:
+        patch.env_legato = (uint8_t)(val >= 64u);
+        voice_set_legato(patch.env_legato);
         break;
     /* Envelope (ENV) + Filter (EDIT) — aligned with GM Sound Controllers CC 70..75 */
     case 70:
@@ -1094,9 +1103,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         }
         break;
     case 84:
-        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE)
-            patch.lfo_trig = (uint8_t)(val >= 64u);
-        else if (patch.lfo_shape == LFO_MARBLES) patch.lfo_mb_dejavu = v01;
+        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE) {
+            patch.lfo_trig = val < N_LFOMODE ? val : (uint8_t)(val >= 64u);
+            lfo_oneshot_done = 0;
+        } else if (patch.lfo_shape == LFO_MARBLES) patch.lfo_mb_dejavu = v01;
         else if (patch.lfo_shape == LFO_ASR) patch.lfo_asr_sustain = val ? midi_log_time(val) : 0.0f;
         else if (patch.lfo_shape == LFO_STEPS)
             patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX] = (int8_t)clampi(((int32_t)val - 64) * 100 / 63, -100, 100);
@@ -1115,9 +1125,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 86:
         if (patch.lfo_shape == LFO_STEPS)
             lfo_st_cursor = (uint8_t)clampi((int32_t)val, 0, (int32_t)patch.lfo_st_length - 1);
-        else if (patch.lfo_shape == LFO_ASR)
-            patch.lfo_trig = (uint8_t)(val >= 64u);
-        else if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE)
+        else if (patch.lfo_shape == LFO_ASR) {
+            patch.lfo_trig = val < N_LFOMODE ? val : (uint8_t)(val >= 64u);
+            lfo_oneshot_done = 0;
+        } else if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE)
             patch.lfo_sync = (uint8_t)(val >= 64u);
         break;
     /* Dual Master FX: FX1 (CC 87..90, 92..95) + FX2 / HOME (CC 91, 96..101, 113) */
@@ -1880,11 +1891,11 @@ static int input_lfo(uint32_t k, int32_t e)
         if (k == EN_K3) { patch.lfo_mb_bias = step01(patch.lfo_mb_bias, e, 0.02f); touch_param("BIAS"); return 1; }
         return 0;
     }
-    if (sh == LFO_ASR) { /* KA = FREE/TRIG, K1 = ATK, K2 = SUS, K3 = REL, K4 = DEPTH */
+    if (sh == LFO_ASR) { /* KA = MODE (5 modes), K1 = ATK, K2 = SUS, K3 = REL, K4 = DEPTH */
         if (k == EN_ALGO && e) {
-            patch.lfo_trig ^= 1u;
-            lfo_asr_done = 0;
-            touch_param(patch.lfo_trig ? "TRIGGERED" : "FREE RUN");
+            patch.lfo_trig = (uint8_t)clampi((int32_t)patch.lfo_trig + e, 0, N_LFOMODE - 1);
+            lfo_oneshot_done = 0; lfo_phase = 0.0f; lfo_asr_t = 0.0f;
+            touch_param(LFOMODE_NAMES[patch.lfo_trig]);
             return 1;
         }
         if (k == EN_K1) { patch.lfo_asr_attack = lfo_time_step(patch.lfo_asr_attack, e, 0.001f); touch_param("ATTACK"); return 1; }
@@ -1892,7 +1903,7 @@ static int input_lfo(uint32_t k, int32_t e)
         if (k == EN_K3) { patch.lfo_asr_release = lfo_time_step(patch.lfo_asr_release, e, 0.001f); touch_param("RELEASE"); return 1; }
         return 0;
     }
-    /* TRI / SQUARE: KA = CLOCK (HZ/SYNC), K1 = RATE (Hz or tempo division), K2 = FREE/TRIG, K3 = FADE, K4 = DEPTH */
+    /* TRIANGLE / SQUARE: KA = CLOCK (HZ/SYNC), K1 = RATE (Hz or tempo division), K2 = MODE (5 modes), K3 = FADE, K4 = DEPTH */
     if (k == EN_ALGO && e) {
         patch.lfo_sync ^= 1u;
         touch_param(patch.lfo_sync ? "TEMPO SYNC" : "FREE HZ");
@@ -1909,8 +1920,9 @@ static int input_lfo(uint32_t k, int32_t e)
         return 1;
     }
     if (k == EN_K2 && e) {
-        patch.lfo_trig ^= 1u;
-        touch_param(patch.lfo_trig ? "TRIGGERED" : "FREE RUN");
+        patch.lfo_trig = (uint8_t)clampi((int32_t)patch.lfo_trig + e, 0, N_LFOMODE - 1);
+        lfo_oneshot_done = 0; lfo_phase = 0.0f; lfo_asr_t = 0.0f;
+        touch_param(LFOMODE_NAMES[patch.lfo_trig]);
         return 1;
     }
     if (k == EN_K3 && e) {
@@ -2035,6 +2047,7 @@ static int input_glo(uint32_t k, int32_t e)
     }
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
     case GLO_FXROUTE: patch.fx_route = (uint8_t)step_enum(patch.fx_route, e, N_FXROUTE); touch_param("FX ROUTE"); return 1;
+    case GLO_LEGATO: patch.env_legato = (uint8_t)step_enum(patch.env_legato, e, 2); voice_set_legato(patch.env_legato); touch_param("LEGATO"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
     case GLO_VISUALS: patch.sel_viz = (uint8_t)step_enum(patch.sel_viz, e, 2); sel_preview_dirty = 1; touch_param("VISUALS"); return 1;
     case GLO_PERF: perf_cmax = 0u; return 0; /* reset peak audio CPU readout */
@@ -2384,16 +2397,22 @@ static float lfo_fade_time_s(float f)
     return 0.01f * fm_exp2f(a * 8.643856f);
 }
 
-/* Re-trigger LFO phase (when TRIG) and restart FADE envelope on any non-legato note-on. */
+static inline int lfo_is_oneshot(uint8_t m) { return m == LFOMODE_NOTE || m == LFOMODE_NOTE_LEG; }
+static inline int lfo_is_legato_mode(uint8_t m) { return m == LFOMODE_NOTE_LEG || m == LFOMODE_FREE_LEG; }
+
+/* Re-trigger/reset LFO phase and restart FADE envelope according to LFOMODE_* (every note vs legato-respecting). */
 static inline void lfo_check_trigger(void)
 {
-    uint32_t att = voice_attacks;
-    if (att != lfo_last_attacks) {
-        lfo_last_attacks = att;
-        if (patch.lfo_trig) {
+    uint32_t ev = voice_note_events;
+    uint32_t ph = voice_phrase_starts;
+    int fire = lfo_is_legato_mode(patch.lfo_trig) ? (ph != lfo_last_phrase) : (ev != lfo_last_events);
+    lfo_last_events = ev;
+    lfo_last_phrase = ph;
+    if (fire) {
+        if (patch.lfo_trig != LFOMODE_FREE) {
             lfo_phase = 0.0f;
             lfo_asr_t = 0.0f;
-            lfo_asr_done = 0;
+            lfo_oneshot_done = 0;
         }
         lfo_fade_env = (patch.lfo_fade > 0.005f) ? 0.0f : 1.0f;
     }
@@ -2472,12 +2491,13 @@ static void lfo_step(const lfo_eff_t *e)
 static float lfo_process(const lfo_eff_t *e)
 {
     float v;
+    int oneshot = lfo_is_oneshot(patch.lfo_trig);
     if (patch.lfo_shape == LFO_ASR) {
-        if (patch.lfo_trig) {
-            if (lfo_asr_done) return 0.0f;
+        if (oneshot) {
+            if (lfo_oneshot_done) return 0.0f;
             v = lfo_asr_at_ex(lfo_asr_t, e->asr_a, e->asr_s, e->asr_r);
             lfo_asr_t += 1.0f / 44100.0f;
-            if (lfo_asr_t >= e->asr_per) { lfo_asr_t = e->asr_per; lfo_asr_done = 1; }
+            if (lfo_asr_t >= e->asr_per) { lfo_asr_t = e->asr_per; lfo_oneshot_done = 1; }
             return v * e->depth; /* unipolar one-shot: rests cleanly at 0 between notes */
         }
         lfo_asr_t += 1.0f / 44100.0f;
@@ -2492,8 +2512,19 @@ static float lfo_process(const lfo_eff_t *e)
         /* WARBLY: SPREAD is the depth (0% holds still), as on the module */
         return lfo_step_out * (patch.lfo_shape == LFO_MARBLES ? 1.0f : e->depth);
     }
-    lfo_phase += e->rate_inc;
-    if (lfo_phase >= 1.0f) lfo_phase -= 1.0f;
+    if (oneshot) {
+        if (lfo_oneshot_done) return 0.0f;
+        v = patch.lfo_shape == LFO_SQUARE
+            ? (lfo_phase < 0.5f ? 1.0f : -1.0f)
+            : (lfo_phase < 0.25f ? (4.0f * lfo_phase)
+               : (lfo_phase < 0.75f ? (2.0f - 4.0f * lfo_phase) : (4.0f * lfo_phase - 4.0f)));
+        lfo_phase += e->rate_inc;
+        if (lfo_phase >= 1.0f) { lfo_phase = 1.0f; lfo_oneshot_done = 1; }
+    } else {
+        lfo_phase += e->rate_inc;
+        if (lfo_phase >= 1.0f) lfo_phase -= 1.0f;
+        v = patch.lfo_shape == LFO_SQUARE ? (lfo_phase < 0.5f ? 1.0f : -1.0f) : 4.0f * fm_fabsf(lfo_phase - 0.5f) - 1.0f;
+    }
     if (e->fade_inc > 0.0f) {
         lfo_fade_env += e->fade_inc;
         if (lfo_fade_env > 1.0f) lfo_fade_env = 1.0f;
@@ -2503,7 +2534,6 @@ static float lfo_process(const lfo_eff_t *e)
     } else {
         lfo_fade_env = 1.0f;
     }
-    v = patch.lfo_shape == LFO_SQUARE ? (lfo_phase < 0.5f ? 1.0f : -1.0f) : 4.0f * fm_fabsf(lfo_phase - 0.5f) - 1.0f;
     return v * e->depth * lfo_fade_env;
 }
 
@@ -6007,11 +6037,15 @@ static void draw_edit_screen(void)
  * the waveform trace and the live cursor so the dot always lands exactly on the curve it's drawn over. */
 static float lfo_shape_value(float frac)
 {
+    int oneshot = lfo_is_oneshot(patch.lfo_trig);
     if (patch.lfo_shape == LFO_SQUARE) return frac < 0.5f ? 1.0f : -1.0f;
     if (patch.lfo_shape == LFO_ASR) {
         float env = lfo_asr_at(frac * lfo_asr_period());
-        return patch.lfo_trig ? env : (env * 2.0f - 1.0f);
+        return oneshot ? env : (env * 2.0f - 1.0f);
     }
+    if (oneshot) /* bipolar single cycle: 0 -> +1 -> 0 -> -1 -> 0 */
+        return frac < 0.25f ? (4.0f * frac)
+             : (frac < 0.75f ? (2.0f - 4.0f * frac) : (4.0f * frac - 4.0f));
     return 4.0f * fm_fabsf(frac - 0.5f) - 1.0f; /* triangle */
 }
 
@@ -6139,9 +6173,12 @@ static void draw_lfo_waveform(void)
         }
         px = x; py = y;
     }
-    /* Subtle 3D jewel bead on the live phase position */
+    /* Subtle 3D jewel bead on the live phase position (parks cleanly at 0 once a one-shot finishes) */
     cursor_x = x0 + (int32_t)(cursor_frac * (float)(x1 - x0));
-    cursor_y = cy - (int32_t)(lfo_shape_value(cursor_frac) * (has_fade ? lfo_fade_env : 1.0f) * amp);
+    {
+        float cv = (lfo_is_oneshot(patch.lfo_trig) && lfo_oneshot_done) ? 0.0f : lfo_shape_value(cursor_frac);
+        cursor_y = cy - (int32_t)(cv * (has_fade ? lfo_fade_env : 1.0f) * amp);
+    }
     cv_rect(cursor_x, cursor_y, 3, 3, CR_GREEN_DIM);
     cv_rect(cursor_x - 1, cursor_y - 1, 3, 3, CR_GREEN);
     cv_pset(cursor_x - 1, cursor_y - 1, CR_WHITE);
@@ -6187,11 +6224,13 @@ static void draw_lfo_screen(void)
         itoa_dec(patch.lfo_mb_length, t);
         algo_knob("LENGTH", (float)(patch.lfo_mb_length - 1) / (float)(MARBLES_MAX_LEN - 1), t);
     } else {
+        uint8_t lm = patch.lfo_trig % N_LFOMODE;
+        float lm01 = (float)lm / (float)(N_LFOMODE - 1);
         draw_lfo_waveform();
         if (sh == LFO_ASR) {
-            const char *mode = patch.lfo_trig ? "TRIG" : "FREE";
+            const char *mode = LFOMODE_NAMES[lm];
             draw_subtitle(mode, CR_YELLOW_DIM);
-            algo_knob("MODE", patch.lfo_trig ? 1.0f : 0.0f, mode);
+            algo_knob("MODE", lm01, mode);
             fmt_time(t, patch.lfo_asr_attack);
             knob(0, "ATK", patch.lfo_asr_attack / 4.0f, t);
             if (lfo_mods(LFODEST_LFOK1)) mod_dot(0, fm_clampf(patch.lfo_asr_attack * fm_exp2f(mod_now(LFODEST_LFOK1) * 3.0f), 0.005f, 4.0f) / 4.0f);
@@ -6226,7 +6265,7 @@ static void draw_lfo_screen(void)
                 knob(0, "RATE", rate01, t);
                 mod_dot_s(0, LFODEST_LFOK1, rate01, 0.30103f);
             }
-            knob(1, "MODE", patch.lfo_trig ? 1.0f : 0.0f, patch.lfo_trig ? "TRIG" : "FREE");
+            knob(1, "MODE", lm01, LFOMODE_NAMES[lm]);
             if (fm_fabsf(patch.lfo_fade) <= 0.005f) {
                 knob_at_ex(knob_col_cx(2), KNOB_CY, KNOB_R, "FADE", 0.0f, "OFF", 1);
             } else {
@@ -8183,7 +8222,7 @@ static void draw_fx_screen(int slot)
 
 /* GLO: every setting in a list with its value at the right, always on screen; the cursor's row outlined, its
  * value on K4's dial (SELECT edits it too); ABOUT and PERF, under the cursor, take the full screen. */
-#define GLO_ROW_H 16
+#define GLO_ROW_H 15
 static float glo_value(int item, char *t)
 {
     t[0] = 0;
@@ -8198,6 +8237,8 @@ static float glo_value(int item, char *t)
         return (float)(patch.clock_source % N_CLOCKSRC) / (float)(N_CLOCKSRC - 1);
     case GLO_FXROUTE: str_append(t, FXROUTE_NAMES[patch.fx_route % N_FXROUTE]);
         return (float)(patch.fx_route % N_FXROUTE) / (float)(N_FXROUTE - 1);
+    case GLO_LEGATO: str_append(t, patch.env_legato ? "ON" : "OFF");
+        return patch.env_legato ? 1.0f : 0.0f;
     case GLO_MIDICH: t[0] = 'C'; t[1] = 'H'; t[2] = ' '; itoa_dec(patch.midi_channel + 1, t + 3);
         return (float)patch.midi_channel / 15.0f;
     case GLO_PANIC: str_append(t, "TURN"); return 0.0f;
@@ -8299,19 +8340,19 @@ static void draw_glo_screen(void)
         return;
     }
     for (i = 0; i < N_GLOITEM; i++) {
-        int32_t y = 6 + i * GLO_ROW_H;
+        int32_t y = 4 + i * GLO_ROW_H;
         int on = i == glo_item;
         glo_value(i, t);
         if (on) outline(4, y - 1, 232, GLO_ROW_H, CR_YELLOW);
-        cv_text(10, y + 1, &FONT_S, GLO_NAMES[i], on ? CR_YELLOW : CR_YELLOW_DIM);
-        if (t[0]) cv_text(228 - text_w(&FONT_S, t), y + 1, &FONT_S, t, on ? CR_WHITE : C_GRAY);
+        cv_text(10, y, &FONT_S, GLO_NAMES[i], on ? CR_YELLOW : CR_YELLOW_DIM);
+        if (t[0]) cv_text(228 - text_w(&FONT_S, t), y, &FONT_S, t, on ? CR_WHITE : C_GRAY);
     }
     title(0);
     draw_glo_battery();
     v = glo_value(glo_item, t);
     knob(3, GLO_NAMES[glo_item], v, t);
     if (glo_item == GLO_CLOCK) { /* the jack, live, whatever the source: what came in, and the tempo it makes */
-        int32_t y = 6 + N_GLOITEM * GLO_ROW_H + 6;
+        int32_t y = 4 + N_GLOITEM * GLO_ROW_H + 8;
         cv_text(66, y, &FONT_XS, "TRS", C_GRAY);
         itoa_dec((int32_t)sync_seen, t);
         cv_text(66, y + 12, &FONT_XS, t, CR_WHITE);
@@ -8898,7 +8939,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "lfo_fade_pct")) *got = (int)(patch.lfo_fade * 100.0f + (patch.lfo_fade < 0.0f ? -0.5f : 0.5f));
     else if (!strcmp(what, "lfo_fade_env_pct")) *got = (int)(lfo_fade_env * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_phase_pct")) *got = (int)(lfo_phase * 100.0f + 0.5f);
-    else if (!strcmp(what, "lfo_asr_done")) *got = lfo_asr_done;
+    else if (!strcmp(what, "lfo_asr_done") || !strcmp(what, "lfo_oneshot_done")) *got = lfo_oneshot_done;
+    else if (!strcmp(what, "env_legato")) *got = patch.env_legato;
     else if (!strcmp(what, "lfo_mb_dejavu_pct")) *got = (int)(patch.lfo_mb_dejavu * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_mb_bias_pct")) *got = (int)(patch.lfo_mb_bias * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_mb_length")) *got = patch.lfo_mb_length;

@@ -39,6 +39,9 @@ V_MINSIZE int mod_targets(const mod_t *m, uint8_t dest)
 }
 
 uint32_t voice_attacks;
+uint32_t voice_note_events;
+uint32_t voice_phrase_starts;
+static uint8_t env_legato = 0;
 static uint8_t cur_poly_cap = POLY;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
@@ -357,6 +360,11 @@ V_MINSIZE void voice_set_mode(voice_t v[POLY], uint8_t mode)
     vmode = (uint8_t)(mode < N_VMODE ? mode : VMODE_POLY);
 }
 
+V_MINSIZE void voice_set_legato(uint8_t on)
+{
+    env_legato = on ? 1u : 0u;
+}
+
 V_MINSIZE int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint32_t now_ms)
 {
     return voice_note_on_bend(v, note, 0.0f, velocity01, now_ms);
@@ -372,14 +380,18 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     int i, free_i = -1, oldest_i = 0, lim = cur_poly_cap <= POLY ? (int)cur_poly_cap : POLY;
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
-    int was_active;
+    int was_active, any_held = 0;
     if (vmode != VMODE_POLY) {
+        any_held = (mono_n > 0 && v[0].gate_on);
         mono_stack_push(note);
-        mono_play(v, note, cents, velocity01, 1, now_ms);
+        mono_play(v, note, cents, velocity01, !(env_legato && any_held), now_ms);
+        voice_note_events++;
+        if (!any_held) voice_phrase_starts++;
         return 0;
     }
     for (i = 0; i < lim; i++) {
         if (v[i].note == VOICE_CLAIMED) continue;
+        if (v[i].gate_on) any_held = 1;
         if (v[i].note == NOTE_NONE && free_i < 0)
             free_i = i;
         if (v[i].age < oldest_age) { oldest_age = v[i].age; oldest_i = i; }
@@ -400,6 +412,8 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     }
     last_played_note = note_f;
     voice_attacks++;
+    voice_note_events++;
+    if (!any_held) voice_phrase_starts++;
     voice_freq(&v[i], v[i].pitch_cur, 44100.0f);
     if (!v[i].engine_busy) {
         if (cur_osc_algo == OSC_RINGS && storage_is_rings)
@@ -443,6 +457,7 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
         mono_stack_remove(from);
         mono_stack_push(to);
         mono_play(v, to, 0.0f, velocity01, 0, 0);
+        voice_note_events++;
         return 1;
     }
     for (i = 0; i < POLY; i++)
@@ -462,6 +477,7 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
                 }
             }
             last_played_note = (float)to;
+            voice_note_events++;
             return 1;
         }
     return 0;

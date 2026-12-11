@@ -957,11 +957,15 @@ const SCHEMA = [
   { tag: 0x1C, key: "arp_dr_div",    type: "u8", def: 4 },  // LFODIV_1BAR
   { tag: 0x1D, key: "arp_dr_length", type: "u8", def: 8 },
   { tag: 0x1E, key: "arp_dr_dest",   type: "u8", def: 1 },  // LFODEST_CUTOFF
-  { tag: 0x1F, key: "lfo_trig",      type: "u8", def: 0 },  // 0=FREE, 1=TRIG
+  { tag: 0x1F, key: "lfo_trig",      type: "u8", def: 0 },  // 0=FREE, 1=NOTE, 2=NOTE LEG, 3=FREE RST, 4=FREE LEG
   { tag: 0x20, key: "arp_mb_nlen",   type: "u8", def: 0 },  // 0=SYNC, 1..64=NOTE LEN
   { tag: 0x21, key: "fx_route",      type: "u8", def: 0 },  // 0=SERIES, 1=PARALLEL, 2=FX2 WET
-  { tag: 0x22, key: "lfo_sync",      type: "u8", def: 0 },  // 0=HZ, 1=SYNC (TRI/SQUARE)
+  { tag: 0x22, key: "lfo_sync",      type: "u8", def: 0 },  // 0=HZ, 1=SYNC (TRIANGLE/SQUARE)
   { tag: 0x23, key: "lfo_sync_div",  type: "u8", def: 7 },  // LFOSYNC_4TH (1/4)
+  { tag: 0x24, key: "arp_pattern",   type: "u8", def: 0 },
+  { tag: 0x25, key: "lfo_mb_rate",   type: "u8", def: 0 },
+  { tag: 0x26, key: "arp_dr_rate",   type: "u8", def: 0 },
+  { tag: 0x27, key: "env_legato",    type: "u8", def: 0 },  // 0=OFF, 1=ON (Mono/Unison legato)
 
   // f32 preset tags (0x40..0x77)
   { tag: 0x40, key: "osc_k0",        type: "f32", def: 0.50 },
@@ -1669,13 +1673,14 @@ function renderInspector(tlv, title) {
       + row("S / R", `${fmtPct(p.env_s)} / ${fmtMs(p.env_r)}`, ["env_s","env_r"])
       + row("Shape", fmtPct(p.env_shape), "env_shape");
 
+  const LFO_MODES = ["FREE", "NOTE", "NOTE LEG", "FREE RST", "FREE LEG"];
   const fmtFade = (v) => Math.abs(v) <= 0.005 ? "OFF" : (v > 0 ? "+" : "-") + fmtMs(0.01 * Math.pow(2, Math.abs(v) * 8.643856));
   const lfoExtra = p.lfo_shape <= 1
-    ? row("Rate / Mode", `${p.lfo_rate.toFixed(2)} Hz / ${p.lfo_trig ? "TRIG" : "FREE"}`, ["lfo_rate","lfo_trig"])
+    ? row("Rate / Mode", `${p.lfo_rate.toFixed(2)} Hz / ${LFO_MODES[p.lfo_trig] || "FREE"}`, ["lfo_rate","lfo_trig"])
       + row("Fade", fmtFade(p.lfo_fade), "lfo_fade")
     : (p.lfo_shape === 4
       ? row("ASR A/S/R", `${fmtMs(p.lfo_asr_a)}/${fmtMs(p.lfo_asr_s)}/${fmtMs(p.lfo_asr_r)}`, ["lfo_asr_a","lfo_asr_s","lfo_asr_r"])
-        + row("Mode", p.lfo_trig ? "TRIG" : "FREE", "lfo_trig")
+        + row("Mode", LFO_MODES[p.lfo_trig] || "FREE", "lfo_trig")
       : ((p.lfo_shape === 3 || p.lfo_shape === 2)
         ? row("Rate / Len", `${LFO_DIVS[p.lfo_div] || p.lfo_div} / ${p.lfo_mb_length}`, ["lfo_div","lfo_mb_length"])
           + row("DJV / Bias", `${fmtPct(p.lfo_mb_djv)} / ${fmtPct(p.lfo_mb_bias)}`, ["lfo_mb_djv","lfo_mb_bias"])
