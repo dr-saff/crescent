@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout gh-pages firmware archive
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: gh-pages
           fetch-depth: 1
@@ -33,6 +33,27 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
+
+          upload_one() {
+            local tag="$1"
+            local file="$2"
+            local clobber_flag="$3"
+            local attempt
+            for attempt in 1 2 3; do
+              if [ -n "$clobber_flag" ]; then
+                if gh release upload "$tag" "$file" --clobber --repo "$GITHUB_REPOSITORY"; then
+                  return 0
+                fi
+              else
+                if gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"; then
+                  return 0
+                fi
+              fi
+              echo "Upload attempt ${attempt} for ${file} -> ${tag} failed; retrying in 3s..."
+              sleep 3
+            done
+            return 1
+          }
 
           attach_for_tag() {
             local tag="$1"
@@ -56,7 +77,9 @@ jobs:
 
             if [ "$clobber" = "1" ]; then
               echo "Uploading ${files[*]} to ${tag} (--clobber)..."
-              gh release upload "$tag" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+              for f in "${files[@]}"; do
+                upload_one "$tag" "$f" "--clobber"
+              done
             else
               local existing
               existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)"
@@ -72,7 +95,9 @@ jobs:
                 echo "${tag}: already has all available assets (${files[*]})"
               else
                 echo "Backfilling ${to_upload[*]} onto ${tag}..."
-                gh release upload "$tag" "${to_upload[@]}" --repo "$GITHUB_REPOSITORY"
+                for f in "${to_upload[@]}"; do
+                  upload_one "$tag" "$f" ""
+                done
               fi
             fi
           }
