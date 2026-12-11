@@ -1748,8 +1748,6 @@ static int input_sel(uint32_t k, int32_t e)
                          : (fam == OSCFAM_RINGY) ? OSC_RINGS
                          : (fam == OSCFAM_SAMPLER ? OSC_SAMPLER : last_plaits_algo);
             osc_handle_sampler_transition(prev, next);
-            if (!osc_is_rains(prev) && osc_is_rains(next) && patch.osc_aux_mix < 0.01f)
-                patch.osc_aux_mix = 0.35f;
             voice_set_algo(voices, next);
             patch.osc_algo = next;
             voice_apply_osc_k(voices, &patch);
