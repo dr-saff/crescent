@@ -1,0 +1,91 @@
+name: Attach Release Firmware Assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach assets to (e.g. v1.1.0). Leave blank to backfill all releases missing assets."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  attach-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout gh-pages firmware archive
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          fetch-depth: 1
+          sparse-checkout: |
+            firmware
+
+      - name: Attach .fwsc and .rfm1 assets to GitHub Release(s)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          attach_for_tag() {
+            local tag="$1"
+            local clobber="$2"
+            local ver="${tag#v}"
+            local fwsc="firmware/crescent-${ver}.fwsc"
+            local rfm1="firmware/crescent-${ver}.rfm1"
+
+            local files=()
+            if [ -f "$fwsc" ]; then
+              files+=("$fwsc")
+            fi
+            if [ -f "$rfm1" ]; then
+              files+=("$rfm1")
+            fi
+
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "::warning::No firmware/crescent-${ver}.{fwsc,rfm1} found on gh-pages for release ${tag}"
+              return 1
+            fi
+
+            if [ "$clobber" = "1" ]; then
+              echo "Uploading ${files[*]} to ${tag} (--clobber)..."
+              gh release upload "$tag" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            else
+              local existing
+              existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)"
+              local to_upload=()
+              for f in "${files[@]}"; do
+                local base
+                base="$(basename "$f")"
+                if ! printf '%s\n' "$existing" | grep -qxF "$base"; then
+                  to_upload+=("$f")
+                fi
+              done
+              if [ "${#to_upload[@]}" -eq 0 ]; then
+                echo "${tag}: already has all available assets (${files[*]})"
+              else
+                echo "Backfilling ${to_upload[*]} onto ${tag}..."
+                gh release upload "$tag" "${to_upload[@]}" --repo "$GITHUB_REPOSITORY"
+              fi
+            fi
+          }
+
+          if [ "$EVENT_NAME" = "release" ]; then
+            attach_for_tag "$EVENT_TAG" 1
+          elif [ -n "$INPUT_TAG" ]; then
+            attach_for_tag "$INPUT_TAG" 1
+          else
+            mapfile -t tags < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName')
+            for tag in "${tags[@]}"; do
+              case "$tag" in
+                v*) attach_for_tag "$tag" 0 || true ;;
+              esac
+            done
+          fi
