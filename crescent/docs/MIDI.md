@@ -67,8 +67,8 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **82** | Destination (`SELECT`) | `0–42` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
 | **83** | `K1` (Context) | **Triangle/Square:** log `0.02–20 Hz` (or sync div) · **Warbly:** hybrid sync/free (`4 BAR..1/64` left of noon, `15 ms..8 s` right) · **Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
 | **84** | `K2` (Context) | **Triangle/Square:** Mode (`0` Free, `1` Note, `2` Note Leg, `3` Free Rst, `4` Free Leg; `≥64` = Note) · **Warbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
-| **85** | `K3` / `ALGORITHM` (`STEPS` Length) | **Triangle/Square:** Bipolar Fade (`0` = `-100%`, `64` = `OFF`, `127` = `+100%`) · **Warbly:** Length `1–64` · **Steps:** Length `1–16` (`ALGORITHM`) · **ASR:** Release `1 ms – 4 s` |
-| **86** | `K3` / `ALGORITHM` (Context) | **Triangle/Square:** Clock (`0–63` HZ, `64–127` SYNC) · **ASR:** Mode (`0` Free, `1` Note, `2` Note Leg, `3` Free Rst, `4` Free Leg; `≥64` = Note) · **Steps:** Active edit step `0–15` |
+| **85** | `K3` / `ALGORITHM` (`WARBLY`/`STEPS` Length) | **Triangle/Square:** Bipolar Fade (`0` = `-100%`, `64` = `OFF`, `127` = `+100%`) · **Warbly:** Length `1–64` (`ALGORITHM`) · **Steps:** Length `1–16` (`ALGORITHM`) · **ASR:** Release `1 ms – 4 s` |
+| **86** | `K3` / `ALGORITHM` (Context) | **Triangle/Square:** Clock (`0–63` HZ, `64–127` SYNC) · **Warbly:** Bias (`K3`, `0–127`, `64` = neutral) · **ASR:** Mode (`0` Free, `1` Note, `2` Note Leg, `3` Free Rst, `4` Free Leg; `≥64` = Note) · **Steps:** Active edit step `0–15` |
 
 *Rate Divisions (`0–6`): `0` = 1/16, `1` = 1/8, `2` = 1/4, `3` = 1/2, `4` = 1 Bar, `5` = 2 Bar, `6` = 4 Bar.*
 
@@ -105,9 +105,10 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **102** | Arp Mode (`PRESET`) | `0` Disabled, `1` Arp, `2` Turing, `3` Raintree, `4` Marbly, `5` Drone |
 | **103** | Arp `K1` | **Arp:** Subdiv (`0` 1/4, `1` 1/8, `2` 1/16, `3` 1/8T) · **Turing:** Prob · **Raintree:** Speed · **Marbly:** Gates · **Drone:** Hybrid sync/free Rate (`4 BAR..1/64` / `15 ms..8 s`) |
 | **104** | Arp `K2` | **Arp:** Octaves (`1–4`) · **Turing:** Accent · **Raintree:** Centre · **Marbly:** Deja Vu · **Drone:** Deja Vu |
-| **105** | Arp `K3` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone:** Destination (`0–42`, including LFO parameters & `FX1/2 FRZ`) |
+| **105** | Arp `K3` / Drone `SELECT` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone (`SELECT`):** Destination (`0–42`, including LFO parameters & `FX1/2 FRZ`) |
 | **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Depth |
-| **107** | Arp `SELECT` / `ALGORITHM` | **Arp (`SELECT`):** Rhythmic Pattern (`0–15`: `STRAIGHT`, `GALLOP`, `OFFBEAT`, `TRESILLO`, `SYNCOP`, `DOTTED`, `PULSE 3`, `CLAVE`, `BOSSA`, `SKIP`, `DOUBLE`, `TRIPLET`, `STUTTER`, `EUCLID 5`, `EUCLID 7`, `EUCLID 11`) · **Turing/Marbly/Drone (`SELECT`):** Length (`1–64`) · **Raintree (`ALGORITHM`):** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
+| **107** | Arp `SELECT` / `ALGORITHM` | **Arp (`SELECT`):** Rhythmic Pattern (`0–15`: `STRAIGHT`, `GALLOP`, `OFFBEAT`, `TRESILLO`, `SYNCOP`, `DOTTED`, `PULSE 3`, `CLAVE`, `BOSSA`, `SKIP`, `DOUBLE`, `TRIPLET`, `STUTTER`, `EUCLID 5`, `EUCLID 7`, `EUCLID 11`) · **Turing/Marbly (`SELECT`) & Drone (`ALGORITHM`):** Length (`1–64`) · **Raintree (`ALGORITHM`):** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
+| **116** | Drone `K3` (Bias) | `0–127` (`0` = `-100%`, `64` = `0%` neutral, `127` = `+100%`) |
 
 ### Sequencer (`SEQ`) & Global (`GLO`)
 

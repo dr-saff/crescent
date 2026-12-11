@@ -1,5 +1,5 @@
 # DRONE: the ARP holds the newest held note (3 in POLY x3) for as long as it is latched, and a second MARBLES
-# modulator (SELECT DEST, K1 RATE, K2 DEJA VU, K3 LENGTH, K4 DEPTH) moves its destination.
+# modulator (SELECT DEST, ALGO LENGTH, K1 RATE, K2 DEJA VU, K3 BIAS, K4 DEPTH) moves its destination.
 wait 2500
 tap SEQ
 turn K4 1
@@ -9,6 +9,7 @@ turn PRESET -2
 wait 300
 expect arp_mode 5
 expect drone_dest 1
+expect dr_bias_pct 50
 
 # POLY x3 (the default): a chord, released, stays held: three notes
 key 0 down
@@ -29,7 +30,7 @@ wait 300
 expect drone_notes 1
 expect drone_note0 55
 
-# the modulator moves (hybrid K1 RATE: +41 from 1 BAR (8%) -> 49% = 1/64 synced, full depth, no deja vu lock); K3 is DEST, SELECT is LENGTH
+# the modulator moves (hybrid K1 RATE: +41 from 1 BAR (8%) -> 49% = 1/64 synced, full depth, no deja vu lock); SELECT is DEST, ALGO is LENGTH, K3 is BIAS
 turn K1 41
 expect dr_rate_pct 49
 turn K4 20
@@ -39,18 +40,18 @@ wait 1500
 expect drone_diff_pmil >50
 shot drone_1_64.png
 # CUTOFF (pos 5) -> FX1 K1 (8, pos 16) is +11 (+12 from closed) -> FX2 KS (23, pos 28) is +12 -> LFO K1 (36, pos 29) is +1 -> LFO K4 (39, pos 32) is +3 -> SEQ RATE (34, pos 42) is +10
-turn K3 12
+turn SELECT 12
 expect drone_dest 8
 wait 300
 shot drone_fx.png
-turn K3 12
+turn SELECT 12
 expect drone_dest 23
 wait 200
-turn K3 1
+turn SELECT 1
 expect drone_dest 36
 wait 200
 shot drone_lfo_menu.png
-turn K3 3
+turn SELECT 3
 expect drone_dest 39
 # Drop base LFO DEPTH to 0%: Drone targeting LFO K4 (39) still drives LFO output and lights K4's green mod_dot
 tap LFO
@@ -61,12 +62,12 @@ wait 500
 expect lfo_diff_pmil >50
 shot drone_mod_lfo.png
 tap ARP
-turn K3 10
+turn SELECT 10
 expect drone_dest 34
 wait 200
 
 # MONO: one note even from a chord
-turn K3 -36
+turn SELECT -36
 expect drone_dest 1
 tap GLO
 turn PRESET 2
@@ -99,13 +100,15 @@ wait 300
 expect arp_mode 4
 expect drone_notes 0
 
-# 64-step DRONE length + hybrid FREE unquantized rate (65%) + SAVE+reboot
+# 64-step DRONE length (ALGORITHM) + K3 BIAS (+60% = 80%) + hybrid FREE unquantized rate (65%) + SAVE+reboot
 turn PRESET -1
 wait 1200
 expect arp_mode 5
 turn K1 16
 expect dr_rate_pct 65
-turn SELECT 56
+turn K3 15
+expect dr_bias_pct 80
+turn ALGO 56
 wait 1550
 expect dr_length 64
 tapkey 0
@@ -119,3 +122,4 @@ wait 2200
 expect arp_mode 5
 expect dr_length 64
 expect dr_rate_pct 65
+expect dr_bias_pct 80

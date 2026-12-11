@@ -119,6 +119,7 @@ enum {
     PTAG_LFO_FADE       = 0x75,
     PTAG_FX_WIDTH       = 0x76,
     PTAG_FX2_WIDTH      = 0x77,
+    PTAG_ARP_DR_BIAS    = 0x78,
     /* Global-only f32 tags (0xB8..0xBF: Working Patch save_log only) */
     PTAG_TEMPO_BPM      = 0xB8,
 
@@ -301,6 +302,7 @@ static void arp_saved_defaults(arp_saved_t *s)
     s->dr_length = 8u;
     s->dr_dest = LFODEST_CUTOFF;
     s->dr_dejavu = 0.5f;
+    s->dr_bias = 0.5f;
     s->dr_depth = 0.3f;
 }
 
@@ -422,6 +424,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_LFO_FADE,      lfo_fade),
     PD_P(PTAG_FX_WIDTH,      fx_width),
     PD_P(PTAG_FX2_WIDTH,     fx2_width),
+    PD_A(PTAG_ARP_DR_BIAS,   dr_bias),
     PD_PG(PTAG_TEMPO_BPM,    tempo_bpm),
 };
 #define PDESC_N (sizeof(PDESC_TABLE) / sizeof(PDESC_TABLE[0]))

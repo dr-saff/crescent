@@ -232,10 +232,11 @@ typedef struct {
     /* DRONE: the held notes, sustained (1, or up to POLY in POLY x4), and a second MARBLES-style modulator (app.c) */
     int8_t dr_notes[POLY];     /* sounding (NOTE_NONE: none) */
     uint8_t dr_div;            /* legacy K1 RATE: LFODIV_* */
-    uint8_t dr_length;         /* SELECT LENGTH: 1..64 */
-    uint8_t dr_dest;           /* K3 DEST: LFODEST_*, the LFO's own list */
+    uint8_t dr_length;         /* ALGORITHM LENGTH: 1..64 */
+    uint8_t dr_dest;           /* SELECT DEST: LFODEST_*, the LFO's own list */
     uint8_t dr_rate;           /* hybrid K1 RATE: 1..101 -> 0.00..1.00 (<0.495 SYNC 4BAR..1/64, >=0.495 FREE 15ms..8s; 0=legacy dr_div) */
     float dr_dejavu;           /* K2 DEJA VU */
+    float dr_bias;             /* K3 BIAS: 0..1 (0.5 = 0% neutral) */
     float dr_depth;            /* K4 DEPTH (its SPREAD too, as the LFO's MARBLES) */
 } arp_t;
 

@@ -67,6 +67,7 @@ ARP_MINSIZE void arp_init(arp_t *a)
     a->dr_length = 8;
     a->dr_dest = LFODEST_CUTOFF;
     a->dr_dejavu = 0.5f;
+    a->dr_bias = 0.5f;
     a->dr_depth = 0.3f;
 }
 
