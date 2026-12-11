@@ -56,6 +56,8 @@ enum {
     PTAG_ARP_DR_RATE    = 0x26,
     PTAG_ENV_LEGATO     = 0x27,
     PTAG_RIFTIA_TWIST   = 0x28,
+    PTAG_RAINS_BODY     = 0x29,
+    PTAG_RAINS_MODE     = 0x2A,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -364,6 +366,8 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_A(PTAG_ARP_DR_RATE,   dr_rate),
     PD_P(PTAG_ENV_LEGATO,    env_legato),
     PD_P(PTAG_RIFTIA_TWIST,  riftia_twist),
+    PD_P(PTAG_RAINS_BODY,    rains_body),
+    PD_P(PTAG_RAINS_MODE,    rains_mode),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),

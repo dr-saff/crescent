@@ -1,0 +1,133 @@
+# OSC_BODY_RAIN (27) & OSC_PHYSICS_RAIN (28): hybrid stochastic-particle + modal micro-bell oscillators
+# Tests SEL PRESET alphabetical navigation (BODY RAIN, PHYSICS RAIN, PLAITY, RIFTIA, RINGY, SAMPLER),
+# all 6 knobs (K1 TONAL, K2 REL, K3 SPREAD, K4 FLOW/DENS, SELECT WIDTH, ALGO BODY/MODE),
+# audio levels across dry rainstick clicks / hybrid spread / lush tonal bells, screenshots, and SAVE+reboot.
+wait 2200
+
+# Turn off default MARBLY arp & key hold, open filter and sustain so RAINS sound continuously
+tap ARP
+turn PRESET -4
+wait 30
+expect arp_mode 0
+tap SEQ
+turn K4 -1
+wait 30
+tap EDIT
+turn K1 40
+wait 30
+tap ENV
+turn K3 30
+turn K4 15
+wait 30
+
+# --- PART I: PHYSICS RAIN (from default PLAITY fam 2: PRESET -2 -> peek + step -1 = PHYSICS RAIN) ---
+tap SEL
+turn PRESET -2
+wait 1100
+expect osc_algo 28
+expect rains_mode 1
+
+# State 1: Dry atonal rainstick clicks (low TONAL, short REL, low SPREAD)
+turn K1 -25
+turn K2 -20
+turn K3 -20
+turn K4 10
+wait 1100
+peakreset
+key 12 down
+wait 550
+shot rains_phys_01_dry.png
+key 12 up
+wait 250
+expect peak_db_max -0.3
+expect peak_db_min -42
+
+# State 2: Hybrid Spread (mid TONAL, mid REL, high SPREAD -> mixed shards, bars & cymbals) + SHAKER mode
+turn K1 24
+turn K2 18
+turn K3 35
+turn SELECT 15
+turn ALGO 1
+wait 1100
+expect rains_mode 2
+peakreset
+key 12 down
+key 19 down
+wait 600
+shot rains_phys_02_hybrid.png
+key 12 up
+key 19 up
+wait 250
+expect peak_db_max -0.3
+expect peak_db_min -38
+
+# State 3: Lush tonal micro-cymbals (high TONAL, long REL) + SWARM mode
+turn K1 25
+turn K2 20
+turn ALGO 2
+wait 1100
+expect rains_mode 4
+peakreset
+key 12 down
+key 16 down
+key 19 down
+wait 600
+shot rains_phys_03_tonal.png
+key 12 up
+key 16 up
+key 19 up
+wait 250
+expect peak_db_max -0.3
+expect peak_db_min -38
+
+# --- PART II: BODY RAIN (from PHYSICS RAIN fam 1: PRESET -2 -> peek + step -1 = BODY RAIN) ---
+turn PRESET -2
+wait 1100
+expect osc_algo 27
+expect rains_body 0
+
+# State 4: Obsidian Geode Crater (CRYSTAL) — Hybrid Spread with bouncing quartz grains & 2 spires
+turn K1 -18
+turn K2 -10
+turn K3 10
+turn K4 10
+wait 1100
+peakreset
+key 12 down
+key 19 down
+wait 650
+shot rains_body_01_crystal_hybrid.png
+key 12 up
+key 19 up
+wait 250
+expect peak_db_max -0.3
+expect peak_db_min -38
+
+# State 5: Lush shimmering METAL body (ALGO +3) + high TONAL/REL
+turn K1 25
+turn K2 18
+turn ALGO 3
+wait 1100
+expect rains_body 3
+peakreset
+key 12 down
+key 15 down
+key 19 down
+wait 650
+shot rains_body_02_metal_lush.png
+key 12 up
+key 15 up
+key 19 up
+wait 250
+expect peak_db_max -0.3
+expect peak_db_min -38
+
+# Confirm SAVE + reboot preserves OSC_BODY_RAIN, rains_body=3, rains_mode=4
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 50
+expect osc_algo 27
+expect rains_body 3
+expect rains_mode 4

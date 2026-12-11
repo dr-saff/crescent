@@ -118,6 +118,8 @@ static void patch_defaults(patch_t *p)
     p->env_legato = 0;
     p->default_preset_slot = 0;
     p->riftia_twist = 30;
+    p->rains_body = RAINS_BODY_CRYSTAL;
+    p->rains_mode = RAINS_MODE_CASCADE;
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -194,13 +196,20 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY STRING", "PLAITY SWARM", "PLAITY MODAL", "PLAITY ADDITIVE", "PLAITY CHORD",
     "PLAITY NOISE", "PLAITY PARTICLE", "PLAITY BASS DR", "PLAITY SNARE", "PLAITY HI-HAT",
     "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
-    "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3", "SAMPLER", "RINGY", "RIFTIA"
+    "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3",
+    "SAMPLER", "RINGY", "RIFTIA", "BODY RAIN", "PHYSICS RAIN"
 };
-/* SEL top-level instruments on PRESET (alphabetical: PLAITY, RIFTIA, RINGY, SAMPLER). */
-enum { OSCFAM_PLAITY, OSCFAM_RIFTIA, OSCFAM_RINGY, OSCFAM_SAMPLER, N_OSCFAM };
-static const char *const OSCFAM_NAMES[N_OSCFAM] = {"PLAITY", "RIFTIA", "RINGY", "SAMPLER"};
+/* SEL top-level instruments on PRESET (strictly alphabetical). */
+enum { OSCFAM_BODY_RAIN, OSCFAM_PHYSICS_RAIN, OSCFAM_PLAITY, OSCFAM_RIFTIA, OSCFAM_RINGY, OSCFAM_SAMPLER, N_OSCFAM };
+static const char *const OSCFAM_NAMES[N_OSCFAM] = {
+    "BODY RAIN", "PHYSICS RAIN", "PLAITY", "RIFTIA", "RINGY", "SAMPLER"
+};
+static const char *const RAINS_BODY_NAMES[N_RAINS_BODY] = { "CRYSTAL", "GLASS", "WOOD", "METAL", "ICE" };
+static const char *const RAINS_MODE_NAMES[N_RAINS_MODE] = { "DRIZZLE", "CASCADE", "SHAKER", "GUSTS", "SWARM" };
 static int32_t osc_family(uint8_t algo)
 {
+    if (algo == OSC_BODY_RAIN) return OSCFAM_BODY_RAIN;
+    if (algo == OSC_PHYSICS_RAIN) return OSCFAM_PHYSICS_RAIN;
     if (algo == OSC_RIFTIA) return OSCFAM_RIFTIA;
     if (algo == OSC_RINGS) return OSCFAM_RINGY;
     if (algo == OSC_SAMPLER) return OSCFAM_SAMPLER;
@@ -445,6 +454,8 @@ static void patch_apply_loaded(int n)
             { (uint16_t)__builtin_offsetof(patch_t, env_legato),    2, 0 },
             { (uint16_t)__builtin_offsetof(patch_t, default_preset_slot), 65, 0 }, /* 0=INIT, 1..64=user slots */
             { (uint16_t)__builtin_offsetof(patch_t, riftia_twist),  101, 30 },
+            { (uint16_t)__builtin_offsetof(patch_t, rains_body),    N_RAINS_BODY, RAINS_BODY_CRYSTAL },
+            { (uint16_t)__builtin_offsetof(patch_t, rains_mode),    N_RAINS_MODE, RAINS_MODE_CASCADE },
             { (uint16_t)__builtin_offsetof(patch_t, osc_algo),      N_OSC, OSC_PLAITS_VIRTUAL_ANALOG },
             { (uint16_t)__builtin_offsetof(patch_t, rings_model),   N_RINGS_MODEL, RINGS_MODEL_MODAL },
             { (uint16_t)__builtin_offsetof(patch_t, env_mode),      N_ENVMODE, ENVMODE_ADSR },
@@ -1666,6 +1677,8 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"START",   "L.START", "L.END",   "XFADE"},  /* 24 SAMPLER */
     {"STRUCT",  "BRIGHT",  "DAMP",    "POS"},    /* 25 RINGY */
     {"CENTR",   "SHAPE",   "TUNING",  "DETUNE"}, /* 26 RIFTIA */
+    {"TONAL",   "REL",     "SPREAD",  "FLOW"},   /* 27 BODY RAIN */
+    {"TONAL",   "REL",     "SPREAD",  "DENS"},   /* 28 PHYSICS RAIN */
 };
 
 static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
@@ -1719,10 +1732,14 @@ static int input_sel(uint32_t k, int32_t e)
         {
             uint8_t prev = patch.osc_algo;
             int32_t fam = step_enum(osc_family(prev), d, N_OSCFAM);
-            uint8_t next = (fam == OSCFAM_RIFTIA) ? OSC_RIFTIA
+            uint8_t next = (fam == OSCFAM_BODY_RAIN) ? OSC_BODY_RAIN
+                         : (fam == OSCFAM_PHYSICS_RAIN) ? OSC_PHYSICS_RAIN
+                         : (fam == OSCFAM_RIFTIA) ? OSC_RIFTIA
                          : (fam == OSCFAM_RINGY) ? OSC_RINGS
                          : (fam == OSCFAM_SAMPLER ? OSC_SAMPLER : last_plaits_algo);
             osc_handle_sampler_transition(prev, next);
+            if (!osc_is_rains(prev) && osc_is_rains(next) && patch.osc_aux_mix < 0.05f)
+                patch.osc_aux_mix = 0.75f;
             voice_set_algo(voices, next);
             patch.osc_algo = next;
             voice_apply_osc_k(voices, &patch);
@@ -1780,6 +1797,25 @@ static int input_sel(uint32_t k, int32_t e)
         sel_preview_dirty = 1;
         return 1;
     }
+    if (k == EN_SELECT && e && osc_is_rains(patch.osc_algo)) {
+        patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
+        voice_apply_osc_k(voices, &patch);
+        touch_param("WIDTH");
+        sel_preview_dirty = 1;
+        return 1;
+    }
+    if (k == EN_ALGO && e && osc_is_rains(patch.osc_algo)) {
+        if (patch.osc_algo == OSC_BODY_RAIN) {
+            patch.rains_body = (uint8_t)step_enum(patch.rains_body, e, N_RAINS_BODY);
+            touch_param(RAINS_BODY_NAMES[patch.rains_body]);
+        } else {
+            patch.rains_mode = (uint8_t)step_enum(patch.rains_mode, e, N_RAINS_MODE);
+            touch_param(RAINS_MODE_NAMES[patch.rains_mode]);
+        }
+        voice_apply_osc_k(voices, &patch);
+        sel_preview_dirty = 1;
+        return 1;
+    }
     /* K4 = AUX mix, Plaits engines only (docs/ALPHA.md; was SELECT, moved on the user's request): Engine::Render()
      * always produces a second `aux` signal, blended in additively by plaits_voice_render. SELECT stays inert. */
     if (k == EN_K4 && e && osc_is_plaits(patch.osc_algo)) {
@@ -1798,7 +1834,7 @@ static int input_sel(uint32_t k, int32_t e)
                 step = (k == EN_K2 || k == EN_K3) ? 0.005f : 0.01f; /* fine loop-point control (0.5% on L.START/L.END) */
             patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
         }
-        if (k == EN_K4 && patch.osc_algo != OSC_RIFTIA) patch.osc_aux_mix = patch.osc_k[3];
+        if (k == EN_K4 && patch.osc_algo != OSC_RIFTIA && !osc_is_rains(patch.osc_algo)) patch.osc_aux_mix = patch.osc_k[3];
         voice_apply_osc_k(voices, &patch);
         touch_param(sel_k_label(patch.osc_algo, patch.rings_model, (int32_t)(k - EN_K1)));
         sel_preview_dirty = 1;
@@ -3321,14 +3357,17 @@ static int lfodest_desc(uint8_t d, char *out)
     }
     if (d == LFODEST_OSCKS) {
         if (osc_is_plaits(patch.osc_algo)) { str_set(out, "-"); return 0; }
-        str_set(out, patch.osc_algo == OSC_RIFTIA ? "RIFTIA BUMPS"
-                   : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"));
+        str_set(out, osc_is_rains(patch.osc_algo) ? "RAIN WIDTH"
+                   : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA BUMPS"
+                   : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL")));
         return 1;
     }
     if (d == LFODEST_OSCKA) {
         if (osc_is_plaits(patch.osc_algo)) str_set(out, "PLAITY ALGO");
-        else str_set(out, patch.osc_algo == OSC_RIFTIA ? "RIFTIA TWIST"
-                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"));
+        else str_set(out, patch.osc_algo == OSC_BODY_RAIN ? "RAIN BODY"
+                        : (patch.osc_algo == OSC_PHYSICS_RAIN ? "RAIN MODE"
+                        : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA TWIST"
+                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))));
         return 1;
     }
     if ((d >= LFODEST_FXK1 && d <= LFODEST_FXKA) ||
@@ -4974,6 +5013,12 @@ static void sel_render_preview(void)
         float eb = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
         float et = fm_clampf((float)patch.riftia_twist * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         voice_riftia_preview(k[0], k[1], k[2], k[3], eb, et, sel_preview, SEL_PREVIEW_N);
+    } else if (osc_is_rains(patch.osc_algo)) {
+        int is_body = (patch.osc_algo == OSC_BODY_RAIN);
+        float ew = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        uint8_t base_v = is_body ? patch.rains_body : patch.rains_mode;
+        int ev = clampi((int)((float)base_v + mod_now(LFODEST_OSCKA) * 4.0f + 0.5f), 0, 4);
+        voice_rains_preview(is_body, k[0], k[1], k[2], k[3], ew, (uint8_t)ev, sel_preview, SEL_PREVIEW_N);
     }
     sel_preview_dirty = 0;
     for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
@@ -5350,11 +5395,11 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         else if (col == 2 && v >= 0.995f) txt = "INF";
         else if (col == 3 && rm == RINGS_MODEL_FM) fmt = KF_BPCT;
     } else if (algo == OSC_RIFTIA && col == 2) {
-        static const char *const RT_N[13] = {
-            "12-TET", "MINOR", "FIFTHS", "WHOLE", "DIMIN",
+        static const char *const RT_N[18] = {
+            "12-TET", "JUST", "PYTHAG", "MEANTN", "MINOR", "FIFTHS", "WHOLE", "DIMIN", "CHROM", "J.CHRM",
             "GOURD", "PELOG", "SLENDRO", "OASIS", "BOHLEN", "CHLADNI", "PRIME", "GOLDEN"
         };
-        txt = RT_N[clampi((int)(v * 12.0f + 0.5f), 0, 12)];
+        txt = RT_N[clampi((int)(v * 17.0f + 0.5f), 0, 17)];
     } else if (algo == OSC_PLAITS_SPEECH && (col == 1 || col == 2)) {
         if (col == 2) {
             txt = speech_bank_name(speech_bank_from_h(v));
@@ -5539,6 +5584,18 @@ static void draw_sel_screen(void)
         select_knob("BUMPS", patch.osc_aux_mix, tb);
         algo_knob("TWIST", base_t, tt);
         if (patch.sel_viz == 0u) draw_riftia_viz(eb, et);
+        else draw_sel_waveform();
+    } else if (osc_is_rains(patch.osc_algo)) {
+        char tw[8];
+        int is_body = (patch.osc_algo == OSC_BODY_RAIN);
+        float ew = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        uint8_t base_v = is_body ? patch.rains_body : patch.rains_mode;
+        int ev = clampi((int)((float)base_v + mod_now(LFODEST_OSCKA) * 4.0f + 0.5f), 0, 4);
+        const char *vname = is_body ? RAINS_BODY_NAMES[ev] : RAINS_MODE_NAMES[ev];
+        sel_pfx_int(tw, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
+        select_knob("WIDTH", patch.osc_aux_mix, tw);
+        algo_knob(is_body ? "BODY" : "MODE", (float)base_v * 0.25f, vname);
+        if (patch.sel_viz == 0u) draw_rains_viz(is_body, ew, ev);
         else draw_sel_waveform();
     } else if (patch.sel_viz == 0u && osc_is_plaits(patch.osc_algo)) {
         draw_plaity_viz(eff_plaits);
@@ -9016,6 +9073,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "osc_algo")) *got = patch.osc_algo;
     else if (!strcmp(what, "rings_model")) *got = patch.rings_model;
     else if (!strcmp(what, "riftia_twist")) *got = patch.riftia_twist;
+    else if (!strcmp(what, "rains_body")) *got = patch.rains_body;
+    else if (!strcmp(what, "rains_mode")) *got = patch.rains_mode;
     else if (!strcmp(what, "sampler_inst")) *got = patch.sampler_inst;
     else if (!strcmp(what, "sampler_n_inst")) *got = (int)sampler_bank_n_inst(sampler_active_bank());
     else if (!strcmp(what, "sampler_bank_user")) {

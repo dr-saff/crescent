@@ -14,10 +14,10 @@ wait 30
 turn K3 40
 wait 30
 
-# Select SAMPLER on SEL (from default PLAITY fam 0 -> turn PRESET -2 wraps to SAMPLER fam 2 = algo 24)
+# Select SAMPLER on SEL (from default PLAITY fam 2 -> turn PRESET 4: peek + 3 steps = SAMPLER fam 5 = algo 24)
 tap SEL
 wait 30
-turn PRESET -2
+turn PRESET 4
 wait 1550
 expect osc_algo 24
 expect sampler_inst 0

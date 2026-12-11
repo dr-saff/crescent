@@ -48,9 +48,13 @@ enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_WAVE_TERRAIN, OSC_PLAITS_STRING_MACHINE, OSC_PLAITS_CHIPTUNE,
        OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
        OSC_SAMPLER, OSC_RINGS, OSC_RIFTIA,
+       OSC_BODY_RAIN, OSC_PHYSICS_RAIN,
        N_OSC };
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG && algo <= OSC_PLAITS_SIX_OP_3; }
 static inline int osc_to_plaits_engine(int algo) { return algo - OSC_PLAITS_VIRTUAL_ANALOG; }
+static inline int osc_is_rains(int algo) { return algo == OSC_BODY_RAIN || algo == OSC_PHYSICS_RAIN; }
+enum { RAINS_BODY_CRYSTAL, RAINS_BODY_GLASS, RAINS_BODY_WOOD, RAINS_BODY_METAL, RAINS_BODY_ICE, N_RAINS_BODY };
+enum { RAINS_MODE_DRIZZLE, RAINS_MODE_CASCADE, RAINS_MODE_SHAKER, RAINS_MODE_GUSTS, RAINS_MODE_SWARM, N_RAINS_MODE };
 
 /* LFO_ASR: a free-running, self-looping ASR envelope used as an LFO shape (K1-4 remap to Attack/Sustain/
  * Release/Slope while it's selected; see docs/ALPHA.md). */
@@ -400,6 +404,9 @@ typedef struct {
     uint8_t default_preset_slot;
     /* OSC_RIFTIA ALGORITHM (KA) TWIST: 0..100 (0%..100% 4ms EnOsc-inspired Phase-Warp -> Cross-FM -> Fold). */
     uint8_t riftia_twist;
+    /* OSC_BODY_RAIN ALGORITHM (KA) BODY (0..4) & OSC_PHYSICS_RAIN ALGORITHM (KA) MODE (0..4). */
+    uint8_t rains_body;
+    uint8_t rains_mode;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
