@@ -193,13 +193,13 @@ V_MINSIZE void voice_riftia_spectrum(float k0, float k1, float k2, float k3, flo
     riftia_eval_spectrum(k0, k1, k2, k3, bumps, out_ratio, out_amp);
 }
 
-V_MINSIZE void voice_rains_preview(int is_body, float k0, float k1, float k2, float k3,
-                                   float width, uint8_t variant, float *out, int n)
+V_MINSIZE void voice_rains_preview(float k0, float k1, float k2, float k3,
+                                   float attack, float body01, float *out, int n)
 {
     osc_rains_t prev_rn;
     int pos = 0;
-    osc_rains_init(&prev_rn, is_body, 0x5241494Eu);
-    osc_rains_set_params(&prev_rn, k0, k1, k2, k3, width, variant, is_body);
+    osc_rains_init(&prev_rn, 0x5241494Eu);
+    osc_rains_set_params(&prev_rn, k0, k1, k2, k3, attack, body01);
     osc_rains_trigger(&prev_rn, 60.0f);
     while (pos < n) {
         int chunk = n - pos;
@@ -285,16 +285,15 @@ V_MINSIZE void voice_set_algo(voice_t v[POLY], int algo)
         storage_kind = STOR_RIFTIA;
         cur_osc_algo = OSC_RIFTIA;
     } else if (osc_is_rains(algo)) {
-        int is_body = (algo == OSC_BODY_RAIN);
         for (i = 0; i < POLY; i++) {
             osc_rains_t *rn = (osc_rains_t *)(void *)v[i].plaits_storage.bytes;
-            osc_rains_init(rn, is_body, 0x5241494Eu + (uint32_t)i * 0x9E3779B1u);
+            osc_rains_init(rn, 0x5241494Eu + (uint32_t)i * 0x9E3779B1u);
             v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
             if (v[i].gate_on && v[i].note >= 0)
                 osc_rains_trigger(rn, v[i].pitch_cur >= 0.0f ? v[i].pitch_cur : (float)v[i].note);
         }
         storage_kind = STOR_RAINS;
-        cur_osc_algo = (uint8_t)algo;
+        cur_osc_algo = OSC_RAINS;
     } else if (osc_is_plaits(algo)) {
         int peng = osc_to_plaits_engine(algo);
         for (i = 0; i < POLY; i++) {
@@ -339,12 +338,10 @@ V_MINSIZE void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
             continue;
         }
         if (osc_is_rains(p->osc_algo)) {
-            if (!v[i].engine_busy && storage_kind == STOR_RAINS) {
-                int is_body = (p->osc_algo == OSC_BODY_RAIN);
+            if (!v[i].engine_busy && storage_kind == STOR_RAINS)
                 osc_rains_set_params((osc_rains_t *)(void *)v[i].plaits_storage.bytes,
                                      p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3],
-                                     p->osc_aux_mix, is_body ? p->rains_body : p->rains_mode, is_body);
-            }
+                                     p->osc_aux_mix, (float)p->rains_body * 0.01f);
             continue;
         }
         if (p->osc_algo == OSC_SAMPLER) {
@@ -671,12 +668,7 @@ static V_NOINLINE void voice_osc_block(voice_t *vv, int algo, float aux_mix, flo
         osc_riftia_render(r, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
     } else if (osc_is_rains(algo)) {
         osc_rains_t *rn = (osc_rains_t *)(void *)vv->plaits_storage.bytes;
-        if (mk) {
-            int var = (int)(r_twist * 4.0f + 0.5f);
-            if (var < 0) var = 0;
-            if (var > 4) var = 4;
-            osc_rains_set_params(rn, mk[0], mk[1], mk[2], mk[3], aux_mix, (uint8_t)var, algo == OSC_BODY_RAIN);
-        }
+        if (mk) osc_rains_set_params(rn, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
         osc_rains_render(rn, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
     } else {
         if (mk) plaits_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2]); /* the LFO on OSC K1-3,
@@ -841,12 +833,10 @@ static V_NOINLINE V_MINSIZE int voice_block_prep(voice_t v[POLY], int v0, int v1
                                           p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3],
                                           p->osc_aux_mix, (float)p->riftia_twist * 0.01f);
             } else if (osc_is_rains(algo)) {
-                if (!v[i].engine_busy && storage_kind == STOR_RAINS) {
-                    int is_body = (algo == OSC_BODY_RAIN);
+                if (!v[i].engine_busy && storage_kind == STOR_RAINS)
                     osc_rains_set_params((osc_rains_t *)(void *)v[i].plaits_storage.bytes,
                                          p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3],
-                                         p->osc_aux_mix, is_body ? p->rains_body : p->rains_mode, is_body);
-                }
+                                         p->osc_aux_mix, (float)p->rains_body * 0.01f);
             }
             v[i].osc_was_mod = 0;
         }
@@ -982,14 +972,10 @@ static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int 
         sm->mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
         for (j = 0; j < 4; j++) sm->mk[j] = fm_clampf(sm->mk[j] + mod_at(&sm->m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
         if (plaits || algo == OSC_RINGS) { sm->aux_mix = sm->mk[3]; sm->pmk = sm->mk; }
-        else if (algo == OSC_RIFTIA) {
+        else if (algo == OSC_RIFTIA || osc_is_rains(algo)) {
+            float ka = (float)(osc_is_rains(algo) ? p->rains_body : p->riftia_twist) * 0.01f;
             sm->aux_mix = fm_clampf(p->osc_aux_mix + mod_at(&sm->m, LFODEST_OSCKS), 0.0f, 1.0f);
-            sm->r_twist = fm_clampf((float)p->riftia_twist * 0.01f + mod_at(&sm->m, LFODEST_OSCKA), 0.0f, 1.0f);
-            sm->pmk = sm->mk;
-        } else if (osc_is_rains(algo)) {
-            float bv = (float)(algo == OSC_BODY_RAIN ? p->rains_body : p->rains_mode) * 0.25f;
-            sm->aux_mix = fm_clampf(p->osc_aux_mix + mod_at(&sm->m, LFODEST_OSCKS), 0.0f, 1.0f);
-            sm->r_twist = fm_clampf(bv + mod_at(&sm->m, LFODEST_OSCKA), 0.0f, 1.0f);
+            sm->r_twist = fm_clampf(ka + mod_at(&sm->m, LFODEST_OSCKA), 0.0f, 1.0f);
             sm->pmk = sm->mk;
         }
     }
@@ -1047,9 +1033,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
         base_sm.eff_a_rise = base_sm.eff_a_fall = 0.0f;
     }
     base_sm.aux_mix = p->osc_aux_mix;
-    base_sm.r_twist = osc_is_rains(algo)
-        ? (float)(algo == OSC_BODY_RAIN ? p->rains_body : p->rains_mode) * 0.25f
-        : (float)p->riftia_twist * 0.01f;
+    base_sm.r_twist = (float)(osc_is_rains(algo) ? p->rains_body : p->riftia_twist) * 0.01f;
     base_sm.pmk = 0;
 
     if (plaits && v0 == 0) plaits_voice_set_tempo(p->tempo_bpm);
