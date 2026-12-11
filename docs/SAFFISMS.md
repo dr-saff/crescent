@@ -129,7 +129,70 @@ A hybrid **swarm, noise, and harmonic / resonant / lightweight physical model** 
 
 ---
 
+## Idea #3: Dissonant / Non-Western Additive Oscillator *(working name TBD)*
+
+### Concept
+An **additive synthesizer** whose partials are tuned to **dissonant, non-Western, and inharmonic temperament intervals** rather than the standard Western harmonic series ($1, 2, 3, 4\dots$).
+
+- **Core character:** Uncanny, metallic, wooden, gong-like, glassy, and microtonally alive — morphing across mostly **non-consonant** partial ratio systems (with only the occasional brief consonant sweet spot as the exception).
+- **Coarse spectral shaping:** Controls stay close to `PLAITY ADDITIVE` (controlling the number and coarse distribution of partials: centroid, tilt/width, and bump/cluster structure).
+- **Relative tuning morph:** A dedicated knob morphs continuously across a curated bank of non-Western & inharmonic partial ratio sets.
+- **Divergent per-partial detune (bonus feature):** A detune control that shifts every partial in a **different direction** (bipolar per-partial offset / organic cross-drift), breaking octave fusion into shimmering *ombak* beating or chaotic opposing pitch shears.
+- **Placement:** Pure **`SEL` oscillator** under `OSCFAM_SAFFISMS` (pairs naturally with Crescent's self-oscillating filter, Buchla vactrol `GATE`, `RINGY`, and `CLOUDY` FX).
+
+### Preliminary Research
+
+#### 1. Overlap with Existing Crescent Engines (and Gaps)
+| Existing feature | What it already does | Why it doesn't cover this idea |
+| --- | --- | --- |
+| **`PLAITY ADDITIVE`** | 24 integer harmonics + 8 organ drawbars via Chebyshev recurrence | Strictly locked to integer multiples ($1f_0, 2f_0, 3f_0\dots$); cannot express non-Western intervals, non-octave scales, stretched/compressed spectra, or divergent per-partial detune |
+| **`PLAITY MODAL` / `RINGY`** | Exciter-driven inharmonic resonator banks | Percussion/struck resonator response rather than a continuous playable additive oscillator with direct spectral centroid/tilt/bump shaping and controllable temperament tables |
+| **`PLAITY FM` / `SIX-OP`** | Inharmonic sidebands via FM ratios | Sideband distribution is rigidly coupled to Bessel functions of carrier/modulator index rather than direct additive partial shaping + divergent detune |
+
+**Takeaway:** A genuinely distinct voice that no existing Plaity/Ringy engine can replicate.
+
+#### 2. DSP & Hardware Feasibility on FM-1
+- **Key DSP Constraint vs. `PLAITY ADDITIVE`:** Plaits' `AdditiveEngine` gets 32 harmonics cheaply via Chebyshev recurrence ($\cos(n\theta) = 2\cos\theta\cos((n-1)\theta) - \cos((n-2)\theta)$), which **only works for exact integer harmonics**. Arbitrary non-Western ratios and per-partial divergent detune require **independent phase accumulators** (`uint32_t ph[N]`).
+- **Fast & Alias-Free on AC7911B FPU:**
+  - `N = 16` independent partials per voice (or `20` partials with a 3-voice poly cap like `RINGY`/`MODAL`), each running a `uint32_t` phase accumulator into a shared 256-entry `float` sine LUT (`1 KiB` Flash, `0 B` SRAM) with linear interpolation + smooth Nyquist rolloff above `0.42 * sr`.
+  - Skip silent partials (`amp < 0.002f` or above Nyquist) so focused/high-tilt patches use even less CPU.
+  - **SRAM:** ~`300–500 B` per voice — fits effortlessly inside `voice_t.plaits_storage` (`18,432 B`) for **0 B extra static SRAM**.
+- **Curated Morphable Tuning Anchors (`TUNING` 0% → 100%, mostly dissonant with one rare consonant oasis):**
+  1. `0%` — **Compressed Gourd** ($r_k = (k+1)^{0.76}$: dark, claustrophobic, hollow wood/drum)
+  2. `15%` — **Pelog Shadow** (asymmetric Javanese Pelog-inspired ratios: eerie tight clashes & wide gaps)
+  3. `30%` — **Slendro Gong** (equidistant 5-tone stretched-octave metallophone shimmer)
+  4. `42%` — **Consonant Oasis** *(the rare exception)* — narrow pass through pure harmonic / Just ratios
+  5. `56%` — **Bohlen-Pierce** ($3^{k/13}$ tritave non-octave ratios: alien woody clarinet/bell)
+  6. `70%` — **Chladni Plate / Bars** (physical circular plate & free-bar modes: `1, 1.59, 2.14, 2.30, 2.65, 2.92…`)
+  7. `85%` — **Septimal / Prime Clang** (dense prime & 7/11/13-limit metallic clashes)
+  8. `100%` — **Golden Spiral ($\phi$)** (irrational $\phi$-spaced cloud with zero common multiples)
+- **Divergent Per-Partial Detune (`DRIFT` / `DETUNE`):**
+  - Each partial `k` has a deterministic signed direction vector `dir[k] ∈ [-1, +1]` (alternating + golden-angle-scrambled magnitudes so neighboring partials always shear apart in opposite directions!).
+  - Frequency: `f_k = f0 * ratio_k * 2^(detune_amt * dir[k] * max_cents / 1200)`.
+  - Optional bipolar mode: negative = frozen opposing detune; positive = slow organic cross-drift (each partial subtly wandering along its own LFO phase like gamelan *ombak*).
+
+#### 3. Candidate Control Layouts (4 Knobs + `SELECT`)
+- **Option 1 (Closest to `PLAITY ADDITIVE`, Detune on `SELECT`):**
+  - `K1` **`CENTR`** (spectral center), `K2` **`TILT`** (width/focus), `K3` **`BUMPS`** (coarse distribution / partial clusters), `K4` **`TUNING`** (non-Western ratio morph), `SELECT` **`DETUNE`** (divergent per-partial detune / drift).
+- **Option 2 (All 4 Core Shaping + Detune Front-and-Center):**
+  - `K1` **`CENTR`**, `K2` **`SHAPE`** (continuous tilt/density/count sweep), `K3` **`TUNING`** (non-Western ratio morph), `K4` **`DETUNE`** (divergent per-partial detune), `SELECT` **`BUMPS`** (1..6 spectral peaks).
+
+#### 4. Visual Direction Candidates (240×154 Live Partial Distribution)
+Each partial sits at its **true log-frequency horizontal position** (`x_k ∝ log2(ratio_k * detune_k)`), with **height = partial amplitude** — so dissonant intervals visually crowd into uneasy clusters while the rare consonant oasis snaps into calm even spacing, and divergent detune bends/twists neighboring partials in opposing directions:
+- **A. Trees in the Wind:** Slender windswept silhouette grove rooted along a horizon; divergent detune bends neighboring trunks in conflicting gusts.
+- **B. Kelp Forest in the Current:** Underwater stalks with leaf blades & glowing gas bladders swaying in opposing eddies + rising note-strike bubbles.
+- **C. Pack of Garden Eels:** Spotted eels emerging from sand burrows (quiet partials tucked shyly in the sand; active partials rising tall with glowing eyes), craning their necks in different directions under divergent detune.
+
+#### 5. Open Questions for Future Design Alignment
+1. **Control layout:** Prefer `DETUNE` on `K4` (Option 2) or on `SELECT` so `K1–K3` match `PLAITY ADDITIVE` 1:1 (Option 1)?
+2. **Detune character:** Pure static divergent pitch-shift, slow self-animated beating (*ombak* wander), or bipolar `SELECT` offering both?
+3. **Visual metaphor:** Trees in the wind, Kelp forest, or Pack of garden eels (and naming the oscillator to match!)?
+4. **Partial count vs. polyphony:** `16` partials × `4` voices vs. `20–24` partials × `3` voices?
+
+---
+
 ## Future Saffisms (Placeholder)
 
 *(Add additional ideas below as they emerge, using the same structure: Concept, Proposed Controls, Overlap with Existing Engines, DSP/Hardware Feasibility, and Open Questions.)*
+
 
