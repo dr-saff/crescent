@@ -19,6 +19,13 @@ if [ -z "${AC79_SDK:-}" ] && [ -d "$HOME/fw-AC79_AIoT_SDK" ]; then
     export AC79_SDK="$HOME/fw-AC79_AIoT_SDK"
 fi
 REMOTE="$(git -C "$APP" remote get-url origin)"
+BRANCH="$(git -C "$APP" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+if [ "${ALLOW_ANY_BRANCH:-0}" != "1" ]; then
+    if [ "$V" != "unstable" ] && [ "$BRANCH" = "dev" ]; then
+        echo "publish_site.sh: refusing to publish numbered release $V from 'dev' branch — switch to 'main' (or set ALLOW_ANY_BRANCH=1)" >&2
+        exit 1
+    fi
+fi
 PREV_TMP="$(mktemp -d)"
 trap 'rm -rf "$PREV_TMP"' EXIT
 HAS_PREV=0
@@ -41,6 +48,10 @@ if command -v emcc >/dev/null 2>&1; then
     else
         "$PY" "$HERE/tools/build.py" "$APP" --web --release "$V"
     fi
+elif [ "$V" = "unstable" ] && [ "$HAS_PREV" = "1" ] && [ -f "$PREV_TMP/gh/emu-dev/app.wasm" ]; then
+    echo "publish_site.sh: emcc not found; reusing existing gh-pages emu-dev/ for unstable publish"
+    rm -rf "$APP/build/emu"
+    cp -R "$PREV_TMP/gh/emu-dev" "$APP/build/emu"
 elif [ "$V" = "unstable" ] && [ "$HAS_PREV" = "1" ] && [ -f "$PREV_TMP/gh/emu/app.wasm" ]; then
     echo "publish_site.sh: emcc not found; reusing existing gh-pages emu/ for unstable publish"
     rm -rf "$APP/build/emu"
@@ -49,8 +60,8 @@ else
     echo "publish_site.sh: emcc not found (required for --web build)" >&2
     exit 1
 fi
-if [ "$HAS_PREV" = "1" ] && [ -d "$PREV_TMP/gh/firmware" ]; then
-    "$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site" --prev-dir "$PREV_TMP/gh/firmware"
+if [ "$HAS_PREV" = "1" ]; then
+    "$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site" --prev-site "$PREV_TMP/gh"
 else
     "$PY" "$HERE/tools/make_site.py" "$APP" "$PKG" "$V" "$APP/build/site"
 fi

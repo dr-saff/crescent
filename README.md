@@ -60,13 +60,13 @@
 
 ---
 
-## Latest Release: `v1.0.0`
+## Latest Release: `v1.1.0`
 
-- **First Full Release (`v1.0.0`, `FM-1_37010000`):** Ships **`ORGANIC ARP`** as the inspiring first-boot default on blank units (never overwriting existing custom saves/presets) plus the 3-preset **v1.0 Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`) built into the [Web Preset Manager](https://dr-saff.github.io/crescent/presets/).
-- **Glitch-Free `CRP2` Preset Bank & Polished UX:** Zero-erase append-only 64-slot preset log + `audio_ahead` + paced flash writes, `SAVE` Clear `CANCEL`, alphabetical menus with `DISABLED`/`NONE` on top, scoped Freeze chord & LEDs, battery indicators, mirrored hybrid sync/free delay & Warbly/Drone rate knobs, 43 modulation targets (including LFO params & `FX1/2 FRZ`), and cache-busted Web Installer fetches.
-- **2048-pt Cloudy Spectral & Refreshed 3D Visuals:** Upgraded Cloudy Spectral to a 2048-pt 6-stage FFT with the 3D Glass Plates visualizer, Smoked Gold Ringy soundbox with inverted `DAMP`, Crisp Modern ivory/ebony 3D keybeds on Plaity Chord & Marbly, geodesic root-distance Raintree highlight, 3D Turing & LFOs, and polished live visuals across all 24 Plaity engines.
+- **5-Mode LFO Triggers & Mono/Unison Legato (`v1.1.0`, `FM-1_37010100`):** Expanded `LFO` `MODE` on `ASR`, `TRIANGLE` (renamed from `TRI`), and `SQUARE` to `FREE`, `NOTE`, `NOTE LEG`, `FREE RST`, and `FREE LEG` (bipolar single-cycle one-shot on `TRIANGLE`/`SQUARE`, legato-aware across overlapping keys & Turing/Arp glides), and added **`GLO → LEGATO`** (`OFF`/`ON`, MIDI CC 68) for Mono & Unison envelope legato.
+- **Filter Precision, VA Sub-Semitone Detune & Visual Fixes:** Lowered filter floor to `5 Hz` with subtle exponential V/Oct `ENV AMT` sweeps (`0.5%`/`1%` stepping around `0%`), added `±5c`/`±12c`/`±25c`/`±50c` sub-semitone stops on `PLAITY VIRT AN` `K3 DETUNE`, parameterized the central 43-target modulation bus (`MOD_SOURCES`), and fixed polyphonic animation slowdown & Reverb `0%` send visual freeze.
+- **Stable vs Dev Channels:** Stable numbered releases live on `main` and default on the [Web Installer](https://dr-saff.github.io/crescent/install/); experimental features under active development live on the `dev` branch via the [Dev Web Installer](https://dr-saff.github.io/crescent/install-dev/).
 
-See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v1.0.0`, `v0.9.0`, `v0.8.2`, `v0.8.1`, `v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
+See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v1.1.0`, `v1.0.0`, `v0.9.0`, `v0.8.2`, `v0.8.1`, `v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
 
 ---
 

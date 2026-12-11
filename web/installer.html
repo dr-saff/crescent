@@ -57,6 +57,10 @@
   .verbox .verpick { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; color: var(--dim); }
   .verbox select { font: inherit; font-size: 13px; color: var(--fg); background: var(--bg);
                    border: 1px solid var(--dim); border-radius: 6px; padding: 4px 8px; }
+  .devtag { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+            background: var(--accent); color: var(--on-accent); border-radius: 6px; padding: 2px 7px;
+            vertical-align: middle; margin-left: 8px; }
+  .devtag[hidden], .devbanner[hidden] { display: none; }
   #confirmver { font-weight: 600; color: var(--accent); }
   dialog { max-width: 440px; border: 0; border-radius: 12px; padding: 24px; background: var(--bg); color: var(--fg);
            box-shadow: 0 8px 40px rgba(0, 0, 0, .35); }
@@ -70,7 +74,8 @@
 <body>
 <main>
   <button type="button" class="lang" id="lang" lang="ja">日本語</button>
-  <h1>Install {{NAME}}</h1>
+  <h1>Install {{NAME}}<span id="devtag" class="devtag" hidden>DEV</span></h1>
+  <p id="devbanner" class="backup devbanner" hidden><strong>Dev / unstable channel.</strong> Defaults to the latest build from the <code>dev</code> branch with experimental features under active debugging. Looking for the stable release? Use the <a href="../install/">stable installer</a>.</p>
   <div id="verbox" class="verbox">
     <span class="vertag"><span data-t="verlabel">Firmware version</span>: <strong id="vernum"></strong><span id="verbadge" class="verbadge"></span></span>
     <span id="verpickwrap" class="verpick" hidden>
@@ -381,6 +386,13 @@ function renderVerUi() {
     pick.options[i].textContent = fmtVerHash(r) + (r.latest ? " " + t("verlatest") : "");
   }
 }
+const isDevChannel = meta.channel === "dev";
+const defaultIdx = isDevChannel ? Math.max(0, releases.findIndex((r) => r.unstable)) : 0;
+if (isDevChannel) {
+  document.title = `Install Dev · {{NAME}}`;
+  $("devtag").hidden = false;
+  $("devbanner").hidden = false;
+}
 if (releases.length > 1) {
   const pick = $("verpick");
   releases.forEach((r, i) => {
@@ -388,6 +400,7 @@ if (releases.length > 1) {
     opt.value = String(i);
     pick.append(opt);
   });
+  pick.value = String(defaultIdx);
   $("verpickwrap").hidden = false;
   pick.addEventListener("change", () => {
     const idx = Number(pick.value);
@@ -434,7 +447,7 @@ async function loadRelease(rel) {
 }
 
 (async () => {
-  loadRelease(releases[0]);
+  loadRelease(releases[defaultIdx]);
   if (!navigator.requestMIDIAccess) return;
   /* m-bootloader: offered only when its package is here and is the one the site was made with */
   try {

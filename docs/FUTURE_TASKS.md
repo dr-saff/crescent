@@ -1,6 +1,6 @@
 # Crescent Post-v1.0 Backlog & Agent Handoff Specs
 
-Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v1.0.0`**, `FM-1_37010000`).
+Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v1.1.0`**, `FM-1_37010100`).
 
 Every task is tagged with one of two statuses:
 
@@ -42,18 +42,19 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
    AC79_SDK="${AC79_SDK:-$HOME/fw-AC79_AIoT_SDK}" \
    python3 tools/build.py crescent
 
-   # 3. Browser WASM emulator + RemoteFM1 .rfm1 (source emsdk first!)
-   . "${EMSDK:-$HOME/.emsdk}/emsdk_env.sh"
+   # 3. Browser WASM emulator + RemoteFM1 .rfm1 (emcc on PATH)
    python3 tools/build.py crescent --web
    python3 tools/build.py crescent --rfm1
    ```
-5. **Release & Unstable Deploy Policy:**
-   - **After finishing any batch of commits on `main`:** verify host tests + FM-1 device build, **push `main`** (`git push origin main`), and **rebuild & publish the `latest (unstable)` Web Installer** (`sh tools/publish_site.sh crescent unstable`, then clean untracked `crescent/web/`) so the user can install the latest build directly from `https://dr-saff.github.io/crescent/install/`.
+5. **Two-Branch (`main` Stable vs `dev` Unstable) & Release Policy:**
+   - **`main` (stable branch):** Only receives stable bugfixes, docs, and features explicitly graduated from `dev` by the user. Numbered releases (`vX.Y.Z`) are **always cut from `main`** (`sh tools/publish_site.sh crescent X.Y.Z`), updating `https://dr-saff.github.io/crescent/` (landing, manual, stable `emu/`, and `install/` defaulting to the latest numbered release) while **preserving** the existing `dev` unstable firmware & `emu-dev/`.
+   - **`dev` (unstable / experimental branch):** Active development branch for experimental or in-progress features (e.g. new oscillators) that must NOT reach `main` until explicitly approved. After finishing commits on `dev`, verify host tests + FM-1 build, `git push origin dev`, and run `sh tools/publish_site.sh crescent unstable` (then `rm -rf crescent/web`), updating `firmware/crescent-latest-unstable.fwsc`, `install-dev/` (`https://dr-saff.github.io/crescent/install-dev/`), and `emu-dev/` (`https://dr-saff.github.io/crescent/emu-dev/`) while **preserving** the public stable landing, manual, `emu/`, and `install/` default.
+   - **Promotion rule:** You may merge `main` into `dev` to bring stable fixes into `dev`, but **never merge `dev` into `main`** unless the user explicitly asks to graduate a feature to stable.
    - **Do NOT cut a numbered release tag** (`vX.Y.Z`) or GitHub Release unless the user explicitly asks to cut a release.
 
 ---
 
-## 1. Completed (`[DONE]` — Landed through `v1.0.0`)
+## 1. Completed (`[DONE]` — Landed through `v1.1.0`)
 
 1. **`[DONE]` Bipolar Filter Envelope Amount (`-100%..+100%`)** (`dd561bb`) — `patch.filter_env_amt` bipolar on `EDIT` `SELECT`, MIDI CC 77 (`64` = `0%`), `dial_bipolar` UI, downward cutoff ducking in `voice.c`, tested in `filter.txt` & `midi.txt`.
 2. **`[DONE]` Negative Resonance for `COMB` & `NOTCH` Filters** (`dd561bb`) — signed `-1.0f..+1.0f` feedback on `COMB` (hollow odd-harmonic resonance) and `NOTCH` (inverted resonant formant peak) in `lib/filter_multi.h`, analytical magnitude curves, bipolar MIDI CC 71, tested in `filter.txt` & `midi.txt`.

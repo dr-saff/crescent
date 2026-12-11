@@ -4,6 +4,28 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
+## `v1.1.0`
+
+- **5-Mode LFO Triggers (`ASR`, `TRIANGLE`, `SQUARE`) & `TRI` → `TRIANGLE` Rename:**
+  - Renamed LFO `TRI` to **`TRIANGLE`**.
+  - Expanded LFO `MODE` (`ALGORITHM` on `ASR`, `K2` on `TRIANGLE` and `SQUARE`) to 5 modes: **`FREE`** (continuous loop), **`NOTE`** (one-shot on every note, resting at `0` — unipolar `0 → +1 → 0` on `ASR`, bipolar single cycle `0 → +1 → 0 → -1 → 0` on `TRIANGLE` and `+1 → -1 → 0` on `SQUARE`), **`NOTE LEG`** (one-shot respecting legato across overlapping held keys and Turing/Arp glides), **`FREE RST`** (continuous loop resetting phase on every note), and **`FREE LEG`** (continuous loop resetting phase except on legato notes).
+  - MIDI CC 84 (`TRIANGLE`/`SQUARE`) and CC 86 (`ASR`) accept `0–4` directly (while remaining backward-compatible with `≥64` toggle scripts).
+- **Mono & Unison Envelope Legato (`GLO → LEGATO`):**
+  - Added **`LEGATO`** (`OFF`/`ON`, saved per-patch via `PTAG_ENV_LEGATO`, MIDI CC 68) to `GLO` (alphabetical, 10-row layout). When `ON`, overlapping notes in `MONO`, `UNISON x2`, and `UNISON x3` change/glide pitch without retriggering `ADSR` or `GATE` envelopes (`POLY x4` is unaffected).
+- **Filter `5 Hz` Floor & Subtle Exponential V/Oct Filter Envelope Sweeps:**
+  - Lowered the filter cutoff floor from `20 Hz` to **`5 Hz`** (`EDIT` `K1`, `lib/filter_multi.h`, MIDI CC 74) so closed low-pass patches fully close down.
+  - Switched positive `ADSR` filter `ENV AMT` sweeps to musical exponential V/Oct (`11.5` octaves) and added fine `0.5%`/`1%` low-end stepping around `0%` with fractional `.5%` dial readout for subtle opening sweeps on closed bass patches.
+- **Plaity Virtual Analog Sub-Semitone Detune & Centralized Modulation Bus:**
+  - Added symmetric **`±5c`**, **`±12c`**, **`±25c`**, and **`±50c`** stops around `UNI` on `PLAITY VIRT AN` `K3 DETUNE` (solved from Plaits' detune curve with 100% preset & MIDI CC 23 compatibility).
+  - Parameterized the shared `mod_t` bus (`MOD_SOURCES`, `mod_at()`, `mod_targets()`) over the single 43-target `LFODEST_*` / `LFODEST_ORDER` table for `LFO`, `DRONE`, and upcoming modulators.
+- **Visual & Performance Fixes:**
+  - Fixed polyphonic animation slowdown by converting `OSC_RINGS`, `RAINTREE`, and `EDIT` FFT animation steps to wall-clock `dt` and preventing idle `SEL` preview spin-redraws during poly playback.
+  - Fixed Reverb `0%` send visuals occasionally advancing on wall-clock time; Reverb visuals now freeze cleanly when `mix = 0%` or silent.
+- **Dual-Channel Release Infrastructure (`main` + `dev` / `install/` + `install-dev/`):**
+  - Separated stable numbered releases (`main` → [`/install/`](https://dr-saff.github.io/crescent/install/)) from experimental development builds (`dev` → [`/install-dev/`](https://dr-saff.github.io/crescent/install-dev/) and [`/emu-dev/`](https://dr-saff.github.io/crescent/emu-dev/)) so neither channel overwrites the other on `gh-pages`.
+
+---
+
 ## `v1.0.0`
 
 - **First-Boot Default Patch & Built-In v1.0 Factory Bank:**

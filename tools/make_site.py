@@ -131,8 +131,11 @@ def ver_sort_key(v):
     return (nums, v)
 
 
-def main(app, pkg, version, out, prev_dir=None):
+def main(app, pkg, version, out, prev_dir=None, prev_site=None):
     app, pkg, out = Path(app).resolve(), Path(pkg), Path(out)
+    prev_site = Path(prev_site) if prev_site else None
+    if prev_dir is None and prev_site and (prev_site / "firmware").is_dir():
+        prev_dir = prev_site / "firmware"
     conf = read_conf(app / "fm1.toml")
     conf.setdefault("name", app.name)
     file_name = conf["name"].lower()
@@ -157,12 +160,9 @@ def main(app, pkg, version, out, prev_dir=None):
     name = unstable_name if is_unstable else f"{file_name}-{re.sub(r'[^A-Za-z0-9.-]', '-', version)}.fwsc"
     if out.exists():
         shutil.rmtree(out)
-    for d in ("install", "firmware"):
+    for d in ("install", "install-dev", "firmware"):
         (out / d).mkdir(parents=True)
     shutil.copy(pkg, out / "firmware" / name)
-    if not is_unstable:
-        # Keep the permanent 'latest (unstable)' slot updated to the newest build as well (never persisted as a version).
-        shutil.copy(pkg, out / "firmware" / unstable_name)
     # the resource region beside the package (tools/build.py: fm1.toml resources), checked as the FM-1 checks it
     res_src, res_name = pkg.with_name(pkg.stem + "-res.bin"), Path(name).stem + "-res.bin"
     unstable_res_name = Path(unstable_name).stem + "-res.bin"
@@ -173,18 +173,57 @@ def main(app, pkg, version, out, prev_dir=None):
         except ResError as e:
             raise SystemExit(f"{res_src}: {e}")
         shutil.copy(res_src, out / "firmware" / res_name)
-        if not is_unstable:
-            shutil.copy(res_src, out / "firmware" / unstable_res_name)
     # Prefer FM1B_BUILD (written beside .fwsc by tools/build.py as .build) so the installer matches GLO -> PERF BUILD.
     build_file = pkg.with_suffix(".build")
     pkg_hash = build_file.read_text(encoding="utf-8").strip().upper() if build_file.exists() \
         else hashlib.sha256(raw).hexdigest()[:8].upper()
-    unstable_entry = {
-        "version": UNSTABLE_VER, "hash": pkg_hash, "product": product,
-        "pkg": "../firmware/" + unstable_name,
-        "res": ("../firmware/" + unstable_res_name) if res_src.exists() else None,
-        "latest": False, "unstable": True,
-    }
+    prev_entries = {}
+    if prev_dir:
+        prel_json = Path(prev_dir) / "releases.json"
+        if prel_json.exists():
+            try:
+                for entry in json.loads(prel_json.read_text(encoding="utf-8")):
+                    if entry.get("version"):
+                        prev_entries[entry["version"]] = entry
+            except Exception:
+                pass
+    if is_unstable:
+        unstable_entry = {
+            "version": UNSTABLE_VER, "hash": pkg_hash, "product": product,
+            "pkg": "../firmware/" + unstable_name,
+            "res": ("../firmware/" + unstable_res_name) if res_src.exists() else None,
+            "latest": False, "unstable": True,
+        }
+    else:
+        # Preserve an existing dev/unstable build on gh-pages when cutting a stable numbered release on main so
+        # experimental features incubating on dev are never overwritten by a stable release.
+        prev_u = Path(prev_dir) / unstable_name if prev_dir else None
+        if prev_u and prev_u.is_file():
+            shutil.copy(prev_u, out / "firmware" / unstable_name)
+            prev_u_res = Path(prev_dir) / unstable_res_name
+            u_res_url = None
+            if prev_u_res.is_file():
+                shutil.copy(prev_u_res, out / "firmware" / unstable_res_name)
+                u_res_url = "../firmware/" + unstable_res_name
+            pu_raw = prev_u.read_bytes()
+            pu_meta = prev_entries.get(UNSTABLE_VER, {})
+            u_hash = str(pu_meta.get("hash") or hashlib.sha256(pu_raw).hexdigest()[:8]).upper()
+            u_prod = str(pu_meta.get("product") or product_of(pu_raw))
+            unstable_entry = {
+                "version": UNSTABLE_VER, "hash": u_hash, "product": u_prod,
+                "pkg": "../firmware/" + unstable_name, "res": u_res_url,
+                "latest": False, "unstable": True,
+            }
+        else:
+            shutil.copy(pkg, out / "firmware" / unstable_name)
+            if res_src.exists():
+                shutil.copy(res_src, out / "firmware" / unstable_res_name)
+            unstable_entry = {
+                "version": UNSTABLE_VER, "hash": pkg_hash, "product": product,
+                "pkg": "../firmware/" + unstable_name,
+                "res": ("../firmware/" + unstable_res_name) if res_src.exists() else None,
+                "latest": False, "unstable": True,
+            }
     # Carry forward ONLY numbered releases (X.Y or X.Y.Z) from gh-pages firmware/ so the dropdown never accumulates
     # replaced unstable or release-candidate builds.
     numbered = []
@@ -193,15 +232,6 @@ def main(app, pkg, version, out, prev_dir=None):
                          "res": "../firmware/" + res_name if res_src.exists() else None, "latest": True})
     if prev_dir:
         pdir = Path(prev_dir)
-        prev_hashes = {}
-        prel_json = pdir / "releases.json"
-        if prel_json.exists():
-            try:
-                for entry in json.loads(prel_json.read_text(encoding="utf-8")):
-                    if entry.get("version") and entry.get("hash"):
-                        prev_hashes[entry["version"]] = str(entry["hash"]).upper()
-            except Exception:
-                pass
         if pdir.is_dir():
             prefix = file_name + "-"
             prev_items = []
@@ -217,7 +247,8 @@ def main(app, pkg, version, out, prev_dir=None):
                 pprod = product_of(praw)
                 if not re.fullmatch(r"FM-1_\d{6,12}", pprod):
                     continue
-                phash = prev_hashes.get(pver) or hashlib.sha256(praw).hexdigest()[:8].upper()
+                pm = prev_entries.get(pver, {})
+                phash = str(pm.get("hash") or hashlib.sha256(praw).hexdigest()[:8]).upper()
                 shutil.copy(f, out / "firmware" / f.name)
                 pres = f.with_name(f.stem + "-res.bin")
                 pres_url = None
@@ -252,15 +283,19 @@ def main(app, pkg, version, out, prev_dir=None):
     shutil.copy(SRC / "web" / "m-bootloader" / "LICENSE", out / "firmware" / "m-bootloader-LICENSE.txt")
     for lic in sorted((SRC / "LICENSES").glob("*.txt")):   # the packages' parts under other licences (the JieLi SDK
         shutil.copy(lic, out / "firmware" / lic.name)      # files, an own-stack build's Apache / BSD parts): beside them
-    # the installer
+    # the installers: install/ defaults to latest stable numbered release; install-dev/ defaults to dev/unstable
     html = (SRC / "web" / "installer.html").read_text(encoding="utf-8")
     lib = "\n".join(strip_module((SRC / "web" / f).read_text(encoding="utf-8"))
                     for f in ("fm1ports.js", "fm1pkg.js", "fm1ota.js"))
-    meta = json.dumps({"version": primary["version"], "hash": primary["hash"], "product": primary["product"],
-                       "pkg": primary["pkg"], "backup": bool(conf.get("backup")),
-                       "res": primary["res"], "releases": releases,
-                       "boot": {"pkg": "../firmware/" + boot_name, "version": MBOOT_VERSION,
-                                "sha256": hashlib.sha256(boot.read_bytes()).hexdigest()}})
+    boot_meta = {"pkg": "../firmware/" + boot_name, "version": MBOOT_VERSION,
+                 "sha256": hashlib.sha256(boot.read_bytes()).hexdigest()}
+    meta_stable = json.dumps({"channel": "stable", "version": primary["version"], "hash": primary["hash"],
+                              "product": primary["product"], "pkg": primary["pkg"], "backup": bool(conf.get("backup")),
+                              "res": primary["res"], "releases": releases, "boot": boot_meta})
+    meta_dev = json.dumps({"channel": "dev", "version": unstable_entry["version"], "hash": unstable_entry["hash"],
+                           "product": unstable_entry["product"], "pkg": unstable_entry["pkg"],
+                           "backup": bool(conf.get("backup")), "res": unstable_entry["res"],
+                           "releases": releases, "boot": boot_meta})
     for mark in ("/*LIB*/", "/*META*/"):
         if html.count(mark) != 1:
             raise SystemExit(f"web/installer.html must contain {mark} once")
@@ -274,52 +309,75 @@ def main(app, pkg, version, out, prev_dir=None):
     # the firmware's own steps around an install (fm1.toml install_app = "web/install_app.js": an expression, an
     # object with before / after; web/installer.html APP), or none
     app_js = (app / conf["install_app"]).read_text(encoding="utf-8") if conf.get("install_app") else "null"
-    (out / "install" / "index.html").write_text(html.replace("/*LIB*/", lib).replace("/*META*/", meta)
-                                                .replace("/*APP*/", app_js), encoding="utf-8")
-    # the front page and the manual (complete pages, their images beside them)
-    landing = app / "site" / "landing.md"
-    if not landing.exists():
-        raise SystemExit(f"no {landing}: the site's front page")
-    landing_ver = numbered[0]["version"] if numbered else UNSTABLE_VER
-    landing_pkg = Path(numbered[0]["pkg"]).name if numbered else unstable_name
-    filled = out / "_landing.md"                    # the version and the package's file name, known only now
-    filled.write_text(landing.read_text(encoding="utf-8").replace("{{VERSION}}", landing_ver).replace("{{PKG}}", landing_pkg),
-                      encoding="utf-8")
-    page(filled, out / "index.html", conf, True)
-    filled.unlink()
-    if (app / "site" / "img").is_dir():
-        shutil.copytree(app / "site" / "img", out / "img")
+    base_installer = html.replace("/*LIB*/", lib).replace("/*APP*/", app_js)
+    (out / "install" / "index.html").write_text(base_installer.replace("/*META*/", meta_stable), encoding="utf-8")
+    (out / "install-dev" / "index.html").write_text(base_installer.replace("/*META*/", meta_dev), encoding="utf-8")
+
+    # Public stable pages (index.html, img/, manual/, emu/, sampler/, presets/):
+    # On unstable/dev publishes, preserve the live stable site from prev_site so experimental dev docs & emulator
+    # never leak to the public landing/manual/emu URLs, and publish the dev emulator to emu-dev/ instead.
+    preserve_stable = is_unstable and prev_site is not None and (prev_site / "index.html").is_file()
     manual = app / "docs" / "MANUAL.md"
-    if manual.exists():
-        (out / "manual").mkdir()
-        page(manual, out / "manual" / "index.html", conf, False)
-        if (app / "docs" / "img").is_dir():
-            shutil.copytree(app / "docs" / "img", out / "manual" / "img")
-    shutil.copytree(emu, out / "emu")
-    sampler_src = SRC / "web" / "sampler"
-    if sampler_src.is_dir():
-        shutil.copytree(sampler_src, out / "sampler")
-    presets_src = SRC / "web" / "presets"
-    if presets_src.is_dir():
-        shutil.copytree(presets_src, out / "presets")
-    # Cookie-free GoatCounter analytics across landing, manual, emulator, sample manager, and preset manager (installer already includes it)
+    if preserve_stable:
+        shutil.copy(prev_site / "index.html", out / "index.html")
+        for sub in ("img", "manual", "emu", "sampler", "presets"):
+            src_sub = prev_site / sub
+            if src_sub.is_dir():
+                shutil.copytree(src_sub, out / sub)
+        shutil.copytree(emu, out / "emu-dev")
+    else:
+        landing = app / "site" / "landing.md"
+        if not landing.exists():
+            raise SystemExit(f"no {landing}: the site's front page")
+        landing_ver = numbered[0]["version"] if numbered else UNSTABLE_VER
+        landing_pkg = Path(numbered[0]["pkg"]).name if numbered else unstable_name
+        filled = out / "_landing.md"                    # the version and the package's file name, known only now
+        filled.write_text(landing.read_text(encoding="utf-8").replace("{{VERSION}}", landing_ver).replace("{{PKG}}", landing_pkg),
+                          encoding="utf-8")
+        page(filled, out / "index.html", conf, True)
+        filled.unlink()
+        if (app / "site" / "img").is_dir():
+            shutil.copytree(app / "site" / "img", out / "img")
+        if manual.exists():
+            (out / "manual").mkdir()
+            page(manual, out / "manual" / "index.html", conf, False)
+            if (app / "docs" / "img").is_dir():
+                shutil.copytree(app / "docs" / "img", out / "manual" / "img")
+        shutil.copytree(emu, out / "emu")
+        if prev_site and (prev_site / "emu-dev").is_dir():
+            shutil.copytree(prev_site / "emu-dev", out / "emu-dev")
+        sampler_src = SRC / "web" / "sampler"
+        if sampler_src.is_dir():
+            shutil.copytree(sampler_src, out / "sampler")
+        presets_src = SRC / "web" / "presets"
+        if presets_src.is_dir():
+            shutil.copytree(presets_src, out / "presets")
+
+    # Cookie-free GoatCounter analytics across landing, manual, emulators, sample manager, and preset manager (installers already include it)
     gc_tag = '<script data-goatcounter="https://dr-saff.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>\n</body>'
     for hp in (out / "index.html", out / "manual" / "index.html", out / "emu" / "index.html",
-               out / "sampler" / "index.html", out / "presets" / "index.html"):
+               out / "emu-dev" / "index.html", out / "sampler" / "index.html", out / "presets" / "index.html"):
         if hp.exists():
             txt = hp.read_text(encoding="utf-8")
             if "goatcounter" not in txt and "</body>" in txt:
                 hp.write_text(txt.replace("</body>", gc_tag, 1), encoding="utf-8")
-    if (app / "web" / "words").is_dir():
-        shutil.copytree(app / "web" / "words", out / "words")
+    # Merge screen-reader wordlists from both prev_site and current build so both stable and dev emulators find theirs
+    (out / "words").mkdir(exist_ok=True)
+    for wdir in ([prev_site / "words"] if prev_site else []) + [app / "web" / "words"]:
+        if wdir.is_dir():
+            for wf in wdir.iterdir():
+                if wf.is_file():
+                    shutil.copy(wf, out / "words" / wf.name)
     tools = tool_pages(app, conf)
     for p, h in tools.items():
         (out / p).parent.mkdir(parents=True, exist_ok=True)
         (out / p).write_text(h, encoding="utf-8")
     (out / ".nojekyll").write_text("")
     prev_msg = f" (+{len(releases) - 1} prev)" if len(releases) > 1 else ""
-    print(f"site: {out}: index.html, install/ ({product}), {'manual/, ' if manual.exists() else ''}emu/, "
-          f"{'sampler/, ' if sampler_src.is_dir() else ''}{'presets/, ' if presets_src.is_dir() else ''}words/, "
+    emu_msg = "emu/, emu-dev/, " if (out / "emu-dev").is_dir() else "emu/, "
+    print(f"site: {out}: index.html, install/ ({primary['product']}), install-dev/ ({unstable_entry['product']}), "
+          f"{'manual/, ' if (out / 'manual').is_dir() else ''}{emu_msg}"
+          f"{'sampler/, ' if (out / 'sampler').is_dir() else ''}{'presets/, ' if (out / 'presets').is_dir() else ''}words/, "
           f"{''.join(d + '/, ' for d in dict.fromkeys(p.split('/')[0] for p in tools if '/' in p))}firmware/{name} ({len(raw)} B){prev_msg}"
           f"{f', firmware/{res_name}' if res_src.exists() else ''}")
 
@@ -327,12 +385,22 @@ def main(app, pkg, version, out, prev_dir=None):
 if __name__ == "__main__":
     args = sys.argv[1:]
     prev_dir = None
-    if "--prev-dir" in args:
-        idx = args.index("--prev-dir")
-        if idx + 1 >= len(args):
-            sys.exit(__doc__)
-        prev_dir = args[idx + 1]
-        args = args[:idx] + args[idx + 2:]
+    prev_site = None
+    while True:
+        if "--prev-dir" in args:
+            idx = args.index("--prev-dir")
+            if idx + 1 >= len(args):
+                sys.exit(__doc__)
+            prev_dir = args[idx + 1]
+            args = args[:idx] + args[idx + 2:]
+        elif "--prev-site" in args:
+            idx = args.index("--prev-site")
+            if idx + 1 >= len(args):
+                sys.exit(__doc__)
+            prev_site = args[idx + 1]
+            args = args[:idx] + args[idx + 2:]
+        else:
+            break
     if len(args) != 4:
         sys.exit(__doc__)
-    main(*args, prev_dir=prev_dir)
+    main(*args, prev_dir=prev_dir, prev_site=prev_site)
