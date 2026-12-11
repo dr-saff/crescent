@@ -1786,7 +1786,7 @@ static int input_sel(uint32_t k, int32_t e)
     if (k == EN_SELECT && e && patch.osc_algo == OSC_RIFTIA) {
         patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
         voice_apply_osc_k(voices, &patch);
-        touch_param("BUMPS");
+        touch_param("CARVE");
         sel_preview_dirty = 1;
         return 1;
     }
@@ -3358,7 +3358,7 @@ static int lfodest_desc(uint8_t d, char *out)
     if (d == LFODEST_OSCKS) {
         if (osc_is_plaits(patch.osc_algo)) { str_set(out, "-"); return 0; }
         str_set(out, osc_is_rains(patch.osc_algo) ? "RAIN WIDTH"
-                   : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA BUMPS"
+                   : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA CARVE"
                    : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL")));
         return 1;
     }
@@ -5579,9 +5579,9 @@ static void draw_sel_screen(void)
         float eb = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
         float base_t = (float)patch.riftia_twist * 0.01f;
         float et = fm_clampf(base_t + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        sel_pfx_int(tb, 0, 1 + (int32_t)(patch.osc_aux_mix * 5.0f + 0.5f), " PK");
+        sel_pfx_int(tb, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
         sel_pfx_int(tt, 0, (int32_t)patch.riftia_twist, "%");
-        select_knob("BUMPS", patch.osc_aux_mix, tb);
+        select_knob("CARVE", patch.osc_aux_mix, tb);
         algo_knob("TWIST", base_t, tt);
         if (patch.sel_viz == 0u) draw_riftia_viz(eb, et);
         else draw_sel_waveform();
