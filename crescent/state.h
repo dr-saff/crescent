@@ -237,7 +237,7 @@ typedef struct {
     uint8_t dr_rate;           /* hybrid K1 RATE: 1..101 -> 0.00..1.00 (<0.495 SYNC 4BAR..1/64, >=0.495 FREE 15ms..8s; 0=legacy dr_div) */
     float dr_dejavu;           /* K2 DEJA VU */
     float dr_bias;             /* K3 BIAS: 0..1 (0.5 = 0% neutral) */
-    float dr_depth;            /* K4 DEPTH (its SPREAD too, as the LFO's MARBLES) */
+    float dr_depth;            /* K4 SPREAD (matches LFO WARBLY) */
 } arp_t;
 
 /* Central modulation bus: all modulators (LFO, DRONE, and future mod lanes/sequencers) target the single

@@ -106,7 +106,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **103** | Arp `K1` | **Arp:** Subdiv (`0` 1/4, `1` 1/8, `2` 1/16, `3` 1/8T) · **Turing:** Prob · **Raintree:** Speed · **Marbly:** Gates · **Drone:** Hybrid sync/free Rate (`4 BAR..1/64` / `15 ms..8 s`) |
 | **104** | Arp `K2` | **Arp:** Octaves (`1–4`) · **Turing:** Accent · **Raintree:** Centre · **Marbly:** Deja Vu · **Drone:** Deja Vu |
 | **105** | Arp `K3` / Drone `SELECT` | **Arp:** Gate Len · **Turing:** Legato · **Raintree:** Spread · **Marbly:** Bias · **Drone (`SELECT`):** Destination (`0–42`, including LFO parameters & `FX1/2 FRZ`) |
-| **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Depth |
+| **106** | Arp `K4` | **Arp:** Direction (`0` Up, `1` Down, `2` As Played, `3` Random) · **Turing:** Range (`1–4`) · **Raintree:** Bend · **Marbly:** Spread · **Drone:** Spread |
 | **107** | Arp `SELECT` / `ALGORITHM` | **Arp (`SELECT`):** Rhythmic Pattern (`0–15`: `STRAIGHT`, `GALLOP`, `OFFBEAT`, `TRESILLO`, `SYNCOP`, `DOTTED`, `PULSE 3`, `CLAVE`, `BOSSA`, `SKIP`, `DOUBLE`, `TRIPLET`, `STUTTER`, `EUCLID 5`, `EUCLID 7`, `EUCLID 11`) · **Turing/Marbly (`SELECT`) & Drone (`ALGORITHM`):** Length (`1–64`) · **Raintree (`ALGORITHM`):** Topology (`0` Broad Oak, `1` Tall Conifer, `2` Weeping Willow, `3` Desert Scrub, `4` Lightning Coral, `5` Asymmetric Bonsai — triggers regrow) |
 | **116** | Drone `K3` (Bias) | `0–127` (`0` = `-100%`, `64` = `0%` neutral, `127` = `+100%`) |
 

@@ -1617,11 +1617,11 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K2) { arp.mb.deja_vu = step_dejavu(arp.mb.deja_vu, e); touch_param("DEJA VU"); }
         else if (k == EN_K3) { arp.mb.bias = step01(arp.mb.bias, e, 0.02f); touch_param("BIAS"); }
         else if (k == EN_K4) { arp.mb.spread = step_fine_low(arp.mb.spread, e); touch_param("SPREAD"); }
-    } else if (arp.mode == ARP_DRONE) { /* SELECT DEST, ALGO LENGTH, K1 RATE (hybrid SYNC/FREE), K2 DEJA VU, K3 BIAS, K4 DEPTH */
+    } else if (arp.mode == ARP_DRONE) { /* SELECT DEST, ALGO LENGTH, K1 RATE (hybrid SYNC/FREE), K2 DEJA VU, K3 BIAS, K4 SPREAD */
         if (k == EN_K1 && e) { arp.dr_rate = mod_rate_step(arp.dr_rate, arp.dr_div, e); touch_param("RATE"); }
         else if (k == EN_K2) { arp.dr_dejavu = step_dejavu(arp.dr_dejavu, e); touch_param("DEJA VU"); }
         else if (k == EN_K3) { arp.dr_bias = step01(arp.dr_bias, e, 0.02f); touch_param("BIAS"); }
-        else if (k == EN_K4) { arp.dr_depth = step_fine_low(arp.dr_depth, e); touch_param("DEPTH"); }
+        else if (k == EN_K4) { arp.dr_depth = step_fine_low(arp.dr_depth, e); touch_param("SPREAD"); }
     }
     return 0;
 }
@@ -3249,7 +3249,7 @@ static int lfodest_desc(uint8_t d, char *out)
         {"TURING PROB", "TURING ACC", "TURING LEG", "TURING RNG", "TURING LEN"},
         {"TREE SPEED", "TREE CTR", "TREE SPRD", "TREE BEND", "-"},
         {"MARBLY GATE", "MARBLY DEJA", "MARBLY BIAS", "MARBLY SPRD", "MARBLY LEN"},
-        {"DRONE RATE", "DRONE DEJA", "DRONE BIAS", "DRONE DEPTH", "DRONE LEN"}
+        {"DRONE RATE", "DRONE DEJA", "DRONE BIAS", "DRONE SPRD", "DRONE LEN"}
     };
     const char *fam = OSCFAM_NAMES[osc_family(patch.osc_algo)];
     out[0] = 0;
@@ -4726,8 +4726,8 @@ static void draw_arp_screen(void)
         mod_dot_1(1, LFODEST_ARPK2, arp.dr_dejavu);
         knob_bipolar_pct(2, "BIAS", arp.dr_bias * 2.0f - 1.0f);
         mod_dot_s(2, LFODEST_ARPK3, arp.dr_bias, 0.5f);
-        if (arp.dr_depth < 0.005f) knob(3, "DEPTH", 0.0f, "OFF");
-        else knob_pct(3, "DEPTH", arp.dr_depth);
+        if (arp.dr_depth < 0.005f) knob(3, "SPREAD", 0.0f, "OFF");
+        else knob_pct(3, "SPREAD", arp.dr_depth);
         mod_dot_1(3, LFODEST_ARPK4, arp.dr_depth);
     }
 }
