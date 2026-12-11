@@ -64,6 +64,9 @@ sh tools/publish_site.sh crescent X.Y.Z
 rm -rf crescent/web
 
 # 4. Create GitHub Release (linking to gh-pages firmware URLs)
+#    .github/workflows/attach-release-assets.yml automatically attaches
+#    crescent-X.Y.Z.fwsc and crescent-X.Y.Z.rfm1 from gh-pages/firmware/
+#    on `release: published` so The Firmware Hub & GitHub Releases stay in sync.
 gh release create vX.Y.Z --title "Crescent vX.Y.Z" --notes "..."
 ```
 
@@ -71,6 +74,7 @@ What this updates on `gh-pages`:
 - **Updates:** `firmware/crescent-X.Y.Z.fwsc`, `firmware/crescent-X.Y.Z.rfm1`, `firmware/releases.json`, `index.html`, `img/`, `manual/`, `emu/`, `sampler/`, `presets/`, and `install/index.html` (now defaults to **`X.Y.Z`**).
 - **Preserves untouched:** existing `firmware/crescent-latest-unstable.fwsc`, `emu-dev/`, and `install-dev/index.html` (continues defaulting to the preserved `dev` build) — so cutting a stable release never wipes out experimental features incubating on `dev`.
 - **Safety guard:** `tools/publish_site.sh` refuses to publish a numbered release if `dev` is checked out (override only with `ALLOW_ANY_BRANCH=1`).
+- **Release assets automation:** `.github/workflows/attach-release-assets.yml` listens to `release: published` (plus manual `workflow_dispatch`) and uploads `crescent-X.Y.Z.fwsc` + `crescent-X.Y.Z.rfm1` from `gh-pages/firmware/` onto the GitHub Release via `GITHUB_TOKEN`. Always publish `gh-pages` (step 3) before creating the GitHub Release (step 4).
 
 ---
 
