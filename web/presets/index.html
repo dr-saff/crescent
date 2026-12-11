@@ -744,15 +744,15 @@ button.rec-btn.recording .rec-dot {
         </div>
       </div>
 
-      <!-- Built-in v1.0 Factory Bank -->
+      <!-- Built-in Factory Bank -->
       <div class="card" id="factoryCard">
         <div class="card-head">
-          <span class="card-title">Factory Bank (Crescent v1.0)</span>
+          <span class="card-title">Factory Bank</span>
           <span class="card-sub">Audition live or load into empty slots without overwriting your custom presets</span>
         </div>
         <div id="factoryList" class="factory-list"></div>
         <div class="action-bar" style="margin-top:10px">
-          <button id="btnLoadFactoryAll" class="primary">Load All 3 into Empty Slots</button>
+          <button id="btnLoadFactoryAll" class="primary">Load All 7 into Empty Slots</button>
           <button id="btnDownloadFactoryBank">Download Factory Bank (.crescentbank.json)</button>
         </div>
       </div>
@@ -2856,12 +2856,12 @@ $("btnClearCrashes").onclick = async () => {
   }
 };
 
-// Built-in Crescent v1.0 Factory Bank (never overwrites user slots unless explicitly chosen)
+// Built-in Crescent Factory Bank (never overwrites user slots unless explicitly chosen)
 const FACTORY_BANK = [
   {
     slot: 1,
     name: "ORGANIC ARP",
-    desc: "Ringy Modal · Vactrol Gate · Marbly 32-step · Beady · Reverb (v1.0 default boot patch)",
+    desc: "Ringy Modal · Vactrol Gate · Marbly 32-step · Beady · Reverb (default boot patch)",
     cr1: "CR1:ARkCBAQBBQEHAwgDCQALBg0FEQITBBYCGBAaIBsFHAEeA0CsR2E-QbIeBT9CJoXrPkMK16M9RArXoz1FbxKDOkbcepQ_SMXMTD9J5FE4Pkq2HoU-S28SgzpMzcysP05AClc_TyY9f0RQXI_CPlEAAIA_UkAKVz9TLFwPPlS7JKM9VZmZGT9b16PwPlw6Clc-XSpcTz9eKTMzP18ergc_YDFcjz5hlMI1P2I2Clc_Y68eBT5kgOtRP2WgR2E-ZyJcjz5oqEdhPmkK16M8agnXIz9rjML1PmzpUbg-bb71KD9ucT0KP29Vj8I-cNejcD9xfRSuPnOlcD0_wQjylgAAAAAAACJG",
   },
   {
@@ -2875,6 +2875,30 @@ const FACTORY_BANK = [
     name: "FUNGAL GROWTHS",
     desc: "Plaity Particle · Bandpass · Raintree · Dual Distort",
     cr1: "CR1:AQsCBAQBBgIHAwgWCQALBg0ADgUQABMDFgIYEBogGwEcAEBgj0I_QY_CdT5CXY9CP0MqXA8_RCpcDz9FbxKDOkYVroc-R-F6FD9IkML1PkmYmRk_SovCdT5LbxKDOkzNzKw_TkAKVz9PJj1_RFEAAIA_UkAKVz9UuySjPVUAAAAAVgrXozxXAAAAAFgK16M8W9ej8D5crkdhPl3oehQ_XjEzsz5fXuH6PmB7FK4-YQAAgD9iAACAP2OvHgU-ZBPXIz5l61E4P2ciXI8-aKhHYT5pCtejPGpzPQo_a4zC9T5s6VG4Pm2-9Sg_bnE9Cj9veRQuP3C4HgU_cdDMzD5zpXA9P8EIs5YAAAAAAAAxgA",
+  },
+  {
+    slot: 4,
+    name: "CHTHONIC BASS",
+    desc: "Plaity Virt An · LP 24 Acid Filter · Turing · Hard Distort",
+    cr1: "CR1:AQACBAQBBgEIAgkACwYNAA4BEAgTAhYCGBAZARogGwEcACUOQI_CdT5BCdcjPkIIAAA_Q-B6FD9E4HoUP0VvEoM6RpqZ-T9I7FE4PkngehQ_SnoUrj5LbxKDOkzNzKw_TkAKVz9PAACgQVAxMzM_UQrXozxSAACAP1MTrkc_VA5nOz1Vj8J1PlYK1yM8VwAAAABYCtejPFvXo_A-XOtRuD5d2aNwP14mXA8_X6jC9T5gXI_CPmHIHoU-YvjMTD5jyMwMP2RsPUo_Za5HYT1n-9YjPmiGwvU-aQAAAABqcz0KP2uMwvU-bOlRuD5tvvUoP24L16M-b3kULj9wuB4FP3HQzMw-c6VwPT90Wo_CPsEIT98AAAAAAACgjQ",
+  },
+  {
+    slot: 5,
+    name: "SPECTRANCE",
+    desc: "Ringy Sympath · Turing · Cloudy Spectral · Reverb",
+    cr1: "CR1:ARkCBAMBBAEGAQcDCAkJAAsGDQQOARMCFgIYEBkBGiAbARwAJRpAAAAAAEEwXI8-QvYoXD9Dr0dhP0SvR2E_RW8SgzpGKVyPPkcAAIA_SM3MTD9J4HoUP0p6FK4-S28SgzpMzcysP05AClc_Tw8e00VRCtejPFQOZzs9VZmZmT5WCtcjPFcAAAAAWArXozxb16PwPlyJ61E_XYUULj9em3A9P19XuF4_YAAAAD9hHK4HP2IAAAAAYwAAAABkmZkZPmXMzMw9Z-pROD5ozMzMPmkAAAAAanM9Cj9rjML1PmzpUbg-bb71KD9uC9ejPm95FC4_cLgeBT9x0MzMPnOlcD0_dK1H4T53Fq5HP8EI8oUAAAAAAADoHg",
+  },
+  {
+    slot: 6,
+    name: "SHIMMERY WAVES",
+    desc: "Plaity Wavetable · Poly x4 · Bandpass · Cloudy Spectral · Reverb",
+    cr1: "CR1:AQQCBAYCCAIJAAsGDQQOAQ8YEwAWAhcCGBAZARogGwEcACMGJQ5AmZmZPkGuR2E_QgAACDVFuR4FPkbNzEw9RwAAgD9IFa7HPkngehQ_S28SgzpMzcysP05AClc_TxFaRkRSwB4FP1SwJCM9VSlcjz5WCtcjPFcAAAAAWLgeBT5b16PwPlwR16M9XV_h-j5ecT2KPl9I4fo-YJmZmT5hyPUoP2IAAAAAY-pRuD5kvPVoP2Uehes-Z_vWIz5ohsL1PmkAAAAAanM9Cj9rjML1PmzpUbg-bb71KD9uC9ejPm95FC4_cLgeBT9x0MzMPnOlcD0_dFqPwj532KNwP8EIfT8AAAAAAABPRg",
+  },
+  {
+    slot: 7,
+    name: "WAVERING SHIMS",
+    desc: "Plaity Additive · Poly x4 · Bandpass · Cloudy Spectral · Reverb",
+    cr1: "CR1:AQgCBAYCCAIJAAsGDQQOAQ8YEwAWAhcCGBAZARogGwEcACMGJQ5AqkdhPkFICtc-QtvMzD5DGoVrP0QahWs_RbkeBT5GzcxMPUcAAIA_SBWuxz5J4HoUP0tvEoM6TM3MrD9OQApXP08RWkZEUsAeBT9UsCQjPVUpXI8-VgrXIzxXAAAAAFi4HgU-W9ej8D5cEdejPV1jXA8-XrQeRT9f33pUP2CZmZk-Ycj1KD9iAAAAAGPqUbg-ZLz1aD9lHoXrPmf71iM-aIbC9T5pAAAAAGpzPQo_a4zC9T5s6VG4Pm2-9Sg_bgvXoz5veRQuP3C4HgU_cdDMzD5zpXA9P3Raj8I-d9ijcD_BCH0_AAAAAAAA3MA",
   },
 ];
 
@@ -2969,7 +2993,7 @@ $("btnLoadFactoryAll").onclick = async () => {
     return;
   }
   const slotList = targets.map((i) => fmt2(i + 1)).join(", ");
-  if (midi.connected && !confirm(`Load all ${FACTORY_BANK.length} v1.0 factory presets into empty slots ${slotList} on your FM-1?`)) return;
+  if (midi.connected && !confirm(`Load all ${FACTORY_BANK.length} factory presets into empty slots ${slotList} on your FM-1?`)) return;
   try {
     state.busy = true; updateControls();
     for (let k = 0; k < FACTORY_BANK.length; k++) {
@@ -2996,13 +3020,13 @@ $("btnDownloadFactoryBank").onclick = () => {
     const tlv = decodeCr1String(fp.cr1);
     return { slot: fp.slot, name: fp.name, cr1: fp.cr1, tlv_b64: toBase64Url(stripGlobalTags(tlv)) };
   });
-  downloadJson("crescent-v1.0-factory-bank.crescentbank.json", {
+  downloadJson("crescent-factory-bank.crescentbank.json", {
     format: "crescent-bank",
     version: 1,
-    exported_at: "2026-12-09T00:00:00.000Z",
+    exported_at: "2026-12-11T02:48:30.046Z",
     presets,
   });
-  setStatus("Downloaded Crescent v1.0 Factory Bank (.crescentbank.json).", "ok");
+  setStatus(`Downloaded Crescent Factory Bank (${FACTORY_BANK.length} presets, .crescentbank.json).`, "ok");
 };
 
 // Boot UI

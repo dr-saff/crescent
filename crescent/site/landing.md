@@ -16,7 +16,7 @@ This is version {{VERSION}}. You install it at your own risk, and the installer 
 
 - [Try it in the browser](emu/). Play Crescent right here, with sound — runs the exact same code as the FM-1 (boots straight into `01 ORGANIC ARP`).
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
-- [Preset Manager](presets/). Browse, audition live, load the **v1.0 Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`), rename, organize, record performances, back up all 64 OTA-safe preset slots over Web MIDI, and share compact `CR1:` preset strings.
+- [Preset Manager](presets/). Browse, audition live, load the **Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`, `CHTHONIC BASS`, `SPECTRANCE`, `SHIMMERY WAVES`, `WAVERING SHIMS`), rename, organize, record performances, back up all 64 OTA-safe preset slots over Web MIDI, and share compact `CR1:` preset strings.
 - [Sample Bank Manager](sampler/). Build, tune, loop, audition, and export custom `.CRSB` multi-sample banks (268 KiB) right in your browser.
 - The [Manual](manual/) covers every screen, encoder role, the `OCT-` + `OCT+` Freeze combo, hardware notes, and rescue mode.
 - [Download {{PKG}}](firmware/{{PKG}}) to flash from the command line: `python3 tools/fm1_install.py {{PKG}}`.

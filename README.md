@@ -18,7 +18,7 @@
 
 - **[Try Crescent in your browser](https://dr-saff.github.io/crescent/emu/)** — runs the real firmware compiled to WebAssembly, with audio (boots straight into `01 ORGANIC ARP`).
 - **[Install on your FM-1](https://dr-saff.github.io/crescent/install/)** — one-click Web MIDI installer (Chrome / Edge over USB; can also restore stock firmware).
-- **[Preset Manager](https://dr-saff.github.io/crescent/presets/)** — manage all 64 OTA-safe preset slots over live Web MIDI, load the **v1.0 Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`), audition live, record performances, back up banks, and share compact `CR1:` preset strings.
+- **[Preset Manager](https://dr-saff.github.io/crescent/presets/)** — manage all 64 OTA-safe preset slots over live Web MIDI, load the **Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`, `CHTHONIC BASS`, `SPECTRANCE`, `SHIMMERY WAVES`, `WAVERING SHIMS`), audition live, record performances, back up banks, and share compact `CR1:` preset strings.
 - **[Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)** — build and flash custom `CRSB` multi-sample banks over Web MIDI.
 - **[User Manual](crescent/docs/MANUAL.md)** — controls, screen map, hardware notes, and rescue mode.
 - **[MIDI Reference](crescent/docs/MIDI.md)** — full CC, Program Change, and Transport API.
