@@ -171,23 +171,25 @@ An **additive synthesizer** whose partials are tuned to **dissonant, non-Western
   - Frequency: `f_k = f0 * ratio_k * 2^(detune_amt * dir[k] * max_cents / 1200)`.
   - Optional bipolar mode: negative = frozen opposing detune; positive = slow organic cross-drift (each partial subtly wandering along its own LFO phase like gamelan *ombak*).
 
-#### 3. Candidate Control Layouts (4 Knobs + `SELECT`)
-- **Option 1 (Closest to `PLAITY ADDITIVE`, Detune on `SELECT`):**
-  - `K1` **`CENTR`** (spectral center), `K2` **`TILT`** (width/focus), `K3` **`BUMPS`** (coarse distribution / partial clusters), `K4` **`TUNING`** (non-Western ratio morph), `SELECT` **`DETUNE`** (divergent per-partial detune / drift).
-- **Option 2 (All 4 Core Shaping + Detune Front-and-Center):**
-  - `K1` **`CENTR`**, `K2` **`SHAPE`** (continuous tilt/density/count sweep), `K3` **`TUNING`** (non-Western ratio morph), `K4` **`DETUNE`** (divergent per-partial detune), `SELECT` **`BUMPS`** (1..6 spectral peaks).
+#### 3. Control Layout (**Chosen: Option 2 + `ALGORITHM` Note**)
+- **Option 2 *(selected)* — All 4 Core Shaping + Detune Front-and-Center:**
+  - `K1` **`CENTR`** (spectral center), `K2` **`SHAPE`** (continuous tilt/density/count sweep), `K3` **`TUNING`** (non-Western ratio morph), `K4` **`DETUNE`** (divergent per-partial detune), `SELECT` **`BUMPS`** (1..6 spectral peaks).
+- **Extra `ALGORITHM` (`KA`) knob:** If this oscillator is exposed directly on `SEL` (like `RINGY`) rather than sharing `ALGORITHM` as a sub-engine selector under `SAFFISMS`, `ALGORITHM` is also available — e.g., to pick between tuning families / temperament banks, detune modes (frozen opposing shear vs. live *ombak* drift), or partial-count/harmonicity sub-modes (freeing `K3` for continuous morph inside each bank!).
+- *(Option 1 — `K1 CENTR`, `K2 TILT`, `K3 BUMPS`, `K4 TUNING`, `SELECT DETUNE` — rejected in favor of keeping divergent detune on `K4`.)*
 
-#### 4. Visual Direction Candidates (240×154 Live Partial Distribution)
+#### 4. Visual Direction (**Exploring: Kelp Forest vs. Standing Marine Pillars / Trunks**)
 Each partial sits at its **true log-frequency horizontal position** (`x_k ∝ log2(ratio_k * detune_k)`), with **height = partial amplitude** — so dissonant intervals visually crowd into uneasy clusters while the rare consonant oasis snaps into calm even spacing, and divergent detune bends/twists neighboring partials in opposing directions:
-- **A. Trees in the Wind:** Slender windswept silhouette grove rooted along a horizon; divergent detune bends neighboring trunks in conflicting gusts.
-- **B. Kelp Forest in the Current:** Underwater stalks with leaf blades & glowing gas bladders swaying in opposing eddies + rising note-strike bubbles.
-- **C. Pack of Garden Eels:** Spotted eels emerging from sand burrows (quiet partials tucked shyly in the sand; active partials rising tall with glowing eyes), craning their necks in different directions under divergent detune.
+- **Kelp Forest in the Current:** Underwater stalks anchored to a seabed contour with paired ribbon fronds, glowing gas bladders (`PV_Y`/`PV_W_C`/`PV_G`), and opposing eddies.
+- **Giant Tube Worms (*Riftia*):** Twisted chalky segmented vent-pillar tubes crowned with feathery golden/mint gill plumes that retract when quiet and flare wide on active partials.
+- **Chimney Tube Sponges (*Aplysina*):** Sculptural bumpy hollow organic trunks with glowing crater rims (`oscula`) and drifting current wisps — like alien living organ pipes grown on a reef.
+- **Plumose Sea Anemones (*Metridium*):** Swaying fleshy columnar trunks that pucker into squat buds when quiet and stretch tall with flowering tentacle crowns when loud.
+- **Deep-Sea Pens (*Pennatulacea*):** Bulbous sand-rooted stalks unfurling curved bilateral feathered polyp quills drifting in cross-currents.
+- *(Earlier terrestrial/burrow sketches: Trees in the Wind, Pack of Garden Eels.)*
 
-#### 5. Open Questions for Future Design Alignment
-1. **Control layout:** Prefer `DETUNE` on `K4` (Option 2) or on `SELECT` so `K1–K3` match `PLAITY ADDITIVE` 1:1 (Option 1)?
-2. **Detune character:** Pure static divergent pitch-shift, slow self-animated beating (*ombak* wander), or bipolar `SELECT` offering both?
-3. **Visual metaphor:** Trees in the wind, Kelp forest, or Pack of garden eels (and naming the oscillator to match!)?
-4. **Partial count vs. polyphony:** `16` partials × `4` voices vs. `20–24` partials × `3` voices?
+#### 5. Remaining Open Questions for Future Implementation
+1. **Working name:** Keep an ocean/botanical tie-in to match Kelp Forest (e.g. `KELP` / `DRIFT` / `ABYSS`) or something tuning-themed?
+2. **Detune character:** Pure static divergent pitch-shift, slow self-animated beating (*ombak* wander), or bipolar `K4` offering both?
+3. **Partial count vs. polyphony:** `16` partials × `4` voices vs. `20–24` partials × `3` voices?
 
 ---
 
