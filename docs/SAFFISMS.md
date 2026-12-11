@@ -70,16 +70,27 @@ A hybrid **swarm, noise, and harmonic / resonant / lightweight physical model** 
 - **Polyphony vs. Shared Cloud:**
   - Rather than running 4×16 = 64 independent drops across 4 voices, `OSC_RAINS` could either cap at 3 voices × 8 drops (= 24 max) **or** use a single shared 24–32 drop pool whose spawned drops sample pitches from all currently held chord notes (giving denser, more organic rainstick/bell clouds at lower CPU).
 
-#### 3. Candidate Control Mapping (Crescent `K1`–`K4` + `SELECT`)
+#### 3. Candidate Control Mapping (All 6 Knobs: `K1`–`K4` + `SELECT` + free `ALGORITHM`)
+Because `RAINS` can live as its own top-level oscillator on `SEL` (like `RINGY`/`SAMPLER`), **`ALGORITHM` (`KA`) is also free**, giving **6 full controls**:
 - `K1`: **`TONAL`** — Atonal click/noise ↔ resonant bell/micro-cymbal tonality
 - `K2`: **`REL`** — Micro-drop release time (1 ms dry tick → long shimmering jingle tail)
 - `K3`: **`SPREAD`** — Per-drop tonality/release/pitch heterogeneity (simultaneous dry clicks + tonal bells)
-- `K4`: **`FLOW`** (or **`DYN`**) — Density & dynamic distribution (sparse drizzle → rainstick cascade → shaken bursts)
+- `K4`: **`FLOW`** (or **`DENSITY`** if `KA` handles dynamics) — Drop arrival density & cascade/shake energy
 - `SELECT` (`KS`):
-  - On `FX_RAINS`: **`MIX`** (consistent with all FX), with **`ALGORITHM`** (`KA`) picking **`WIDTH` / stereo mode** (or exciter mode: `SHAKE` envelope-triggered vs. `RESONATE` audio-fed vs. `TILT` stereo rainstick sweep).
-  - On `OSC_RAINS`: **`SCALE` / `HARM`** (harmonic vs. inharmonic bell ratios, or stereo spread if stereo voice bus is introduced).
+  - On `OSC_RAINS`: **`WIDTH`** (stereo spread, if stereo voice bus is added) or **`PITCH` / `SCATTER`** (tight MIDI tracking ↔ wide pitch scatter).
+  - On `FX_RAINS`: **`MIX`** (consistent with all FX).
+- `ALGORITHM` (`KA`) — **Extra 6th knob candidates:**
+  1. **`PHYSICS` / `MODE` *(decouples density from motion!)*:** `DRIZZLE` (steady Poisson) · `RAINSTICK` (gravity tilt cascade) · `SHAKER` (rhythmic/envelope frame bursts) · `GUSTS` (swelling wind-chime waves) · `SWARM` (dense sustained cloud) — lets `K4` stay a pure, clean **`DENSITY`** knob!
+  2. **`MATERIAL` / `BODY`:** Switches the micro-resonator partial table & transient character (`WOOD/PEBBLE` · `JINGLE BELL` · `MICRO-CYMBAL` · `GLASS CHIME` · `GAMELAN/XENO`) or pitch quantization (`ATONAL` / `CHORD` / `PENTATONIC` / `BELLS`).
+  3. On `FX_RAINS`: **`WIDTH` / Exciter mode** (`SHAKE` envelope-triggered vs. `RESONATE` audio-fed vs. `TILT` stereo rainstick sweep).
 
-#### 4. Open Questions for Future Design Alignment
+#### 4. Visual Sketches Explored (`240×154` OLED)
+- **Tilted Rainstick / Bell Tube:** Angled translucent cylinder with internal baffle pins; dry pebble ticks vs. blooming mint/gold bell halos, rocking in shaken bursts.
+- **Shaken Bell Frame / Sistrum Rack:** 21 hanging pendants across a brass frame (active amber bar = stereo `WIDTH`) morphing per-drop between dry matte seed beads and ringing micro-bells with vertical sustain tails.
+- **Dark Pond Ripples & Splashes:** Perspective water plane (X = stereo pan, depth = pitch scatter) contrasting tiny crisp dry splash crowns with slow overlapping concentric bell rings.
+- **Open Cascade / Cymbal Canopy:** Minimalist airborne shower of rain needles (`×` dry click sparks) igniting hovering diamond micro-chime stars with glowing vertical trails.
+
+#### 5. Open Questions for Future Design Alignment
 1. **Start with `OSC_RAINS`, `FX_RAINS`, or both (like `RINGY`)?** Starting with `FX_RAINS` unlocks true per-drop stereo spread immediately with zero voice-bus changes; starting with `OSC_RAINS` makes it directly playable from keys/arps/Raintree through Crescent's filter & vactrol gate.
 2. **Pitch behavior for `OSC_RAINS`:** Should drops track the played MIDI note tightly (pitched bell tree / chromatic chimes), loosely scatter around it, or morph from unpitched/wide scatter at low Tonality to scale/chord-locked bells at high Tonality?
 3. **FX excitation model for `FX_RAINS`:** Should incoming audio (a) act as an amplitude/transient "shaker" triggering internal clicks & bells, (b) physically excite the micro-resonators directly (audio-through-micro-bells), or (c) crossfade/switch between both?
@@ -129,10 +140,10 @@ A hybrid **swarm, noise, and harmonic / resonant / lightweight physical model** 
 
 ---
 
-## Idea #3: Dissonant / Non-Western Additive Oscillator *(working name TBD)*
+## Idea #3: `RIFTIA` — Dissonant / Non-Western Additive Oscillator
 
 ### Concept
-An **additive synthesizer** whose partials are tuned to **dissonant, non-Western, and inharmonic temperament intervals** rather than the standard Western harmonic series ($1, 2, 3, 4\dots$).
+**`RIFTIA`** is an **additive synthesizer** whose partials are tuned to **dissonant, non-Western, and inharmonic temperament intervals** rather than the standard Western harmonic series ($1, 2, 3, 4\dots$).
 
 - **Core character:** Uncanny, metallic, wooden, gong-like, glassy, and microtonally alive — morphing across mostly **non-consonant** partial ratio systems (with only the occasional brief consonant sweet spot as the exception).
 - **Coarse spectral shaping:** Controls stay close to `PLAITY ADDITIVE` (controlling the number and coarse distribution of partials: centroid, tilt/width, and bump/cluster structure).
@@ -177,18 +188,18 @@ An **additive synthesizer** whose partials are tuned to **dissonant, non-Western
 - **Extra `ALGORITHM` (`KA`) knob:** If this oscillator is exposed directly on `SEL` (like `RINGY`) rather than sharing `ALGORITHM` as a sub-engine selector under `SAFFISMS`, `ALGORITHM` is also available — e.g., to pick between tuning families / temperament banks, detune modes (frozen opposing shear vs. live *ombak* drift), or partial-count/harmonicity sub-modes (freeing `K3` for continuous morph inside each bank!).
 - *(Option 1 — `K1 CENTR`, `K2 TILT`, `K3 BUMPS`, `K4 TUNING`, `SELECT DETUNE` — rejected in favor of keeping divergent detune on `K4`.)*
 
-#### 4. Visual Direction (**Exploring: Kelp Forest vs. Standing Marine Pillars / Trunks**)
-Each partial sits at its **true log-frequency horizontal position** (`x_k ∝ log2(ratio_k * detune_k)`), with **height = partial amplitude** — so dissonant intervals visually crowd into uneasy clusters while the rare consonant oasis snaps into calm even spacing, and divergent detune bends/twists neighboring partials in opposing directions:
-- **Kelp Forest in the Current:** Underwater stalks anchored to a seabed contour with paired ribbon fronds, glowing gas bladders (`PV_Y`/`PV_W_C`/`PV_G`), and opposing eddies.
-- **Giant Tube Worms (*Riftia*):** Twisted chalky segmented vent-pillar tubes crowned with feathery golden/mint gill plumes that retract when quiet and flare wide on active partials.
-- **Chimney Tube Sponges (*Aplysina*):** Sculptural bumpy hollow organic trunks with glowing crater rims (`oscula`) and drifting current wisps — like alien living organ pipes grown on a reef.
-- **Plumose Sea Anemones (*Metridium*):** Swaying fleshy columnar trunks that pucker into squat buds when quiet and stretch tall with flowering tentacle crowns when loud.
-- **Deep-Sea Pens (*Pennatulacea*):** Bulbous sand-rooted stalks unfurling curved bilateral feathered polyp quills drifting in cross-currents.
-- *(Earlier terrestrial/burrow sketches: Trees in the Wind, Pack of Garden Eels.)*
+#### 4. Visual Direction (**Chosen Theme: `RIFTIA` Alien Tube Colony — Exploring 5 Weird Tube Variants**)
+Each partial sits at its **true log-frequency horizontal position** (`x_k ∝ log2(ratio_k * detune_k)`), with **height = partial amplitude** — so dissonant intervals visually crowd into uneasy clusters while the rare consonant oasis snaps into calm even spacing, and divergent detune wrenches/shears neighboring tubes in opposing directions. Five weird/alien tube-colony variations sketched:
+1. **Split-Jaw Riftia:** Segmented hydrothermal chitin tubes with climbing bioluminescent nerve pulses whose luminous crown **cleaves into twin opposing feathered jaws** as `K4 DETUNE` increases.
+2. **Helix-Spore Riftia:** Counter-twisting **double-helix glass tubes** flaring into trumpet mouths with **levitating tethered spore-orbs** whipping off-axis in opposing directions under detune.
+3. **Vertebrae Stalks:** Crooked, **knuckled exoskeleton tubes** kinking sharply at discrete joints, sprouting glowing lateral **gill-cilia spines** and pincer calyx tips.
+4. **Bladder-Hydra Tubes:** Swollen translucent **throat-sac tubes** with out-of-phase pulsing internal organ nuclei (*ombak* beating) and **3-pronged forked feelers** unfurling from dormant seafloor pods.
+5. **X-Ray Siphon-Cores:** Hollow wireframe vent cylinders containing a glowing internal **nerve-cord with rising harmonic beads** that physically **shears out of its own outer tube housing** under `K4 DETUNE`.
+- *(Earlier comparisons explored: Kelp Forest, Chimney Tube Sponges, Plumose Sea Anemones, Deep-Sea Pens, Trees in the Wind, Garden Eels.)*
 
 #### 5. Remaining Open Questions for Future Implementation
-1. **Working name:** Keep an ocean/botanical tie-in to match Kelp Forest (e.g. `KELP` / `DRIFT` / `ABYSS`) or something tuning-themed?
-2. **Detune character:** Pure static divergent pitch-shift, slow self-animated beating (*ombak* wander), or bipolar `K4` offering both?
+1. **Final `RIFTIA` tube visual:** Pick one of the 5 alien tube variants above (or hybridize, e.g. Split-Jaw crowns on Helix/X-Ray tubes).
+2. **Extra `ALGORITHM` (`KA`) role:** Bank selector (different xenharmonic worlds), detune flavor (static opposing shear vs. live *ombak* drift), or spectral harmonicity sub-mode?
 3. **Partial count vs. polyphony:** `16` partials × `4` voices vs. `20–24` partials × `3` voices?
 
 ---
