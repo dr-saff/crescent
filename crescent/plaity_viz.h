@@ -2803,12 +2803,22 @@ static PV_NOINLINE float pv_riftia_lobe(float f, float c, float w, float skew)
     return 1.0f / (1.0f + z2 * (1.0f + 0.85f * z2));
 }
 
+static PV_NOINLINE float rv_clampf(float x, float lo, float hi)
+{
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+
+static PV_NOINLINE float pv_sin01(float x)
+{
+    return pv_sin(pv_frac(x) * 6.2831853f);
+}
+
 static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float bumps, float twist, float t, float hit)
 {
     static const int8_t DET_DIR[16] = {
         0, -85, 92, -64, 100, -95, 72, -58, 88, -100, 68, -82, 96, -74, 84, -90
     };
-    float ratios[16], amps[16], xs[16];
+    float ratios[16], amps[16], xs[16], sk[16];
     uint8_t ord[16];
     int i, j;
     const int32_t base_y = 143;
@@ -2824,20 +2834,21 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
             px = i; py = sy;
         }
         for (i = 10; i < 230; i += 20)
-            pv_line(i, 148 + (i & 1), i + 7, 148 + (i & 1), PV_FILL);
+            pv_line(i, 148, i + 7, 148, PV_FILL);
     }
 
     for (i = 0; i < 16; i++) {
         float lr = fm_log2f(ratios[i] > 0.8f ? ratios[i] : 0.8f) * (1.0f / 4.05f);
-        xs[i] = 12.0f + fm_clampf(lr, 0.0f, 1.0f) * 216.0f;
+        xs[i] = 12.0f + rv_clampf(lr, 0.0f, 1.0f) * 216.0f;
+        sk[i] = amps[i] + (float)((i * 7) & 15) * 0.008f;
         ord[i] = (uint8_t)i;
     }
     /* Back-to-front painter's sort: dormant buds & dimmer tubes first, tallest foreground tubes occlude cleanly */
     for (i = 1; i < 16; i++) {
         uint8_t key = ord[i];
-        float kv = amps[key] + (float)((key * 7) & 15) * 0.008f;
+        float kv = sk[key];
         j = i - 1;
-        while (j >= 0 && (amps[ord[j]] + (float)((ord[j] * 7) & 15) * 0.008f) > kv) {
+        while (j >= 0 && sk[ord[j]] > kv) {
             ord[j + 1] = ord[j];
             j--;
         }
@@ -2861,12 +2872,12 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
         float lobe2_f = 0.56f + h2 * 0.26f;
         float side1 = (h3 > 0.5f) ? 1.0f : -1.0f;
         float crook_s = ((idx & 1) ? -1.0f : 1.0f) * (0.6f + h1 * 0.7f);
-        float h_sc = fm_clampf(h * (1.0f / 75.0f), 0.12f, 1.35f);
+        float h_sc = rv_clampf(h * (1.0f / 75.0f), 0.12f, 1.35f);
         /* Fluid underwater current + chaotic multi-frequency opposing eddies scaling aggressively with K4 DETUNE! */
-        float calm_sway = pv_sin(pv_frac(t * 0.16f + x0 * 0.0045f) * 6.2831853f) * (7.5f + 5.0f * vis_a) * h_sc;
-        float chaos_w1  = pv_sin(pv_frac(t * (0.29f + (float)idx * 0.071f) + h1) * 6.2831853f);
-        float chaos_w2  = pv_sin(pv_frac(t * (0.53f + (float)idx * 0.113f) + h2) * 6.2831853f);
-        float chaos_mid = pv_sin(pv_frac(t * (0.41f + (float)idx * 0.089f) + h3) * 6.2831853f);
+        float calm_sway = pv_sin01(t * 0.16f + x0 * 0.0045f) * (7.5f + 5.0f * vis_a) * h_sc;
+        float chaos_w1  = pv_sin01(t * (0.29f + (float)idx * 0.071f) + h1);
+        float chaos_w2  = pv_sin01(t * (0.53f + (float)idx * 0.113f) + h2);
+        float chaos_mid = pv_sin01(t * (0.41f + (float)idx * 0.089f) + h3);
         float det_lean  = det_s * k4 * (12.0f + 9.0f * vis_a) * h_sc;
         float det_chaos = k4 * (0.35f + 0.65f * k4) * (chaos_w1 * 12.0f + chaos_w2 * 7.5f) * h_sc;
         float total_tip = calm_sway + det_lean + det_chaos;
@@ -2941,16 +2952,10 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
 
         /* Delicate open crescent skin-fold crease inside the biggest drooping burls (no closed circles!) */
         if (vis_a > 0.22f && f1_xr > f1_xl + 4) {
-            int32_t w = f1_xr - f1_xl;
-            if (side1 > 0.0f) {
-                int32_t fx = f1_xl + (w * 38) / 100;
-                pv_line(fx, fold1_y - 3, fx + 1, fold1_y + 1, c_crs);
-                pv_line(fx + 1, fold1_y + 1, fx - 1, fold1_y + 4, c_crs);
-            } else {
-                int32_t fx = f1_xr - (w * 38) / 100;
-                pv_line(fx, fold1_y - 3, fx - 1, fold1_y + 1, c_crs);
-                pv_line(fx - 1, fold1_y + 1, fx + 1, fold1_y + 4, c_crs);
-            }
+            int32_t w = f1_xr - f1_xl, d = (side1 > 0.0f) ? 1 : -1;
+            int32_t fx = (d > 0) ? (f1_xl + (w * 38) / 100) : (f1_xr - (w * 38) / 100);
+            pv_line(fx, fold1_y - 3, fx + d, fold1_y + 1, c_crs);
+            pv_line(fx + d, fold1_y + 1, fx - d, fold1_y + 4, c_crs);
         }
         if (vis_a > 0.48f && f2_xr > f2_xl + 4) {
             int32_t w = f2_xr - f2_xl;
@@ -2961,15 +2966,15 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
         /* Dark-filled lopsided rimmed crater mouth at apex */
         {
             int32_t mx = (prev_xl + prev_xr) / 2;
-            int32_t mr = (prev_xr - prev_xl) / 2;
+            int32_t mr = (prev_xr - prev_xl) / 2, sy;
             if (mr < 2) mr = 2;
             pv_rect(mx - mr + 1, top_y - 1, mr * 2 - 1, 3, PV_BG);
-            pv_line(mx - mr, top_y, mx - mr + 2, top_y - 2, c_rim);
-            pv_line(mx - mr + 2, top_y - 2, mx + mr - 2, top_y - 2, c_rim);
-            pv_line(mx + mr - 2, top_y - 2, mx + mr, top_y, c_rim);
-            pv_line(mx - mr, top_y, mx - mr + 2, top_y + 2, c_shd);
-            pv_line(mx - mr + 2, top_y + 2, mx + mr - 2, top_y + 2, c_shd);
-            pv_line(mx + mr - 2, top_y + 2, mx + mr, top_y, c_shd);
+            for (sy = -2; sy <= 2; sy += 4) {
+                uint16_t mc = (sy < 0) ? c_rim : c_shd;
+                pv_line(mx - mr, top_y, mx - mr + 2, top_y + sy, mc);
+                pv_line(mx - mr + 2, top_y + sy, mx + mr - 2, top_y + sy, mc);
+                pv_line(mx + mr - 2, top_y + sy, mx + mr, top_y, mc);
+            }
             /* Flowing hydrothermal bubble-mote swarm rising & dispersing in the current above active craters */
             if (vis_a > 0.24f) {
                 int n_motes = 3 + (int)(vis_a * 4.5f) + (int)(twist * 2.5f);
@@ -2984,7 +2989,7 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
                     if (py >= 16 && py < base_y) {
                         /* Motes fan out in a rising plume cone and drift with the ocean current + swirling eddies */
                         float spread_x = (hk - 0.5f) * (3.0f + age * (14.0f + 10.0f * twist));
-                        float eddy = pv_sin(pv_frac(t * (0.45f + 0.4f * hk) + h2 + (float)k * 0.31f) * 6.2831853f)
+                        float eddy = pv_sin01(t * (0.45f + 0.4f * hk) + h2 + (float)k * 0.31f)
                                      * (2.2f + age * (4.5f + 4.0f * k4));
                         int32_t px = mx + pv_irnd(spread_x + eddy + calm_sway * age * 0.55f);
                         uint16_t sp_c = (age < 0.30f) ? c_rim
@@ -3060,11 +3065,11 @@ static const rv_plate_t RV_PLATES[RV_NPLATES] = {
 
 /* Tree-growing bracket/oyster mushroom clusters clinging to the gnarled tree trunk, overarching bough & right snag */
 static const uint8_t RV_TREE_SHELVES[13][5] = {
-    /* x, y, rx, ry, grp (0=trunk, 1=bough, 5=right snag) */
-    {  22,  66, 15, 4, 0 }, {  34,  75, 17, 5, 0 }, {  20,  84, 16, 4, 0 },
-    {  36,  94, 18, 5, 0 }, {  24, 104, 15, 4, 0 }, {  35, 115, 16, 5, 0 },
-    {  54,  54, 14, 4, 1 }, {  72,  46, 16, 4, 1 }, {  92,  44, 15, 4, 1 }, { 109, 50, 13, 4, 1 },
-    { 212,  82, 15, 4, 4 }, { 222,  94, 16, 5, 4 }, { 210, 106, 14, 4, 4 }
+    /* x, y, rx, ry, grp (0=trunk, 1=bough, 4=right snag) */
+    {  20,  64, 13, 4, 0 }, {  36,  74, 19, 6, 0 }, {  18,  84, 15, 5, 0 },
+    {  39,  94, 21, 6, 0 }, {  22, 105, 13, 4, 0 }, {  34, 116, 18, 6, 0 },
+    {  53,  53, 15, 5, 1 }, {  73,  45, 18, 5, 1 }, {  93,  43, 13, 4, 1 }, { 111, 50, 12, 4, 1 },
+    { 211,  80, 14, 5, 4 }, { 223,  94, 19, 6, 4 }, { 208, 107, 13, 4, 4 }
 };
 
 static PV_NOINLINE float rv_rand01(void)
@@ -3091,16 +3096,15 @@ static PV_NOINLINE void rv_obj_cols(int idx, uint16_t rest_fl, uint16_t rest_ec,
     *fl = (e > 0.30f) ? (ton > 0.55f ? PV_GF : PV_YF) : rest_fl;
 }
 
-static PV_NOINLINE void rv_morph_poly(const int8_t *ax, const int8_t *ay,
-                                      const int8_t *bx, const int8_t *by, int n,
+static PV_NOINLINE void rv_morph_poly(const int8_t *a, const int8_t *b, int n,
                                       float ox, float oy, float sx, float sy, float m,
                                       uint16_t fl, uint16_t ec)
 {
     int16_t px[10], py[10];
     int i;
     for (i = 0; i < n; i++) {
-        float lx = bx ? pv_lerp((float)ax[i], (float)bx[i], m) : (float)ax[i];
-        float ly = by ? pv_lerp((float)ay[i], (float)by[i], m) : (float)ay[i];
+        float lx = b ? pv_lerp((float)a[i],     (float)b[i],     m) : (float)a[i];
+        float ly = b ? pv_lerp((float)a[i + n], (float)b[i + n], m) : (float)a[i + n];
         px[i] = (int16_t)pv_irnd(ox + lx * sx);
         py[i] = (int16_t)pv_irnd(oy + ly * sy);
     }
@@ -3162,13 +3166,19 @@ static PV_NOINLINE float rv_wood_bob(int idx, float sm, float t, uint16_t rest_f
     return sm * (pv_sin(t * 17.0f + (float)idx) * 2.8f + 2.1f) * rv.obj_glow[idx];
 }
 
-/* Shared Glass silhouettes & relief shade tables (clockwise winding so CRYSTAL -> GLASS -> WOOD never flips!) */
-static const int8_t RV_G1_X[7] = { -4,-14,-13,  0, 13, 14,  4 };
-static const int8_t RV_G1_Y[7] = { -4,-17,-38,-38,-38,-17, -4 };
-static const int8_t RV_G3_X[10] = { -5, -5,-17,-17,-10, 10, 17, 17,  5,  5 };
-static const int8_t RV_G3_Y[10] = {-53,-38,-25, -8,  0,  0, -8,-25,-38,-53 };
-static const int8_t RV_G4_X[5] = { -17,-11,  0, 11, 17 };
-static const int8_t RV_G4_Y[5] = { -14, -3,  0, -3,-14 };
+/* Shared Glass silhouettes ([x0..x_{n-1}, y0..y_{n-1}]) & relief shade tables */
+static const int8_t RV_G1[14] = {
+    -4,-14,-13,  0, 13, 14,  4,
+    -4,-17,-38,-38,-38,-17, -4
+};
+static const int8_t RV_G3[20] = {
+    -5, -5,-17,-17,-10, 10, 17, 17,  5,  5,
+   -53,-38,-25, -8,  0,  0, -8,-25,-38,-53
+};
+static const int8_t RV_G4[10] = {
+   -17,-11,  0, 11, 17,
+   -14, -3,  0, -3,-14
+};
 static const uint16_t RV_GLA_FL[5] = {
     RGB(14, 20, 22), RGB(18, 26, 26), RGB(24, 34, 32), RGB(14, 24, 22), RGB(18, 24, 26)
 };
@@ -3247,19 +3257,16 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
 
     /* 3. Curved foreground rocky shoreline + frosted reeds (on ICE) */
     if (sm_im < 0.68f) {
-        static const int8_t SH_X[8] = { 0, 21, 46, 73, 99, 120, 120, 0 };
-        static const int8_t SH_Y[8] = { 0, 15, 21, 20, 13,  -2,  35, 35 };
+        static const int8_t SH[16] = {
+            0, 21, 46, 73, 99, 120, 120, 0,
+            0, 15, 21, 20, 13,  -2,  35, 35
+        };
         static const uint8_t RD[4][4] = {
             { 16, 126, 11, 107 }, { 22, 129, 20, 114 }, { 222, 124, 226, 106 }, { 215, 128, 217, 115 }
         };
         float dy = sm_im * 28.0f;
         uint16_t sc = (sm_im < 0.35f) ? PV_D : PV_L;
-        int16_t px[8], py[8];
-        for (i = 0; i < 8; i++) {
-            px[i] = (int16_t)(SH_X[i] * 2);
-            py[i] = (i < 6) ? (int16_t)pv_irnd(120.0f + (float)SH_Y[i] + dy) : 153;
-        }
-        pv_fill_poly(px, py, 8, RGB(14, 17, 19), sc);
+        rv_morph_poly(SH, 0, 8, 0.0f, 120.0f + dy, 2.0f, 1.0f, 0.0f, RGB(14, 17, 19), sc);
         pv_felle(26.0f, 137.0f + dy, 8.0f, 3.5f, RGB(24, 28, 30), PV_L);
         pv_felle(194.0f, 140.0f + dy, 9.0f, 3.8f, RGB(24, 28, 30), PV_L);
         for (i = 0; i < 4; i++)
@@ -3318,11 +3325,6 @@ static PV_NOINLINE void rv_draw_facet(float x0, float y0, float x1, float y1, fl
     pv_fill_poly(px, py, 3, fill, edge);
 }
 
-static PV_NOINLINE float rv_clampf(float x, float lo, float hi)
-{
-    return x < lo ? lo : (x > hi ? hi : x);
-}
-
 static PV_NOINLINE float rv_cg_site(int idx, float x0, float y0, float y1, float m_cg, float t,
                                     uint16_t rest_fl, uint16_t rest_c, float *by,
                                     uint16_t *fl, uint16_t *ec, uint16_t *rim)
@@ -3336,20 +3338,16 @@ static PV_NOINLINE float rv_cg_site(int idx, float x0, float y0, float y1, float
 /* 5-object vertex-morphing silhouettes: CRYSTAL (m=0) -> GLASS (m=1) with smoky mineral & glass shades! */
 static PV_NOINLINE void rv_draw_cry_glass(float m_cg, float grow, float t)
 {
-    static const int8_t C0_X[8] = { -19,-15, -7,  0,  7, 15, 19,  0 };
-    static const int8_t C0_Y[8] = {   4,-12,-21,-17,-21,-12,  4,  8 };
-    static const int8_t G0_X[8] = { -20,-14, -6,  0,  6, 14, 20,  0 };
-    static const int8_t G0_Y[8] = {   0,-14,-19,-20,-19,-14,  0, 20 };
-    static const int8_t C1_X[7] = {  -4,-10, -8, -1,  7,  9,  4 };
-    static const int8_t C1_Y[7] = {  -3,-12,-25,-42,-25,-12, -3 };
-    static const int8_t C2_FX[3] = { 0,-15,  7 }, C2_FY[3] = { -42, 0,  3 };
-    static const int8_t G2_FX[3] = { 0,-16,  9 }, G2_FY[3] = { -50, 0,  2 };
-    static const int8_t C2_SX[4] = { 0,  7, 17, 8 }, C2_SY[4] = { -42,  3, -4,-38 };
-    static const int8_t G2_SX[4] = { 0,  7, 21, 9 }, G2_SY[4] = { -50,-45, -5,  2 };
-    static const int8_t C3_X[10] = { -3, -7,-16,-14,-11, 11, 14, 16,  7,  3 };
-    static const int8_t C3_Y[10] = {-40,-27,-28,-14,  0,  0,-14,-25,-27,-40 };
-    static const int8_t C4_X[5] = { -17, -9,  0,  9, 17 };
-    static const int8_t C4_Y[5] = { -22,-31,-33,-30,-22 };
+    static const int8_t C0[16]  = { -19,-15, -7,  0,  7, 15, 19,  0,   4,-12,-21,-17,-21,-12,  4,  8 };
+    static const int8_t G0[16]  = { -20,-14, -6,  0,  6, 14, 20,  0,   0,-14,-19,-20,-19,-14,  0, 20 };
+    static const int8_t C1[14]  = {  -4,-10, -8, -1,  7,  9,  4,      -3,-12,-25,-42,-25,-12, -3 };
+    static const int8_t C2F[6]  = {   0,-15,  7,                     -42,  0,  3 };
+    static const int8_t G2F[6]  = {   0,-16,  9,                     -50,  0,  2 };
+    static const int8_t C2S[8]  = {   0,  7, 17,  8,                 -42,  3, -4,-38 };
+    static const int8_t G2S[8]  = {   0,  7, 21,  9,                 -50,-45, -5,  2 };
+    static const int8_t C3[20]  = {  -3, -7,-16,-14,-11, 11, 14, 16,  7,  3,
+                                    -40,-27,-28,-14,  0,  0,-14,-25,-27,-40 };
+    static const int8_t C4[10]  = { -17, -9,  0,  9, 17,             -22,-31,-33,-30,-22 };
     static const uint16_t CRY_FL[5] = {
         RGB(28, 34, 38), RGB(20, 34, 30), RGB(34, 38, 44), RGB(24, 28, 34), RGB(30, 36, 36)
     };
@@ -3361,7 +3359,7 @@ static PV_NOINLINE void rv_draw_cry_glass(float m_cg, float grow, float t)
     /* 0 (x=48): Drusy Rosette -> Fishbowl Orb */
     cx = rv_cg_site(0, 48.0f, 103.0f, 109.0f, m_cg, t, ft[0], rest_c, &by, &fl, &ec, &rim);
     if (m_cg < 0.78f) {
-        rv_morph_poly(C0_X, C0_Y, G0_X, G0_Y, 8, cx, by, grow, grow, m_cg, fl, ec);
+        rv_morph_poly(C0, G0, 8, cx, by, grow, grow, m_cg, fl, ec);
         if (m_cg < 0.40f) {
             pv_linef(cx, by + 4.0f, cx - 7.0f * grow, by - 19.0f * grow, PV_D);
             pv_linef(cx, by + 4.0f, cx + 7.0f * grow, by - 19.0f * grow, PV_D);
@@ -3378,18 +3376,18 @@ static PV_NOINLINE void rv_draw_cry_glass(float m_cg, float grow, float t)
     ny = by - pv_lerp(18.0f, 39.0f, m_cg) * grow;
     if (m_cg > 0.25f) pv_felle(88.0f, by, 11.0f * m_cg, 2.8f * m_cg, RGB(12, 16, 17), PV_L);
     rv_stem(88.0f, by, cx, ny, pv_lerp(3.5f, 1.0f, m_cg), is_cry ? PV_D : PV_L);
-    rv_morph_poly(C1_X, C1_Y, RV_G1_X, RV_G1_Y, 7, cx, ny, grow, grow, m_cg, fl, ec);
+    rv_morph_poly(C1, RV_G1, 7, cx, ny, grow, grow, m_cg, fl, ec);
     if (m_cg < 0.45f) pv_linef(cx - 1.0f, ny - 40.0f * grow, cx, ny, PV_W_C);
     else pv_ello(cx, ny - 38.0f * grow, 13.0f * m_cg, 4.0f * m_cg, rim);
 
     /* 2 (x=126): Triangular Quartz Wedge -> Upright Triangular Optical Prism (lit front + shadowed side!) */
     cx = rv_cg_site(2, 126.0f, 111.0f, 132.0f, m_cg, t, ft[2], rest_c, &by, &fl, &ec, &rim);
-    rv_morph_poly(C2_SX, C2_SY, G2_SX, G2_SY, 4, cx, by, grow, grow, m_cg, RGB(12, 16, 18), PV_L);
-    rv_morph_poly(C2_FX, C2_FY, G2_FX, G2_FY, 3, cx, by, grow, grow, m_cg, fl, ec);
+    rv_morph_poly(C2S, G2S, 4, cx, by, grow, grow, m_cg, RGB(12, 16, 18), PV_L);
+    rv_morph_poly(C2F, G2F, 3, cx, by, grow, grow, m_cg, fl, ec);
 
     /* 3 (x=164): Stepped Cathedral Quartz Block -> Bulbous Apothecary Decanter */
     cx = rv_cg_site(3, 164.0f, 111.0f, 134.0f, m_cg, t, ft[3], rest_c, &by, &fl, &ec, &rim);
-    rv_morph_poly(C3_X, C3_Y, RV_G3_X, RV_G3_Y, 10, cx, by, grow, grow, m_cg, fl, ec);
+    rv_morph_poly(C3, RV_G3, 10, cx, by, grow, grow, m_cg, fl, ec);
     if (m_cg < 0.45f) rv_stem(cx, by, cx, by - 25.0f * grow, 6.0f * grow, PV_D);
     else {
         float sc = (m_cg - 0.45f) * (1.0f / 0.55f);
@@ -3404,7 +3402,7 @@ static PV_NOINLINE void rv_draw_cry_glass(float m_cg, float grow, float t)
         pv_felle(198.0f, by, 10.0f * m_cg, 2.6f * m_cg, RGB(12, 16, 17), PV_L);
         rv_stem(198.0f, by, cx, ny, 1.0f, PV_L);
     }
-    rv_morph_poly(C4_X, C4_Y, RV_G4_X, RV_G4_Y, 5, cx, ny, grow, grow, m_cg, fl, ec);
+    rv_morph_poly(C4, RV_G4, 5, cx, ny, grow, grow, m_cg, fl, ec);
     if (m_cg < 0.42f) {
         pv_linef(cx, ny, cx - 9.0f * grow, ny - 30.0f * grow, PV_D);
         pv_linef(cx, ny, cx + 9.0f * grow, ny - 29.0f * grow, PV_D);
@@ -3445,6 +3443,18 @@ static PV_NOINLINE void rv_draw_geode_stage(float z_sc, float flat, float m_cg, 
     }
 }
 
+/* 4 distinct wild shelf/oyster/polypore organic irregular silhouettes (8 pts each, packed [x0..x7, y0..y7]) */
+static PV_NOINLINE void rv_shelf(int sh, float ox, float oy, float sx, float sy, uint16_t fl, uint16_t ec)
+{
+    static const int8_t SH[4][16] = {
+        { -10, -7, -2,  3,  8, 10,  5, -5,   2, -7, -9, -6,-10, -1,  7,  5 }, /* 0: scalloped 3-lobed turkey-tail */
+        { -10, -6,  0,  7, 10,  6, -1, -8,   3, -8,-10, -6,  4,  8,  5,  6 }, /* 1: drooping ruffled oyster-ear */
+        { -10, -8, -2,  4, 10,  9,  2, -6,  -2, -9,-10, -7, -2,  6,  9,  6 }, /* 2: chunky knobby polypore */
+        { -10, -6, -1,  5, 10,  7,  1, -7,   0, -9, -6,-10,  1,  7,  5,  6 }  /* 3: asymmetrical wavy cap */
+    };
+    rv_morph_poly(SH[sh], 0, 8, ox, oy, sx, sy, 0.0f, fl, ec);
+}
+
 /* 3.0 GLASS -> 4.0 WOOD: Layered dark bark, ochre shelf clusters & varied dark woodland mushroom caps! */
 static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
 {
@@ -3452,16 +3462,12 @@ static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
     static const uint8_t TRK_Y[8] = { 138,  84,  28,  34,  48,  55,  56, 138 };
     static const uint8_t SNG_X[5] = { 206, 212, 226, 232, 234 };
     static const uint8_t SNG_Y[5] = { 136,  86,  64,  70, 136 };
-    static const int8_t W1_X[7] = { -10, -8, -5,  0,  5,  8, 10 };
-    static const int8_t W1_Y[7] = {   4, -4,-12,-20,-12, -4,  4 };
-    static const int8_t G2_X[7] = { -16,-11, -5,  0,  4,  6,  9 };
-    static const int8_t G2_Y[7] = {   0,-17,-34,-50,-32,-16,  2 };
-    static const int8_t W2_X[7] = { -28,-22, -7,  0,  7, 22, 28 };
-    static const int8_t W2_Y[7] = {   2, -9,-13,-17,-13, -9,  2 };
-    static const int8_t W3_X[10] = {-18,-16,-11, -5,  0,  5, 11, 16, 18,  0 };
-    static const int8_t W3_Y[10] = {  2, -7,-13,-16,-17,-16,-13, -7,  2,  4 };
-    static const int8_t W4_X[5] = { -14, -8,  0,  8, 14 };
-    static const int8_t W4_Y[5] = { -10, -2,  4, -2,-10 };
+    static const int8_t W1[14] = { -10, -8, -5,  0,  5,  8, 10,    4, -4,-12,-20,-12, -4,  4 };
+    static const int8_t G2[14] = { -16,-11, -5,  0,  4,  6,  9,    0,-17,-34,-50,-32,-16,  2 };
+    static const int8_t W2[14] = { -28,-22, -7,  0,  7, 22, 28,    2, -9,-13,-17,-13, -9,  2 };
+    static const int8_t W3[20] = { -18,-16,-11, -5,  0,  5, 11, 16, 18,  0,
+                                     2, -7,-13,-16,-17,-16,-13, -7,  2,  4 };
+    static const int8_t W4[10] = { -14, -8,  0,  8, 14,          -10, -2,  4, -2,-10 };
     static const uint8_t COMP[4][6] = {
         {  60, 138, 8, 5,   0, 0 }, {  38, 136, 7, 5,   0, 0 },
         { 138, 116, 9, 6, 136, 2 }, { 112, 122, 7, 5, 137, 2 }
@@ -3481,7 +3487,7 @@ static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
     pv_felle(120.0f, 136.0f, 104.0f + 8.0f * sm, 13.0f + 2.0f * sm,
              is_w ? RGB(18, 13, 5) : RGB(12, 14, 15), is_w ? PV_YF : PV_L);
 
-    /* 2. Gnarled dark-bark tree trunk, overarching bough, right snag & 13 shaded shelf mushrooms! */
+    /* 2. Gnarled dark-bark tree trunk, overarching bough, right snag & 13 varied organic wild shelf clusters! */
     if (tg > 0.04f) {
         rv_lerp_u8_poly(TRK_X, TRK_Y, 8, 18.0f, 138.0f, tg, RGB(26, 18, 6), RGB(80, 56, 14));
         rv_lerp_u8_poly(SNG_X, SNG_Y, 5, 222.0f, 136.0f, tg, RGB(22, 15, 5), RGB(74, 52, 12));
@@ -3492,31 +3498,34 @@ static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
             rv_obj_cols(g, (i & 1) ? RGB(54, 38, 7) : RGB(36, 24, 4),
                            (i & 1) ? PV_YD : RGB(122, 86, 18), &fl, &ec);
             bob = pv_sin(t * 18.0f + (float)i) * rv.obj_glow[g] * 1.8f;
-            pv_felle((float)RV_TREE_SHELVES[i][0], (float)RV_TREE_SHELVES[i][1] + bob,
-                     (float)RV_TREE_SHELVES[i][2] * sh_g, (float)RV_TREE_SHELVES[i][3] * sh_g, fl, ec);
+            rv_shelf((i + (i >> 2)) & 3, (float)RV_TREE_SHELVES[i][0], (float)RV_TREE_SHELVES[i][1] + bob,
+                     ((g == 4 || i == 7 || i == 9) ? -0.10f : 0.10f) * (float)RV_TREE_SHELVES[i][2] * sh_g,
+                     0.13f * (float)RV_TREE_SHELVES[i][3] * sh_g, fl, ec);
         }
     }
 
-    /* 3. Site 0 (x=48): Fishbowl Orb -> Root Puffball Cluster */
+    /* 3. Site 0 (x=48): Fishbowl Orb -> Irregular Lumpy Root Puffball */
     ny = pv_lerp(109.0f, 134.0f, sm) + rv_wood_bob(0, sm, t, ft[0], rest_ec, &fl, &ec);
-    pv_felle(48.0f, ny, pv_lerp(20.0f, 9.5f, sm), pv_lerp(20.0f, 7.5f, sm), fl, ec);
-    if (sm < 0.50f) {
-        float gs = 1.0f - sm * 2.0f;
+    if (sm < 0.55f) {
+        float gs = 1.0f - sm * (1.0f / 0.55f);
+        pv_felle(48.0f, ny, pv_lerp(20.0f, 10.5f, sm), pv_lerp(20.0f, 8.0f, sm), fl, ec);
         pv_felle(48.0f, ny - 17.0f * gs, 11.0f * gs, 3.0f * gs, PV_BG, PV_D);
+    } else {
+        rv_shelf(2, 48.0f, ny, 1.05f, 0.82f, fl, ec);
     }
 
     /* 4. Site 1 (x=88): Wineglass -> Caespitose Fanning Inkcap Tuft */
     bob = rv_wood_bob(1, sm, t, ft[1], rest_ec, &fl, &ec);
     ny = pv_lerp(97.0f, 78.0f, sm) + bob;
     rv_stem(88.0f, 136.0f, 88.0f, ny + 2.0f, 1.5f, stem_c);
-    rv_morph_poly(RV_G1_X, RV_G1_Y, W1_X, W1_Y, 7, 88.0f, ny, 1.0f, 1.0f, sm, fl, ec);
+    rv_morph_poly(RV_G1, W1, 7, 88.0f, ny, 1.0f, 1.0f, sm, fl, ec);
     if (sm > 0.30f) {
         float ts = (sm - 0.30f) * (1.0f / 0.70f);
         for (i = 0; i < 3; i++) {
             float tx1 = 88.0f + (float)TUFT[i][0] * ts;
             float ty1 = 136.0f - (float)TUFT[i][1] * ts + bob * 0.7f;
             pv_linef(88.0f, 136.0f, tx1, ty1 + 2.0f, PV_YF);
-            rv_morph_poly(W1_X, W1_Y, 0, 0, 7, tx1, ty1, (float)TUFT[i][2] * 0.10f * ts, 0.85f * ts, 0.0f,
+            rv_morph_poly(W1, 0, 7, tx1, ty1, (float)TUFT[i][2] * 0.10f * ts, 0.85f * ts, 0.0f,
                           rv.obj_glow[1] > 0.30f ? fl : RGB(24, 18, 8), ec);
         }
     }
@@ -3527,7 +3536,7 @@ static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
         rv_stem(126.0f, 134.0f, 126.0f, ny, 3.2f * sm, stem_c);
         pv_felle(126.0f, ny + 3.0f, 26.0f * sm, 4.4f * sm, RGB(20, 14, 4), PV_YF);
     }
-    rv_morph_poly(G2_X, G2_Y, W2_X, W2_Y, 7, 126.0f, ny, 1.0f, 1.0f, sm, fl, ec);
+    rv_morph_poly(G2, W2, 7, 126.0f, ny, 1.0f, 1.0f, sm, fl, ec);
 
     /* 6. Site 3 (x=164): Decanter -> Spotted Amanita Toadstool */
     ny = pv_lerp(134.0f, 92.0f, sm) + rv_wood_bob(3, sm, t, ft[3], rest_ec, &fl, &ec);
@@ -3535,7 +3544,7 @@ static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
         rv_stem(164.0f, 134.0f, 164.0f, ny + 2.0f, 3.0f, stem_c);
         pv_felle(164.0f, ny + 2.5f, 16.5f * sm, 3.4f * sm, RGB(20, 14, 4), PV_YF);
     }
-    rv_morph_poly(RV_G3_X, RV_G3_Y, W3_X, W3_Y, 10, 164.0f, ny, 1.0f, 1.0f, sm, fl, ec);
+    rv_morph_poly(RV_G3, W3, 10, 164.0f, ny, 1.0f, 1.0f, sm, fl, ec);
     if (sm > 0.50f) {
         uint16_t spc = rv.obj_glow[3] > 0.12f ? PV_W_C : PV_GR;
         pv_rect(158, pv_irnd(ny - 8.0f), 2, 2, spc);
@@ -3545,16 +3554,18 @@ static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
     /* 7. Site 4 (x=196): Coupe Glass -> Upturned Chanterelle Clump */
     ny = pv_lerp(98.0f, 108.0f, sm) + rv_wood_bob(4, sm, t, ft[4], rest_ec, &fl, &ec);
     rv_stem(197.0f, 134.0f, 196.0f, ny + 2.0f, 2.0f, stem_c);
-    rv_morph_poly(RV_G4_X, RV_G4_Y, W4_X, W4_Y, 5, 196.0f, ny, 1.0f, 1.0f, sm, fl, ec);
+    rv_morph_poly(RV_G4, W4, 5, 196.0f, ny, 1.0f, 1.0f, sm, fl, ec);
     pv_ello(196.0f, ny - pv_lerp(14.0f, 9.5f, sm), pv_lerp(17.0f, 12.0f, sm), pv_lerp(4.2f, 2.8f, sm), ec);
 
-    /* 8. Table-driven companion root puffballs & understory baby caps */
+    /* 8. Varied organic companion root puffballs & wavy understory baby caps */
     if (sm > 0.45f) {
         float bs = (sm - 0.45f) * (1.0f / 0.55f);
         for (i = 0; i < 4; i++) {
             rv_obj_cols(COMP[i][5], (i < 2) ? RGB(18, 24, 12) : RGB(34, 23, 6), RGB(114, 82, 20), &fl, &ec);
             if (COMP[i][4]) pv_linef((float)COMP[i][0], (float)COMP[i][4], (float)COMP[i][0], (float)COMP[i][1], PV_YF);
-            pv_felle((float)COMP[i][0], (float)COMP[i][1], (float)COMP[i][2] * bs, (float)COMP[i][3] * bs, fl, ec);
+            rv_shelf((i + 1) & 3, (float)COMP[i][0], (float)COMP[i][1],
+                     ((i & 1) ? -0.10f : 0.10f) * (float)COMP[i][2] * bs,
+                     0.12f * (float)COMP[i][3] * bs, fl, ec);
         }
     }
 }
@@ -3572,15 +3583,23 @@ static PV_NOINLINE void rv_clamp_in_geode(float *x, float *y)
     }
 }
 
-static PV_NOINLINE void pv_rains(float tonal, float decay, float spread, float flow,
-                                 float attack, float body01, float dt, float t, float hit,
-                                 int new_strikes, float s_u, float s_tonal, float s_rel)
+static PV_NOINLINE void draw_rains_viz(float attack, float body01)
 {
+    float k[4], s_u = 0.5f, s_tonal = 0.5f, s_rel = 0.5f;
+    float dt = pv_begin_frame(k, 1, 0), t = pv_anim_t;
+    float tonal = k[0], decay = k[1], spread = k[2], flow = k[3];
+    uint32_t seq = voice_rains_telemetry(voices, &s_u, &s_tonal, &s_rel);
     float bf = rv_clampf(body01, 0.0f, 1.0f) * 4.0f;
     int is_snow = (bf < 0.55f && attack >= 0.48f);
     int in_geode = (bf > 1.55f && bf < 2.45f);
     float span = 0.26f + 0.74f * spread;
-    int i, k, to_spawn = 0;
+    int i, k_i, new_strikes = 0, to_spawn = 0;
+
+    if (seq != rv.last_seq) {
+        uint32_t diff = seq - rv.last_seq;
+        new_strikes = diff > 3u ? 3 : (int)diff;
+        rv.last_seq = seq;
+    }
 
     for (i = 0; i < RV_HOTS; i++) {
         if (rv.hots[i].glow > 0.0f)
@@ -3591,7 +3610,7 @@ static PV_NOINLINE void pv_rains(float tonal, float decay, float spread, float f
             rv.obj_glow[i] = rv_clampf(rv.obj_glow[i] - pv_lerp(6.8f, 0.70f, rv.obj_rel[i]) * dt, 0.0f, 1.0f);
     }
 
-    if (hit > 0.02f || new_strikes > 0) {
+    if (pv_hit_env > 0.02f || new_strikes > 0) {
         to_spawn = new_strikes;
         rv.acc = 0.0f;
     } else {
@@ -3652,13 +3671,13 @@ static PV_NOINLINE void pv_rains(float tonal, float decay, float spread, float f
         if (!is_snow && d->bounces > 0u) d->vy += 230.0f * dt;
 
         if (bf >= 0.55f && bf <= 1.45f) {
-            for (k = 0; k < RV_NPLATES; k++) {
-                float px = (float)RV_PLATES[k].met_x, py = (float)RV_PLATES[k].met_y;
+            for (k_i = 0; k_i < RV_NPLATES; k_i++) {
+                float px = (float)RV_PLATES[k_i].met_x, py = (float)RV_PLATES[k_i].met_y;
                 if (fm_fabsf(d->x - px) < 15.0f && fm_fabsf(d->y - py) < 6.0f && d->vy > 0.0f) {
-                    rv.obj_glow[k] = 1.0f; rv.obj_tonal[k] = d->tonal; rv.obj_rel[k] = d->rel;
+                    rv.obj_glow[k_i] = 1.0f; rv.obj_tonal[k_i] = d->tonal; rv.obj_rel[k_i] = d->rel;
                     if (d->bounces < 2u) {
                         d->bounces++;
-                        d->vx = ((float)RV_PLATES[k].tilt_q * (1.0f / 64.0f)) * 115.0f + (rv_rand01() - 0.5f) * 32.0f;
+                        d->vx = ((float)RV_PLATES[k_i].tilt_q * (1.0f / 64.0f)) * 115.0f + (rv_rand01() - 0.5f) * 32.0f;
                         d->vy = -34.0f - rv_rand01() * 28.0f;
                         d->y = py - 5.5f;
                     } else d->active = 0u;
@@ -3668,7 +3687,7 @@ static PV_NOINLINE void pv_rains(float tonal, float decay, float spread, float f
             if (!d->active || d->y > 146.0f || d->x < 2.0f || d->x > 238.0f) { d->active = 0u; continue; }
         } else {
             if (in_geode && d->bounces > 0u) {
-                if (d->x < 46.0f || d->x > 194.0f) { d->x = fm_clampf(d->x, 46.0f, 194.0f); d->vx = -d->vx * 0.6f; }
+                if (d->x < 46.0f || d->x > 194.0f) { d->x = rv_clampf(d->x, 46.0f, 194.0f); d->vx = -d->vx * 0.6f; }
             }
             if (d->y >= d->ty) {
                 if (bf < 0.55f && fm_fabsf(d->x - 120.0f) < 40.0f && d->ty > 94.0f && d->ty < 126.0f) {
@@ -3695,7 +3714,7 @@ static PV_NOINLINE void pv_rains(float tonal, float decay, float spread, float f
                     if (in_geode) rv_clamp_in_geode(&nx, &ny);
                     d->bounces++; d->y = d->ty - 1.5f; d->tx = nx; d->ty = ny;
                     d->vx = (nx - d->x) / hop_t;
-                    d->vy = fm_clampf((ny - d->y - 115.0f * hop_t * hop_t) / hop_t, -56.0f, -24.0f);
+                    d->vy = rv_clampf((ny - d->y - 115.0f * hop_t * hop_t) / hop_t, -56.0f, -24.0f);
                 } else { d->active = 0u; continue; }
             }
         }
@@ -3706,20 +3725,6 @@ static PV_NOINLINE void pv_rains(float tonal, float decay, float spread, float f
             else pv_rect(gx - 1, gy - 1, 2, 2, gc);
         }
     }
-}
-
-static void draw_rains_viz(float eff_attack, float eff_body01)
-{
-    float k[4], su = 0.5f, st = 0.5f, sr = 0.5f;
-    float dt = pv_begin_frame(k, 1, 0);
-    uint32_t seq = voice_rains_telemetry(voices, &su, &st, &sr);
-    int new_strikes = 0;
-    if (seq != rv.last_seq) {
-        uint32_t diff = seq - rv.last_seq;
-        new_strikes = diff > 3u ? 3 : (int)diff;
-        rv.last_seq = seq;
-    }
-    pv_rains(k[0], k[1], k[2], k[3], eff_attack, eff_body01, dt, pv_anim_t, pv_hit_env, new_strikes, su, st, sr);
 }
 
 
