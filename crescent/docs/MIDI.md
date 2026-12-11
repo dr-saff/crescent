@@ -63,10 +63,10 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | CC | Parameter | Mapping |
 | --- | --- | --- |
 | **1** | Depth (`K4`, Mod Wheel) | `0–127` → `0–100%` |
-| **81** | Shape (`PRESET`) | `0` Tri, `1` Square, `2` Turing, `3` Marbly, `4` ASR, `5` Steps |
+| **81** | Shape (`PRESET`) | `0` Triangle, `1` Square, `2` Warbly, `3` Warbly, `4` ASR, `5` Steps |
 | **82** | Destination (`SELECT`) | `0–42` (see [Modulation Destination Indices](#modulation-destination-indices-cc-82--cc-105-drone)) |
-| **83** | `K1` (Context) | **Tri/Square:** log `0.02–20 Hz` (or sync div) · **Warbly:** hybrid sync/free (`4 BAR..1/64` left of noon, `15 ms..8 s` right) · **Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
-| **84** | `K2` (Context) | **Tri/Square:** `FREE`/`TRIG` · **Warbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
+| **83** | `K1` (Context) | **Triangle/Square:** log `0.02–20 Hz` (or sync div) · **Warbly:** hybrid sync/free (`4 BAR..1/64` left of noon, `15 ms..8 s` right) · **Steps:** Rate Div `0–6` · **ASR:** Attack `1 ms – 4 s` |
+| **84** | `K2` (Context) | **Triangle/Square:** `FREE`/`TRIG` · **Warbly:** Deja Vu `0–100%` · **ASR:** Sustain `0–4 s` · **Steps:** Step Value (`0` = `-100%`, `64` = `0%`, `127` = `+100%`) |
 | **85** | `K3` / `ALGORITHM` (`STEPS` Length) | **Warbly:** Length `1–64` · **Steps:** Length `1–16` (`ALGORITHM`) · **ASR:** Release `1 ms – 4 s` |
 | **86** | `K3` (`STEPS` Cursor) | **Steps:** Active edit step `0–15` |
 
