@@ -71,7 +71,7 @@ V_MINSIZE int voice_max_poly(int osc_algo)
 {
     if (osc_algo == OSC_PLAITS_STRING || osc_algo == OSC_PLAITS_MODAL ||
         osc_algo == OSC_PLAITS_BASS_DRUM || osc_algo == OSC_PLAITS_SNARE_DRUM ||
-        osc_algo == OSC_RINGS ||
+        osc_algo == OSC_RINGS || osc_algo == OSC_RIFTIA ||
         (osc_algo >= OSC_PLAITS_SIX_OP_1 && osc_algo <= OSC_PLAITS_SIX_OP_3))
         return 3;
     return POLY;
