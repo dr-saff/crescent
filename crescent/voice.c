@@ -854,10 +854,74 @@ static V_NOINLINE V_MINSIZE void voice_filter_update(voice_t *vv, const patch_t 
     voice_filter_set_wrap(&vv->filter, ftype, cutoff, f_reso, sr);
 }
 
+typedef struct {
+    float lfo_cutoff_hz, eff_reso, eff_drive, eff_keytrack, eff_env_amt;
+    voice_drive_t dc;
+    float eff_g_rise, eff_g_hold, eff_g_ring, eff_a_rise, eff_a_fall;
+    float mk[4], aux_mix, r_twist;
+    const float *pmk;
+    mod_t m;
+} voice_smod_t;
+
+static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int algo, int plaits,
+                                                int osc_mod, int osc_algo_mod, int env_mod, int is_gate,
+                                                uint8_t ftype, float base_g_fall,
+                                                uint8_t lfo_dest, float lfo_v, uint8_t dr_dest, float dr_v,
+                                                voice_smod_t *sm)
+{
+    int j;
+    float md;
+    float reso_lo = (ftype == FILTER_COMB || ftype == FILTER_NOTCH) ? -1.0f : 0.0f;
+    sm->m.dest[0] = lfo_dest;
+    sm->m.v[0] = lfo_v;
+    sm->m.dest[1] = dr_dest;
+    sm->m.v[1] = dr_v;
+    sm->lfo_cutoff_hz = mod_at(&sm->m, LFODEST_CUTOFF) * 6000.0f;
+    sm->eff_reso = fm_clampf(sm->eff_reso + mod_at(&sm->m, LFODEST_FLT_RESO), reso_lo, 1.0f);
+    md = mod_at(&sm->m, LFODEST_FLT_DRIVE);
+    if (md != 0.0f) {
+        sm->eff_drive = fm_clampf(sm->eff_drive + md, 0.0f, 1.0f);
+        voice_drive_coeffs(sm->eff_drive, &sm->dc);
+    }
+    sm->eff_keytrack = fm_clampf(sm->eff_keytrack + mod_at(&sm->m, LFODEST_FLT_KEY), 0.0f, 1.0f);
+    sm->eff_env_amt = fm_clampf(sm->eff_env_amt + mod_at(&sm->m, LFODEST_FLT_ENV) +
+                                (is_gate ? mod_at(&sm->m, LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
+    if (is_gate && env_mod) {
+        float gf = fm_clampf(base_g_fall + mod_at(&sm->m, LFODEST_ENV_DCY) * 2.0f, 0.015f, 4.0f);
+        sm->eff_g_rise = fm_clampf(sm->eff_g_rise + mod_at(&sm->m, LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
+        sm->eff_g_hold = fm_clampf(sm->eff_g_hold + mod_at(&sm->m, LFODEST_ENV_SUS), 0.0f, 1.0f);
+        sm->eff_g_ring = fm_clampf(sm->eff_g_ring + mod_at(&sm->m, LFODEST_ENV_REL), 0.0f, 1.0f);
+        sm->eff_a_rise = fm_clampf(3.22f / (sm->eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
+        sm->eff_a_fall = fm_clampf(3.0f / (gf * sr + 3.0f), 1e-6f, 0.5f);
+    }
+    if (osc_mod || (algo == OSC_RIFTIA && osc_algo_mod)) {
+        sm->mk[0] = p->osc_k[0]; sm->mk[1] = p->osc_k[1]; sm->mk[2] = p->osc_k[2];
+        sm->mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
+        for (j = 0; j < 4; j++) sm->mk[j] = fm_clampf(sm->mk[j] + mod_at(&sm->m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
+        if (plaits || algo == OSC_RINGS) { sm->aux_mix = sm->mk[3]; sm->pmk = sm->mk; }
+        else if (algo == OSC_RIFTIA) {
+            sm->aux_mix = fm_clampf(p->osc_aux_mix + mod_at(&sm->m, LFODEST_OSCKS), 0.0f, 1.0f);
+            sm->r_twist = fm_clampf((float)p->riftia_twist * 0.01f + mod_at(&sm->m, LFODEST_OSCKA), 0.0f, 1.0f);
+            sm->pmk = sm->mk;
+        }
+    }
+}
+
+static V_NOINLINE V_MINSIZE void voice_env_mod_update(voice_t *vv, const patch_t *p, const mod_t *m, float sr)
+{
+    float ea = fm_clampf(p->env_a + mod_at(m, LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
+    float ed = fm_clampf(p->env_d + mod_at(m, LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
+    float es = fm_clampf(p->env_s + mod_at(m, LFODEST_ENV_SUS), 0.0f, 1.0f);
+    float er = fm_clampf(p->env_r + mod_at(m, LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
+    float eshp = fm_clampf(p->env_shape + mod_at(m, LFODEST_ENV_SHP), 0.0f, 1.0f);
+    voice_env_set_wrap(&vv->env, ea, ed, es, er, sr, eshp);
+    vv->env_was_mod = 1;
+}
+
 void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float sample_rate, float *out, uint32_t n,
                         const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
 {
-    int i, j;
+    int i;
     int plaits = osc_is_plaits(p->osc_algo);
     int osc_mod = osc_k_dest(lfo_dest) || osc_k_dest(dr_dest);
     int osc_algo_mod = (lfo_dest == LFODEST_OSCKA || dr_dest == LFODEST_OSCKA ||
@@ -868,29 +932,36 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     int active_mask = 0;
     float dd = (n && voice_mod_dest(dr_dest)) ? (dr1 - dr0) / (float)n : 0.0f;
     float sr = sample_rate > 1.0f ? sample_rate : 44100.0f;
-    float base_reso = p->filter_reso;
-    float base_drive = p->filter_drive;
-    voice_drive_t base_dc;
-    float base_kt = p->filter_keytrack;
-    float base_env_amt = p->filter_env_amt;
-    float base_g_rise = 0.0f, base_g_fall = 0.0f, base_g_hold = 0.0f, base_g_ring = 0.0f;
-    float base_a_rise = 0.0f, base_a_fall = 0.0f;
+    float base_g_fall = 0.0f;
     float porta_alpha = 1.0f;
     uint8_t ftype = p->filter_type;
     int algo = p->osc_algo;
     uint8_t want_inst = p->sampler_inst;
+    voice_smod_t base_sm;
     uint32_t s;
 
     if (n == 0u) return;
+    base_sm.lfo_cutoff_hz = 0.0f;
+    base_sm.eff_reso = p->filter_reso;
+    base_sm.eff_drive = p->filter_drive;
+    base_sm.eff_keytrack = p->filter_keytrack;
+    base_sm.eff_env_amt = p->filter_env_amt;
+    voice_drive_coeffs(base_sm.eff_drive, &base_sm.dc);
     if (is_gate) {
-        base_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);
         base_g_fall = fm_clampf(p->gate_fall, 0.015f, 4.0f);
-        base_g_hold = fm_clampf(p->gate_hold, 0.0f, 1.0f);
-        base_g_ring = fm_clampf(p->gate_ring, 0.0f, 1.0f);
-        base_a_rise = fm_clampf(3.22f / (base_g_rise * sr + 3.22f), 1e-5f, 0.95f);
-        base_a_fall = fm_clampf(3.0f / (base_g_fall * sr + 3.0f), 1e-6f, 0.5f);
+        base_sm.eff_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);
+        base_sm.eff_g_hold = fm_clampf(p->gate_hold, 0.0f, 1.0f);
+        base_sm.eff_g_ring = fm_clampf(p->gate_ring, 0.0f, 1.0f);
+        base_sm.eff_a_rise = fm_clampf(3.22f / (base_sm.eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
+        base_sm.eff_a_fall = fm_clampf(3.0f / (base_g_fall * sr + 3.0f), 1e-6f, 0.5f);
+    } else {
+        base_sm.eff_g_rise = base_sm.eff_g_hold = base_sm.eff_g_ring = 0.0f;
+        base_sm.eff_a_rise = base_sm.eff_a_fall = 0.0f;
     }
-    voice_drive_coeffs(base_drive, &base_dc);
+    base_sm.aux_mix = p->osc_aux_mix;
+    base_sm.r_twist = (float)p->riftia_twist * 0.01f;
+    base_sm.pmk = 0;
+
     if (plaits && v0 == 0) plaits_voice_set_tempo(p->tempo_bpm);
     if (p->portamento > 0.001f) {
         float tau = voice_porta_time_s(p->portamento) * 0.35f;
@@ -909,53 +980,11 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
 
     for (s = 0; s < n; s++) {
         float sum = 0.0f;
-        float lfo_cutoff_hz = 0.0f;
-        float eff_reso = base_reso, eff_drive = base_drive, eff_keytrack = base_kt, eff_env_amt = base_env_amt;
-        voice_drive_t dc = base_dc;
-        float eff_g_rise = base_g_rise, eff_g_hold = base_g_hold, eff_g_ring = base_g_ring;
-        float eff_a_rise = base_a_rise, eff_a_fall = base_a_fall;
-        float mk[4], aux_mix = p->osc_aux_mix, r_twist = (float)p->riftia_twist * 0.01f;
-        const float *pmk = 0;
-        float ea = 0.0f, ed = 0.0f, es = 0.0f, er = 0.0f, eshp = 0.0f;
-        int env_ready = 0;
-        mod_t m;
+        voice_smod_t sm = base_sm;
 
         if (any_vmod) {
-            float md;
-            float reso_lo = (ftype == FILTER_COMB || ftype == FILTER_NOTCH) ? -1.0f : 0.0f;
-            m.dest[0] = lfo_dest;
-            m.v[0] = lfo_buf ? lfo_buf[s] : 0.0f;
-            m.dest[1] = dr_dest;
-            m.v[1] = dr0 + dd * (float)s;
-            lfo_cutoff_hz = mod_at(&m, LFODEST_CUTOFF) * 6000.0f;
-            eff_reso = fm_clampf(base_reso + mod_at(&m, LFODEST_FLT_RESO), reso_lo, 1.0f);
-            md = mod_at(&m, LFODEST_FLT_DRIVE);
-            if (md != 0.0f) {
-                eff_drive = fm_clampf(base_drive + md, 0.0f, 1.0f);
-                voice_drive_coeffs(eff_drive, &dc);
-            }
-            eff_keytrack = fm_clampf(base_kt + mod_at(&m, LFODEST_FLT_KEY), 0.0f, 1.0f);
-            eff_env_amt = fm_clampf(base_env_amt + mod_at(&m, LFODEST_FLT_ENV) +
-                                    (is_gate ? mod_at(&m, LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
-            if (is_gate && env_mod) {
-                float gf = fm_clampf(base_g_fall + mod_at(&m, LFODEST_ENV_DCY) * 2.0f, 0.015f, 4.0f);
-                eff_g_rise = fm_clampf(base_g_rise + mod_at(&m, LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
-                eff_g_hold = fm_clampf(base_g_hold + mod_at(&m, LFODEST_ENV_SUS), 0.0f, 1.0f);
-                eff_g_ring = fm_clampf(base_g_ring + mod_at(&m, LFODEST_ENV_REL), 0.0f, 1.0f);
-                eff_a_rise = fm_clampf(3.22f / (eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
-                eff_a_fall = fm_clampf(3.0f / (gf * sr + 3.0f), 1e-6f, 0.5f);
-            }
-            if (osc_mod || (algo == OSC_RIFTIA && osc_algo_mod)) {
-                mk[0] = p->osc_k[0]; mk[1] = p->osc_k[1]; mk[2] = p->osc_k[2];
-                mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
-                for (j = 0; j < 4; j++) mk[j] = fm_clampf(mk[j] + mod_at(&m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
-                if (plaits || algo == OSC_RINGS) { aux_mix = mk[3]; pmk = mk; }
-                else if (algo == OSC_RIFTIA) {
-                    aux_mix = fm_clampf(p->osc_aux_mix + mod_at(&m, LFODEST_OSCKS), 0.0f, 1.0f);
-                    r_twist = fm_clampf((float)p->riftia_twist * 0.01f + mod_at(&m, LFODEST_OSCKA), 0.0f, 1.0f);
-                    pmk = mk;
-                }
-            }
+            voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
+                           lfo_dest, lfo_buf ? lfo_buf[s] : 0.0f, dr_dest, dr0 + dd * (float)s, &sm);
         }
 
         for (i = v0; i < v1; i++) {
@@ -971,31 +1000,21 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
             if (do_filter && vv->pitch_cur != vv->pitch_target)
                 voice_glide_step(vv, algo, plaits, porta_alpha, sr);
 
-            if (do_filter && env_mod && !is_gate) {
-                if (!env_ready) {
-                    ea = fm_clampf(p->env_a + mod_at(&m, LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
-                    ed = fm_clampf(p->env_d + mod_at(&m, LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
-                    es = fm_clampf(p->env_s + mod_at(&m, LFODEST_ENV_SUS), 0.0f, 1.0f);
-                    er = fm_clampf(p->env_r + mod_at(&m, LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
-                    eshp = fm_clampf(p->env_shape + mod_at(&m, LFODEST_ENV_SHP), 0.0f, 1.0f);
-                    env_ready = 1;
-                }
-                voice_env_set_wrap(&vv->env, ea, ed, es, er, sr, eshp);
-                vv->env_was_mod = 1;
-            }
+            if (do_filter && env_mod && !is_gate)
+                voice_env_mod_update(vv, p, &sm.m, sr);
 
             if (!plaits && osc_mod && algo == OSC_SAMPLER) {
                 vv->osc_was_mod = 1;
                 if (++vv->sampler_mod_div >= 32u) {
                     vv->sampler_mod_div = 0;
-                    osc_sampler_set_params(&vv->sampler, want_inst, mk[0], mk[1], mk[2], mk[3]);
+                    osc_sampler_set_params(&vv->sampler, want_inst, sm.mk[0], sm.mk[1], sm.mk[2], sm.mk[3]);
                 }
             }
 
-            raw = voice_osc_sample(vv, algo, aux_mix, r_twist, sr, pmk);
+            raw = voice_osc_sample(vv, algo, sm.aux_mix, sm.r_twist, sr, sm.pmk);
 
             if (is_gate) {
-                voice_gate_step(vv, eff_a_rise, eff_a_fall, eff_g_hold, eff_g_ring, eff_g_rise, &env_val, &flt_env);
+                voice_gate_step(vv, sm.eff_a_rise, sm.eff_a_fall, sm.eff_g_hold, sm.eff_g_ring, sm.eff_g_rise, &env_val, &flt_env);
                 if (!vv->gate_on && vv->gate_stage == 0u)
                     vv->note = NOTE_NONE; /* vactrol settled: free for the next steal */
             } else {
@@ -1005,29 +1024,29 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                     vv->note = NOTE_NONE; /* released and settled: free for the next steal */
             }
 
-            if (eff_drive > 0.0f || vv->accent > 0.0f) {
+            if (sm.eff_drive > 0.0f || vv->accent > 0.0f) {
                 /* Pre-filter analogue input stage (bounded ceiling ~0.58): enriches oscillator harmonics
                  * entering the filter without starving self-oscillation at high resonance. */
-                float pre_g = dc.pre_g + 2.5f * vv->accent;
-                float pre_a = dc.pre_a + 0.08f * vv->accent;
-                float pre_dc = vv->accent > 0.0f ? voice_tanh(pre_a) : dc.pre_dc;
+                float pre_g = sm.dc.pre_g + 2.5f * vv->accent;
+                float pre_a = sm.dc.pre_a + 0.08f * vv->accent;
+                float pre_dc = vv->accent > 0.0f ? voice_tanh(pre_a) : sm.dc.pre_dc;
                 raw = 0.58f * (voice_tanh(raw * pre_g + pre_a) - pre_dc);
             }
 
             if (do_filter)
-                voice_filter_update(vv, p, eff_reso, eff_keytrack, eff_env_amt, flt_env, lfo_cutoff_hz,
-                                    is_gate, eff_g_ring, ftype, sr);
+                voice_filter_update(vv, p, sm.eff_reso, sm.eff_keytrack, sm.eff_env_amt, flt_env, sm.lfo_cutoff_hz,
+                                    is_gate, sm.eff_g_ring, ftype, sr);
             filtered = voice_filter_proc(&vv->filter, raw);
-            if (eff_drive > 0.0f || vv->accent > 0.0f) {
+            if (sm.eff_drive > 0.0f || vv->accent > 0.0f) {
                 /* Post-filter asymmetric analogue overdrive (Sub 37 Multidrive / MS-20 / 303-into-overdrive):
                  * feeds both the bassline AND screaming filter resonance straight into heavy grit (1x..22.6x,
                  * up to 56x with accent), producing singing intermodulated acid overdrive. */
-                float post_g = dc.post_g * (1.0f + 1.5f * vv->accent);
-                float post_a = dc.post_a + 0.12f * vv->accent;
-                float post_dc = vv->accent > 0.0f ? voice_tanh(post_a) : dc.post_dc;
-                float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : dc.post_norm;
+                float post_g = sm.dc.post_g * (1.0f + 1.5f * vv->accent);
+                float post_a = sm.dc.post_a + 0.12f * vv->accent;
+                float post_dc = vv->accent > 0.0f ? voice_tanh(post_a) : sm.dc.post_dc;
+                float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * sm.eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : sm.dc.post_norm;
                 filtered = (voice_tanh(filtered * post_g + post_a) - post_dc) * post_norm;
-            } else if (fm_fabsf(eff_reso) > 0.70f) {
+            } else if (fm_fabsf(sm.eff_reso) > 0.70f) {
                 filtered = 1.25f * voice_tanh(filtered * 0.8f); /* clean VCA soft-limiter for 0%-drive self-osc */
             }
             sum += filtered * env_val * vv->vel;

@@ -2858,7 +2858,11 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
         float det_chaos = k4 * (0.35f + 0.65f * k4) * (chaos_w1 * 12.0f + chaos_w2 * 7.5f) * h_sc;
         float total_tip = calm_sway + det_lean + det_chaos;
         float mid_whip  = (chaos_mid * k4 * 8.5f + crook_s * (2.2f + k4 * 2.0f)) * h_sc;
-        float deform    = 0.85f + 0.55f * twist;
+        /* Prominent TWIST morph: 0% sleek calm vent -> 100% gnarled helical torsion, swollen burls & glowing bioluminescent edges */
+        float deform    = 0.45f + 1.55f * twist;
+        float tw_amp    = twist * (0.35f + 0.65f * twist) * (2.6f + 5.8f * vis_a) * h_sc;
+        float tw_freq   = 3.4f + 5.8f * twist;
+        float tw_ph     = h2 * 6.2831853f + t * (0.45f + 1.15f * twist);
 
         uint16_t c_lit, c_shd, c_crs, c_rim;
         int32_t prev_xl = 0, prev_xr = 0, prev_y = base_y;
@@ -2870,26 +2874,34 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
         if (a < 0.24f) {
             c_lit = PV_D; c_shd = PV_L; c_crs = PV_FILL; c_rim = PV_D;
         } else if (a > 0.64f) {
-            c_lit = PV_W_C; c_shd = PV_GR; c_crs = PV_L;
-            c_rim = twist > 0.68f ? PV_G : (twist > 0.32f ? PV_Y : PV_W_C);
+            c_lit = twist > 0.78f ? PV_G : PV_W_C;
+            c_shd = twist > 0.55f ? PV_YD : PV_GR;
+            c_crs = twist > 0.58f ? PV_G : (twist > 0.28f ? PV_Y : PV_L);
+            c_rim = twist > 0.50f ? PV_G : (twist > 0.22f ? PV_Y : PV_W_C);
         } else {
-            c_lit = PV_Y; c_shd = PV_YD; c_crs = PV_YF; c_rim = PV_Y;
+            c_lit = twist > 0.72f ? PV_W_C : PV_Y;
+            c_shd = PV_YD;
+            c_crs = twist > 0.58f ? PV_Y : PV_YF;
+            c_rim = twist > 0.58f ? PV_G : PV_Y;
         }
 
         step_y = (h > 36.0f) ? 2 : 1;
         for (y = base_y; y >= top_y; y -= step_y) {
             float f = (float)(base_y - y) / (float)(base_y - top_y > 0 ? base_y - top_y : 1);
             if (f > 1.0f) f = 1.0f;
-            /* Root is strictly fixed at f = 0 (dx == 0)! Cantilever f^2 bend + mid-shaft organic crook/whip */
-            float cx = x0 + total_tip * f * f + mid_whip * f * (1.0f - f) * 2.2f;
-            /* Slimmer individual stalk + root flare + prominent drooping melted-wax burls */
+            /* Root is strictly fixed at f = 0 (dx == 0)! Cantilever f^2 bend + mid-shaft crook + helical TWIST wring */
+            float tw_a = f * tw_freq + tw_ph;
+            float tw_s = pv_sin(tw_a);
+            float cx = x0 + total_tip * f * f + mid_whip * f * (1.0f - f) * 2.2f + tw_amp * f * tw_s;
+            /* Slimmer individual stalk + root flare + TWIST-scaled drooping melted-wax burls + helical pinch */
             float rflare = (f < 0.18f) ? (1.0f - f * (1.0f / 0.18f)) * (1.3f + vis_a * 1.3f) : 0.0f;
             float bw = pv_lerp(2.2f + vis_a * 1.5f, 1.5f + vis_a * 1.1f, f) + rflare;
+            float tw_pinch = 1.0f + twist * 0.34f * pv_cos(tw_a);
             /* Melted-wax drooping blisters (skew > 0 -> steeper upper shoulder, sagging drooping belly!) */
-            float b1 = pv_riftia_lobe(f, lobe1_f, 0.11f, 0.62f) * (2.6f + vis_a * 3.8f) * deform;
+            float b1 = pv_riftia_lobe(f, lobe1_f, 0.11f, 0.62f) * (2.5f + vis_a * 3.8f) * deform;
             float b2 = pv_riftia_lobe(f, lobe2_f, 0.095f, 0.45f) * (1.8f + vis_a * 2.7f) * deform;
-            float wL = bw + (side1 > 0.0f ? b1 : b2 * 0.85f);
-            float wR = bw + (side1 < 0.0f ? b1 : b2 * 0.85f);
+            float wL = bw * tw_pinch + (side1 > 0.0f ? b1 : b2 * 0.85f);
+            float wR = bw * (2.0f - tw_pinch) + (side1 < 0.0f ? b1 : b2 * 0.85f);
             int32_t xl = pv_irnd(cx - wL);
             int32_t xr = pv_irnd(cx + wR);
             if (xr <= xl) xr = xl + 1;
@@ -2898,8 +2910,14 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
             pv_rect(xl, y - step_y + 1, xr - xl + 1, step_y, PV_BG);
 
             if (y < base_y) {
+                uint16_t e_lit = (twist > 0.42f && f > 0.55f && a > 0.45f) ? c_rim : c_lit;
                 pv_line(prev_xr, prev_y, xr, y, c_shd);
-                pv_line(prev_xl, prev_y, xl, y, c_lit);
+                pv_line(prev_xl, prev_y, xl, y, e_lit);
+                /* Helical internal torsion rib visible at higher TWIST */
+                if (twist > 0.36f && vis_a > 0.28f && (xr - xl) >= 5) {
+                    int32_t rx = xl + pv_irnd((float)(xr - xl) * (0.5f + 0.34f * tw_s));
+                    pv_pset(rx, y, c_crs);
+                }
             }
             if (y <= fold1_y && prev_y >= fold1_y) { f1_xl = xl; f1_xr = xr; }
             if (y <= fold2_y && prev_y >= fold2_y) { f2_xl = xl; f2_xr = xr; }
@@ -2939,14 +2957,29 @@ static PV_NOINLINE void pv_riftia(float k1, float k2, float k3, float k4, float 
             pv_line(mx - mr, top_y, mx - mr + 2, top_y + 2, c_shd);
             pv_line(mx - mr + 2, top_y + 2, mx + mr - 2, top_y + 2, c_shd);
             pv_line(mx + mr - 2, top_y + 2, mx + mr, top_y, c_shd);
-            /* Sparse quiet mineral specks drifting above tallest active craters */
-            if (vis_a > 0.45f) {
-                uint16_t sp_c = twist > 0.68f ? PV_G : PV_Y;
+            /* Flowing hydrothermal bubble-mote swarm rising & dispersing in the current above active craters */
+            if (vis_a > 0.24f) {
+                int n_motes = 3 + (int)(vis_a * 4.5f) + (int)(twist * 2.5f);
+                float plume_h = 26.0f + vis_a * 28.0f + twist * 14.0f;
                 int k;
-                for (k = 0; k < 2; k++) {
-                    int32_t dy = 4 + (int32_t)(pv_frac(t * 0.22f + h1 + (float)k * 0.5f) * 12.0f);
-                    int32_t dx = pv_irnd(pv_sin(pv_frac(t * 0.25f + h2 + (float)k * 0.37f) * 6.2831853f) * 2.5f);
-                    if (top_y - dy >= 16) pv_pset(mx + dx, top_y - dy, sp_c);
+                for (k = 0; k < n_motes; k++) {
+                    float hk = pv_hash(idx * 43 + k * 19 + 5);
+                    float spd = 0.26f + 0.24f * hk + 0.18f * twist;
+                    float age = pv_frac(t * spd + h1 + (float)k * 0.173f + hk * 0.41f);
+                    int32_t dy = 3 + pv_irnd(age * plume_h);
+                    int32_t py = top_y - dy;
+                    if (py >= 16 && py < base_y) {
+                        /* Motes fan out in a rising plume cone and drift with the ocean current + swirling eddies */
+                        float spread_x = (hk - 0.5f) * (3.0f + age * (14.0f + 10.0f * twist));
+                        float eddy = pv_sin(pv_frac(t * (0.45f + 0.4f * hk) + h2 + (float)k * 0.31f) * 6.2831853f)
+                                     * (2.2f + age * (4.5f + 4.0f * k4));
+                        int32_t px = mx + pv_irnd(spread_x + eddy + calm_sway * age * 0.55f);
+                        uint16_t sp_c = (age < 0.30f) ? c_rim
+                                      : ((age < 0.68f) ? (twist > 0.48f ? PV_G : PV_Y) : (twist > 0.65f ? PV_YD : PV_D));
+                        pv_pset(px, py, sp_c);
+                        if (age < 0.24f && (k & 1) == 0 && vis_a > 0.48f)
+                            pv_pset(px + 1, py, c_lit); /* crisp 2px bubble glint near the vent mouth */
+                    }
                 }
             }
         }
