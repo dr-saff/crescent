@@ -18,8 +18,8 @@
 
 #define SAMPLER_BANK_MAGIC 0x42535243u /* "CRSB" little-endian */
 #define SAMPLER_BANK_VER   1u
-#define SAMPLER_BANK_ADDR  0x9D000u    /* in PLAT_DATA (0x9D000..0xDFFFF = 268 KiB free) */
-#define SAMPLER_BANK_MAX   (0xE0000u - 0x9D000u)
+#define SAMPLER_BANK_ADDR  0x9D000u    /* in PLAT_DATA (0x9D000..0xCAFFF = 184 KiB user bank; 0xCB000..0xDFFFF = factory res) */
+#define SAMPLER_BANK_MAX   (0xCB000u - 0x9D000u)
 
 #define SAMPLER_FMT_PCM16  0u          /* signed 16-bit little-endian mono PCM */
 #define SAMPLER_FMT_ULAW8  1u          /* 8-bit standard ITU G.711 mu-law mono */
@@ -180,19 +180,26 @@ static inline uint32_t sampler_bank_n_inst(const uint8_t *bank)
 
 static inline const sampler_inst_t *sampler_bank_inst(const uint8_t *bank, uint32_t idx)
 {
-    const sampler_bank_hdr_t *h = (const sampler_bank_hdr_t *)bank;
-    const sampler_inst_t *insts = (const sampler_inst_t *)(bank + sizeof(sampler_bank_hdr_t));
-    if (!bank || h->n_inst == 0u) return 0;
+    const sampler_bank_hdr_t *h;
+    const sampler_inst_t *insts;
+    if (!bank) return 0;
+    h = (const sampler_bank_hdr_t *)bank;
+    if (h->n_inst == 0u) return 0;
+    insts = (const sampler_inst_t *)(bank + sizeof(sampler_bank_hdr_t));
     if (idx >= h->n_inst) idx %= h->n_inst;
     return &insts[idx];
 }
 
 static inline const sampler_zone_t *sampler_bank_zone(const uint8_t *bank, uint32_t zidx)
 {
-    const sampler_bank_hdr_t *h = (const sampler_bank_hdr_t *)bank;
-    const sampler_inst_t *insts = (const sampler_inst_t *)(bank + sizeof(sampler_bank_hdr_t));
-    const sampler_zone_t *zones = (const sampler_zone_t *)(insts + h->n_inst);
-    if (!bank || zidx >= h->n_zones) return 0;
+    const sampler_bank_hdr_t *h;
+    const sampler_inst_t *insts;
+    const sampler_zone_t *zones;
+    if (!bank) return 0;
+    h = (const sampler_bank_hdr_t *)bank;
+    if (zidx >= h->n_zones) return 0;
+    insts = (const sampler_inst_t *)(bank + sizeof(sampler_bank_hdr_t));
+    zones = (const sampler_zone_t *)(insts + h->n_inst);
     return &zones[zidx];
 }
 

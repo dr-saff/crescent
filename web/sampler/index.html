@@ -560,7 +560,7 @@ input[type="range"].white::-webkit-slider-thumb { background: var(--text); }
       <span class="sub">Multi-Sample Bank Manager</span>
     </div>
     <div class="budget-wrap">
-      <div class="budget-meta" id="budgetText"><strong>0 KB</strong> / 268 KB</div>
+      <div class="budget-meta" id="budgetText"><strong>0 KB</strong> / 184 KB</div>
       <div class="budget-bar"><div class="budget-fill" id="budgetFill" style="width:0%"></div></div>
     </div>
     <div class="header-actions">
@@ -579,7 +579,7 @@ input[type="range"].white::-webkit-slider-thumb { background: var(--text); }
       </div>
       <div class="inst-list" id="instList"></div>
       <div class="sidebar-foot">
-        Flash target: <code>PLAT_DATA 0x9D000</code> (268 KiB).<br>
+        Flash target: <code>PLAT_DATA 0x9D000</code> (184 KiB user bank; <code>0xCB000</code> factory).<br>
         Play with mouse, keys <code>Z..M</code> / <code>Q..P</code>, or WebMIDI.<br>
         Drop <code>.wav/.mp3/.ogg</code> files directly onto the waveform.
       </div>
@@ -727,7 +727,7 @@ input[type="range"].white::-webkit-slider-thumb { background: var(--text); }
   const FMT_PCM16 = 0;
   const FMT_ULAW8 = 1;
   const FLAG_ZC_SNAP = 1;
-  const MAX_BANK_BYTES = 0xE0000 - 0x9D000; // 274,432 B (268 KiB)
+  const MAX_BANK_BYTES = 0xCB000 - 0x9D000; // 188,416 B (184 KiB; 0xCB000..0xDFFFF = factory resource region)
   const MIN_LOOP = 32;
   const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
   const PIANO_LO = 36; // C2
@@ -1399,7 +1399,7 @@ input[type="range"].white::-webkit-slider-thumb { background: var(--text); }
     const pct = Math.min(100, (bytes / MAX_BANK_BYTES) * 100);
     const over = bytes > MAX_BANK_BYTES;
     $("budgetText").className = "budget-meta" + (over ? " over" : "");
-    $("budgetText").innerHTML = `<strong>${(bytes / 1024).toFixed(1)} KB</strong> / 268 KB (${pct.toFixed(0)}%)`;
+    $("budgetText").innerHTML = `<strong>${(bytes / 1024).toFixed(1)} KB</strong> / 184 KB (${pct.toFixed(0)}%)`;
     $("budgetFill").style.width = pct + "%";
     $("budgetFill").className = "budget-fill" + (over ? " over" : "");
     $("btnExportCrsb").disabled = over || instruments.length === 0;

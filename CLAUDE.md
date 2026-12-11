@@ -17,7 +17,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - **FX** (`FX1`) & **HOME** (`FX2`, defaults to `REVERB`, `GLO → FX ROUTE` `SERIES`/`PARALLEL`/`FX2 WET`): both share the alphabetical 12-mode stereo FX suite (`NONE` at top, `BEADY`, `CLOUDY GRANULAR`, `CLOUDY LOOPING DELAY`, `CLOUDY SPECTRAL` [22.05 kHz **2048-pt** 6-stage FFT + 3D Glass Plates, exclusive to one slot], `CLOUDY STRETCH`, `DISTORT`, `PING PONG`, `REVERB`, `RING MOD`, `RINGY` [exclusive to one slot], `TAPE DELAY`); all 4 delays share the mirrored hybrid sync/free `TIME` knob; `OCT-` + `OCT+` toggles `FREEZE` strictly on the active freeze-capable FX screen and highlights both OCT LEDs only while viewing that frozen FX screen.
   - **GLO** (persistent cursor, 10 alphabetical rows: `ABOUT`, `CLOCK`, `FX ROUTE`, `LEGATO` [Mono/Unison envelope legato, MIDI CC 68], `MIDI CH`, `PANIC`, `PERF` [incl. battery `%`], `TEMPO`, `VISUALS` [`LIVE`/`WAVE`], `VOICES`, plus K1 battery gauge and title-bar low/charging/full battery icon).
 - Homage naming in UI & docs: Mutable Instruments-inspired engines/FX are named **Plaity**, **Ringy**, **Cloudy**, **Beady**, and **Marbly**.
-- Consistent `SELECT = LENGTH` across pattern/step screens: `STEP`, `TURING`, `MARBLY`, `DRONE` (all up to 64 steps).
+- Consistent controls: `SELECT = LENGTH` across note-pattern screens (`STEP`, `TURING`, `MARBLY`, all up to 64 steps); across all modulators (`LFO` and `DRONE`), `SELECT = DEST`, `ALGORITHM = LENGTH` (for step-based `STEPS`, `WARBLY`, `DRONE`), and `K4 = DEPTH`/`SPREAD`.
 - UI rules:
   - **First click on closed `PRESET` / `SELECT` list menus** opens the fullscreen list highlighting the current item without changing selection; subsequent clicks step normally.
   - `SELECT` and `ALGORITHM` are hidden: a dial top-left only while turned.
@@ -43,7 +43,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - `tools/run_stress.sh` / `python3 tools/fm1_stress_test.py` (drives USB MIDI sweeps + captures USB audio from `CRESCENT FM-1` at full scale independent of `MASTER`, checking dropouts/clipping/crashes).
 - The app's C++ (Plaity, Rings, Cloudy reverb, Cloudy Stretch/Looping Delay/Spectral wrapper) **must** get the FPU flags. `build.py` fails if soft-float routines or 64-bit multiplies beside loads are linked.
 - Keep `loader_font` omitted from `crescent/fm1.toml` so `ota.bin` stays well under m-bootloader's `23,324 B` limit.
-- App Flash ceiling: `crescent.bin <= 581,564 B`, SRAM `<= 475,136 B` (`8,192 B` kept spare), `CRESCENT_FACTORY_BANK` 4-byte aligned.
+- App Flash ceiling: `crescent.bin <= 581,564 B`, SRAM `<= 475,136 B` (`8,192 B` kept spare). The 83 KiB factory sample bank (`crescent/factory_bank.crsb`) lives in the `FM1B_RES` resource region (`APP_RES_BASE = 0xCB000`, `21` sectors = `84 KiB`, packed into `.fwsc`), leaving `0x9D000..0xCAFFF` (`184 KiB`) for user sample banks and reclaiming ~80 KiB of app Flash. `APP_BACKUP_BUF` borrows main-loop `ui_scratch[3840]` for 0 B extra SRAM.
 
 ## Two-Branch Workflow & Channels (`main` vs `dev`) — Read `docs/BRANCHING.md`
 

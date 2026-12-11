@@ -24,7 +24,7 @@ VERSION = 1
 FMT_PCM16 = 0
 FMT_ULAW8 = 1
 FLAG_ZC_SNAP = 1
-MAX_BANK_BYTES = 0xE0000 - 0x9D000  # 268 KiB (PLAT_DATA)
+MAX_BANK_BYTES = 0xCB000 - 0x9D000  # 184 KiB user sample bank in PLAT_DATA (0xCB000..0xDFFFF = 84 KiB factory resource region)
 
 
 def ulaw_encode_sample(s: int) -> int:

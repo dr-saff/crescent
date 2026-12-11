@@ -111,7 +111,7 @@ Free-running real-time note/chord loop recorder (unquantized timing like an OP-1
   - Should it support varispeed / half-speed / reverse playback, and how many events should fit in SRAM / `SAVE`?
 
 ### [NEEDS INPUT] 4. Curated Factory Sampler Bank
-Replace/expand the 6 procedural factory instruments in `crescent/sampler_bank.h` with curated original / CC0 / license-safe recordings.
+Replace/expand the 6 procedural factory instruments in `crescent/factory_bank.crsb` (`FM1B_RES` resource region at `0xCB000..0xDFFFF`) with curated original / CC0 / license-safe recordings.
 
 - **Open Questions:**
   - User needs to select/provide the source recordings (and verify licenses/credits for `CREDITS.md`), target instruments, and flash budget split.

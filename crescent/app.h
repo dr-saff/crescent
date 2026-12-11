@@ -25,6 +25,22 @@
 enum { OBJ_PATCH, OBJ_PANEL, OBJ_ARP, OBJ_NOBJ };
 #define APP_STORE_MAP {0x97000u, 0x99000u, 0x9B000u}
 
+/* Factory CRSB sample bank resource region (0xCB000..0xDFFFF = 21 sectors = 84 KiB, outside app Flash;
+ * user-uploaded sample banks live at 0x9D000..0xCAFFF = 184 KiB and are never overwritten by firmware updates) */
+#define APP_RES_BASE    0xCB000u
+#define APP_RES_SECTORS 21u
+
+/* USB backup/restore (required by FM1B_RES; borrows Crescent's main-loop ui_scratch[3840] for 0 B extra pool SRAM) */
+#define APP_BACKUP_OBJS    {OBJ_PATCH, OBJ_ARP}
+#define APP_BACKUP_MAGIC   0x4B425243u /* "CRBK" */
+#define APP_BACKUP_VERSION 1u
+#define APP_BACKUP_WHAT    "replaces saved patch"
+#define APP_BACKUP_BUF     ui_scratch
+int  app_backup_playing(void);
+void app_backup_flush(void);
+void app_backup_hold(int on);
+void app_backup_restored(void);
+
 /* the contract: the platform calls these */
 void app_init(void);
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12);

@@ -143,3 +143,13 @@ reboot
 wait 2100
 expect osc_algo 24
 expect sampler_inst 3
+
+# Confirm missing resource region degrades cleanly without crashing and recovers when present
+res 0
+wait 50
+expect sampler_n_inst 0
+shot sampler_missing_res.png
+res 1
+wait 50
+expect sampler_n_inst 6
+

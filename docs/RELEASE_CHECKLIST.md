@@ -58,7 +58,7 @@ and listing on FM-1 firmware hubs.
 - [ ] **`[NEEDS INPUT]` Audio-rate modulation ("Audio-Rate LFO")** — needs architecture decision (global audio tap vs per-voice route, destinations, voice-cap tradeoff).
 - [ ] **`[NEEDS INPUT]` Unconventional Chorus / Phaser FX** — needs brainstorming & direction pick (BBD/tape-drift ensemble, barber-pole endless phaser, pitch/envelope resonator phaser, through-zero asymmetric flanger).
 - [ ] **`[NEEDS INPUT]` Unquantized Tape Sequencer (`SEQ`)** — needs UX/workflow alignment (screen placement, live `REC`/overdub/clear/loop-length flow, varispeed/reverse).
-- [ ] **`[NEEDS INPUT]` Curated factory sampler bank** — needs user-curated original / CC0 / license-safe recordings to replace/expand `crescent/sampler_bank.h`.
+- [ ] **`[NEEDS INPUT]` Curated factory sampler bank** — needs user-curated original / CC0 / license-safe recordings to replace/expand `crescent/factory_bank.crsb`.
 - [ ] **`[NEEDS INPUT]` RemoteFM1 (`.rfm1`) iOS verification & listing** — requires physical iOS testing of `crescent-1.0.0.rfm1` and listing on `Quixotic7/RemoteFM1FW`.
 - [ ] **`[NEEDS INPUT]` Plaity Modal `MALLET` (`K4` / `AUX`) audibility tweak** — boost/shape or crossfade the 1–3 ms Plaits Modal mallet impulse so it stays audible even with non-zero `ENV ATTACK`.
 - [ ] **`[NEEDS INPUT]` Default / template patch on creating a new patch (`SAVE` / `GLO`)** — option on empty slots in `SAVE` to start fresh from a configurable default/template patch; needs UX decision on where to specify the template (`SAVE` vs `GLO`).

@@ -40,6 +40,10 @@ usb_audio_in = true
 usb_audio_out = false
 headphones = true              # PB5 headphone jack sense: mute internal speaker while USB audio is actively streaming
 crash_history = true           # crash records kept in flash (fm1_remote.py crashes): chasing a SIX-OP crash seen once
+# 83 KiB factory sample bank in PLAT_DATA 0xCB000..0xDFFFF (reclaims ~80 KiB app Flash; shares ui_scratch via APP_BACKUP_BUF -> 0 B extra SRAM)
+backup = true
+resources = "factory_bank.crsb"
+resources_what = "the factory sample bank"
 
 # hw/trs_line.h: the TRS jack's line as a level (the analog clock input, GLO CLOCK SYNC): the app's one register
 # read outside felucca-bsp, kept apart from the register check until it is a BSP helper
