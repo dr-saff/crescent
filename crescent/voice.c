@@ -135,6 +135,34 @@ V_MINSIZE void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank)
     }
 }
 
+V_MINSIZE float voice_sampler_read_raw(const uint8_t *bank, const sampler_zone_t *z, uint32_t frame)
+{
+    return sampler_read_raw(bank, z, frame);
+}
+
+V_MINSIZE void voice_sampler_resolve(const uint8_t *bank, const sampler_zone_t *z,
+                                     float k_start, float k_lstart, float k_lend, float k_xfade,
+                                     int zc_snap, uint32_t *out_start, uint32_t *out_lstart,
+                                     uint32_t *out_lend, float *out_xfade)
+{
+    sampler_resolve_points(bank, z, k_start, k_lstart, k_lend, k_xfade, zc_snap,
+                           out_start, out_lstart, out_lend, out_xfade);
+}
+
+V_MINSIZE void voice_sampler_preview(const uint8_t *bank, uint8_t inst,
+                                     float k0, float k1, float k2, float k3,
+                                     float *out, int n)
+{
+    osc_sampler_t prev_s;
+    int si;
+    osc_sampler_init(&prev_s, bank);
+    osc_sampler_set_params(&prev_s, inst, k0, k1, k2, k3);
+    osc_sampler_note_on(&prev_s, 60.0f, 44100.0f);
+    /* Jump into the sustain loop body so EDIT's filtered-wave preview shows the sustaining timbre */
+    prev_s.pos = (float)prev_s.lstart_f;
+    for (si = 0; si < n; si++) out[si] = osc_sampler_process(&prev_s);
+}
+
 V_MINSIZE void voice_set_rings_model(voice_t v[POLY], uint8_t model)
 {
     int i;

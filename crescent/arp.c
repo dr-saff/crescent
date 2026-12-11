@@ -282,6 +282,10 @@ ARP_MINSIZE uint8_t arp_pat_bit(uint8_t pat, uint8_t step)
     const arp_pat_t *p = &ARP_PATS[pat % N_ARPPAT];
     return (uint8_t)((p->mask >> (step % p->len)) & 1u);
 }
+ARP_MINSIZE uint8_t arp_marbles_step_subdiv(float g, uint8_t step_pos, float gates01)
+{
+    return marbles_step_subdiv(g, step_pos, gates01);
+}
 
 /* ------------------------------------------------------------- raintree --- */
 /* docs/raintree_midi_arpeggiator_specification.md section 4: Space Colonization growth (Runions et al., 2007)

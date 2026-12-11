@@ -4221,7 +4221,7 @@ static void draw_marbles(void)
         }
         for (s = 0; s < L; s++) {
             float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
-            uint8_t subdiv = marbles_step_subdiv(g_s, s, eff_gates);
+            uint8_t subdiv = arp_marbles_step_subdiv(g_s, s, eff_gates);
             float raw_steps = wheel_pos - (float)s;
             float step_mod = raw_steps - fm_floorf(raw_steps / (float)L) * (float)L;
             float d_norm = step_mod * step_arc; /* [0, P): 0 = 3 o'clock launch, HALF_PI*R = 6 o'clock reload */
@@ -4345,7 +4345,7 @@ static void draw_marbles(void)
                 }
             }
             if (m->next_ready) {
-                uint8_t nsd = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
+                uint8_t nsd = arp_marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
                 for (sub = 0; sub < nsd && sub < 4u; sub++) {
                     float tl = (1.0f - arp.clock_phase) + (float)sub / (float)nsd;
                     if (tl >= 0.0f && tl <= FLIGHT_LEAD) {
@@ -4856,16 +4856,8 @@ static void sel_render_preview(void)
         pv->age = saved_age;
         plat_unlock(f);
     } else if (patch.osc_algo == OSC_SAMPLER) {
-        osc_sampler_t prev_s;
-        int si;
-        osc_sampler_init(&prev_s, sampler_active_bank());
-        osc_sampler_set_params(&prev_s, patch.sampler_inst,
-                               k[0], k[1], k[2], k[3]);
-        osc_sampler_note_on(&prev_s, 60.0f, 44100.0f);
-        /* Jump into the sustain loop body so EDIT's filtered-wave preview shows the sustaining timbre */
-        prev_s.pos = (float)prev_s.lstart_f;
-        for (si = 0; si < SEL_PREVIEW_N; si++)
-            sel_preview[si] = osc_sampler_process(&prev_s);
+        voice_sampler_preview(sampler_active_bank(), patch.sampler_inst,
+                              k[0], k[1], k[2], k[3], sel_preview, SEL_PREVIEW_N);
     }
     sel_preview_dirty = 0;
     for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
@@ -4941,7 +4933,7 @@ static void draw_sel_sampler(void)
             uint32_t f;
             float mn = 0.0f, mx = 0.0f;
             for (f = f0; f < f1; f += step) {
-                float v = sampler_read_raw(bank, z, f);
+                float v = voice_sampler_read_raw(bank, z, f);
                 if (v < mn) mn = v;
                 if (v > mx) mx = v;
             }
@@ -4952,8 +4944,8 @@ static void draw_sel_sampler(void)
         sampler_ov_zone = z;
     }
 
-    sampler_resolve_points(bank, z, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2], patch.osc_k[3],
-                           (z->flags & SAMPLER_FLAG_ZC_SNAP) ? 1 : 0, &sf, &ls, &le, &xf);
+    voice_sampler_resolve(bank, z, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2], patch.osc_k[3],
+                          (z->flags & SAMPLER_FLAG_ZC_SNAP) ? 1 : 0, &sf, &ls, &le, &xf);
     x_sf = x0 + (int32_t)((float)sf / (float)n * (float)w);
     x_ls = x0 + (int32_t)((float)ls / (float)n * (float)w);
     x_le = x0 + (int32_t)((float)le / (float)n * (float)w);

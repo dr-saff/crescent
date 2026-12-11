@@ -52,6 +52,14 @@ void voice_apply_portamento(const patch_t *p);
 float voice_porta_time_s(float p01);
 void voice_set_filter_type(voice_t v[POLY], uint8_t type);
 void voice_set_sampler_bank(voice_t v[POLY], const uint8_t *bank);
+float voice_sampler_read_raw(const uint8_t *bank, const sampler_zone_t *z, uint32_t frame);
+void voice_sampler_resolve(const uint8_t *bank, const sampler_zone_t *z,
+                           float k_start, float k_lstart, float k_lend, float k_xfade,
+                           int zc_snap, uint32_t *out_start, uint32_t *out_lstart,
+                           uint32_t *out_lend, float *out_xfade);
+void voice_sampler_preview(const uint8_t *bank, uint8_t inst,
+                           float k0, float k1, float k2, float k3,
+                           float *out, int n);
 
 /* Shared ADSR / GATE filter-cutoff modulation formula used by both voice.c and EDIT's live curve. */
 static inline float voice_filter_cutoff_hz(uint8_t env_mode, float base_cutoff, float eff_env_amt,

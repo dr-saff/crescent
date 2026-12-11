@@ -40,3 +40,4 @@ extern const char *const RT_TOPOLOGY_NAMES[N_RT_TOPOLOGY];
 
 /* Held/latched notes compacted and sorted ascending into out[]; returns count (0..ARP_MAX_HELD). */
 int arp_held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD]);
+uint8_t arp_marbles_step_subdiv(float g, uint8_t step_pos, float gates01);

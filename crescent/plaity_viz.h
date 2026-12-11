@@ -1190,149 +1190,188 @@ static void pv_modal(const pv_ctx_t *p)
 }
 
 /* =================================================== 8. PLAITY ADDITIVE === */
-/* Cathedral 3-Tower Facade: 17 acoustically scaled cylindrical metal organ pipes with conical feet,
- * arched labium mouths & bright lower lips, elliptical open rims, and vertical 3D specular highlights. */
+/* Symmetrical Cathedral Spectrum: 19 acoustically scaled cylindrical metal organ pipes (H1 grand
+ * center pipe + 9 symmetrical outer pairs covering H2..H24) whose heights and illumination mirror
+ * Plaits' exact AdditiveEngine::UpdateAmplitudes() spectrum (24 harmonics + 8 K4 ORGAN drawbars). */
+static PV_NOINLINE float pv_add_eval(float center, float slope, float bumps, int n, float *dst)
+{
+    float sum = 0.001f;
+    int i;
+    for (i = 0; i < n; i++) {
+        float order = fm_fabsf((float)i - center) * slope;
+        float g = 1.0f - order;
+        g += fm_fabsf(g);
+        g *= g;
+        g *= 1.0f + pv_sin(FM_TWO_PI * pv_frac(0.25f + order * bumps));
+        g *= g; g *= g;
+        dst[i] = g;
+        sum += g;
+    }
+    return 1.0f / sum;
+}
+
 static void pv_additive(const pv_ctx_t *p)
 {
-    static const struct { uint8_t x, w, h, f; } PIPES[17] = {
-        /* Left tower (3) */
-        { 30,  8, 74, 14}, { 40, 10, 88, 16}, { 50,  8, 74, 14},
-        /* Left flat (4) */
-        { 62,  6, 56, 12}, { 71,  5, 46, 11}, { 79,  5, 46, 11}, { 88,  6, 58, 12},
-        /* Center grand tower (3) */
-        {105, 10, 84, 16}, {120, 12, 100, 18}, {135, 10, 84, 16},
-        /* Right flat (4) */
-        {152,  6, 58, 12}, {161,  5, 46, 11}, {169,  5, 46, 11}, {178,  6, 56, 12},
-        /* Right tower (3) */
-        {190,  8, 74, 14}, {200, 10, 88, 16}, {210,  8, 74, 14}
+    static const uint8_t ORG_H[8] = {0, 1, 2, 3, 5, 7, 9, 11};
+    static const struct { uint8_t dx, pw, f, h0, h1; } RINGS[10] = {
+        { 0, 12, 16,  0,  0}, /* Grand center pipe: H1 */
+        {14, 10, 15,  1,  1}, /* H2 */
+        {26,  8, 14,  2,  2}, /* H3 */
+        {37,  8, 13,  3,  4}, /* H4..H5 */
+        {48,  8, 13,  5,  6}, /* H6..H7 */
+        {58,  6, 12,  7,  9}, /* H8..H10 */
+        {67,  6, 11, 10, 12}, /* H11..H13 */
+        {76,  6, 11, 13, 15}, /* H14..H16 */
+        {85,  6, 10, 16, 19}, /* H17..H20 */
+        {93,  4, 10, 20, 23}, /* H21..H24 */
     };
-    int i, x;
-    int nStops = (int)pv_floor(p->k4 * 3.9f);
-    float hSc = 0.56f + p->k3 * 0.44f, flat = (1.0f - p->k3) * 0.16f;
+    /* Color palette indices: 0=D, 1=YD, 2=YF, 3=GR, 4=Y, 5=L, 6=BG, 7=W_C */
+    static const uint8_t FBOX[4][6] = {
+        { 22, 108, 196, 36, 6, 0}, { 84, 108,  72, 36, 6, 3},
+        {106, 112,  28,  7, 5, 1}, { 16, 103, 209,  5, 6, 3}
+    };
+    static const uint8_t SLINES[13][5] = {
+        { 85, 109,  89, 115, 0}, {155, 109, 151, 115, 0},
+        { 89, 115,  89, 136, 5}, {151, 115, 151, 136, 5},
+        {102, 137,  99, 144, 0}, {138, 137, 141, 144, 0},
+        { 94, 125, 145, 125, 0}, { 91, 131, 148, 131, 1},
+        { 91, 132, 148, 132, 2}, { 98, 137, 142, 137, 3},
+        { 16, 103, 224, 103, 4}, { 18, 105, 222, 105, 0},
+        { 24,  88, 216,  88, 5}
+    };
+    static const uint8_t C_PAL[3][5] = {
+        {0, 1, 4, 4, 7}, /* colWall: D, YD, Y, Y, W_C */
+        {5, 0, 0, 1, 1}, /* colDim:  L, D,  D, YD, YD */
+        {0, 4, 4, 7, 7}, /* colSpec: D, Y,  Y, W_C, W_C */
+    };
+    static const int16_t WC_X[4] = {24, 216, 224, 16};
+    static const int16_t WC_Y[4] = {98, 98, 103, 103};
+    const uint16_t palc[8] = {PV_D, PV_YD, PV_YF, PV_GR, PV_Y, PV_L, PV_BG, PV_W_C};
+    float amp[24], tmp[8];
+    uint32_t org_mask = 0u;
+    float raw_slope = (1.0f - 0.6f * p->k3) * p->k2;
+    float slope = 0.01f + 1.99f * raw_slope * raw_slope * raw_slope;
+    float bumps = 16.0f * p->k3 * p->k3;
+    float margin = (1.0f / slope - 1.0f) / (1.0f + bumps);
+    float peak = 1e-4f, inv, ceil_sc;
+    int i, x, r;
+    int nStops = (int)(p->k4 * 3.9f);
+
     /* 3D architectural organ casework base & terraced console */
-    {
-        static const int16_t WC_X[4] = {24, 216, 224, 16};
-        static const int16_t WC_Y[4] = {98, 98, 103, 103};
-        pv_fillbox(22, 108, 196, 36, PV_BG, PV_D);
-        for (x = 30; x <= 72; x += 10) {
-            pv_box(x, 114, 7, 24, PV_L); pv_line(x + 1, 115, x + 5, 115, PV_D);
-            pv_box(x + 130, 114, 7, 24, PV_L); pv_line(x + 131, 115, x + 135, 115, PV_D);
-        }
-        /* Recessed center console alcove with angled side cheeks */
-        pv_fillbox(84, 108, 72, 36, PV_BG, PV_GR);
-        pv_line(85, 109, 89, 115, PV_D); pv_line(155, 109, 151, 115, PV_D);
-        pv_line(89, 115, 89, 136, PV_L); pv_line(151, 115, 151, 136, PV_L);
-        pv_ell(PV_CX, 115.0f, 11.0f, 5.5f, PV_YF, 1);
-        pv_fillbox(106, 112, 28, 7, PV_L, PV_YD);
-        /* Terraced 3D dual manuals (upper narrower & recessed, lower wider with front vertical lip) */
-        pv_rect(94, 121, 52, 4, PV_W_C);
-        pv_line(94, 125, 145, 125, PV_D);
-        pv_rect(91, 127, 58, 4, PV_Y);
-        pv_line(91, 131, 148, 131, PV_YD);
-        pv_line(91, 132, 148, 132, PV_YF);
-        for (x = 95; x < 146; x += 4) { pv_pset(x + 2, 121, PV_BG); pv_pset(x, 127, PV_BG); }
-        /* Highlight pressed organ manual key on note played */
-        if (p->hit > 0.08f) {
-            int32_t kx = 93 + (((int32_t)pv_irnd(p->note) % 24) * 52) / 24;
-            pv_rect(kx, 127, 4, 4, PV_W_C);
-            pv_rect(kx + 1, 121, 3, 4, p->k4 > 0.30f ? PV_W_C : PV_Y);
-        }
-        /* K4 ORGAN: pull out illuminated organ stop drawknobs on console jambs */
-        for (i = 0; i < 3; i++) {
-            int pulled = (i < nStops);
-            int32_t sy = 119 + i * 4;
-            uint16_t sc = pulled ? PV_W_C : PV_Y;
-            if (pulled) { pv_line(86, sy, 88, sy, PV_YD); pv_line(152, sy, 154, sy, PV_YD); }
-            pv_pset(pulled ? 89 : 87, sy, sc);
-            pv_pset(pulled ? 151 : 152, sy, sc);
-        }
-        /* 3D perspective pedalboard receding into footwell */
-        pv_line(98, 137, 142, 137, PV_GR);
-        pv_line(102, 137, 99, 144, PV_D); pv_line(138, 137, 141, 144, PV_D);
-        for (x = 107; x <= 133; x += 5) pv_line(x, 138, x + (x - 120) / 8, 143, PV_L);
-        /* 3D perspective windchest top deck & bevelled front cornice */
-        pv_fill_poly(WC_X, WC_Y, 4, PV_BG, PV_YD);
-        pv_fillbox(16, 103, 209, 5, PV_BG, PV_GR);
-        pv_line(16, 103, 224, 103, PV_Y);
-        pv_line(18, 105, 222, 105, PV_D);
-        pv_line(24, 88, 216, 88, PV_L);
+    pv_fill_poly(WC_X, WC_Y, 4, PV_BG, PV_YD);
+    for (i = 0; i < 4; i++) {
+        pv_fillbox(FBOX[i][0], FBOX[i][1], FBOX[i][2], FBOX[i][3], palc[FBOX[i][4]], palc[FBOX[i][5]]);
+        if (i == 1) pv_ell(PV_CX, 115.0f, 11.0f, 5.5f, PV_YF, 1);
     }
+    for (x = 30; x <= 72; x += 10) {
+        for (i = 0; i <= 130; i += 130) {
+            pv_box(x + i, 114, 7, 24, PV_L);
+            pv_line(x + i + 1, 115, x + i + 5, 115, PV_D);
+        }
+    }
+    for (i = 0; i < 13; i++)
+        pv_line(SLINES[i][0], SLINES[i][1], SLINES[i][2], SLINES[i][3], palc[SLINES[i][4]]);
+    pv_rect(94, 121, 52, 4, PV_W_C);
+    pv_rect(91, 127, 58, 4, PV_Y);
+    for (x = 95; x < 146; x += 4) { pv_pset(x + 2, 121, PV_BG); pv_pset(x, 127, PV_BG); }
+    if (p->hit > 0.08f) {
+        int32_t kx = 93 + ((((int32_t)(p->note + 0.5f)) % 24) * 52) / 24;
+        pv_rect(kx, 127, 4, 4, PV_W_C);
+        pv_rect(kx + 1, 121, 3, 4, p->k4 > 0.30f ? PV_W_C : PV_Y);
+    }
+    for (i = 0; i < 3; i++) {
+        int pulled = (i < nStops);
+        int32_t sy = 119 + i * 4;
+        uint16_t sc = pulled ? PV_W_C : PV_Y;
+        if (pulled) { pv_line(86, sy, 88, sy, PV_YD); pv_line(152, sy, 154, sy, PV_YD); }
+        pv_pset(pulled ? 89 : 87, sy, sc);
+        pv_pset(pulled ? 151 : 152, sy, sc);
+    }
+    for (x = 107; x <= 133; x += 5) pv_line(x, 138, x + (x - 120) / 8, 143, PV_L);
 
-    for (i = 0; i < 17; i++) {
-        float u = (float)i * (1.0f / 16.0f);
-        int isOrgRank = (i == 1 || i == 4 || i == 8 || i == 12 || i == 15);
-        float orgBoost = isOrgRank ? (p->k4 * 0.45f) : 0.0f;
-        float en = fm_clampf(0.14f + p->k1 * 0.66f * pv_pow(1.0f - fm_fabsf(u - p->k2) + 1e-4f, 1.5f)
-                             + p->hit * 0.42f + orgBoost, 0.0f, 1.0f);
-        int32_t cx = (int32_t)PIPES[i].x;
-        int32_t pw = (int32_t)PIPES[i].w;
-        int32_t hw = pw / 2;
-        int32_t xl = cx - hw, xr = cx + hw, w = xr - xl + 1;
-        int32_t hh = pv_irnd(((float)PIPES[i].h * 0.01f + flat * 0.25f) * 90.0f * hSc);
-        int32_t mouthY = 101 - (int32_t)PIPES[i].f;
-        int32_t topY, toeHalf, mH, lipY;
-        uint16_t colWall = (en > 0.74f) ? PV_W_C : (en > 0.44f ? PV_Y : PV_YD);
-        uint16_t colDim  = (en > 0.50f) ? PV_YD : PV_D;
-        uint16_t colSpec = (en > 0.58f) ? PV_W_C : (en > 0.30f ? PV_Y : PV_YD);
-        if (hh < 22) hh = 22;
+    /* Exact Plaits AdditiveEngine spectrum (24 harmonics + K4 8-harmonic organ drawbars) */
+    inv = pv_add_eval(p->k1 * (23.0f + margin) - 0.5f * margin, slope, bumps, 24, amp);
+    for (i = 0; i < 24; i++) amp[i] *= inv;
+    if (p->k4 > 0.005f) {
+        inv = p->k4 * pv_add_eval(p->k1 * (7.0f + margin) - 0.5f * margin, slope, bumps, 8, tmp);
+        for (i = 0; i < 8; i++) {
+            int h = (int)ORG_H[i];
+            float oa = tmp[i] * inv;
+            amp[h] += oa;
+            if (oa > amp[h] * 0.25f) org_mask |= (1u << h);
+        }
+    }
+    for (i = 0; i < 24; i++) if (amp[i] > peak) peak = amp[i];
+    inv = 1.0f / peak;
+    ceil_sc = fm_clampf(0.62f + peak * 1.1f, 0.62f, 1.0f);
+
+    /* Draw mirrored pipe rings outer-to-inner so grand center pipes sit cleanly in front */
+    for (r = 9; r >= 0; r--) {
+        int32_t dx = (int32_t)RINGS[r].dx;
+        int32_t pw = (int32_t)RINGS[r].pw;
+        int32_t hw = pw >> 1;
+        int32_t foot = (int32_t)RINGS[r].f;
+        int32_t minH = foot + 8, mouthY = 101 - foot, hh, topY, toeHalf, mH, om = 0, lv;
+        int32_t py = 0, pw2 = 0;
+        float max_a = 0.0f, rel, v = 0.0f, en;
+        uint16_t colWall, colDim, colSpec, lipCol, pCol = PV_YD;
+        for (i = (int)RINGS[r].h0; i <= (int)RINGS[r].h1; i++) {
+            if (amp[i] > max_a) max_a = amp[i];
+            if ((org_mask >> i) & 1u) om = 1;
+        }
+        rel = max_a * inv;
+        if (rel > 1e-6f) {
+            fm_bits_t fb;
+            float u;
+            fb.f = rel;
+            u = fm_clampf((6.0206f * (float)(fb.i - 0x3F800000) * (1.0f / 8388608.0f) + 38.0f) * (1.0f / 38.0f), 0.0f, 1.0f);
+            v = u * (0.25f + 0.75f * u) * ceil_sc;
+        }
+        hh = minH + (int32_t)(v * (float)(82 - minH) + 0.5f);
         topY = 101 - hh;
-        if (topY < 8) topY = 8;
-
-        /* 1. Tapered conical foot down to windchest toe */
-        toeHalf = hw / 4;
-        if (toeHalf < 1) toeHalf = 1;
-        pv_line(xl, mouthY, cx - toeHalf, 101, colDim);
-        pv_line(xr, mouthY, cx + toeHalf, 101, colDim);
-        pv_line(cx - toeHalf, 101, cx + toeHalf, 101, PV_GR);
-
-        /* 2. Cylindrical pipe body (pure black interior + walls + 3D specular highlight stripe) */
-        if (w > 2 && mouthY > topY + 1)
-            pv_rect(xl + 1, topY + 1, w - 2, mouthY - topY - 1, PV_BG);
-        pv_line(xl, topY + 1, xl, mouthY, colWall);
-        pv_line(xr, topY + 1, xr, mouthY, colDim);
-        if (w >= 6) {
-            int32_t sx = xl + ((w * 28 + 50) / 100);
-            if (sx < xl + 2) sx = xl + 2;
-            if (mouthY - 5 > topY + 3) {
-                pv_line(sx, topY + 3, sx, mouthY - 5, colSpec);
-                if (w >= 10 && en > 0.55f)
-                    pv_line(sx + 1, topY + 4, sx + 1, mouthY - 6, PV_YD);
-            }
-        } else if (w >= 4 && en > 0.45f && mouthY - 4 > topY + 2) {
-            pv_line(xl + 1, topY + 2, xl + 1, mouthY - 4, colSpec);
-        }
-
-        /* 3. Elliptical open pipe top rim + rising note-triggered acoustic shimmer */
-        pv_line(xl + 1, topY, xr - 1, topY, colWall);
-        if (w >= 7) {
-            int32_t rimH = w >= 8 ? 2 : 1;
-            pv_line(xl + 1, topY + rimH, xr - 1, topY + rimH, colDim);
-            pv_pset(xl, topY + 1, colWall);
-            pv_pset(xr, topY + 1, colWall);
-        }
-        if (p->age < 0.48f && en > 0.50f && topY > 6) {
-            float ph = p->age * (1.0f / 0.48f);
-            int32_t py = topY - 2 - pv_irnd(ph * (5.0f + en * 7.0f));
-            if (py >= 2) {
-                int32_t pw2 = hw + pv_irnd(ph * 2.5f);
-                uint16_t pCol = ph < 0.35f ? PV_W_C : (ph < 0.72f ? PV_Y : PV_YD);
-                pv_line(cx - pw2, py, cx + pw2, py, pCol);
-            }
-        }
-
-        /* 4. Bevelled labium mouth (upper-lip bevel + bright lower lip + active cutaway glow) */
-        mH = (w * 55 + 50) / 100;
-        if (mH < 3) mH = 3;
+        en = fm_clampf(0.08f + v * 0.86f + p->hit * v * 0.25f, 0.0f, 1.0f);
+        lv = (int32_t)(en * 5.2f);
+        if (lv > 4) lv = 4;
+        colWall = palc[C_PAL[0][lv]];
+        colDim  = palc[C_PAL[1][lv]];
+        colSpec = palc[C_PAL[2][lv]];
+        lipCol  = (om && lv >= 2) ? PV_G : (lv >= 3 ? PV_W_C : colWall);
+        toeHalf = hw >> 2;
+        if (!toeHalf) toeHalf = 1;
+        mH = hw + 1;
         if (mH > 6) mH = 6;
-        lipY = mouthY - mH;
-        pv_line(xl + 1, mouthY - 1, cx, lipY, colWall);
-        pv_line(xr - 1, mouthY - 1, cx, lipY, colWall);
-        pv_line(xl + 1, mouthY, xr - 1, mouthY, en > 0.52f ? PV_W_C : colWall);
-        if (en > 0.58f) {
-            pv_pset(cx, mouthY - 1, PV_W_C);
-            if (w >= 8) {
-                pv_pset(cx - 1, mouthY - 1, PV_Y);
-                pv_pset(cx + 1, mouthY - 1, PV_Y);
+        if (p->age < 0.48f && lv >= 3) {
+            float ph = p->age * (1.0f / 0.48f);
+            py = topY - 2 - (int32_t)(ph * (4.0f + en * 5.0f) + 0.5f);
+            pw2 = hw + (int32_t)(ph * 2.5f + 0.5f);
+            pCol = ph < 0.35f ? PV_W_C : (ph < 0.72f ? PV_Y : PV_YD);
+        }
+
+        for (x = (dx ? -1 : 1); x <= 1; x += 2) {
+            int32_t cx = 120 + x * dx;
+            int32_t xl = cx - hw, xr = cx + hw;
+            int32_t sx = xl + (pw >= 8 ? 3 : (pw >= 6 ? 2 : 1));
+            /* 1. Tapered conical foot */
+            pv_line(xl, mouthY, cx - toeHalf, 101, colDim);
+            pv_line(xr, mouthY, cx + toeHalf, 101, colDim);
+            pv_line(cx - toeHalf, 101, cx + toeHalf, 101, lv ? PV_GR : PV_D);
+            /* 2. Cylindrical body + rim + 3D specular highlight */
+            pv_fillbox(xl, topY, pw + 1, mouthY - topY + 1, PV_BG, colWall);
+            pv_line(xr, topY + 1, xr, mouthY, colDim);
+            pv_pset(xl, topY, PV_BG); pv_pset(xr, topY, PV_BG);
+            if ((pw >= 6 || lv >= 2) && mouthY - 5 > topY + 3) {
+                pv_line(sx, topY + 3, sx, mouthY - 5, colSpec);
+                if (pw >= 10 && lv >= 3) pv_line(sx + 1, topY + 4, sx + 1, mouthY - 6, PV_YD);
+            }
+            if (pw >= 6) pv_line(xl + 1, topY + (pw >= 8 ? 2 : 1), xr - 1, topY + (pw >= 8 ? 2 : 1), colDim);
+            if (py >= 15) pv_line(cx - pw2, py, cx + pw2, py, pCol);
+            /* 3. Bevelled labium mouth + mint highlight on ORGAN drawbars */
+            pv_line(xl + 1, mouthY - 1, cx, mouthY - mH, colWall);
+            pv_line(xr - 1, mouthY - 1, cx, mouthY - mH, colWall);
+            if (lipCol != colWall) pv_line(xl + 1, mouthY, xr - 1, mouthY, lipCol);
+            if (lv >= 3) {
+                pv_pset(cx, mouthY - 1, om ? PV_G : PV_W_C);
+                if (pw >= 8) { pv_pset(cx - 1, mouthY - 1, PV_Y); pv_pset(cx + 1, mouthY - 1, PV_Y); }
             }
         }
     }
