@@ -40,7 +40,8 @@ Full second stereo FX slot running after `FX` (FX1; routing configurable via `GL
   `SWARM`, `TERRAIN`, `VA VCF`, `VIRT AN`, `WAVSHP`, `WAVTBL`. Each engine shows engine-specific parameter names, real
   musical units, named `K4` aux controls, and bespoke live visuals (toggleable via `GLO → VISUALS` `LIVE`/`WAVE`).
   `SPEECH` shows the spoken word as a live subtitle (`NUM` numbered `0/10`..`10/10`), `SIX-OP 1/2/3` show DX7 patch
-  names over 16 star constellations, and `CHIPTUNE` auto-clocks its internal 1/32 arp to the master BPM.
+  names over 16 star constellations, `VIRT AN` `K3` `DETUNE` includes symmetric sub-semitone stops (`±5c`, `±12c`,
+  `±25c`, `±50c`) around `UNI`, and `CHIPTUNE` auto-clocks its internal 1/32 arp to the master BPM.
 - **`RINGY`:** Physical-modeling resonator synth powered by Mutable Instruments Rings (`ALGORITHM` or `SELECT` picks
   `MODAL`, `SYMPATH`, `STRING`, or `FM VOICE`; `K1`–`K4` control Structure/Chord/Ratio, Brightness, Damping, and
   Position/Feedback; automatically capped to 3 voices to preserve DSP headroom). In `SYMPATH` and `STRING` modes, `DAMP`

@@ -16,10 +16,27 @@
 #ifndef V_MINSIZE
 #define V_MINSIZE
 #endif
-static V_NOINLINE float v_exp2f(float x) { return fm_exp2f(x); }
-static V_NOINLINE float v_log2f(float x) { return fm_log2f(x); }
-#define fm_exp2f v_exp2f
-#define fm_log2f v_log2f
+V_NOINLINE float cr_exp2f(float x) { return fm_exp2f(x); }
+V_NOINLINE float cr_log2f(float x) { return fm_log2f(x); }
+#define fm_exp2f cr_exp2f
+#define fm_log2f cr_log2f
+
+V_NOINLINE float mod_at(const mod_t *m, uint8_t dest)
+{
+    float s = 0.0f;
+    int i;
+    for (i = 0; i < MOD_SOURCES; i++)
+        if (m->dest[i] == dest) s += m->v[i];
+    return s;
+}
+
+V_MINSIZE int mod_targets(const mod_t *m, uint8_t dest)
+{
+    int i;
+    for (i = 0; i < MOD_SOURCES; i++)
+        if (m->dest[i] == dest) return 1;
+    return 0;
+}
 
 uint32_t voice_attacks;
 static uint8_t cur_poly_cap = POLY;

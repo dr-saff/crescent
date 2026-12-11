@@ -176,3 +176,33 @@ expect dirty 0
 reboot
 wait 2500
 expect sel_viz 1
+# Plaity Virtual Analog K3 DETUNE: symmetric sub-semitone stops (±5c, ±12c, ±25c, ±50c) around UNI
+tap SEL
+midi B0 14 00
+midi B0 17 40
+wait 50
+turn K3 1
+expect va_detune_cents 5
+turn K3 1
+expect va_detune_cents 12
+turn K3 1
+expect va_detune_cents 25
+turn K3 1
+expect va_detune_cents 50
+turn K3 1
+expect va_detune_cents 111
+turn K3 -1
+expect va_detune_cents 50
+turn K3 -4
+expect va_detune_cents 0
+turn K3 -1
+expect va_detune_cents -5
+turn K3 -1
+expect va_detune_cents -12
+turn K3 -1
+expect va_detune_cents -25
+turn K3 -1
+expect va_detune_cents -50
+turn K3 -1
+expect va_detune_cents -111
+

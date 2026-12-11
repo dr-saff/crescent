@@ -34,6 +34,8 @@ static __attribute__((noinline)) float app_clamp01(float x)
 #define fm_clampf(x, lo, hi) \
     ((__builtin_constant_p(lo) && __builtin_constant_p(hi) && (lo) == 0.0f && (hi) == 1.0f) \
         ? app_clamp01(x) : app_clampf((x), (lo), (hi)))
+#define fm_exp2f cr_exp2f
+#define fm_log2f cr_log2f
 static __attribute__((noinline)) int32_t clampi(int32_t v, int32_t lo, int32_t hi);
 
 /* ------------------------------------------------------------------- patch --- */
@@ -1612,6 +1614,40 @@ static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
     return SEL_K_LABELS[algo][col];
 }
 
+/* Plaity Virtual Analog K3 DETUNE: symmetric sub-semitone detune stops around noon
+ * (±5c, ±12c, ±25c, ±50c — matching FX pitch detune), solved from VirtualAnalogEngine's
+ * Squash(Squash(x)) interval curve so existing presets & MIDI CCs stay 100% compatible. */
+static __attribute__((noinline)) float step_va_detune(float cur, int32_t e)
+{
+    static const float OFF[5] = {0.0f, 0.016435f, 0.020832f, 0.025564f, 0.031251f};
+    int32_t dir = e > 0 ? 1 : -1;
+    int32_t n = e > 0 ? e : -e;
+    int32_t i;
+    float v = fm_clampf(cur, 0.0f, 1.0f);
+    for (i = 0; i < n; i++) {
+        float d = v - 0.5f;
+        float ad = fm_fabsf(d);
+        if (ad < 0.036f) {
+            int best = 0, sgn = d < 0.0f ? -1 : 1, j, idx;
+            float bd = 1.0f;
+            for (j = 0; j < 5; j++) {
+                float err = fm_fabsf(ad - OFF[j]);
+                if (err < bd) { bd = err; best = j; }
+            }
+            idx = (best == 0 ? 0 : sgn * best) + dir;
+            if (idx >= -4 && idx <= 4)
+                v = 0.5f + (idx < 0 ? -OFF[-idx] : OFF[idx]);
+            else
+                v = idx > 4 ? 0.54f : 0.46f;
+        } else {
+            v = step01(v, dir, 0.02f);
+            if (fm_fabsf(v - 0.5f) < 0.036f)
+                v = dir > 0 ? (0.5f - OFF[4]) : (0.5f + OFF[4]);
+        }
+    }
+    return v;
+}
+
 static int input_sel(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
@@ -1676,10 +1712,14 @@ static int input_sel(uint32_t k, int32_t e)
         return 1;
     }
     if (k >= EN_K1 && k <= EN_K4) {
-        float step = 0.02f;
-        if (patch.osc_algo == OSC_SAMPLER)
-            step = (k == EN_K2 || k == EN_K3) ? 0.005f : 0.01f; /* fine loop-point control (0.5% on L.START/L.END) */
-        patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
+        if (patch.osc_algo == OSC_PLAITS_VIRTUAL_ANALOG && k == EN_K3) {
+            patch.osc_k[2] = step_va_detune(patch.osc_k[2], e);
+        } else {
+            float step = 0.02f;
+            if (patch.osc_algo == OSC_SAMPLER)
+                step = (k == EN_K2 || k == EN_K3) ? 0.005f : 0.01f; /* fine loop-point control (0.5% on L.START/L.END) */
+            patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
+        }
         if (k == EN_K4) patch.osc_aux_mix = patch.osc_k[3];
         voice_apply_osc_k(voices, &patch);
         touch_param(sel_k_label(patch.osc_algo, patch.rings_model, (int32_t)(k - EN_K1)));
@@ -2825,8 +2865,10 @@ static __attribute__((noinline)) void mod_dot(int32_t col, float value01) { mod_
 /* the LFO adds lfo_last (its depth in) to the knob in that slot; 1: it modulates that destination now */
 static __attribute__((noinline)) int lfo_mods(uint8_t dest)
 {
-    return (mod_last.dest[0] == dest && fm_fabsf(mod_last.v[0]) > 1e-4f) ||
-           (mod_last.dest[1] == dest && fm_fabsf(mod_last.v[1]) > 1e-4f);
+    int i;
+    for (i = 0; i < MOD_SOURCES; i++)
+        if (mod_last.dest[i] == dest && fm_fabsf(mod_last.v[i]) > 1e-4f) return 1;
+    return 0;
 }
 static __attribute__((noinline)) float mod_now(uint8_t dest) { return mod_at(&mod_last, dest); } /* both sources' sum there */
 static __attribute__((noinline)) void mod_dot_s(int32_t col, uint8_t dest, float base, float scale)
@@ -4978,11 +5020,23 @@ static void fmt_ratio_x(char *t, float r)
     str_append(t, "x");
 }
 
+static __attribute__((noinline)) void fmt_st_ex(char *t, float st, const char *zero_str, const char *uc, const char *ust)
+{
+    int32_t cents = (int32_t)(st * 100.0f + (st >= 0.0f ? 0.5f : -0.5f));
+    if (cents == 0 && zero_str) { str_copy(t, zero_str, 12); return; }
+    if (cents > -100 && cents < 100) {
+        sel_pfx_int(t, cents > 0 ? "+" : 0, cents, uc);
+        return;
+    }
+    {
+        int32_t s = (int32_t)(st >= 0.0f ? st + 0.5f : st - 0.5f);
+        sel_pfx_int(t, s > 0 ? "+" : 0, s, ust);
+    }
+}
+
 static void fmt_st_signed(char *t, float st, const char *zero_str)
 {
-    int32_t s = (int32_t)(st >= 0.0f ? st + 0.5f : st - 0.5f);
-    if (s == 0 && zero_str) { str_copy(t, zero_str, 12); return; }
-    sel_pfx_int(t, s > 0 ? "+" : 0, s, "st");
+    fmt_st_ex(t, st, zero_str, "c", "st");
 }
 
 static float plaits_va_detune_st(float k)
@@ -6205,7 +6259,7 @@ static int8_t  fx_slot_pitch(int slot)  { return slot ? patch.fx2_pitch : patch.
 static __attribute__((noinline)) uint8_t fx_slot_freeze(int slot)
 {
     uint8_t d = slot ? LFODEST_FX2_FRZ : LFODEST_FX1_FRZ;
-    if (mod_last.dest[0] == d || mod_last.dest[1] == d)
+    if (mod_targets(&mod_last, d))
         return (uint8_t)(mod_at(&mod_last, d) >= 0.0f);
     return slot ? patch.fx2_freeze : patch.fx_freeze;
 }
@@ -6306,20 +6360,7 @@ static void draw_cloud_knobs(int slot)
 }
 static void fmt_pitch_st_f(char *t, float st)
 {
-    int32_t cents = (int32_t)(st * 100.0f + (st >= 0.0f ? 0.5f : -0.5f));
-    if (cents == 0) { str_set(t, "0 ST"); return; }
-    if (cents > -100 && cents < 100) {
-        if (cents > 0) { t[0] = '+'; itoa_dec(cents, t + 1); }
-        else itoa_dec(cents, t);
-        str_append(t, " C");
-        return;
-    }
-    {
-        int32_t si = (int32_t)(st + (st >= 0.0f ? 0.5f : -0.5f));
-        if (si > 0) { t[0] = '+'; itoa_dec(si, t + 1); }
-        else itoa_dec(si, t);
-        str_append(t, " ST");
-    }
+    fmt_st_ex(t, st, "0 ST", " C", " ST");
 }
 static void draw_cloudy_tex_knob(int32_t col, float tex)
 {
@@ -8966,6 +9007,10 @@ int app_expect(const char *what, int *got)
         int i; *got = 0;
         for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
     }
+    else if (!strcmp(what, "va_detune_cents")) {
+        float st = plaits_va_detune_st(patch.osc_k[2]);
+        *got = (int)(st * 100.0f + (st >= 0.0f ? 0.5f : -0.5f));
+    }
     else if (!strncmp(what, "turns", 5)) *got = ui_turns[atoi(what + 5) % NE];
     else return 0;
     return 1;
@@ -8973,3 +9018,5 @@ int app_expect(const char *what, int *got)
 }
 #endif
 #undef fm_clampf
+#undef fm_exp2f
+#undef fm_log2f

@@ -16,10 +16,8 @@
 #ifndef FX_MINSIZE
 #define FX_MINSIZE
 #endif
-static FX_NOINLINE float fx_exp2f(float x) { return fm_exp2f(x); }
-static FX_NOINLINE float fx_log2f(float x) { return fm_log2f(x); }
-#define fm_exp2f fx_exp2f
-#define fm_log2f fx_log2f
+#define fm_exp2f cr_exp2f
+#define fm_log2f cr_log2f
 
 static FX_NOINLINE FX_MINSIZE void fx_slot_init(fx_slot_t *s)
 {

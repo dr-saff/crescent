@@ -235,16 +235,18 @@ typedef struct {
     float dr_depth;            /* K4 DEPTH (its SPREAD too, as the LFO's MARBLES) */
 } arp_t;
 
-/* A sample's modulation: up to two sources (the LFO, the DRONE's modulator), each with its destination
- * (LFODEST_*) and its value, depth in; voice.c and the FX add the sum of those aimed at a knob */
+/* Central modulation bus: all modulators (LFO, DRONE, and future mod lanes/sequencers) target the single
+ * shared LFODEST_* table (N_LFODEST = 43, ordered by LFODEST_ORDER). voice.c, fx.c, arp.c, seq.c, and UI
+ * read mod_at() uniformly; adding another modulator only increments MOD_SOURCES. */
+#define MOD_SOURCES 2
 typedef struct {
-    uint8_t dest[2];
-    float v[2];
+    uint8_t dest[MOD_SOURCES];
+    float v[MOD_SOURCES];
 } mod_t;
-static inline float mod_at(const mod_t *m, uint8_t dest)
-{
-    return (m->dest[0] == dest ? m->v[0] : 0.0f) + (m->dest[1] == dest ? m->v[1] : 0.0f);
-}
+float mod_at(const mod_t *m, uint8_t dest);
+int   mod_targets(const mod_t *m, uint8_t dest);
+float cr_exp2f(float x);
+float cr_log2f(float x);
 
 /* ------------------------------------------------------------------------- fx --- */
 /* Two full generic stereo FX slots in series: slot[0] = FX (FX1), slot[1] = HOME (FX2).

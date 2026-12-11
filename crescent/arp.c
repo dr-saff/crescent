@@ -9,10 +9,8 @@
 #else
 #define ARP_NOINLINE
 #endif
-static ARP_NOINLINE float arp_exp2f(float x) { return fm_exp2f(x); }
-static ARP_NOINLINE float arp_log2f(float x) { return fm_log2f(x); }
-#define fm_exp2f arp_exp2f
-#define fm_log2f arp_log2f
+#define fm_exp2f cr_exp2f
+#define fm_log2f cr_log2f
 
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(minsize)

@@ -22,6 +22,7 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 2. **Save / Patch Backward Compatibility (`SAVE` & `CRP2` Presets):**
    - Existing `patch_t` fields (`crescent/state.h`) and `arp_saved_t` fields (`crescent/app.c`) are stored in forward-compatible delta-TLV format (`crescent/preset.h`, `CRP2` append-only 512 B log).
    - **Never reorder, resize, or change the meaning of existing TLV tags or enum values** (new `FX_*` algorithms MUST be appended after `FX_NONE` and before `N_FX`, positioned in the UI via `FX_ORDER[N_FX]`).
+   - **Central Modulation Bus (`LFODEST_*` / `MOD_SOURCES`):** All modulators (`LFO`, `DRONE`, and any upcoming sequencer/mod lane) MUST share the single `LFODEST_*` enum (`N_LFODEST`), alphabetical `LFODEST_ORDER` (`NONE` pinned at top), `draw_lfodest_list()`, and `mod_t` (`MOD_SOURCES`, `mod_at()`, `mod_targets()`). To add a new modulator source, increment `MOD_SOURCES` in `crescent/state.h` and populate its `dest[i]` / `v[i]` slot.
 3. **Documentation & Tests:**
    - Update `crescent/docs/MANUAL.md` (and `crescent/docs/MIDI.md` if MIDI CCs change) for every user-facing feature.
    - Add or extend host test scripts under `crescent/tests/*.txt` (all 26+ tests must pass).
@@ -70,6 +71,7 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 14. **`[DONE]` Polyphonic Animation Slowdown Fix** — converted `OSC_RINGS` SEL phase/decay, `RAINTREE` spring sub-stepping + excitation decay, and `EDIT` FFT falloff to wall-clock `dt_s`, raised visualizer `dt` clamps to `0.25s`, and stopped `sel_preview` from spinning full-screen redraws when polyphonic voices are busy in Live mode.
 15. **`[DONE]` Filter `5 Hz` Floor & Subtle V/Oct Filter Envelope Amount** — lowered filter cutoff floor to `5 Hz` across `lib/filter_multi.h`, `voice.c`, `app.c`, and MIDI CC 74; switched positive ADSR filter envelope sweep to exponential V/Oct (`11.5` octaves); added `step_bipolar_fine_zero()` (`0.5%` <6%, `1%` 6–16%, `2%` above) with fractional `.5%` dial readout.
 16. **`[DONE]` Reverb `0%` Send Visual Freeze Bugfix** — replaced wall-clock `now_ms` inside `draw_fx_reverb()` with accumulated `rev_t[slot]` that only advances when `mix > 0%` and audio is live, and gated both `FX1`/`FX2` Reverb animation checks on `fx_slot_mix_eff(slot) > 0.001f`.
+17. **`[DONE]` Plaity Virtual Analog Sub-Semitone Detune & Centralized Modulation Bus (`MOD_SOURCES`)** — added symmetric `±5c`, `±12c`, `±25c`, `±50c` stops around `UNI` on `PLAITY VIRT AN` `K3 DETUNE` (`step_va_detune` + unified cent/semitone formatter `fmt_st_ex`, zero preset/MIDI breakage); parameterized `mod_t` with `MOD_SOURCES` and shared `mod_at()` / `mod_targets()` over the single `LFODEST_*` / `LFODEST_ORDER` target list so `LFO`, `DRONE`, and any upcoming sequencer/modulator share the exact same 43 destinations.
 
 ---
 
