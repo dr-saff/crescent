@@ -76,3 +76,12 @@ expect_sysex F0 7D 43 52 4E 05 00 00 F7
 sysex F0 7D 43 52 0C 06 00 00 F7
 wait 20
 expect_sysex F0 7D 43 52 4C 06 00 00 03 00 00 01 3C F7
+
+# 8. Verify CAP_RESTORE_CTX preserves latched arp held_notes when seq_running=0
+# Enable TURING arp (CC 102 = 2), then restore ctx with flags=0x10 (HOLD_CHORD, seq_running=0) and held=[44, 50, 53]
+midi USB B0 66 02
+wait 20
+sysex F0 7D 43 52 0D 07 00 01 00 00 00 00 05 00 00 00 10 00 10 00 00 00 00 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 2C 32 00 35 F7
+wait 30
+expect_sysex F0 7D 43 52 4D 07 00 00 F7
+expect arp_held_n 3

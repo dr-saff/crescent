@@ -247,9 +247,17 @@ static int perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32
         cap_put_u32(rep + pos, dr_rng); pos += 4u;
         cap_put_u32(rep + pos, fx.slot[0].grain_rng); pos += 4u;
 
-        hn = arp.held_n > 16u ? 16u : arp.held_n;
-        rep[pos++] = hn;
-        for (i = 0; i < hn; i++) rep[pos++] = (uint8_t)arp.held[i];
+        {
+            uint32_t hn_pos = pos++;
+            hn = 0u;
+            for (i = 0; i < ARP_MAX_HELD && hn < 16u; i++) {
+                if (arp.held[i] != NOTE_NONE) {
+                    rep[pos++] = (uint8_t)arp.held[i];
+                    hn++;
+                }
+            }
+            rep[hn_pos] = hn;
+        }
 
         sx_reply(cmd, seq_n, rep, pos);
         return 1;
@@ -312,9 +320,17 @@ static int perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32
         if (cap_get_u32(req + 34u)) lfo_mb_rng = cap_get_u32(req + 34u);
         if (cap_get_u32(req + 38u)) dr_rng = cap_get_u32(req + 38u);
         if (cap_get_u32(req + 42u)) fx.slot[0].grain_rng = cap_get_u32(req + 42u);
-        arp_held_set(&arp, voices, hnotes, hn);
         seq.recording = (uint8_t)((flags & 0x08u) != 0u);
         seq_play(&seq, &arp, voices, (flags & 0x04u) ? 1 : 0);
+        if (!(flags & 0x04u)) {
+            arp_held_set(&arp, voices, hnotes, hn);
+            if (seq.hold_mode == HOLD_CHORD) {
+                uint32_t j = 0u;
+                for (i = 0; i < ARP_MAX_HELD; i++) seq.chord_notes[i] = NOTE_NONE;
+                for (i = 0; i < hn && j < ARP_MAX_HELD; i++)
+                    if (hnotes[i] != NOTE_NONE) seq.chord_notes[j++] = hnotes[i];
+            }
+        }
         boot_splash_until = 0u;
         plat_unlock(f);
 
