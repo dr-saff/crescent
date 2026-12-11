@@ -49,7 +49,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
 
 - **`main` (stable):** Bug fixes, small incremental features, docs, and numbered releases (`vX.Y.Z`). Numbered releases are cut **only from `main`** (`sh tools/publish_site.sh crescent X.Y.Z`), updating `/`, `/manual/`, `/emu/`, `/presets/`, `/sampler/`, and `/install/` (defaulting to `X.Y.Z`) while **preserving** `dev`'s `crescent-latest-unstable.fwsc` and `/emu-dev/`. Do **not** run `publish_site.sh crescent unstable` from `main` (that belongs to `dev`).
 - **`dev` (unstable / experimental):** Brand-new full features under active development (new oscillators, FX, sequencers). Push to `origin/dev` and publish via `sh tools/publish_site.sh crescent unstable` (then `rm -rf crescent/web`), updating `firmware/crescent-latest-unstable.fwsc`, `/install-dev/` (defaults to `latest (unstable)`), and `/emu-dev/` while **preserving** the public stable site and `/install/` default.
-- **Promotion rule:** Merging `main` into `dev` is always fine; **never merge `dev` into `main`** unless the user explicitly asks to graduate a feature to stable. Never cut a numbered release tag or GitHub Release unless explicitly requested.
+- **Promotion rule:** Always **rebase `dev` on top of `origin/main`** (`git fetch origin && git rebase origin/main` + `git push --force-with-lease origin dev`); **never merge `dev` into `main`** unless the user explicitly asks to graduate a feature to stable. Never cut a numbered release tag or GitHub Release unless explicitly requested.
 - Full details & multi-agent coordination rules: **`docs/BRANCHING.md`**.
 
 ## Status (2026-12-10 — `v1.1.0`)
