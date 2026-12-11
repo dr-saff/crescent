@@ -19,7 +19,7 @@ Crescent (`dr-saff/crescent`) uses a **two-branch, dual-channel model** so stabl
 2. **Never merge `dev` into `main` on your own.**
    - Features on `dev` stay on `dev` until the user explicitly decides they are ready to graduate to stable — even if one or more numbered stable releases (`v1.1.1`, `v1.2.0`, …) are cut from `main` in the meantime.
    - When a single feature is ready to graduate while other experimental work remains on `dev`, promote **only that feature** to `main` (e.g. via `git cherry-pick` or a scoped patch/PR), not the entire `dev` branch.
-3. **Merging `main` into `dev` is always safe and encouraged** (`git checkout dev && git merge main`) so `dev` stays up to date with bug fixes and releases from `main`.
+3. **Always rebase `dev` on top of `origin/main` (never merge `main` into `dev`)** (`git fetch origin && git checkout dev && git rebase origin/main`, then `git push --force-with-lease origin dev`) so `dev` stays a clean linear commit stack on top of `main`.
 4. **Never cut a numbered release (`vX.Y.Z`) unless explicitly asked**, and **only cut numbered releases from `main`** (never from `dev`).
 5. **Do not overwrite `dev`'s `/install-dev/` build from `main`.**
    - When pushing small fixes to `main` between numbered releases, just `git push origin main` — do **not** run `publish_site.sh crescent unstable` from `main`, or you would replace `dev`'s experimental `latest (unstable)` firmware with `main`!
@@ -33,6 +33,9 @@ Crescent (`dr-saff/crescent`) uses a **two-branch, dual-channel model** so stabl
 ### Publishing a Dev / Unstable Build (from `dev`)
 ```bash
 git checkout dev
+git fetch origin
+git rebase origin/main
+
 # 1. Run all host tests + verify FM-1 build
 python3 tools/build.py crescent --host
 mkdir -p /tmp/crescent_test_out
@@ -40,8 +43,8 @@ for t in crescent/tests/*.txt; do
   crescent/build/host/crescent_host "$t" /tmp/crescent_test_out || exit 1
 done
 
-# 2. Push dev and publish the dev channel
-git push origin dev
+# 2. Push rebased dev and publish the dev channel
+git push --force-with-lease origin dev
 sh tools/publish_site.sh crescent unstable
 rm -rf crescent/web
 ```
@@ -81,7 +84,7 @@ What this updates on `gh-pages`:
 ## 3. Parallel / Multi-Agent Coordination
 
 - **Agent A (Maintenance / Small Features on `main`):** Commits bug fixes and small incremental features directly to `main`, verifies all 26+ host tests and FM-1 build (`<= 581,564 B` Flash, `<= 475,136 B` SRAM), and pushes `origin/main`. Cuts numbered releases from `main` when the user asks.
-- **Agent B (Major New Features on `dev`):** Checks out `dev`, builds and debugs new oscillators / FX / sequencers on `dev`, verifies host tests and FM-1 build, pushes `origin/dev`, and deploys to `install-dev/` + `emu-dev/` via `sh tools/publish_site.sh crescent unstable`. Periodically runs `git merge origin/main` on `dev` to absorb stable fixes.
+- **Agent B (Major New Features on `dev`):** Checks out `dev`, builds and debugs new oscillators / FX / sequencers on `dev`, always rebases `dev` onto `origin/main` (`git fetch origin && git rebase origin/main`), verifies host tests and FM-1 build, pushes `origin/dev` (`--force-with-lease`), and deploys to `install-dev/` + `emu-dev/` via `sh tools/publish_site.sh crescent unstable`.
 - **Shared invariants across both branches:**
   - Never edit `third_party/vendor/mutable-instruments/` or `bsp/`.
   - Never reorder or reuse existing TLV tags (`crescent/preset.h`) or enum values (`crescent/state.h`). Reserve new TLV tags carefully if both branches add persisted settings!
