@@ -147,8 +147,16 @@ typedef struct {
 
 /* ------------------------------------------------------------------ sequencer --- */
 #define STEP_NOTES 12          /* a step holds up to a 12-note chord: the arp's input, as keys held would be */
+#define PLOCK_PER_STEP 6       /* up to 6 simultaneous absolute parameter locks per step */
+#define PLOCK_VAL_MAX  200u    /* 0..200 -> normalized 0.000..1.000 (0.5% knob precision) */
 typedef struct {
-    int8_t notes[STEP_NOTES];  /* NOTE_NONE: unused slots; all NOTE_NONE: an empty step */
+    uint8_t dest;              /* LFODEST_* (LFODEST_NONE = unused slot) */
+    uint8_t val;               /* 0..PLOCK_VAL_MAX (normalized absolute knob position) */
+} plock_t;
+typedef struct {
+    int8_t notes[STEP_NOTES];  /* NOTE_NONE: unused slots; all NOTE_NONE: no note trig */
+    plock_t locks[PLOCK_PER_STEP]; /* independent per-step absolute parameter locks */
+    uint8_t prob;              /* 0..100 % trig probability (100 = always fires) */
 } step_t;
 /* STEP's K2 RATE: how long each step lasts, in quarter notes (seq.c SEQ_RATE_QN): 1/16 .. 8 bars */
 enum { SEQRATE_16, SEQRATE_8, SEQRATE_4, SEQRATE_2, SEQRATE_1BAR, SEQRATE_2BAR, SEQRATE_4BAR, SEQRATE_8BAR, N_SEQRATE };
@@ -170,6 +178,11 @@ typedef struct {
     uint8_t recording;         /* STEP: REC toggled on (REC LED bright red; keys edit target step) */
     int8_t playing[STEP_NOTES]; /* STEP: the notes sounding from the playhead's step (NOTE_NONE: none) */
     uint8_t rate;              /* STEP: SEQRATE_*, each step's length */
+    uint8_t lock_dest;         /* STEP K3: selected LFODEST_* for viewing/editing locks */
+    uint8_t active_n;          /* STEP: number of currently latched active P-Locks (0..PLOCK_PER_STEP) */
+    uint8_t step_fired;        /* STEP: 1 when playhead fired a step on the latest tick (for sub-block split) */
+    uint32_t rng;              /* STEP: xorshift32 RNG for per-step trig probability */
+    plock_t active_locks[PLOCK_PER_STEP]; /* STEP: currently active latched absolute P-Locks */
     float clock_phase;         /* 0..1 of one step, sample-accurate (seq.c) */
     step_t steps[NSTEPS];
 } seq_t;

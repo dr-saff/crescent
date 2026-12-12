@@ -179,7 +179,7 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
  * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
  * visualizations). */
 enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_PLAITY, LIST_SAMPLE, LIST_ENVMODE, LIST_FILTER,
-       LIST_LFOSHAPE, LIST_FX, LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST };
+       LIST_LFOSHAPE, LIST_FX, LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST, LIST_SEQDEST };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
 static uint32_t rt_grow_t0; /* RAINTREE: plat_ms() when the tree shown started growing; 0: not yet (rt_reveal_update) */
@@ -963,10 +963,7 @@ static int input_preset(uint32_t k, int32_t e)
                 app_say("EMPTY", "SLOT");
             }
         } else if (pb_valid) {
-            patch_t np = pb_patch;
-            preset_copy_globals(&np, &patch);
-            preset_apply_state(&np, &pb_arp, pb_slot, pb_name);
-            qr_capture_cur();
+            pb_revert();
             app_say("REVERTED", "");
         }
     } else if (k == EN_K3) {
@@ -1092,6 +1089,7 @@ static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
     uint32_t f = plat_lock();
     seq_key_event(&seq, &arp, voices, note, on, cur_keys, screen == SCR_SEQ, now_ms);
     plat_unlock(f);
+    if (on && seq.mode == SEQ_STEP && seq.recording) patch_dirty = 1u;
 }
 
 /* GLO CLOCK's SYNC: the tempo from the pulses on the TRS jack (plat_trs_clock), measured over the last ~3 s of them
@@ -1473,8 +1471,17 @@ static void midi_in(uint32_t now_ms)
     }
 }
 
+static void itoa_dec(int32_t v, char *out);
+static void str_set(char *dst, const char *src);
+static void str_append(char *dst, const char *src);
+static void str_copy(char *d, const char *s, int n);
+static void fmt_hz_short(char *t, float hz);
+static int filter_has_bipolar_reso(uint8_t ft);
+#include "plock.h"
+
 /* per-screen encoder handling: each returns nonzero if it changed something worth a SAVE */
-/* PRESET picks the sequencer (KEYS/STEP). KEYS: K4 chord hold. STEP: SELECT = LENGTH, K1 = STEP cursor, K2 = RATE. */
+/* PRESET picks the sequencer (KEYS/STEP). KEYS: K4 chord hold. STEP: SELECT = LENGTH, ALGORITHM = PROB,
+ * K1 = STEP cursor, K2 = RATE, K3 = DEST (P-Lock target), K4 = LOCK (absolute P-Lock value, CCW past 0 = OFF). */
 static int input_seq(uint32_t k, int32_t e)
 {
     if (!e) return 0;
@@ -1487,6 +1494,7 @@ static int input_seq(uint32_t k, int32_t e)
                 seq_play(&seq, &arp, voices, 0);
             seq_set_mode(&seq, next);
             plat_unlock(f);
+            return 1;
         }
     } else if (seq.mode == SEQ_STEP) {
         if (k == EN_SELECT) {
@@ -1494,15 +1502,52 @@ static int input_seq(uint32_t k, int32_t e)
             seq_set_length(&seq, (uint8_t)clampi(seq.length + e, 2, NSTEPS));
             plat_unlock(f);
             touch_param("LENGTH");
+            return 1;
+        } else if (k == EN_ALGO) {
+            uint8_t tgt = seq_target_step(&seq);
+            int p = (int)seq.steps[tgt].prob;
+            int np = clampi(((p + 2) / 5) * 5 + (int)e * 5, 0, 100);
+            uint32_t f = plat_lock();
+            seq.steps[tgt].prob = (uint8_t)np;
+            plat_unlock(f);
+            touch_param("PROB");
+            return 1;
         } else if (k == EN_K1) {
             uint32_t f = plat_lock();
             seq_set_edit_step(&seq, (int)e);
             seq_hold_step(&seq, &arp, voices, plat_ms());
+            if (!seq.running) seq_latch_step_locks(&seq, seq.edit_step);
             plat_unlock(f);
             touch_param("STEP");
         } else if (k == EN_K2) {
             seq.rate = (uint8_t)clampi(seq.rate + e, 0, N_SEQRATE - 1);
             touch_param("RATE");
+            return 1;
+        } else if (k == EN_K3) {
+            int32_t d = list_step_delta("DESTINATION", LIST_SEQDEST, e);
+            if (d) seq.lock_dest = step_ordered(LFODEST_ORDER, N_LFODEST, seq.lock_dest, d);
+        } else if (k == EN_K4) {
+            uint8_t dest = seq.lock_dest;
+            uint8_t tgt = seq_target_step(&seq);
+            if (dest != LFODEST_NONE && dest < N_LFODEST) {
+                step_t *st = &seq.steps[tgt];
+                int idx = step_lock_find(st, dest);
+                int cur = idx >= 0 ? (int)st->locks[idx].val : -1;
+                int nv = plock_step_val(dest, cur, e);
+                int full = 0;
+                uint32_t f = plat_lock();
+                if (nv < 0) {
+                    step_lock_clear(st, dest);
+                } else if (!step_lock_set(st, dest, (uint8_t)nv)) {
+                    full = 1;
+                }
+                if (!seq.running || tgt == seq.playhead)
+                    seq_latch_step_locks(&seq, tgt);
+                plat_unlock(f);
+                if (full) app_say("LOCKS FULL", "MAX 6");
+                touch_param("LOCK");
+                return full ? 0 : 1;
+            }
         }
     } else if ((k == EN_K4 || k == EN_SELECT) && e) {
         uint8_t next = (uint8_t)clampi((int32_t)seq.hold_mode + e, 0, N_HOLDMODE - 1);
@@ -2370,6 +2415,15 @@ static void input(void)
                     patch.fx2_freeze = (uint8_t)(!patch.fx2_freeze);
                     app_say((patch.fx2_algo == FX_DRYAD || patch.fx2_algo == FX_TRYAD) ? "FX2 CYC" : "FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
                     ui_redraw = 1;
+                } else if (screen == SCR_SEQ && seq.mode == SEQ_STEP) {
+                    uint8_t tgt = seq_target_step(&seq);
+                    uint32_t f = plat_lock();
+                    step_locks_clear_all(&seq.steps[tgt]);
+                    if (!seq.running || tgt == seq.playhead) seq_latch_step_locks(&seq, tgt);
+                    plat_unlock(f);
+                    patch_dirty = 1u;
+                    app_say("LOCKS", "CLEARED");
+                    ui_redraw = 1;
                 }
             }
         } else {
@@ -2453,11 +2507,7 @@ static void input(void)
                 save_held_acted = 0u;
             }
         } else if ((btn & save_bit) && !save_held_acted && now - save_down_at >= SAVE_HOLD_MS) {
-            pb_patch = patch;
-            arp_pack(&pb_arp);
-            pb_slot = active_preset_slot;
-            preset_copy_name(pb_name, active_preset_name);
-            pb_valid = 1u;
+            pb_capture_cur();
             if (active_preset_slot >= 1u && active_preset_slot <= PRESET_COUNT)
                 preset_cursor = active_preset_slot;
             screen = SCR_PRESET;
@@ -2618,47 +2668,47 @@ typedef struct {
 static int dr_mod_step(int base, float mv, float scale, int lo, int hi);
 
 /* Effective LFO parameters for the current audio block, incorporating DRONE (and self) modulation on LFO K1..K4/KA. */
-static void lfo_eval_eff(lfo_eff_t *e, uint8_t lfo_dest, float lv, uint8_t dr_dest, float dv)
+static void lfo_eval_eff(lfo_eff_t *e, const patch_t *p, uint8_t lfo_dest, float lv, uint8_t dr_dest, float dv)
 {
     float m1 = (dr_dest == LFODEST_LFOK1 ? dv : 0.0f) + (lfo_dest == LFODEST_LFOK1 ? lv : 0.0f);
     float m2 = (dr_dest == LFODEST_LFOK2 ? dv : 0.0f) + (lfo_dest == LFODEST_LFOK2 ? lv : 0.0f);
     float m3 = (dr_dest == LFODEST_LFOK3 ? dv : 0.0f) + (lfo_dest == LFODEST_LFOK3 ? lv : 0.0f);
     float m4 = (dr_dest == LFODEST_LFOK4 ? dv : 0.0f) + (lfo_dest == LFODEST_LFOK4 ? lv : 0.0f);
     float ma = (dr_dest == LFODEST_LFOKA ? dv : 0.0f) + (lfo_dest == LFODEST_LFOKA ? lv : 0.0f);
-    float eff_fade = m3 != 0.0f ? fm_clampf(patch.lfo_fade + m3, -1.0f, 1.0f) : patch.lfo_fade;
-    if (patch.lfo_shape == LFO_MARBLES) {
-        float k = fm_clampf(mod_rate_k01(patch.lfo_mb_rate, patch.lfo_div) + m1 * 0.5f, 0.0f, 1.0f);
-        e->step_inc = 1.0f / (mod_hybrid_period_s(k, patch.tempo_bpm) * 44100.0f);
+    float eff_fade = m3 != 0.0f ? fm_clampf(p->lfo_fade + m3, -1.0f, 1.0f) : p->lfo_fade;
+    if (p->lfo_shape == LFO_MARBLES) {
+        float k = fm_clampf(mod_rate_k01(p->lfo_mb_rate, p->lfo_div) + m1 * 0.5f, 0.0f, 1.0f);
+        e->step_inc = 1.0f / (mod_hybrid_period_s(k, p->tempo_bpm) * 44100.0f);
     } else {
-        int div = m1 != 0.0f ? dr_mod_step((int)patch.lfo_div, m1, 3.0f, 0, N_LFODIV - 1) : (int)patch.lfo_div;
-        e->step_inc = patch.tempo_bpm * LFODIV_INV_S[div % N_LFODIV];
+        int div = m1 != 0.0f ? dr_mod_step((int)p->lfo_div, m1, 3.0f, 0, N_LFODIV - 1) : (int)p->lfo_div;
+        e->step_inc = p->tempo_bpm * LFODIV_INV_S[div % N_LFODIV];
     }
-    if (patch.lfo_sync) {
-        int sd = m1 != 0.0f ? dr_mod_step((int)patch.lfo_sync_div, m1, 4.0f, 0, N_LFOSYNC - 1) : (int)patch.lfo_sync_div;
-        e->rate_inc = patch.tempo_bpm / (LFO_SYNC_QN[sd % N_LFOSYNC] * 60.0f * 44100.0f);
+    if (p->lfo_sync) {
+        int sd = m1 != 0.0f ? dr_mod_step((int)p->lfo_sync_div, m1, 4.0f, 0, N_LFOSYNC - 1) : (int)p->lfo_sync_div;
+        e->rate_inc = p->tempo_bpm / (LFO_SYNC_QN[sd % N_LFOSYNC] * 60.0f * 44100.0f);
     } else {
-        float hz = m1 != 0.0f ? fm_clampf(patch.lfo_rate_hz * fm_exp2f(m1 * 3.0f), 0.02f, 20.0f) : patch.lfo_rate_hz;
+        float hz = m1 != 0.0f ? fm_clampf(p->lfo_rate_hz * fm_exp2f(m1 * 3.0f), 0.02f, 20.0f) : p->lfo_rate_hz;
         e->rate_inc = hz * (1.0f / 44100.0f);
     }
     e->fade_inc = fm_fabsf(eff_fade) > 0.005f
         ? (eff_fade > 0.0f ? 1.0f : -1.0f) / (lfo_fade_time_s(eff_fade) * 44100.0f)
         : 0.0f;
-    e->depth = fm_clampf(patch.lfo_depth + m4, 0.0f, 1.0f);
-    if (patch.lfo_shape == LFO_ASR) {
-        e->asr_a = m1 != 0.0f ? fm_clampf(patch.lfo_asr_attack * fm_exp2f(m1 * 3.0f), 0.005f, 4.0f) : patch.lfo_asr_attack;
-        e->asr_s = m2 != 0.0f ? fm_clampf(patch.lfo_asr_sustain + m2 * 2.0f, 0.0f, 4.0f) : patch.lfo_asr_sustain;
-        e->asr_r = m3 != 0.0f ? fm_clampf(patch.lfo_asr_release * fm_exp2f(m3 * 3.0f), 0.005f, 4.0f) : patch.lfo_asr_release;
+    e->depth = fm_clampf(p->lfo_depth + m4, 0.0f, 1.0f);
+    if (p->lfo_shape == LFO_ASR) {
+        e->asr_a = m1 != 0.0f ? fm_clampf(p->lfo_asr_attack * fm_exp2f(m1 * 3.0f), 0.005f, 4.0f) : p->lfo_asr_attack;
+        e->asr_s = m2 != 0.0f ? fm_clampf(p->lfo_asr_sustain + m2 * 2.0f, 0.0f, 4.0f) : p->lfo_asr_sustain;
+        e->asr_r = m3 != 0.0f ? fm_clampf(p->lfo_asr_release * fm_exp2f(m3 * 3.0f), 0.005f, 4.0f) : p->lfo_asr_release;
         e->asr_per = e->asr_a + e->asr_s + e->asr_r;
     } else {
         e->asr_a = e->asr_s = e->asr_r = 0.1f;
         e->asr_per = 1.0f;
     }
-    e->dv = fm_clampf(patch.lfo_mb_dejavu + m2, 0.0f, 1.0f);
-    e->bias = fm_clampf(patch.lfo_mb_bias + m3 * 0.5f, 0.0f, 1.0f);
-    if (patch.lfo_shape == LFO_STEPS)
-        e->len = (uint8_t)dr_mod_step((int)patch.lfo_st_length, ma, 8.0f, 1, LFO_STEPS_MAX);
+    e->dv = fm_clampf(p->lfo_mb_dejavu + m2, 0.0f, 1.0f);
+    e->bias = fm_clampf(p->lfo_mb_bias + m3 * 0.5f, 0.0f, 1.0f);
+    if (p->lfo_shape == LFO_STEPS)
+        e->len = (uint8_t)dr_mod_step((int)p->lfo_st_length, ma, 8.0f, 1, LFO_STEPS_MAX);
     else
-        e->len = (uint8_t)dr_mod_step((int)patch.lfo_mb_length, ma, 8.0f, 1, MARBLES_MAX_LEN);
+        e->len = (uint8_t)dr_mod_step((int)p->lfo_mb_length, ma, 8.0f, 1, MARBLES_MAX_LEN);
 }
 
 /* One step of WARBLY or STEPS: a new target level, -1..1 before depth. */
@@ -2850,33 +2900,48 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
     uint8_t lfo_dest, dr_dest;
-    int seq_active, arp_active, arp_block_mode, handed;
+    int seq_active, arp_active, arp_block_mode, handed, plock_on;
+    uint32_t psig;
+    const patch_t *ep;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in(now_ms);
-    v_cost = osc_voice_cpu_cost(patch.osc_algo);
-    c2_fx = (uint32_t)fx_slot_cpu_cost(patch.fx_algo, patch.fx_mix) +
-            (uint32_t)fx_slot_cpu_cost(patch.fx2_algo, patch.reverb_send);
-    voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
     lfo_check_trigger();
-    lfo_dest = patch.lfo_dest;
-    dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
-    lfo_eval_eff(&lfo_eff, lfo_dest, lfo_last, dr_dest, dr_dest != LFODEST_NONE ? dr_out : 0.0f);
-    if (dr_dest != LFODEST_NONE) {
-        float m_dr = (lfo_dest == LFODEST_ARPK1 ? lfo_last : 0.0f) + (arp.dr_dest == LFODEST_ARPK1 ? dr_out : 0.0f);
-        float dk = fm_clampf(mod_rate_k01(arp.dr_rate, arp.dr_div) + m_dr * 0.5f, 0.0f, 1.0f);
-        dr_inc = 1.0f / (mod_hybrid_period_s(dk, patch.tempo_bpm) * 44100.0f);
-    }
     seq_active = (seq.mode == SEQ_STEP && seq.running);
+    plock_on = (seq.mode == SEQ_STEP && (seq.running || screen == SCR_SEQ) && seq.active_n > 0u);
+    eff_patch = patch;
+    if (plock_on) plock_apply_patch(&eff_patch, &seq);
+    psig = plock_compute_sig(&seq, plock_on);
+    if (psig != plock_last_sig) {
+        plock_last_sig = psig;
+        voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
+    }
+    ep = &eff_patch;
+    v_cost = osc_voice_cpu_cost(ep->osc_algo);
+    c2_fx = (uint32_t)fx_slot_cpu_cost(ep->fx_algo, ep->fx_mix) +
+            (uint32_t)fx_slot_cpu_cost(ep->fx2_algo, ep->reverb_send);
+    voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
+    lfo_dest = ep->lfo_dest;
+    dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
+    lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest, dr_dest != LFODEST_NONE ? dr_out : 0.0f);
+    if (dr_dest != LFODEST_NONE) {
+        arp_plock_snap_t dsn;
+        float m_dr, dk;
+        plock_arp_push(&arp, &seq, plock_on, &dsn);
+        m_dr = (lfo_dest == LFODEST_ARPK1 ? lfo_last : 0.0f) + (arp.dr_dest == LFODEST_ARPK1 ? dr_out : 0.0f);
+        dk = fm_clampf(mod_rate_k01(arp.dr_rate, arp.dr_div) + m_dr * 0.5f, 0.0f, 1.0f);
+        dr_inc = 1.0f / (mod_hybrid_period_s(dk, ep->tempo_bpm) * 44100.0f);
+        plock_arp_pop(&arp, &dsn);
+    }
     arp_active = (arp.mode != ARP_DISABLED);
     /* RAINTREE (stochastic Poisson rain) and DRONE (latched notes) tick cleanly once per block at block start,
      * keeping Core 1 on the full 256-sample fast path AND letting Core 2 offload a voice in parallel. */
     arp_block_mode = (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE);
     fx_dr_dest[fx_cur] = dr_dest;
 
-    if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD ||
-        patch.fx_algo == FX_RINGS || patch.fx2_algo == FX_RINGS ||
-        patch.fx_algo == FX_DRYAD || patch.fx2_algo == FX_DRYAD ||
-        patch.fx_algo == FX_TRYAD || patch.fx2_algo == FX_TRYAD) {
+    if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
+        ep->fx_algo == FX_RINGS || ep->fx2_algo == FX_RINGS ||
+        ep->fx_algo == FX_DRYAD || ep->fx2_algo == FX_DRYAD ||
+        ep->fx_algo == FX_TRYAD || ep->fx2_algo == FX_TRYAD) {
         int vi, best_note = NOTE_NONE;
         uint32_t best_age = 0u;
         for (vi = 0; vi < POLY; vi++) {
@@ -2897,7 +2962,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             lv = lfo_process(&lfo_eff);
             fx_lfo[fx_cur][i] = lv;
             if (dr_dest != LFODEST_NONE) {
+                arp_plock_snap_t dsn;
+                plock_arp_push(&arp, &seq, plock_on, &dsn);
                 dr_v = drone_process(dr_inc, lv, lfo_dest);
+                plock_arp_pop(&arp, &dsn);
                 if (i == 0u) fx_dr0[fx_cur] = dr_v;
             }
         }
@@ -2907,7 +2975,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
         mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
         if (arp_block_mode) {
-            arp_tick_block(&arp, voices, &patch, now_ms, &mod_last, n);
+            arp_plock_snap_t asn;
+            plock_arp_push(&arp, &seq, plock_on, &asn);
+            arp_tick_block(&arp, voices, ep, now_ms, &mod_last, n);
+            plock_arp_pop(&arp, &asn);
             lfo_check_trigger();
         }
         /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
@@ -2921,22 +2992,22 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         c2_off = c2_fx + v_cost;
         max_loc = c1_loc > c2_fx ? c1_loc : c2_fx;
         max_off = c1_off > c2_off ? c1_off : c2_off;
-        c2_can_voice = (patch.fx_algo != FX_CLOUDY_SPECTRAL && patch.fx2_algo != FX_CLOUDY_SPECTRAL &&
+        c2_can_voice = (ep->fx_algo != FX_CLOUDY_SPECTRAL && ep->fx2_algo != FX_CLOUDY_SPECTRAL &&
                         max_off < max_loc);
-        fx_job_patch = patch;
+        fx_job_patch = *ep;
         fx_job_n = n;
         cpu2_cur = fx_cur;
         cpu2_v_idx = (int8_t)((c2_can_voice && !any_busy && n_act >= 2 && hi_act >= 1) ? hi_act : -1);
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
         if (!handed) cpu2_v_idx = -1;
         t = plat_ticks24();
-        voice_render_range(voices, 0, cpu2_v_idx >= 0 ? (int)cpu2_v_idx : POLY, &patch, 44100.0f, fx_dry[fx_cur], n,
+        voice_render_range(voices, 0, cpu2_v_idx >= 0 ? (int)cpu2_v_idx : POLY, ep, 44100.0f, fx_dry[fx_cur], n,
                            fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
         tv = plat_ticks24() - t;
     } else {
         uint32_t off = 0u;
         float dr_v = 0.0f, lv = 0.0f;
-        fx_job_patch = patch;
+        fx_job_patch = *ep;
         fx_job_n = n;
         cpu2_v_idx = -1;
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
@@ -2948,23 +3019,52 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 mod_t m;
                 lv = lfo_process(&lfo_eff);
                 fx_lfo[fx_cur][off + i] = lv;
-                dr_v = dr_dest != LFODEST_NONE ? drone_process(dr_inc, lv, lfo_dest) : 0.0f;
+                if (dr_dest != LFODEST_NONE) {
+                    arp_plock_snap_t dsn;
+                    plock_arp_push(&arp, &seq, plock_on, &dsn);
+                    dr_v = drone_process(dr_inc, lv, lfo_dest);
+                    plock_arp_pop(&arp, &dsn);
+                } else {
+                    dr_v = 0.0f;
+                }
                 if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
                 if (i == 0u) sub_dr0 = dr_v;
                 m.dest[0] = lfo_dest; m.v[0] = lv;
                 m.dest[1] = dr_dest;  m.v[1] = dr_v;
-                if (seq_active) seq_tick_sample(&seq, &arp, voices, &patch, now_ms, &m);
-                if (arp_active && !arp_block_mode) arp_tick_sample(&arp, voices, &patch, now_ms, &m);
+                if (seq_active) {
+                    seq_tick_sample(&seq, &arp, voices, ep, now_ms, &m);
+                    if (seq.step_fired) {
+                        seq.step_fired = 0u;
+                        plock_on = (seq.active_n > 0u);
+                        eff_patch = patch;
+                        if (plock_on) plock_apply_patch(&eff_patch, &seq);
+                        psig = plock_compute_sig(&seq, plock_on);
+                        if (psig != plock_last_sig) {
+                            plock_last_sig = psig;
+                            voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
+                        }
+                        lfo_eval_eff(&lfo_eff, &eff_patch, lfo_dest, lv, dr_dest, dr_v);
+                    }
+                }
+                if (arp_active && !arp_block_mode) {
+                    arp_plock_snap_t asn;
+                    plock_arp_push(&arp, &seq, plock_on, &asn);
+                    arp_tick_sample(&arp, voices, &eff_patch, now_ms, &m);
+                    plock_arp_pop(&arp, &asn);
+                }
             }
             if (arp_block_mode) {
                 mod_t mb;
+                arp_plock_snap_t asn;
                 mb.dest[0] = lfo_dest; mb.v[0] = lv;
                 mb.dest[1] = dr_dest;  mb.v[1] = dr_v;
-                arp_tick_block(&arp, voices, &patch, now_ms, &mb, sub);
+                plock_arp_push(&arp, &seq, plock_on, &asn);
+                arp_tick_block(&arp, voices, &eff_patch, now_ms, &mb, sub);
+                plock_arp_pop(&arp, &asn);
             }
             lfo_check_trigger();
             t = plat_ticks24();
-            voice_render_block(voices, &patch, 44100.0f, fx_dry[fx_cur] + off, sub,
+            voice_render_block(voices, &eff_patch, 44100.0f, fx_dry[fx_cur] + off, sub,
                                fx_lfo[fx_cur] + off, lfo_dest, sub_dr0, dr_v, dr_dest);
             tv += plat_ticks24() - t;
             off += sub;
@@ -3068,7 +3168,7 @@ static void dial_point(int32_t cx, int32_t cy, int32_t r, float deg, int32_t *x,
     *y = cy - (int32_t)(r * fm_cosf(rad));
 }
 
-static void dial_ex(int32_t cx, int32_t cy, int32_t r, float val, int bipolar)
+static void dial_ex_col(int32_t cx, int32_t cy, int32_t r, float val, int bipolar, uint16_t arc_col, uint16_t hand_col)
 {
     int32_t i, steps = 40;
     float v = fm_clampf(val, bipolar ? -1.0f : 0.0f, 1.0f);
@@ -3085,15 +3185,20 @@ static void dial_ex(int32_t cx, int32_t cy, int32_t r, float val, int bipolar)
         for (i = 0; i <= steps; i++) {
             int32_t x, y;
             dial_point(cx, cy, r, base_deg + (cur_deg - base_deg) * (float)i / (float)steps, &x, &y);
-            cv_pset(x, y, CR_YELLOW);
-            cv_pset(x, y - 1, CR_YELLOW); /* a two-pixel-thick arc: a single row of pixels reads as a dotted line, not a fill */
+            cv_pset(x, y, arc_col);
+            cv_pset(x, y - 1, arc_col); /* a two-pixel-thick arc: a single row of pixels reads as a dotted line, not a fill */
         }
     }
     {
         int32_t x, y;
         dial_point(cx, cy, r, cur_deg, &x, &y);
-        cv_line(cx, cy, x, y, CR_WHITE);
+        cv_line(cx, cy, x, y, hand_col);
     }
+}
+
+static void dial_ex(int32_t cx, int32_t cy, int32_t r, float val, int bipolar)
+{
+    dial_ex_col(cx, cy, r, val, bipolar, CR_YELLOW, CR_WHITE);
 }
 
 /* Universal layout (docs/ALPHA.md): the screen title lives top-right; SELECT gets the same knob-style
@@ -3598,7 +3703,7 @@ static void draw_mod_dest_hdr(uint8_t dest)
     }
 }
 
-static void draw_lfodest_list(uint8_t current)
+static void draw_lfodest_list_ex(uint8_t current, const step_t *plock_step)
 {
     int32_t visible = N_LFODEST < LIST_VISIBLE ? N_LFODEST : LIST_VISIBLE;
     int32_t cur_pos = order_pos(LFODEST_ORDER, N_LFODEST, current);
@@ -3609,25 +3714,38 @@ static void draw_lfodest_list(uint8_t current)
         uint8_t id = LFODEST_ORDER[top + i];
         int32_t ry = 36 + i * LIST_ROW_H;
         int on = (id == current);
-        char desc[28];
+        int li = plock_step ? step_lock_find(plock_step, id) : -1;
+        char desc[28], vtxt[16];
+        int32_t vw = 0;
         int active = lfodest_desc(id, desc);
         const char *base = LFODEST_NAMES[id];
         if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
+        if (li >= 0) {
+            plock_fmt_val(id, plock_step->locks[li].val, vtxt);
+            vw = text_w(&FONT_XS, vtxt) + 6;
+            cv_text(228 - text_w(&FONT_XS, vtxt), ry + 4, &FONT_XS, vtxt, on ? C_BLACK : CR_GREEN);
+        }
         if (!desc[0]) {
-            cv_text(12, ry + 2, &FONT_S, base, on ? C_BLACK : CR_YELLOW_DIM);
+            cv_text(12, ry + 2, &FONT_S, base, on ? C_BLACK : (li >= 0 ? CR_WHITE : CR_YELLOW_DIM));
         } else {
             char pref[16];
-            int32_t pw;
+            int32_t pw, avail = 216 - vw;
             const felucca_font_t *df;
             str_set(pref, base);
             str_append(pref, ": ");
             pw = text_w(&FONT_S, pref);
-            df = (pw + text_w(&FONT_S, desc) > 216) ? &FONT_XS : &FONT_S;
-            cv_text(12, ry + 2, &FONT_S, pref, on ? C_BLACK : (active ? CR_YELLOW_DIM : C_DIM));
-            cv_text(12 + pw, ry + (df == &FONT_XS ? 3 : 2), df, desc,
-                    on ? C_BLACK : (active ? CR_WHITE : C_DIM));
+            df = (pw + text_w(&FONT_S, desc) > avail) ? &FONT_XS : &FONT_S;
+            cv_text(12, ry + 2, &FONT_S, pref, on ? C_BLACK : (li >= 0 ? CR_WHITE : (active ? CR_YELLOW_DIM : C_DIM)));
+            if (pw + text_w(df, desc) <= avail)
+                cv_text(12 + pw, ry + (df == &FONT_XS ? 3 : 2), df, desc,
+                        on ? C_BLACK : (active ? CR_WHITE : C_DIM));
         }
     }
+}
+
+static void draw_lfodest_list(uint8_t current)
+{
+    draw_lfodest_list_ex(current, 0);
 }
 
 /* Whichever list was most recently touched (hot_list), fullscreen, for as long as touch_is_list stays set --
@@ -3682,6 +3800,7 @@ static void draw_hot_list(void)
     case LIST_GLO: list_options_ord(GLO_NAMES, 0, N_GLOITEM, (uint8_t)glo_item, 0); break;
     case LIST_LFODEST: draw_lfodest_list(patch.lfo_dest); break;
     case LIST_DRDEST: draw_lfodest_list(arp.dr_dest); break;
+    case LIST_SEQDEST: draw_lfodest_list_ex(seq.lock_dest, &seq.steps[seq_target_step(&seq)]); break;
     default: break;
     }
 }
@@ -3807,6 +3926,9 @@ static void draw_seq_keys_viz(void)
 static void draw_seq_screen(void)
 {
     int32_t i;
+    uint8_t cur, dest;
+    const step_t *cur_st;
+    uint32_t now = plat_ms();
     title(SEQMODE_NAMES[seq.mode]);
     if (seq.mode == SEQ_KEYS) {
         float hf = (float)seq.hold_mode / (float)(N_HOLDMODE - 1);
@@ -3816,9 +3938,18 @@ static void draw_seq_screen(void)
         knob(3, "HOLD", hf, hn);
         return;
     }
+    cur = seq_target_step(&seq);
+    cur_st = &seq.steps[cur];
+    dest = seq.lock_dest < N_LFODEST ? seq.lock_dest : LFODEST_NONE;
+
     select_num("LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     {
-        uint8_t cur = seq_target_step(&seq);
+        char pt[8];
+        itoa_dec((int32_t)cur_st->prob, pt);
+        str_append(pt, "%");
+        algo_knob("PROB", (float)cur_st->prob * 0.01f, pt);
+    }
+    {
         char t[4];
         itoa_dec(cur + 1, t);
         knob(0, "STEP", (float)cur / (float)(seq.length > 1 ? seq.length - 1 : 1), t);
@@ -3826,12 +3957,62 @@ static void draw_seq_screen(void)
     knob(1, "RATE", (float)seq.rate / (float)(N_SEQRATE - 1), SEQ_RATE_NAMES[seq.rate % N_SEQRATE]);
     if (lfo_mods(LFODEST_SEQ_RATE))
         mod_dot(1, (float)seq.rate / (float)(N_SEQRATE - 1) + mod_now(LFODEST_SEQ_RATE) * (4.0f / (float)(N_SEQRATE - 1)));
+    knob(2, "DEST", (float)order_pos(LFODEST_ORDER, N_LFODEST, dest) / (float)(N_LFODEST - 1), LFODEST_NAMES[dest]);
+    {
+        int li = step_lock_find(cur_st, dest);
+        int32_t cx = knob_col_cx(3);
+        if (dest == LFODEST_NONE) {
+            int32_t lx = cx - text_w(&FONT_XS, "LOCK") / 2;
+            int32_t vx = cx - text_w(&FONT_XS, "---") / 2;
+            dial_ex_col(cx, KNOB_CY, KNOB_R, 0.0f, 0, C_LINE, C_DIM);
+            cv_text(lx, KNOB_CY + KNOB_R + 6, &FONT_XS, "LOCK", C_GRAY);
+            cv_text(vx, KNOB_CY + KNOB_R + 18, &FONT_XS, "---", C_DIM);
+        } else if (li >= 0) {
+            char vt[16];
+            plock_fmt_val(dest, cur_st->locks[li].val, vt);
+            knob(3, "LOCK", plock_u(cur_st->locks[li].val), vt);
+        } else {
+            float bv = plock_u(plock_base_val(dest));
+            int32_t lx = cx - text_w(&FONT_XS, "LOCK") / 2;
+            int32_t vx = cx - text_w(&FONT_XS, "OFF") / 2;
+            dial_ex_col(cx, KNOB_CY, KNOB_R, bv, 0, CR_YELLOW_DIM, C_GRAY);
+            cv_text(lx, KNOB_CY + KNOB_R + 6, &FONT_XS, "LOCK", C_GRAY);
+            cv_text(vx, KNOB_CY + KNOB_R + 18, &FONT_XS, "OFF", C_DIM);
+        }
+        if (seq.running && !seq.edit_pinned && dest != LFODEST_NONE) {
+            int av = seq_active_lock_val(&seq, dest);
+            if (av >= 0) mod_dot(3, plock_u((uint8_t)av));
+        }
+    }
     if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_GREEN); /* top left (SELECT's dial is hidden) */
-    {   /* Stacked rows of up to 16 steps (1..4 rows for length 2..64), centred between title and knobs */
+    if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+        char hdr[40], val_s[16], n_s[8];
+        int li = step_lock_find(cur_st, dest);
+        int lc = step_lock_count(cur_st);
+        str_set(hdr, LFODEST_NAMES[dest]);
+        if (dest != LFODEST_NONE) {
+            str_append(hdr, ": ");
+            if (li >= 0) {
+                plock_fmt_val(dest, cur_st->locks[li].val, val_s);
+                str_append(hdr, val_s);
+            } else {
+                str_append(hdr, "OFF");
+            }
+        }
+        if (lc > 0) {
+            str_append(hdr, "  [");
+            itoa_dec(lc, n_s); str_append(hdr, n_s);
+            str_append(hdr, "/");
+            itoa_dec(PLOCK_PER_STEP, n_s); str_append(hdr, n_s);
+            str_append(hdr, "]");
+        }
+        cv_text(8, seq.recording ? 22 : 10, &FONT_XS, hdr, li >= 0 ? CR_GREEN : (lc > 0 ? CR_WHITE : C_DIM));
+    }
+    {   /* Stacked rows of up to 16 steps (1..4 rows for length 2..64), centred between context line and knobs */
         int32_t rows = ((int32_t)seq.length + 15) / 16;
         int32_t cols = rows > 1 ? 16 : (int32_t)seq.length;
         int32_t cw = (232 - 8) / (cols ? cols : 1);
-        int32_t gy0 = CONTENT_Y0 + 22, gy1 = CONTENT_Y1 - 8;
+        int32_t gy0 = CONTENT_Y0 + 30, gy1 = CONTENT_Y1 - 8;
         int32_t row_gap = rows > 1 ? 6 : 0;
         int32_t bh = (gy1 - gy0 - (rows - 1) * row_gap) / (rows ? rows : 1);
         int32_t mh = bh >= 36 ? 2 : 1;
@@ -3844,7 +4025,11 @@ static void draw_seq_screen(void)
             int32_t bx = x0 + c * cw, by = gy0 + r * (bh + row_gap), bw = cw - 2;
             int play = (uint8_t)i == seq.playhead && seq.running;
             const step_t *st = &seq.steps[i];
-            if (step_first(st) != NOTE_NONE) { /* filled, a black mark per note of its chord (pitch, two octaves) */
+            int has_note = (step_first(st) != NOTE_NONE);
+            int cur_li = step_lock_find(st, dest);
+            int lc = step_lock_count(st);
+            int has_other = (lc > (cur_li >= 0 ? 1 : 0));
+            if (has_note) { /* filled Note Trig with black pitch marks + P-Lock bars/pips */
                 int j;
                 cv_rect(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW);
                 for (j = 0; j < STEP_NOTES; j++) {
@@ -3853,10 +4038,34 @@ static void draw_seq_screen(void)
                     cv_rect(bx + 2, by + 2 + (int32_t)((1.0f - (float)(note % 24) / 23.0f) * (float)inner),
                             bw - 4, mh, C_BLACK);
                 }
+                if (cur_li >= 0 && bh >= 10) {
+                    int32_t ly = by + bh - 4 - (int32_t)(plock_u(st->locks[cur_li].val) * (float)(bh - 8));
+                    cv_rect(bx + 1, ly - 1, bw - 2, 3, C_BLACK);
+                    cv_rect(bx + 2, ly, bw - 4, 1, CR_WHITE);
+                }
+                if (has_other && bw >= 6 && bh >= 8) {
+                    cv_rect(bx + bw - 4, by + 1, 3, 3, C_BLACK);
+                    cv_rect(bx + bw - 3, by + 2, 2, 2, CR_WHITE);
+                }
+            } else if (lc > 0) { /* Trigless Lock Trig: pure-black hollow bright outline + lock bar (sustains note) */
+                uint16_t col = play ? CR_GREEN : CR_YELLOW;
+                outline(bx, by, bw, bh, col);
+                if (cur_li >= 0 && bh >= 10) {
+                    int32_t ly = by + bh - 4 - (int32_t)(plock_u(st->locks[cur_li].val) * (float)(bh - 8));
+                    if (ly + 2 < by + bh - 2)
+                        cv_line(bx + bw / 2, ly + 2, bx + bw / 2, by + bh - 3, CR_YELLOW_DIM);
+                    cv_rect(bx + 2, ly, bw - 4, mh, col);
+                }
+                if (has_other && bw >= 6 && bh >= 8)
+                    cv_rect(bx + bw - 3, by + 2, 2, 2, CR_WHITE);
             } else {
                 outline(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW_DIM);
             }
-            if ((uint8_t)i == seq_target_step(&seq) && (!seq.running || seq.edit_pinned || seq.recording))
+            if (st->prob < 100u && bw >= 6 && bh >= 8) {
+                if (has_note) cv_rect(bx, by + bh - 4, 4, 4, C_BLACK);
+                cv_rect(bx + 1, by + bh - 3, 2, 2, CR_WHITE);
+            }
+            if ((uint8_t)i == cur && (!seq.running || seq.edit_pinned || seq.recording))
                 outline(bx - 1, by - 1, bw + 2, bh + 2, CR_WHITE);
             if ((i & 3) == 0) cv_rect(bx, by + bh + 2, 2, 2, CR_YELLOW_DIM); /* beat marks */
         }
@@ -6187,25 +6396,26 @@ static void draw_edit_response(float cutoff_hz)
  * KEY TRACK + ACCENT), or resting CUTOFF (+ LFO) when silent. Matches voice.c:810-815 exactly. */
 static float edit_live_cutoff_hz(int *live)
 {
+    const patch_t *ep = (seq.mode == SEQ_STEP && seq.running && seq.active_n > 0u) ? &eff_patch : &patch;
     float mx = -1.0f, env01 = 0.0f, acc = 0.0f;
     int note = 60, i;
     float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
-    float env_amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV) +
-                              (patch.env_mode == ENVMODE_GATE ? mod_now(LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
+    float env_amt = fm_clampf(ep->filter_env_amt + mod_now(LFODEST_FLT_ENV) +
+                              (ep->env_mode == ENVMODE_GATE ? mod_now(LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
     float cut;
     *live = 0;
     for (i = 0; i < POLY; i++) {
         if (voices[i].note >= 0) {
-            float ev = patch.env_mode == ENVMODE_GATE ? voices[i].gate_flt : voices[i].env.value;
+            float ev = ep->env_mode == ENVMODE_GATE ? voices[i].gate_flt : voices[i].env.value;
             *live = 1;
             if (ev > mx) { mx = ev; env01 = ev; note = voices[i].note; acc = voices[i].accent; }
         }
     }
-    cut = voice_filter_cutoff_hz(patch.env_mode, patch.filter_cutoff_hz, env_amt, env01, lfo_hz);
+    cut = voice_filter_cutoff_hz(ep->env_mode, ep->filter_cutoff_hz, env_amt, env01, lfo_hz);
     if (*live) {
-        float kt = fm_clampf(patch.filter_keytrack + mod_now(LFODEST_FLT_KEY), 0.0f, 1.0f);
+        float kt = fm_clampf(ep->filter_keytrack + mod_now(LFODEST_FLT_KEY), 0.0f, 1.0f);
         if (kt > 0.001f)
-            cut += patch.filter_cutoff_hz * (fm_exp2f(kt * (float)(note - 60) * (1.0f / 12.0f)) - 1.0f);
+            cut += ep->filter_cutoff_hz * (fm_exp2f(kt * (float)(note - 60) * (1.0f / 12.0f)) - 1.0f);
         if (acc > 0.0f)
             cut = cut * (1.0f + 3.0f * acc * env01) + 4000.0f * acc * env01;
     }
@@ -9288,7 +9498,9 @@ void app_init(void)
     marbles_rseq_init(&lfo_mb_seq, 8, &lfo_mb_rng);
     marbles_rseq_init(&dr_seq, 8, &dr_rng);
     for (i = 0; i < NE; i++) ui_turns[i] = 0;
-    save_log_boot_load(); /* patch + ARP as SAVE left them, with standby sectors pre-erased before audio starts */
+    save_log_boot_load(); /* patch + ARP + SEQ pattern as SAVE left them, with standby sectors pre-erased before audio starts */
+    eff_patch = patch;
+    plock_last_sig = 0u;
     plat_usb_audio_full(1); /* USB audio recording at full scale, independent of speaker/headphone MASTER knob */
     fx_two_cores = plat_cpu2_set(1) == 0; /* the FX on the second core (app_render); -1: one core, all here */
     boot_splash_until = plat_ms() + (plat_ota_just_booted() ? BOOT_SPLASH_OTA_MS : BOOT_SPLASH_MS);
@@ -9459,6 +9671,20 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "seq_cursor_note")) *got = step_first(&seq.steps[seq.edit_step]);
     else if (!strcmp(what, "seq_cursor_notes")) { int j; *got = 0; for (j = 0; j < STEP_NOTES; j++) *got += seq.steps[seq.edit_step].notes[j] != NOTE_NONE; }
     else if (!strcmp(what, "seq_playhead")) *got = seq.playhead;
+    else if (!strcmp(what, "seq_lock_dest")) *got = seq.lock_dest;
+    else if (!strcmp(what, "seq_cursor_locks")) *got = step_lock_count(&seq.steps[seq_target_step(&seq)]);
+    else if (!strcmp(what, "seq_cursor_lock_val")) {
+        const step_t *st = &seq.steps[seq_target_step(&seq)];
+        int li = step_lock_find(st, seq.lock_dest);
+        *got = li >= 0 ? (int)st->locks[li].val : -1;
+    }
+    else if (!strcmp(what, "seq_cursor_prob")) *got = (int)seq.steps[seq_target_step(&seq)].prob;
+    else if (!strcmp(what, "seq_active_locks")) *got = (int)seq.active_n;
+    else if (!strcmp(what, "eff_cutoff_hz")) *got = (int)(eff_patch.filter_cutoff_hz + 0.5f);
+    else if (!strcmp(what, "eff_reso_pct")) *got = (int)(eff_patch.filter_reso * 100.0f + (eff_patch.filter_reso < 0.0f ? -0.5f : 0.5f));
+    else if (!strcmp(what, "eff_fx_mix_pct")) *got = (int)(eff_patch.fx_mix * 100.0f + 0.5f);
+    else if (!strcmp(what, "eff_osc_k0_pct")) *got = (int)(eff_patch.osc_k[0] * 100.0f + 0.5f);
+    else if (!strcmp(what, "eff_osc_algo")) *got = (int)eff_patch.osc_algo;
     else if (!strcmp(what, "arp_mode")) *got = arp.mode;
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;
     else if (!strcmp(what, "seq_running")) *got = seq.running;

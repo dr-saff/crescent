@@ -1,0 +1,305 @@
+# STEP P-Locks: Elektron-style absolute per-step parameter locks, trigless sustain lock trigs,
+# per-step trig probability (ALGORITHM), CCW-past-0 & OCT-chord clear, and full preset/reboot persistence.
+# Run: crescent/build/host/crescent_host crescent/tests/step_plock.txt OUTDIR
+wait 2200
+
+# Disable ARP so SEQ drives voices directly, set predictable base EDIT cutoff/reso
+tap ARP
+turn PRESET -4
+wait 30
+expect arp_mode 0
+
+tap EDIT
+wait 30
+# Base cutoff is ~18000 Hz, base reso = 0%
+expect filter_reso_pct 0
+
+# Enter SEQ -> STEP, 4 steps at 1/4 note (500 ms/step at 120 BPM)
+tap SEQ
+turn PRESET 2
+wait 1100
+expect seq_mode 1
+turn SELECT -4
+wait 30
+expect seq_length 4
+turn K2 2
+wait 30
+expect seq_rate 2
+
+# Record notes on Step 0 (key 0 = F3) and Step 2 (key 7 = C4); leave Step 1 (Lock Trig) & Step 3 (Rest) noteless
+tap REC
+wait 30
+tapkey 0
+wait 30
+expect seq_cursor_note 53
+turn K1 2
+wait 30
+expect seq_edit_step 2
+tapkey 7
+wait 30
+expect seq_cursor_note 60
+tap REC
+wait 30
+
+# --- 1. Multi-parameter absolute P-Locks on Step 0: CUTOFF (low) + FLT RES (high) + FX1 KS (MIX) ---
+turn K1 -2
+wait 30
+expect seq_edit_step 0
+# Default K3 dest is LFODEST_CUTOFF (1)
+expect seq_lock_dest 1
+expect seq_cursor_locks 0
+expect seq_cursor_lock_val -1
+
+# Lock CUTOFF on Step 0 to ~25% (val=50 -> ~38 Hz): start from base (200), turn CCW 38 clicks -> 200 - 152 = 48
+turn K4 -38
+wait 30
+expect seq_cursor_locks 1
+expect seq_cursor_lock_val 48
+
+# Switch K3 to FLT RES: LFODEST_ORDER pos of CUTOFF is 6, FLT_RESO is 15 -> +9 after 1 opening click = +10
+turn K3 10
+wait 30
+expect seq_lock_dest 14
+# Lock FLT RES on Step 0 to 80% (base=0, +40 clicks * 4 = 160)
+turn K4 40
+wait 30
+expect seq_cursor_locks 2
+expect seq_cursor_lock_val 160
+
+# Switch K3 to FX1 KS (MIX): FLT_RESO pos=15, FXKS pos=22 -> +7 after opening click = +8
+turn K3 8
+wait 30
+expect seq_lock_dest 12
+# Lock FX1 MIX on Step 0 to 60% (base=40% -> val=80, +10 clicks * 4 = 120)
+turn K4 10
+wait 30
+expect seq_cursor_locks 3
+expect seq_cursor_lock_val 120
+
+# Capture fullscreen K3 DEST list on Step 0 showing all 3 locks right-aligned!
+turn K3 1
+wait 30
+shot step_plock_dest_list.png
+wait 1100
+
+# --- 2. Step 1: Trigless Lock Trig (0 notes, CUTOFF locked high ~70% -> sustains Step 0's note!) ---
+turn K1 1
+wait 30
+expect seq_edit_step 1
+expect seq_cursor_note -1
+# Move K3 back from FXKS (pos 22) to CUTOFF (pos 6): -16 after opening click = -17
+turn K3 -17
+wait 1100
+expect seq_lock_dest 1
+# Lock CUTOFF on Step 1 to val=140 (~3.1 kHz): base=200, -15 clicks * 4 = 140
+turn K4 -15
+wait 30
+expect seq_cursor_locks 1
+expect seq_cursor_lock_val 140
+
+# --- 3. Step 2: Different parameter locked (OSC K1 = 20%, val=40) + PROB 75% ---
+turn K1 1
+wait 30
+expect seq_edit_step 2
+# Move K3 from CUTOFF (pos 6) to OSC K1 (pos 35): +29 after opening click = +30
+turn K3 30
+wait 1100
+expect seq_lock_dest 2
+# Lock OSC K1 on Step 2 to val=40 (20%): base=100 (0.5f), -15 clicks * 4 = 40
+turn K4 -15
+wait 30
+expect seq_cursor_locks 1
+expect seq_cursor_lock_val 40
+# Set Step 2 PROB to 75% (5 clicks CCW from 100%)
+turn ALGO -5
+wait 30
+expect seq_cursor_prob 75
+shot step_plock_prob.png
+wait 1600
+
+# Return K3 to CUTOFF and capture main STEP grid screenshot
+turn K3 -30
+wait 1100
+expect seq_lock_dest 1
+turn K1 -2
+wait 30
+expect seq_edit_step 0
+shot step_plock_grid.png
+
+# --- 4. Playback verification: Absolute P-Locks, Sustain Lock Trig, Reset on Step 2, Rest-Hold on Step 3 ---
+# First set Step 2 PROB to 100% for deterministic playback check
+turn K1 2
+wait 30
+turn ALGO 5
+wait 30
+expect seq_cursor_prob 100
+
+tap PLAY
+wait 80
+# Step 0 active: 3 locks (CUTOFF low ~38 Hz, FLT RES 80%, FX1 MIX 60%), note 53 gated
+expect seq_running 1
+expect seq_playhead 0
+expect seq_active_locks 3
+expect active_gate_voices 1
+expect eff_cutoff_hz <100
+expect eff_reso_pct 80
+expect eff_fx_mix_pct 60
+expect attacks_mark 0
+
+# Step 1 (Lock Trig, +500 ms): SUSTAINS Step 0's note (0 new attacks!), CUTOFF jumps ~1.5 kHz, RES/FX1 reset to base!
+wait 500
+expect seq_playhead 1
+expect active_gate_voices 1
+expect attacks_since 0
+expect seq_active_locks 1
+expect eff_cutoff_hz >1000
+expect eff_reso_pct 0
+expect eff_fx_mix_pct 40
+
+# Step 2 (Note Trig + OSC K1=20%, +500 ms): retriggers note 60, CUTOFF resets to base ~18 kHz, OSC K1 = 20%
+wait 500
+expect seq_playhead 2
+expect active_gate_voices 1
+expect attacks_since 1
+expect seq_active_locks 1
+expect eff_cutoff_hz >15000
+expect eff_osc_k0_pct 20
+
+# Step 3 (Pure empty rest, +500 ms): note releases, Step 2's P-Lock stays latched through release tail
+wait 500
+expect seq_playhead 3
+expect active_gate_voices 0
+expect seq_active_locks 1
+expect eff_osc_k0_pct 20
+
+tap PLAY
+wait 50
+expect seq_running 0
+expect seq_active_locks 0
+expect eff_osc_k0_pct 50
+
+# --- 5. Trig Probability = 0% skips Step 2 deterministically ---
+# edit_step followed playhead to 3 -> K1 -1 lands on Step 2
+turn K1 -1
+wait 30
+expect seq_edit_step 2
+turn ALGO -20
+wait 30
+expect seq_cursor_prob 0
+
+tap PLAY
+wait 80
+expect seq_playhead 0
+expect attacks_mark 0
+# Step 1 (Lock Trig): sustains Step 0
+wait 500
+expect seq_playhead 1
+expect active_gate_voices 1
+expect attacks_since 0
+# Step 2 (PROB = 0%): skipped cleanly -> releases previous note, 0 attacks, does not overwrite Step 1's lock
+wait 500
+expect seq_playhead 2
+expect active_gate_voices 0
+expect attacks_since 0
+expect eff_cutoff_hz >1000
+tap PLAY
+wait 50
+
+# Restore Step 2 PROB to 75% (edit_step is already 2) for persistence test
+expect seq_edit_step 2
+turn ALGO 15
+wait 30
+expect seq_cursor_prob 75
+
+# --- 6. Preset Store, INIT Clear, Preset Load, and Reboot Persistence ---
+# Quick-Save working patch (CRL2)
+tap SAVE
+wait 50
+expect dirty 0
+
+# Store to Preset Slot 01 (preset_cursor opens on slot 1)
+press SAVE
+wait 500
+release SAVE
+wait 30
+expect screen 9
+expect preset_cursor 1
+tap SAVE
+wait 30
+expect preset_occ_0 1
+
+# Load 00 INIT PATCH -> pattern & locks cleared
+turn K1 -1
+wait 30
+expect preset_cursor 0
+turn K2 1
+wait 30
+expect seq_mode 0
+expect seq_length 8
+
+# Load Slot 01 back -> full pattern, multi-step P-Locks, and PROB restored!
+turn K1 1
+wait 30
+expect preset_cursor 1
+turn K2 1
+wait 30
+expect seq_mode 1
+expect seq_length 4
+expect seq_rate 2
+
+tap SEQ
+wait 30
+expect seq_edit_step 0
+expect seq_cursor_note 53
+expect seq_cursor_locks 3
+turn K1 1
+wait 30
+expect seq_cursor_note -1
+expect seq_cursor_locks 1
+turn K1 1
+wait 30
+expect seq_cursor_note 60
+expect seq_cursor_locks 1
+expect seq_cursor_prob 75
+
+# Reboot -> CRL2 working patch restores exact pattern, P-Locks, and PROB!
+reboot
+wait 2200
+expect seq_mode 1
+expect seq_length 4
+expect seq_rate 2
+tap SEQ
+wait 30
+expect seq_cursor_note 53
+expect seq_cursor_locks 3
+turn K1 2
+wait 30
+expect seq_cursor_note 60
+expect seq_cursor_locks 1
+expect seq_cursor_prob 75
+
+# --- 7. Unlocking: CCW past 0% clears single lock; OCT- + OCT+ clears all locks on step ---
+turn K1 -2
+wait 30
+expect seq_edit_step 0
+expect seq_cursor_locks 3
+# K3 starts at CUTOFF (default after reboot); Step 0 has CUTOFF locked at val=48 -> 12 clicks CCW hits 0, 1 more hits OFF!
+expect seq_lock_dest 1
+expect seq_cursor_lock_val 48
+turn K4 -12
+wait 30
+expect seq_cursor_lock_val 0
+expect seq_cursor_locks 3
+turn K4 -1
+wait 30
+expect seq_cursor_lock_val -1
+expect seq_cursor_locks 2
+
+# OCT- + OCT+ clears remaining 2 locks on Step 0
+press OCT-
+press OCT+
+wait 30
+release OCT+
+release OCT-
+wait 30
+expect seq_cursor_locks 0

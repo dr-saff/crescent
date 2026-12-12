@@ -165,7 +165,7 @@ expect active_preset_slot 2
 wait 1000
 shot preset_list.ppm
 
-# --- 6. Load slot 01 (Patch A) with K2 +1: Synth+Arp restored, globals & SEQ UNTOUCHED! ---
+# --- 6. Load slot 01 (Patch A) with K2 +1: Synth+Arp+SEQ restored (Patch A had KEYS), globals UNTOUCHED! ---
 turn K1 -1
 wait 30
 expect preset_cursor 1
@@ -174,21 +174,23 @@ wait 30
 expect filter_reso_pct 40
 expect tm_range 3
 expect active_preset_slot 1
-# Verify globals & SEQ stayed completely untouched
+# Verify globals stayed untouched while Patch A's saved SEQ state (KEYS, empty) was restored
 expect tempo 140
 expect midi_channel 3
-expect seq_mode 1
-expect seq_length 4
-expect seq_cursor_note 53
+expect seq_mode 0
+expect seq_cursor_note -1
 
-# --- 7. Revert with K2 -1 back to pre-browse Patch B ---
+# --- 7. Revert with K2 -1 back to pre-browse Patch B (including its 4-step pattern!) ---
 turn K2 -1
 wait 30
 expect filter_reso_pct 80
 expect tm_range 4
 expect tempo 140
+expect seq_mode 1
+expect seq_length 4
+expect seq_cursor_note 53
 
-# --- 8. Load 00 INIT PATCH: resets Synth+Arp to defaults, keeps globals & SEQ! ---
+# --- 8. Load 00 INIT PATCH: resets Synth+Arp+SEQ to defaults, keeps globals! ---
 turn K1 -1
 wait 30
 expect preset_cursor 0
@@ -199,7 +201,8 @@ expect tm_range 2
 expect active_preset_slot 0
 expect tempo 140
 expect midi_channel 3
-expect seq_cursor_note 53
+expect seq_mode 0
+expect seq_cursor_note -1
 
 # --- 9. Overwrite confirmation on occupied slot 01 ---
 turn K1 1

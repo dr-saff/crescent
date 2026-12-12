@@ -29,6 +29,17 @@ void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on);
 void seq_toggle_rec(seq_t *s);
 void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms);
 int seq_has_notes(const seq_t *s);
+void seq_clear_pattern(seq_t *s);
+
+/* Per-step absolute parameter locks (Elektron-style P-Locks). */
+int step_lock_find(const step_t *st, uint8_t dest);
+int step_lock_count(const step_t *st);
+int step_lock_set(step_t *st, uint8_t dest, uint8_t val);
+int step_lock_clear(step_t *st, uint8_t dest);
+void step_locks_clear_all(step_t *st);
+void seq_latch_step_locks(seq_t *s, uint8_t step_idx);
+void seq_clear_active_locks(seq_t *s);
+int seq_active_lock_val(const seq_t *s, uint8_t dest);
 
 /* Advances the STEP playhead by one sample (a no-op unless running). Call once per sample, every sample. */
 extern const float SEQ_RATE_QN[N_SEQRATE];

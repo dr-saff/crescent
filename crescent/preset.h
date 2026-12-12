@@ -60,6 +60,9 @@ enum {
     PTAG_RAINS_MODE     = 0x2A,
     PTAG_DRYAD_MORPH    = 0x2B,
     PTAG_TRYAD_MORPH    = 0x2C,
+    PTAG_SEQ_MODE       = 0x2D,
+    PTAG_SEQ_LEN        = 0x2E,
+    PTAG_SEQ_RATE       = 0x2F,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -131,6 +134,7 @@ enum {
     /* Blob tags (0xC0..0xFE) */
     PTAG_LFO_ST_VALS    = 0xC0, /* 16 bytes int8_t */
     PTAG_ARP_TM_REG64   = 0xC1, /* 8 bytes LE uint64_t */
+    PTAG_SEQ_STEPS      = 0xC2, /* sparse packed STEP notes + P-Locks + probs (repeatable chunk) */
     PTAG_ACTIVE_NAME    = 0xF8  /* up to 15 bytes ASCII (global, save_log only) */
 };
 
@@ -190,24 +194,23 @@ static uint16_t preset_wr_cur;
 static uint8_t active_preset_slot;
 static char active_preset_name[16];
 
-/* Quick-Restore (Elektron Temp-Save / Reload) + 1-slot Undo snapshot in RAM. */
-static patch_t qr_patch;
-static arp_saved_t qr_arp;
-static uint8_t qr_slot;
-static char qr_name[16];
-static uint8_t qr_valid;
-static uint8_t qr_in_undo; /* 1 right after HOME+SAVE reload; a 2nd HOME+SAVE swaps back! */
-static patch_t qr_undo_patch;
-static arp_saved_t qr_undo_arp;
-static uint8_t qr_undo_slot;
-static char qr_undo_name[16];
+/* Helper to reference global seq_t without parameter-name shadowing in preset.h helpers. */
+static seq_t *preset_global_seq(void) { return &seq; }
 
-/* Pre-browse snapshot captured on entering SCR_PRESET (for K2 counter-clockwise Revert). */
-static patch_t pb_patch;
-static arp_saved_t pb_arp;
-static uint8_t pb_slot;
-static char pb_name[16];
-static uint8_t pb_valid;
+/* Compact TLV snapshot (patch + arp + sparse STEP pattern/P-Locks) for Quick-Restore, Undo, and Pre-Browse. */
+typedef struct {
+    uint8_t  tlv[PRESET_REC_SZ - sizeof(preset_hdr_t)];
+    uint16_t len;
+    uint8_t  slot;
+    uint8_t  valid;
+    char     name[16];
+} preset_snap_t;
+
+static preset_snap_t qr_snap;
+static preset_snap_t aux_snap; /* shared between Undo Reload (when qr_in_undo=1) and Pre-Browse Revert (SCR_PRESET) */
+static uint8_t qr_in_undo; /* 1 right after HOME+SAVE reload; a 2nd HOME+SAVE swaps back! */
+static uint8_t pb_valid_flag;
+#define pb_valid pb_valid_flag
 
 /* ----------------------------------------------------------- CRC-32 & Helper Primitives --- */
 static uint32_t save_crc32(const void *p, uint32_t n)
@@ -443,8 +446,8 @@ static uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, co
                                 int include_globals, int delta_only,
                                 uint8_t act_slot, const char *act_name)
 {
-    static patch_t dp;
-    static arp_saved_t da;
+    patch_t dp;
+    arp_saved_t da;
     uint32_t pos = 0u, i;
     patch_defaults(&dp);
     arp_saved_defaults(&da);
@@ -491,6 +494,60 @@ static uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, co
         for (i = 0; i < 8u; i++) { out[pos++] = (uint8_t)(r & 0xFFu); r >>= 8; }
     }
 
+    /* Sequencer mode/length/rate + sparse active steps (notes, P-Locks, non-100% probs). */
+    {
+        const seq_t *sq = preset_global_seq();
+        uint32_t sidx = 0u;
+        if ((!delta_only || sq->mode != SEQ_KEYS) && pos + 2u <= cap) {
+            out[pos++] = PTAG_SEQ_MODE;
+            out[pos++] = sq->mode;
+        }
+        if ((!delta_only || sq->length != 8u) && pos + 2u <= cap) {
+            out[pos++] = PTAG_SEQ_LEN;
+            out[pos++] = sq->length;
+        }
+        if ((!delta_only || sq->rate != SEQRATE_16) && pos + 2u <= cap) {
+            out[pos++] = PTAG_SEQ_RATE;
+            out[pos++] = sq->rate;
+        }
+        while (sidx < NSTEPS && pos + 5u <= cap) {
+            uint32_t hdr_pos = pos;
+            uint32_t chunk_lim = cap - (pos + 2u);
+            uint32_t cpos = 0u;
+            if (chunk_lim > 255u) chunk_lim = 255u;
+            while (sidx < NSTEPS) {
+                const step_t *st = &sq->steps[sidx];
+                uint8_t nn = 0u, nl = 0u, j;
+                uint32_t need;
+                for (j = 0u; j < STEP_NOTES; j++) if (st->notes[j] != NOTE_NONE) nn++;
+                for (j = 0u; j < PLOCK_PER_STEP; j++)
+                    if (st->locks[j].dest != LFODEST_NONE && st->locks[j].dest < N_LFODEST) nl++;
+                if (nn == 0u && nl == 0u && st->prob == 100u) { sidx++; continue; }
+                need = 2u + (st->prob != 100u ? 1u : 0u) + (uint32_t)nn + 2u * (uint32_t)nl;
+                if (cpos + need > chunk_lim) break;
+                if (cpos == 0u) {
+                    out[pos++] = PTAG_SEQ_STEPS;
+                    out[pos++] = 0u; /* chunk payload len patched below */
+                }
+                out[pos++] = (uint8_t)((sidx & 63u) | (st->prob != 100u ? 0x40u : 0u) | (nl > 0u ? 0x80u : 0u));
+                out[pos++] = (uint8_t)((nn & 0x0Fu) | ((nl & 0x0Fu) << 4));
+                if (st->prob != 100u) out[pos++] = st->prob;
+                for (j = 0u; j < STEP_NOTES; j++)
+                    if (st->notes[j] != NOTE_NONE) out[pos++] = (uint8_t)st->notes[j];
+                for (j = 0u; j < PLOCK_PER_STEP; j++) {
+                    if (st->locks[j].dest != LFODEST_NONE && st->locks[j].dest < N_LFODEST) {
+                        out[pos++] = st->locks[j].dest;
+                        out[pos++] = st->locks[j].val;
+                    }
+                }
+                cpos += need;
+                sidx++;
+            }
+            if (cpos > 0u) out[hdr_pos + 1u] = (uint8_t)cpos;
+            else break;
+        }
+    }
+
     /* Global working-patch metadata (save_log only) */
     if (include_globals) {
         if (act_slot > 0u && pos + 2u <= cap) {
@@ -519,7 +576,7 @@ static void preset_copy_globals(patch_t *dst, const patch_t *src)
     dst->default_preset_slot = src->default_preset_slot;
 }
 
-static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as,
+static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as, seq_t *sq,
                               int accept_globals, uint8_t *act_slot_out, char *act_name_out)
 {
     patch_t saved = *p;
@@ -528,6 +585,10 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
     patch_defaults(p);
     arp_saved_defaults(as);
     if (!accept_globals) preset_copy_globals(p, &saved);
+    if (sq) {
+        seq_clear_pattern(sq);
+        sq->mode = SEQ_KEYS;
+    }
     if (act_slot_out) *act_slot_out = 0u;
     if (act_name_out) act_name_out[0] = 0;
 
@@ -538,6 +599,12 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
             if (pos + 1u > len) break;
             if (tag == PTAG_ACTIVE_SLOT) {
                 if (accept_globals && act_slot_out) *act_slot_out = in[pos];
+            } else if (tag == PTAG_SEQ_MODE) {
+                if (sq) sq->mode = in[pos] % N_SEQMODE;
+            } else if (tag == PTAG_SEQ_LEN) {
+                if (sq) seq_set_length(sq, in[pos]);
+            } else if (tag == PTAG_SEQ_RATE) {
+                if (sq && in[pos] < N_SEQRATE) sq->rate = in[pos];
             } else {
                 for (i = 0; i < PDESC_N; i++) {
                     if (PDESC_TABLE[i].tag == tag) {
@@ -574,6 +641,28 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
                 for (i = 0; i < 8u; i++) r |= ((uint64_t)in[pos + i]) << (i * 8u);
                 as->tm_reg64 = r;
                 as->tm_reg = (uint16_t)(r & 0xFFFFu);
+            } else if (tag == PTAG_SEQ_STEPS && sq) {
+                uint32_t sp = pos, end = pos + (uint32_t)blen;
+                while (sp + 2u <= end) {
+                    uint8_t b0 = in[sp++], b1 = in[sp++];
+                    uint8_t si = b0 & 63u;
+                    uint8_t has_p = (b0 & 0x40u) ? 1u : 0u;
+                    uint8_t nn = b1 & 0x0Fu, nl = (b1 >> 4) & 0x0Fu;
+                    uint8_t j;
+                    if (sp + (uint32_t)has_p + (uint32_t)nn + 2u * (uint32_t)nl > end) break;
+                    if (has_p) {
+                        uint8_t pr = in[sp++];
+                        sq->steps[si].prob = pr <= 100u ? pr : 100u;
+                    }
+                    for (j = 0u; j < nn; j++) {
+                        int8_t note = (int8_t)in[sp++];
+                        if (j < STEP_NOTES && note >= 0) sq->steps[si].notes[j] = note;
+                    }
+                    for (j = 0u; j < nl; j++) {
+                        uint8_t ld = in[sp++], lv = in[sp++];
+                        step_lock_set(&sq->steps[si], ld, lv);
+                    }
+                }
             } else if (tag == PTAG_ACTIVE_NAME && accept_globals && act_name_out) {
                 char tmp[16];
                 uint32_t c = blen < PRESET_NAME_MAX ? blen : PRESET_NAME_MAX;
@@ -919,39 +1008,76 @@ static int preset_slot_clear(uint8_t idx)
 }
 
 /* ------------------------------------------- Quick-Restore Snapshot & Live Apply Helpers --- */
+static void preset_snap_capture(preset_snap_t *sn)
+{
+    arp_saved_t as;
+    arp_pack(&as);
+    sn->len = (uint16_t)preset_tlv_pack(sn->tlv, (uint32_t)sizeof(sn->tlv), &patch, &as, 0, 1, 0u, 0);
+    sn->slot = active_preset_slot;
+    preset_copy_name(sn->name, active_preset_name);
+    sn->valid = 1u;
+}
+
 static void qr_capture_cur(void)
 {
-    qr_patch = patch;
-    arp_pack(&qr_arp);
-    qr_slot = active_preset_slot;
-    preset_copy_name(qr_name, active_preset_name);
-    qr_valid = 1u;
+    preset_snap_capture(&qr_snap);
     qr_in_undo = 0u;
 }
 
-static void preset_apply_state(const patch_t *np, const arp_saved_t *na, uint8_t slot_id, const char *name)
+static void pb_capture_cur(void)
 {
-    uint32_t f = plat_lock();
-    patch = *np;
+    preset_snap_capture(&aux_snap);
+    pb_valid_flag = 1u;
+    qr_in_undo = 0u;
+}
+
+static void preset_apply_tlv(const uint8_t *tlv, uint32_t len, int accept_globals,
+                             uint8_t slot_id, const char *name)
+{
+    patch_t np = patch;
+    arp_saved_t na;
+    uint8_t act_slot = slot_id;
+    char act_name[16];
+    uint32_t f;
+    seq_t *sq = preset_global_seq();
+    act_name[0] = 0;
+    f = plat_lock();
+    if (sq->running) seq_play(sq, &arp, voices, 0);
+    seq_chord_release(sq, &arp, voices, plat_ms());
+    if (tlv) {
+        preset_tlv_unpack(tlv, len, &np, &na, sq, accept_globals,
+                          accept_globals ? &act_slot : 0, accept_globals ? act_name : 0);
+    } else {
+        patch_defaults(&np);
+        arp_saved_defaults(&na);
+        preset_copy_globals(&np, &patch);
+        seq_clear_pattern(sq);
+        sq->mode = SEQ_KEYS;
+    }
+    patch = np;
     patch_apply_loaded((int)sizeof patch);
-    arp_apply_loaded(na, (int)sizeof *na);
-    active_preset_slot = slot_id;
-    preset_copy_name(active_preset_name, name);
+    arp_apply_loaded(&na, (int)sizeof na);
+    active_preset_slot = accept_globals ? act_slot : slot_id;
+    preset_copy_name(active_preset_name, (accept_globals && act_name[0]) ? act_name : name);
     sel_preview_dirty = 1;
     plat_unlock(f);
+}
+
+static void pb_revert(void)
+{
+    if (!pb_valid_flag || !aux_snap.valid) return;
+    preset_apply_tlv(aux_snap.tlv, aux_snap.len, 0, aux_snap.slot, aux_snap.name);
+    qr_capture_cur();
 }
 
 static int preset_slot_load_live(uint8_t idx)
 {
     preset_hdr_t h;
     const uint8_t *raw;
-    patch_t np = patch;
-    arp_saved_t na;
     if (!preset_slot_read_hdr(idx, &h)) return -1;
     raw = plat_data(preset_slot_addr(idx));
     if (!raw) return -1;
-    preset_tlv_unpack(raw + sizeof(preset_hdr_t), h.payload_len, &np, &na, 0, 0, 0);
-    preset_apply_state(&np, &na, (uint8_t)(idx + 1u), h.name);
+    preset_apply_tlv(raw + sizeof(preset_hdr_t), h.payload_len, 0, (uint8_t)(idx + 1u), h.name);
     qr_capture_cur();
     patch_dirty = 1u; /* Working patch changed until Quick-Saved */
     return 0;
@@ -959,12 +1085,7 @@ static int preset_slot_load_live(uint8_t idx)
 
 static void preset_load_init_live(void)
 {
-    patch_t np = patch;
-    arp_saved_t na;
-    patch_defaults(&np);
-    arp_saved_defaults(&na);
-    preset_copy_globals(&np, &patch);
-    preset_apply_state(&np, &na, 0u, "");
+    preset_apply_tlv(0, 0u, 0, 0u, "");
     qr_capture_cur();
     patch_dirty = 1u;
 }
@@ -978,10 +1099,7 @@ static void preset_load_default_live(char out_lbl[16])
     if (tpl >= 1u && tpl <= PRESET_COUNT && preset_slot_read_hdr((uint8_t)(tpl - 1u), &h)) {
         const uint8_t *raw = plat_data(preset_slot_addr((uint8_t)(tpl - 1u)));
         if (raw) {
-            patch_t np = patch;
-            arp_saved_t na;
-            preset_tlv_unpack(raw + sizeof(preset_hdr_t), h.payload_len, &np, &na, 0, 0, 0);
-            preset_apply_state(&np, &na, 0u, "");
+            preset_apply_tlv(raw + sizeof(preset_hdr_t), h.payload_len, 0, 0u, "");
             qr_capture_cur();
             patch_dirty = 1u;
             if (out_lbl) preset_copy_name(out_lbl, h.name);
@@ -994,27 +1112,18 @@ static void preset_load_default_live(char out_lbl[16])
 
 static void qr_toggle_restore(void)
 {
-    if (!qr_valid) { app_say("NO SAVE", ""); return; }
+    if (!qr_snap.valid) { app_say("NO SAVE", ""); return; }
     if (!qr_in_undo) {
         /* Stash current state into 1-slot RAM undo buffer, then restore Quick-Restore snapshot */
-        qr_undo_patch = patch;
-        arp_pack(&qr_undo_arp);
-        qr_undo_slot = active_preset_slot;
-        preset_copy_name(qr_undo_name, active_preset_name);
-        /* Keep current globals untouched on reload */
-        {
-            patch_t np = qr_patch;
-            preset_copy_globals(&np, &patch);
-            preset_apply_state(&np, &qr_arp, qr_slot, qr_name);
-        }
+        preset_snap_capture(&aux_snap);
+        pb_valid_flag = 0u;
+        preset_apply_tlv(qr_snap.tlv, qr_snap.len, 0, qr_snap.slot, qr_snap.name);
         qr_in_undo = 1u;
         patch_dirty = 0u;
         app_say("RELOADED", "");
     } else {
         /* Second HOME+SAVE swaps back (Undo Reload) */
-        patch_t np = qr_undo_patch;
-        preset_copy_globals(&np, &patch);
-        preset_apply_state(&np, &qr_undo_arp, qr_undo_slot, qr_undo_name);
+        preset_apply_tlv(aux_snap.tlv, aux_snap.len, 0, aux_snap.slot, aux_snap.name);
         qr_in_undo = 0u;
         patch_dirty = 1u;
         app_say("UNDO", "RELOAD");
@@ -1137,7 +1246,7 @@ static void save_log_boot_load(void)
     save_log_seq = 0u;
     active_preset_slot = 0u;
     active_preset_name[0] = 0;
-    qr_valid = 0u;
+    qr_snap.valid = 0u;
     qr_in_undo = 0u;
 #ifdef PLAT_HOST
     dbg_save_erases = 0u;
@@ -1163,7 +1272,7 @@ static void save_log_boot_load(void)
         uint32_t i;
         if (best_h.magic == SAVE_LOG_MAGIC) {
             preset_tlv_unpack(raw + sizeof(save_log_hdr_t), best_h.patch_len,
-                              &patch, &as, 1, &active_preset_slot, active_preset_name);
+                              &patch, &as, preset_global_seq(), 1, &active_preset_slot, active_preset_name);
             patch_apply_loaded((int)sizeof patch);
             arp_apply_loaded(&as, (int)sizeof as);
         } else {
@@ -1220,7 +1329,7 @@ static void save_log_boot_load(void)
                 }
                 if (!any_slot) {
                     preset_tlv_unpack(FACTORY_DEFAULT_TLV, (uint32_t)sizeof FACTORY_DEFAULT_TLV,
-                                      &patch, &as, 0, NULL, NULL);
+                                      &patch, &as, preset_global_seq(), 0, NULL, NULL);
                     patch_apply_loaded((int)sizeof patch);
                     arp_apply_loaded(&as, (int)sizeof as);
                     qr_capture_cur();
@@ -1348,7 +1457,8 @@ static uint8_t sx_tx_buf[320];
 static uint8_t sx_put_idx = 0xFEu;
 static uint16_t sx_put_len;
 static char sx_put_name[16];
-static uint8_t sx_put_tlv[PRESET_REC_SZ - sizeof(preset_hdr_t)];
+#define SX_PUT_TLV_MAX (PRESET_REC_SZ - sizeof(preset_hdr_t))
+#define sx_put_tlv (preset_buf + PRESET_REC_SZ) /* disjoint from preset_buf[0..511] during SysEx PUT */
 
 static void sx_reply(uint8_t cmd, uint8_t seq, const uint8_t *body, uint32_t blen)
 {
@@ -1450,7 +1560,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
         uint16_t tlen = (uint16_t)req[1] | ((uint16_t)req[2] << 8);
         uint32_t i;
         uint8_t st = 1u;
-        if ((idx < PRESET_COUNT || idx == 0xFFu || idx == 0xFDu) && tlen <= sizeof(sx_put_tlv)) {
+        if ((idx < PRESET_COUNT || idx == 0xFFu || idx == 0xFDu) && tlen <= SX_PUT_TLV_MAX) {
             char tmp[17];
             sx_put_idx = idx;
             sx_put_len = tlen;
@@ -1483,10 +1593,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
         if (idx != 0xFEu && save_crc32(sx_put_tlv, sx_put_len) == expect_crc) {
             if (idx == 0xFFu) {
                 /* Live audition straight into RAM (no flash write, preserves globals!) */
-                patch_t np = patch;
-                arp_saved_t na;
-                preset_tlv_unpack(sx_put_tlv, sx_put_len, &np, &na, 0, 0, 0);
-                preset_apply_state(&np, &na, 0u, sx_put_name);
+                preset_apply_tlv(sx_put_tlv, sx_put_len, 0, 0u, sx_put_name);
                 qr_capture_cur();
                 patch_dirty = 1u;
                 app_say("AUDITION", sx_put_name[0] ? sx_put_name : "WEB");
@@ -1494,13 +1601,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
                 st = 0u;
             } else if (idx == 0xFDu) {
                 /* Full live state restore WITH globals (tempo, clock, MIDI ch) for performance replay. */
-                patch_t np = patch;
-                arp_saved_t na;
-                uint8_t act_slot = 0u;
-                char act_name[16];
-                act_name[0] = 0;
-                preset_tlv_unpack(sx_put_tlv, sx_put_len, &np, &na, 1, &act_slot, act_name);
-                preset_apply_state(&np, &na, act_slot, act_name[0] ? act_name : sx_put_name);
+                preset_apply_tlv(sx_put_tlv, sx_put_len, 1, 0u, sx_put_name);
                 qr_capture_cur();
                 patch_dirty = 0u;
                 ui_redraw = 1;

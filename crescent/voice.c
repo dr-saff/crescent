@@ -477,6 +477,25 @@ V_MINSIZE void voice_apply_env_shape(voice_t v[POLY], const patch_t *p)
     for (i = 0; i < POLY; i++) envelope_adsr_set_shape(&v[i].env, p->env_shape);
 }
 
+V_MINSIZE void voice_apply_plock_sync(voice_t v[POLY], const patch_t *p, float sample_rate)
+{
+    int i;
+    if (osc_is_plaits(p->osc_algo) && storage_kind == STOR_PLAITS) {
+        int want = osc_to_plaits_engine(p->osc_algo);
+        for (i = 0; i < POLY; i++) {
+            if (!v[i].engine_busy && plaits_voice_get_engine(v[i].plaits_storage.bytes) != want) {
+                plaits_voice_set_engine(v[i].plaits_storage.bytes, want);
+                v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
+            }
+        }
+    } else if (p->osc_algo == OSC_RINGS && storage_kind == STOR_RINGS) {
+        voice_set_rings_model(v, p->rings_model);
+    }
+    voice_apply_osc_k(v, p);
+    voice_apply_env_times(v, p, sample_rate);
+    voice_apply_env_shape(v, p);
+}
+
 V_MINSIZE void voice_apply_env_mode(voice_t v[POLY], const patch_t *p)
 {
     int i;

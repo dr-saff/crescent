@@ -82,6 +82,133 @@ static SEQ_MINSIZE void playing_off(seq_t *s, arp_t *a, voice_t v[POLY], uint32_
         if (s->playing[i] != NOTE_NONE) { voice_note_off(v, s->playing[i]); s->playing[i] = NOTE_NONE; }
 }
 
+static uint32_t seq_rng_next(seq_t *s)
+{
+    uint32_t x = s->rng ? s->rng : 0x5EED1234u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s->rng = x;
+    return x;
+}
+
+SEQ_MINSIZE int step_lock_find(const step_t *st, uint8_t dest)
+{
+    int i;
+    if (dest == LFODEST_NONE || dest >= N_LFODEST) return -1;
+    for (i = 0; i < PLOCK_PER_STEP; i++)
+        if (st->locks[i].dest == dest) return i;
+    return -1;
+}
+
+SEQ_MINSIZE int step_lock_count(const step_t *st)
+{
+    int i, n = 0;
+    for (i = 0; i < PLOCK_PER_STEP; i++)
+        if (st->locks[i].dest != LFODEST_NONE && st->locks[i].dest < N_LFODEST) n++;
+    return n;
+}
+
+SEQ_MINSIZE int step_lock_set(step_t *st, uint8_t dest, uint8_t val)
+{
+    int i;
+    if (dest == LFODEST_NONE || dest >= N_LFODEST) return 0;
+    if (val > PLOCK_VAL_MAX) val = (uint8_t)PLOCK_VAL_MAX;
+    for (i = 0; i < PLOCK_PER_STEP; i++) {
+        if (st->locks[i].dest == dest) { st->locks[i].val = val; return 1; }
+    }
+    for (i = 0; i < PLOCK_PER_STEP; i++) {
+        if (st->locks[i].dest == LFODEST_NONE) {
+            st->locks[i].dest = dest;
+            st->locks[i].val = val;
+            return 1;
+        }
+    }
+    return 0; /* step lock table full */
+}
+
+SEQ_MINSIZE int step_lock_clear(step_t *st, uint8_t dest)
+{
+    int i, j;
+    if (dest == LFODEST_NONE) return 0;
+    for (i = 0; i < PLOCK_PER_STEP; i++) {
+        if (st->locks[i].dest == dest) {
+            for (j = i + 1; j < PLOCK_PER_STEP; j++) st->locks[j - 1] = st->locks[j];
+            st->locks[PLOCK_PER_STEP - 1].dest = LFODEST_NONE;
+            st->locks[PLOCK_PER_STEP - 1].val = 0u;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+SEQ_MINSIZE void step_locks_clear_all(step_t *st)
+{
+    int i;
+    for (i = 0; i < PLOCK_PER_STEP; i++) {
+        st->locks[i].dest = LFODEST_NONE;
+        st->locks[i].val = 0u;
+    }
+}
+
+SEQ_MINSIZE void seq_clear_active_locks(seq_t *s)
+{
+    int i;
+    s->active_n = 0u;
+    for (i = 0; i < PLOCK_PER_STEP; i++) {
+        s->active_locks[i].dest = LFODEST_NONE;
+        s->active_locks[i].val = 0u;
+    }
+}
+
+SEQ_MINSIZE void seq_latch_step_locks(seq_t *s, uint8_t step_idx)
+{
+    const step_t *st;
+    int i, n = 0;
+    if (step_idx >= NSTEPS) { seq_clear_active_locks(s); return; }
+    st = &s->steps[step_idx];
+    for (i = 0; i < PLOCK_PER_STEP; i++) {
+        uint8_t d = st->locks[i].dest;
+        if (d != LFODEST_NONE && d < N_LFODEST) {
+            s->active_locks[n].dest = d;
+            s->active_locks[n].val = st->locks[i].val <= PLOCK_VAL_MAX ? st->locks[i].val : (uint8_t)PLOCK_VAL_MAX;
+            n++;
+        }
+    }
+    s->active_n = (uint8_t)n;
+    for (i = n; i < PLOCK_PER_STEP; i++) {
+        s->active_locks[i].dest = LFODEST_NONE;
+        s->active_locks[i].val = 0u;
+    }
+}
+
+int seq_active_lock_val(const seq_t *s, uint8_t dest)
+{
+    uint8_t i;
+    if (!s || dest == LFODEST_NONE || s->active_n == 0u) return -1;
+    for (i = 0u; i < s->active_n; i++)
+        if (s->active_locks[i].dest == dest) return (int)s->active_locks[i].val;
+    return -1;
+}
+
+SEQ_MINSIZE void seq_clear_pattern(seq_t *s)
+{
+    int i, j;
+    s->length = 8;
+    s->edit_step = 0;
+    s->edit_pinned = 0;
+    s->playhead = 0;
+    s->rate = SEQRATE_16;
+    s->clock_phase = 0.0f;
+    s->step_fired = 0u;
+    seq_clear_active_locks(s);
+    for (i = 0; i < NSTEPS; i++) {
+        for (j = 0; j < STEP_NOTES; j++) s->steps[i].notes[j] = NOTE_NONE;
+        step_locks_clear_all(&s->steps[i]);
+        s->steps[i].prob = 100u;
+    }
+}
+
 SEQ_MINSIZE void seq_init(seq_t *s)
 {
     int i;
@@ -94,24 +221,22 @@ SEQ_MINSIZE void seq_init(seq_t *s)
         s->phys_notes[i] = NOTE_NONE;
         s->chord_notes[i] = NOTE_NONE;
     }
-    s->length = 8;
-    s->edit_step = 0;
-    s->edit_pinned = 0;
-    s->playhead = 0;
     s->running = 0;
     s->recording = 0;
+    s->lock_dest = LFODEST_CUTOFF;
+    s->rng = 0xC4E5CE17u;
     for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
-    s->rate = SEQRATE_16;
-    s->clock_phase = 0.0f;
-    for (i = 0; i < NSTEPS; i++) { int j; for (j = 0; j < STEP_NOTES; j++) s->steps[i].notes[j] = NOTE_NONE; }
+    seq_clear_pattern(s);
 }
 
 SEQ_MINSIZE int seq_has_notes(const seq_t *s)
 {
     int i, j;
-    for (i = 0; i < s->length; i++)
+    for (i = 0; i < s->length; i++) {
         for (j = 0; j < STEP_NOTES; j++)
             if (s->steps[i].notes[j] != NOTE_NONE) return 1;
+        if (step_lock_count(&s->steps[i]) > 0) return 1;
+    }
     return 0;
 }
 
@@ -127,6 +252,7 @@ SEQ_MINSIZE void seq_set_mode(seq_t *s, uint8_t mode)
     if (s->mode != SEQ_STEP) {
         s->recording = 0;
         s->edit_pinned = 0;
+        seq_clear_active_locks(s);
     }
 }
 
@@ -255,10 +381,11 @@ SEQ_MINSIZE void seq_set_hold_mode(seq_t *s, arp_t *a, voice_t v[POLY], uint8_t 
     }
 }
 
-/* STEP (stopped, REC OFF): turning K1 holds the newly selected step's notes in place of the previous pool. */
+/* STEP (stopped, REC OFF): turning K1 holds the newly selected step's notes and latches its P-Locks for audition. */
 SEQ_MINSIZE void seq_hold_step(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     if (s->mode != SEQ_STEP || s->running || s->recording) return;
+    seq_latch_step_locks(s, s->edit_step);
     seq_latch_replace(s, a, v, s->steps[s->edit_step].notes, STEP_NOTES, now_ms);
 }
 
@@ -404,8 +531,8 @@ SEQ_MINSIZE void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note,
                     if (a->mode != ARP_DISABLED) arp_held_add(a, note);
                     else voice_note_on(v, note, 1.0f, now_ms);
                 } else if (!s->running) {
-                    /* Stopped + REC ON: audition the newly added note while held without starting a continuous
-                     * latched arp while the transport is stopped. */
+                    /* Stopped + REC ON: audition the newly added note with this step's P-Locks while held. */
+                    seq_latch_step_locks(s, tgt);
                     voice_note_on(v, note, 1.0f, now_ms);
                 }
             }
@@ -440,6 +567,8 @@ SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 {
     s->running = on ? 1 : 0;
     s->edit_pinned = 0;
+    s->step_fired = 0u;
+    seq_clear_active_locks(s);
     if (on) {
         /* the first sample's tick lands on step 1 at once (it used to wait a whole step, then start on step 2) */
         s->playhead = (uint8_t)(s->length - 1);
@@ -471,11 +600,12 @@ static const float SEQ_RATE_INV_S[N_SEQRATE] = {
 
 SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
 {
-    int rate_i;
+    int rate_i, pv;
     if (s->mode != SEQ_STEP || !s->running)
         return;
 
-    rate_i = (int)s->rate;
+    pv = seq_active_lock_val(s, LFODEST_SEQ_RATE);
+    rate_i = pv >= 0 ? ((pv * (N_SEQRATE - 1) + (int)(PLOCK_VAL_MAX / 2u)) / (int)PLOCK_VAL_MAX) : (int)s->rate;
     if (m) {
         float mr = mod_at(m, LFODEST_SEQ_RATE);
         if (mr != 0.0f) {
@@ -487,10 +617,12 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
 
     s->clock_phase += p->tempo_bpm * SEQ_RATE_INV_S[rate_i % N_SEQRATE];
     if (s->clock_phase >= 1.0f) {
-        int eff_len = (int)s->length;
-        int i;
+        int eff_len, lv;
+        int i, has_note, has_lock, fire;
         const step_t *st;
         s->clock_phase -= 1.0f;
+        lv = seq_active_lock_val(s, LFODEST_SEQ_LEN);
+        eff_len = lv >= 0 ? (2 + (lv * (NSTEPS - 2) + (int)(PLOCK_VAL_MAX / 2u)) / (int)PLOCK_VAL_MAX) : (int)s->length;
         if (m) {
             float ml = mod_at(m, LFODEST_SEQ_LEN);
             if (ml != 0.0f) {
@@ -502,18 +634,53 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
         s->playhead = (uint8_t)((s->playhead + 1) % eff_len);
         if (!s->edit_pinned) s->edit_step = s->playhead;
         st = &s->steps[s->playhead];
-        if (a->mode != ARP_DISABLED) {
-            /* Replace arp's held input cleanly with ONLY this step's notes (clearing any temporary live notes
-             * from the previous step, and silencing cleanly on an empty step). */
-            for (i = 0; i < STEP_NOTES; i++) s->playing[i] = st->notes[i];
-            arp_held_set(a, v, st->notes, STEP_NOTES);
+        has_note = (step_first(st) != NOTE_NONE);
+        has_lock = (step_lock_count(st) > 0);
+        if (!has_note && !has_lock) {
+            /* Pure empty rest: release sounding notes while keeping previous trig's P-Locks latched
+             * through its release tail and FX until the next active trig or STOP. */
+            if (a->mode != ARP_DISABLED) {
+                for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
+                arp_held_set(a, v, st->notes, STEP_NOTES);
+            } else {
+                playing_off(s, a, v, now_ms);
+            }
+            return;
+        }
+        /* Per-step trig probability (0..100%). */
+        fire = (st->prob >= 100u) ? 1 : (st->prob == 0u ? 0 : ((seq_rng_next(s) % 100u) < (uint32_t)st->prob));
+        if (has_note) {
+            if (!fire) {
+                /* Skipped Note Trig: release previous step's notes cleanly without overwriting P-Locks. */
+                if (a->mode != ARP_DISABLED) {
+                    for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
+                    arp_held_set(a, v, 0, 0);
+                } else {
+                    playing_off(s, a, v, now_ms);
+                }
+                return;
+            }
+            /* Note Trig fired: latch this step's P-Locks (resetting unlocked targets to base) BEFORE note-on. */
+            seq_latch_step_locks(s, s->playhead);
+            s->step_fired = 1u;
+            if (a->mode != ARP_DISABLED) {
+                for (i = 0; i < STEP_NOTES; i++) s->playing[i] = st->notes[i];
+                arp_held_set(a, v, st->notes, STEP_NOTES);
+            } else {
+                playing_off(s, a, v, now_ms);
+                for (i = 0; i < STEP_NOTES; i++) {
+                    int8_t n = st->notes[i];
+                    if (n == NOTE_NONE) continue;
+                    voice_note_on(v, n, 1.0f, now_ms);
+                    s->playing[i] = n;
+                }
+            }
         } else {
-            playing_off(s, a, v, now_ms);
-            for (i = 0; i < STEP_NOTES; i++) {
-                int8_t n = st->notes[i];
-                if (n == NOTE_NONE) continue;
-                voice_note_on(v, n, 1.0f, now_ms);
-                s->playing[i] = n;
+            /* Trigless Lock Trig (0 notes, >= 1 P-Lock): Elektron sustain — keep currently sounding notes
+             * (and ARP held pool) sustaining without retriggering, updating P-Locks in place if PROB passes. */
+            if (fire) {
+                seq_latch_step_locks(s, s->playhead);
+                s->step_fired = 1u;
             }
         }
     }
