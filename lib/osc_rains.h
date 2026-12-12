@@ -93,7 +93,8 @@ typedef struct {
     float u_bias;              /* cached modulated flow u_bias (refreshed every ~8.7 ms) */
     float phys_t;              /* organic gust/flurry modulation clock (seconds) */
     float wood_lp;             /* WOOD dark LPF / ICE frost HPF shared 1-pole state */
-    float steal_fade;          /* click-free 1-block handoff ramp when a drop slot is stolen at high FLOW */
+    float steal_fade;          /* click-free smooth exponential handoff when a drop slot is stolen at high FLOW */
+    float bus_gain;            /* smooth active-energy headroom auto-gain (1.0 sparse -> scales cleanly at high FLOW) */
     float dc_x, dc_y;          /* 1-pole DC blocker */
     volatile uint32_t ev_seq;  /* monotonic lock-free visual event cursor */
 } osc_rains_t;
@@ -186,6 +187,22 @@ static inline float rains_rand01(uint32_t *st)
     return (float)(x & 0xFFFFu) * (1.0f / 65536.0f);
 }
 
+static inline float rains_soft_clip(float y)
+{
+    /* Linear inside [-0.78, +0.78]; division-free C1 cubic safety ceiling smoothly saturating to +-0.94 */
+    if (y > 0.78f) {
+        float e = (y - 0.78f) * (1.0f / 0.48f);
+        if (e >= 1.0f) return 0.94f;
+        return 0.78f + 0.16f * (1.5f * e - 0.5f * e * e * e);
+    }
+    if (y < -0.78f) {
+        float e = (-0.78f - y) * (1.0f / 0.48f);
+        if (e >= 1.0f) return -0.94f;
+        return -0.78f - 0.16f * (1.5f * e - 0.5f * e * e * e);
+    }
+    return y;
+}
+
 static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
 {
     int i;
@@ -216,6 +233,7 @@ static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
     s->phys_t = 0.0f;
     s->wood_lp = 0.0f;
     s->steal_fade = 0.0f;
+    s->bus_gain = 1.0f;
     s->dc_x = s->dc_y = 0.0f;
     s->ev_seq = 0u;
 }
@@ -307,8 +325,8 @@ static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, 
         }
     }
     d = &s->drops[slot < 0 ? 0 : slot];
-    /* Capture exact last sample of stolen drop into steal_fade -> click-free 0.54 ms handoff ramp! */
-    if (d->active) s->steal_fade += d->last_y;
+    /* Capture exact last sample of stolen drop into steal_fade -> smooth exponential handoff (zero step pops!) */
+    if (d->active) s->steal_fade = fm_clampf(s->steal_fade + d->last_y, -0.85f, 0.85f);
     d->last_y = 0.0f;
 
     /* K2 PITCH: strictly root (mode 0 = 1.0x) at PITCH=0%, expanding across modes 0..7 as PITCH rises */
@@ -424,8 +442,9 @@ static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, 
     }
 
     {
-        float click_boost = (env_len < 0.25f) ? (1.0f + (0.25f - env_len) * 1.6f) : 1.0f;
-        d->gain = (0.52f + 0.08f * w[4]) * (1.0f + 0.22f * shatter) * click_boost;
+        float click_boost = (env_len < 0.25f) ? (1.0f + (0.25f - env_len) * 1.1f) : 1.0f;
+        float ov_norm = 1.0f / (1.0f + 0.35f * d->ov_mix);
+        d->gain = (0.50f + 0.06f * w[4]) * (1.0f + 0.14f * shatter) * click_boost * ov_norm;
     }
     d->active = 1u;
 }
@@ -554,20 +573,20 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
     }
     rains_step_flow(s, s->f0_cache, inv_sr, (float)n * inv_sr);
 
-    /* Initialize block with click-free 0.54 ms handoff ramp from any stolen drop slot (zero step pops!) */
+    /* Initialize block with smooth ~1.5 ms exponential handoff from any stolen drop slot (zero step pops!) */
     if (fm_fabsf(s->steal_fade) > 1e-4f) {
         float sf = s->steal_fade;
-        float sf_step = -sf * inv_n;
         for (i = 0; i < n; i++) {
             out[i] = sf;
-            sf += sf_step;
+            sf *= 0.968f;
         }
-        s->steal_fade = 0.0f;
+        s->steal_fade = (fm_fabsf(sf) > 1e-4f) ? sf : 0.0f;
     } else {
         for (i = 0; i < n; i++) out[i] = 0.0f;
     }
 
     /* Ultra-fast pure-register synthesis across 4 active micro-droplets (0 Flash data reads!) */
+    float env_sum = 0.0f;
     for (k = 0; k < RAINS_N_DROPS; k++) {
         rains_drop_t *d = &s->drops[k];
         if (!d->active) continue;
@@ -577,7 +596,7 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
             float e1_0 = d->env1;
             float e1_1;
             float e2 = d->env2;
-            float amp, amp_step;
+            float amp, amp_step, e_pk;
             float ova = d->ov_atk;
             float ovm;
             float fmi = d->fm_idx * e2;
@@ -606,6 +625,8 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
                 d->ov_atk = ova;
             }
             ovm = d->ov_mix * e2 * ova;
+            e_pk = (e1_0 > e1_1 ? e1_0 : e1_1) * d->gain;
+            env_sum += e_pk * (fdrv > 0.0f ? 1.05f : (rm > 0.25f ? (0.78f + 0.35f * ovm) : (1.0f + 0.55f * ovm)));
 
             if (rm > 0.01f && fdrv > 0.0f) {
                 /* Tier 3a (METAL / CRYSTAL / light ICE): 3-partial PM + ring-shatter + Buchla sinusoidal wavefold */
@@ -684,60 +705,64 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
         }
     }
 
-    /* Hoisted post-mix material sculpting + C1-continuous smooth soft-limiter (0 Flash reads, zero clip corners!) */
+    /* Smooth active-energy auto-gain: keeps sparse drops untouched (1.0x) while preventing 2..4-drop
+     * collisions at high FLOW from saturating the post-mix limiter, METAL folder, or polyphonic voice bus. */
     {
+        float target_bg = (env_sum > 0.64f) ? (0.64f / (0.64f + (env_sum - 0.64f) * 0.92f)) : 1.0f;
+        float bg0 = s->bus_gain;
+        float bg1 = bg0 + (target_bg - bg0) * (target_bg < bg0 ? 0.50f : 0.03f);
+        float bg_step = (bg1 - bg0) * inv_n;
+        float bg = bg0;
         float dcx = s->dc_x, dcy = s->dc_y, wlp = s->wood_lp;
+        s->bus_gain = bg1;
+
         if (w_met > 0.08f) {
             float m_drv = (1.0f + 1.35f * w_met) * 1024.0f;
             float m_mix = w_met * 0.48f;
             for (i = 0; i < n; i++) {
-                float x = out[i] * 0.86f;
-                float fx = rains_sin_fold(x, m_drv) * 0.82f;
+                float x = out[i] * (0.76f * bg);
+                float fx = rains_sin_fold(x, m_drv) * 0.64f;
                 float y;
+                bg += bg_step;
                 x += (fx - x) * m_mix;
                 y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
-                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
-                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
-                out[i] = y;
+                out[i] = rains_soft_clip(y);
             }
             wlp = dcx;
         } else if (w_woo > 0.05f) {
             /* Warm woody body LPF: dark & muted at TONE=0%, opens gently at TONE=100% for crisp bamboo rainstick */
             float wlp_a = 1.0f - (0.80f - 0.24f * s->k[0]) * w_woo;
             for (i = 0; i < n; i++) {
-                float x = out[i] * 0.84f;
+                float x = out[i] * (0.86f * bg);
                 float y;
+                bg += bg_step;
                 wlp += wlp_a * (x - wlp);
                 x = wlp;
                 y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
-                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
-                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
-                out[i] = y;
+                out[i] = rains_soft_clip(y);
             }
         } else if (w_ice > 0.08f && s->k[0] > 0.28f) {
             /* Airy frosty high-pass brilliance on ICE at high TONE: crisp freezing sleet & ice crackle! */
             float hp_mix = w_ice * (s->k[0] - 0.28f) * 0.95f;
             for (i = 0; i < n; i++) {
-                float x = out[i] * 0.92f;
+                float x = out[i] * (0.92f * bg);
                 float y;
+                bg += bg_step;
                 wlp += 0.34f * (x - wlp);
                 x -= wlp * hp_mix;
                 y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
-                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
-                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
-                out[i] = y;
+                out[i] = rains_soft_clip(y);
             }
         } else {
             for (i = 0; i < n; i++) {
-                float x = out[i] * 0.86f;
+                float x = out[i] * (0.86f * bg);
                 float y = x - dcx + 0.995f * dcy;
+                bg += bg_step;
                 dcx = x; dcy = y;
-                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
-                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
-                out[i] = y;
+                out[i] = rains_soft_clip(y);
             }
             wlp = dcx;
         }
