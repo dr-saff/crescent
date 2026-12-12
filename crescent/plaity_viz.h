@@ -3737,8 +3737,18 @@ static PV_NOINLINE void rv_shelf(int sh, float ox, float oy, float sx, float sy,
         { -10, -6, -1,  5, 10,  7,  1, -7,   0, -9, -6,-10,  1,  7,  5,  6 }  /* 3: asymmetrical wavy cap */
     };
     rv_morph_poly(SH[sh], 0, 8, ox, oy, sx, sy, 0.0f, ec);
-    if (fm_fabsf(sx) > 0.65f)
-        rv_morph_poly(SH[sh], 0, 8, ox, oy, sx * 0.56f, sy * 0.56f, 0.0f, sec);
+    if (fm_fabsf(sx) > 0.65f) {
+        int i;
+        float isx = sx * 0.56f, isy = sy * 0.56f;
+        int32_t x0 = pv_irnd(ox + (float)SH[sh][7] * isx);
+        int32_t y0 = pv_irnd(oy + (float)SH[sh][15] * isy);
+        for (i = 0; i < 8; i++) {
+            int32_t x1 = pv_irnd(ox + (float)SH[sh][i] * isx);
+            int32_t y1 = pv_irnd(oy + (float)SH[sh][i + 8] * isy);
+            pv_line(x0, y0, x1, y1, sec);
+            x0 = x1; y0 = y1;
+        }
+    }
 }
 
 /* 3.0 GLASS -> 4.0 WOOD: 3D Fairy-Ring Circular Woodland Clearing + Bark-Grained Tree & Wild Shelf Clusters!
