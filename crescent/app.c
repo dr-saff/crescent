@@ -2640,15 +2640,16 @@ static float fx_dr0[2], fx_dr1[2];
 static uint8_t fx_dr_dest[2];
 static uint32_t fx_job_n, fx_job_ticks, cpu2_cur;
 static uint8_t fx_cur, fx_two_cores;
-static volatile uint8_t cpu2_do_v3;
+static volatile int8_t cpu2_v_idx = -1; /* -1 = none, else voice index offloaded to Core 2 */
 
 static void fx_job(uint32_t which)
 {
     uint32_t t0 = plat_ticks24();
+    int vi = (int)cpu2_v_idx;
     fx_process_block(&fx, &fx_job_patch, fx_dry[which], fx_wet, fx_lfo[which], fx_job_patch.lfo_dest,
                      fx_dr0[which], fx_dr1[which], fx_dr_dest[which], fx_job_n);
-    if (cpu2_do_v3)
-        voice_render_range(voices, 3, 4, &fx_job_patch, 44100.0f, cpu2_v3, fx_job_n,
+    if (vi >= 0)
+        voice_render_range(voices, vi, vi + 1, &fx_job_patch, 44100.0f, cpu2_v3, fx_job_n,
                            fx_lfo[cpu2_cur], fx_job_patch.lfo_dest,
                            fx_dr0[cpu2_cur], fx_dr1[cpu2_cur], fx_dr_dest[cpu2_cur]);
     fx_job_ticks = plat_ticks24() - t0;
@@ -2670,7 +2671,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
     uint8_t lfo_dest, dr_dest;
-    int seq_active, arp_active, handed;
+    int seq_active, arp_active, arp_block_mode, handed;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in(now_ms);
     lfo_check_trigger();
@@ -2684,6 +2685,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     seq_active = (seq.mode == SEQ_STEP && seq.running);
     arp_active = (arp.mode != ARP_DISABLED);
+    /* RAINTREE (stochastic Poisson rain) and DRONE (latched notes) tick cleanly once per block at block start,
+     * keeping Core 1 on the full 256-sample fast path AND letting Core 2 offload a voice in parallel. */
+    arp_block_mode = (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE);
     fx_dr_dest[fx_cur] = dr_dest;
 
     if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD ||
@@ -2700,8 +2704,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         if (best_note != NOTE_NONE) fx_set_track_note(&fx, best_note);
     }
 
-    if (!seq_active && !arp_active) {
+    if (!seq_active && (!arp_active || arp_block_mode)) {
         float dr_v = 0.0f, lv = 0.0f;
+        int vi, n_act = 0, hi_act = -1, any_busy = 0;
+        int c2_can_voice = (patch.fx_algo != FX_CLOUDY_SPECTRAL && patch.fx2_algo != FX_CLOUDY_SPECTRAL);
         for (i = 0; i < n; i++) {
             lv = lfo_process(&lfo_eff);
             fx_lfo[fx_cur][i] = lv;
@@ -2715,15 +2721,25 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         lfo_last = lv;
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
         mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
-        /* Hand previous block's dual FX + DC blocker AND active Voice 3 to Core 2 in parallel with Voices 0..2. */
+        if (arp_block_mode) {
+            arp_tick_block(&arp, voices, &patch, now_ms, &mod_last, n);
+            lfo_check_trigger();
+        }
+        /* Offload the highest active voice (voices[hi_act]) to Core 2 whenever >= 2 voices are active
+         * (covers 2-voice, 3-voice capped engines like Modal/Ringy/Six-Op, and 4-voice poly), unless
+         * Core 2 is already heavily loaded by Cloudy Spectral 2048-pt FFT. */
+        for (vi = 0; vi < POLY; vi++) {
+            if (voices[vi].engine_busy) any_busy = 1;
+            else if (voices[vi].note >= 0) { n_act++; hi_act = vi; }
+        }
         fx_job_patch = patch;
         fx_job_n = n;
         cpu2_cur = fx_cur;
-        cpu2_do_v3 = (uint8_t)(voices[3].note >= 0 && !voices[3].engine_busy);
+        cpu2_v_idx = (int8_t)((c2_can_voice && !any_busy && n_act >= 2 && hi_act >= 1) ? hi_act : -1);
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
-        if (!handed) cpu2_do_v3 = 0;
+        if (!handed) cpu2_v_idx = -1;
         t = plat_ticks24();
-        voice_render_range(voices, 0, cpu2_do_v3 ? 3 : POLY, &patch, 44100.0f, fx_dry[fx_cur], n,
+        voice_render_range(voices, 0, cpu2_v_idx >= 0 ? (int)cpu2_v_idx : POLY, &patch, 44100.0f, fx_dry[fx_cur], n,
                            fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
         tv = plat_ticks24() - t;
     } else {
@@ -2731,12 +2747,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         float dr_v = 0.0f, lv = 0.0f;
         fx_job_patch = patch;
         fx_job_n = n;
-        cpu2_do_v3 = 0;
+        cpu2_v_idx = -1;
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
         while (off < n) {
             uint32_t sub = n - off;
             float sub_dr0 = dr_v;
-            if (sub > 8u) sub = 8u;
+            if (sub > 32u) sub = 32u;
             for (i = 0; i < sub; i++) {
                 mod_t m;
                 lv = lfo_process(&lfo_eff);
@@ -2747,9 +2763,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 m.dest[0] = lfo_dest; m.v[0] = lv;
                 m.dest[1] = dr_dest;  m.v[1] = dr_v;
                 if (seq_active) seq_tick_sample(&seq, &arp, voices, &patch, now_ms, &m);
-                if (arp_active) arp_tick_sample(&arp, voices, &patch, now_ms, &m);
-                lfo_check_trigger();
+                if (arp_active && !arp_block_mode) arp_tick_sample(&arp, voices, &patch, now_ms, &m);
             }
+            if (arp_block_mode) {
+                mod_t mb;
+                mb.dest[0] = lfo_dest; mb.v[0] = lv;
+                mb.dest[1] = dr_dest;  mb.v[1] = dr_v;
+                arp_tick_block(&arp, voices, &patch, now_ms, &mb, sub);
+            }
+            lfo_check_trigger();
             t = plat_ticks24();
             voice_render_block(voices, &patch, 44100.0f, fx_dry[fx_cur] + off, sub,
                                fx_lfo[fx_cur] + off, lfo_dest, sub_dr0, dr_v, dr_dest);
@@ -2763,7 +2785,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
 
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
-    if (cpu2_do_v3) {
+    if (cpu2_v_idx >= 0) {
         for (i = 0; i < n; i++) fx_dry[fx_cur][i] += cpu2_v3[i];
     }
     if (screen == SCR_EDIT) {

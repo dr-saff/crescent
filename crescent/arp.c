@@ -607,7 +607,7 @@ static ARP_NOINLINE ARP_MINSIZE void rt_fire_branch(arp_t *a, voice_t v[POLY], u
     }
 }
 
-static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod)
+static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY], uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
 {
     int i, n, chosen = 0, live, topo;
     int8_t sorted[ARP_MAX_HELD];
@@ -636,7 +636,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
     }
     if (live == 0) { a->rt_next_event_s = 0.2f; return; } /* no tree yet: pause (section 5) */
 
-    a->rt_next_event_s -= 1.0f / 44100.0f;
+    a->rt_next_event_s -= (float)n_samples * (1.0f / 44100.0f);
     if (a->rt_next_event_s > 0.0f) return;
 
     n = held_sorted(a, sorted);
@@ -1098,13 +1098,19 @@ static ARP_MINSIZE int8_t pick_arp_note(arp_t *a, const int8_t sorted[], int n, 
     return (int8_t)note_i;
 }
 
+ARP_MINSIZE void arp_tick_block(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
+{
+    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms, mod, n_samples); return; }
+    if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
+}
+
 ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
 {
     float eff_gate;
     int eff_subdiv;
     if (a->mode == ARP_DISABLED)
         return;
-    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms, mod); return; }
+    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms, mod, 1u); return; }
     if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms, mod); return; }
     if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
 

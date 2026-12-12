@@ -727,15 +727,11 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     float base_post_gain = base_drive > 0.0f ? fm_exp2f(base_drive * 4.5f) : 1.0f;
     float base_post_asym = 0.28f * base_drive;
     float base_post_dc = base_drive > 0.0f ? filter_fast_tanh(base_post_asym) : 0.0f;
-    float base_post_norm = (1.0f + 0.35f * base_drive) / (1.0f + base_post_dc);
+    float base_post_norm = base_drive > 0.0f ? ((1.0f + 0.35f * base_drive) / (1.0f + base_post_dc)) : 1.0f;
     float base_kt = p->filter_keytrack;
     float base_env_amt = p->filter_env_amt;
-    float base_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);
-    float base_g_fall = fm_clampf(p->gate_fall, 0.015f, 4.0f);
-    float base_g_hold = fm_clampf(p->gate_hold, 0.0f, 1.0f);
-    float base_g_ring = fm_clampf(p->gate_ring, 0.0f, 1.0f);
-    float base_a_rise = fm_clampf(3.22f / (base_g_rise * sr + 3.22f), 1e-5f, 0.95f);
-    float base_a_fall = fm_clampf(3.0f / (base_g_fall * sr + 3.0f), 1e-6f, 0.5f);
+    float base_g_rise = 0.0f, base_g_fall = 0.0f, base_g_hold = 0.0f, base_g_ring = 0.0f;
+    float base_a_rise = 0.0f, base_a_fall = 0.0f;
     float porta_alpha = 1.0f;
     uint8_t ftype = p->filter_type;
     int algo = p->osc_algo;
@@ -743,7 +739,15 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     uint32_t s;
 
     if (n == 0u) return;
-    if (plaits) plaits_voice_set_tempo(p->tempo_bpm);
+    if (is_gate) {
+        base_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);
+        base_g_fall = fm_clampf(p->gate_fall, 0.015f, 4.0f);
+        base_g_hold = fm_clampf(p->gate_hold, 0.0f, 1.0f);
+        base_g_ring = fm_clampf(p->gate_ring, 0.0f, 1.0f);
+        base_a_rise = fm_clampf(3.22f / (base_g_rise * sr + 3.22f), 1e-5f, 0.95f);
+        base_a_fall = fm_clampf(3.0f / (base_g_fall * sr + 3.0f), 1e-6f, 0.5f);
+    }
+    if (plaits && v0 == 0) plaits_voice_set_tempo(p->tempo_bpm);
     if (p->portamento > 0.001f) {
         float tau = voice_porta_time_s(p->portamento) * 0.35f;
         float dt = 8.0f / sr;

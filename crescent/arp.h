@@ -29,6 +29,10 @@ uint8_t arp_pat_bit(uint8_t pat, uint8_t step);
  * Call once per sample, every sample, regardless of mode (a no-op in DISABLED). */
 void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m);
 
+/* Block-rate tick for stochastic/latched modes (ARP_RAINTREE, ARP_DRONE): advances n_samples in one call
+ * at block start so Core 1 avoids 256 per-sample calls and Core 2 can offload a voice in parallel. */
+void arp_tick_block(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
+
 /* Panic: stop whatever arp.c currently has sounding and clear held note set. */
 void arp_panic(arp_t *a, voice_t v[POLY]);
 

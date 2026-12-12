@@ -29,18 +29,19 @@ const float kRingsTuneOffset = 1.46665f;
 const uint32_t kVoiceMagic = 0x524E4756u; // "RNGV"
 const uint32_t kFxMagic = 0x524E4746u;    // "RNGF"
 const int kFxSympathStrings = 6;
+const uint32_t kFxChunk = 64u;
 
 static inline float clamp01(float x)
 {
     return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
 }
 
+// Division-free C1 cubic soft-clipper: unity slope at 0, saturates smoothly at +-1.0 for |x| >= 1.5
 static inline float fast_soft_limit(float x)
 {
-    if (x < -3.0f) return -1.0f;
-    if (x > 3.0f) return 1.0f;
-    float x2 = x * x;
-    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+    if (x <= -1.5f) return -1.0f;
+    if (x >= 1.5f) return 1.0f;
+    return x * (1.0f - (4.0f / 27.0f) * x * x);
 }
 
 static inline float note_to_rings_freq(float midi_note)
@@ -162,6 +163,13 @@ static RW_MINSIZE void voice_init_model(RingsVoice *v, int model)
 struct RingsFx {
     uint32_t magic;
     int model;
+    float last_root_note;
+    float last_structure;
+    float cached_freq;
+    float cached_sym_freq[kFxSympathStrings];
+    float cached_str_disp;
+    float cached_str_fr;
+    float cached_fm_fr;
     stmlib::Svf exc_filter;
     stmlib::DCBlocker dc_in;
     stmlib::DCBlocker dc_l;
@@ -193,6 +201,8 @@ static RW_MINSIZE void fx_init_model(RingsFx *fx, int model)
     static const float kLfoHz[kFxSympathStrings] = { 0.5f, 0.4f, 0.35f, 0.23f, 0.211f, 0.171f };
     if (model < 0 || model >= N_RINGS_MODEL) model = RINGS_MODEL_MODAL;
     fx->model = model;
+    fx->last_root_note = -1000.0f;
+    fx->last_structure = -1.0f;
     fx->exc_filter.Init();
     fx->dc_in.Init(1.0f - 15.0f / rings::kSampleRate);
     fx->dc_l.Init(1.0f - 10.0f / rings::kSampleRate);
@@ -206,14 +216,14 @@ static RW_MINSIZE void fx_init_model(RingsFx *fx, int model)
         for (int i = 0; i < kFxSympathStrings; i++) {
             new (&fx->u.sympath.str[i]) rings::String();
             fx->u.sympath.str[i].Init(false);
-            float f_lfo = (float)rings::kMaxBlockSize / rings::kSampleRate * kLfoHz[i];
+            float f_lfo = (float)kFxChunk / rings::kSampleRate * kLfoHz[i];
             fx->u.sympath.lfo[i].Init<COSINE_OSCILLATOR_APPROXIMATE>(f_lfo);
         }
     } else if (model == RINGS_MODEL_STRING) {
         for (int i = 0; i < 2; i++) {
             new (&fx->u.str2.str[i]) rings::String();
             fx->u.str2.str[i].Init(true);
-            float f_lfo = (float)rings::kMaxBlockSize / rings::kSampleRate * kLfoHz[i];
+            float f_lfo = (float)kFxChunk / rings::kSampleRate * kLfoHz[i];
             fx->u.str2.lfo[i].Init<COSINE_OSCILLATOR_APPROXIMATE>(f_lfo);
         }
     } else {
@@ -400,36 +410,41 @@ extern "C" void rings_fx_process_block(void *workspace, const rings_fx_params_t 
     float root_note = p->base_note + p->tune_st;
     if (root_note < 12.0f) root_note = 12.0f;
     if (root_note > 108.0f) root_note = 108.0f;
-    float freq = note_to_rings_freq(root_note);
     float structure = clamp01(p->structure);
     float brightness = clamp01(p->brightness);
     float damping = clamp01(p->damping);
-    float sym_freq[kFxSympathStrings];
-    float str_disp = 0.0f, str_fr = freq, fm_fr = freq;
-    if (model == RINGS_MODEL_SYMPATHETIC) {
-        float cnotes[kFxSympathStrings];
-        compute_sympath_notes(root_note, structure, cnotes);
-        for (int s = 0; s < kFxSympathStrings; s++) sym_freq[s] = note_to_rings_freq(cnotes[s]);
-    } else if (model == RINGS_MODEL_STRING) {
-        str_disp = rings_dispersion(structure);
-        str_fr = note_to_rings_freq(root_note + 0.07f);
-    } else if (model == RINGS_MODEL_FM) {
-        fm_fr = note_to_rings_freq(root_note + 0.06f);
+    if (root_note != fx->last_root_note || structure != fx->last_structure) {
+        fx->last_root_note = root_note;
+        fx->last_structure = structure;
+        fx->cached_freq = note_to_rings_freq(root_note);
+        if (model == RINGS_MODEL_SYMPATHETIC) {
+            float cnotes[kFxSympathStrings];
+            compute_sympath_notes(root_note, structure, cnotes);
+            for (int s = 0; s < kFxSympathStrings; s++)
+                fx->cached_sym_freq[s] = note_to_rings_freq(cnotes[s]);
+        } else if (model == RINGS_MODEL_STRING) {
+            fx->cached_str_disp = rings_dispersion(structure);
+            fx->cached_str_fr = note_to_rings_freq(root_note + 0.07f);
+        } else if (model == RINGS_MODEL_FM) {
+            fx->cached_fm_fr = note_to_rings_freq(root_note + 0.06f);
+        }
     }
+    float freq = fx->cached_freq;
+    const float *sym_freq = fx->cached_sym_freq;
+    float str_disp = fx->cached_str_disp;
+    float str_fr = fx->cached_str_fr;
+    float fm_fr = fx->cached_fm_fr;
 
     uint32_t off = 0u;
     while (off < n) {
         uint32_t chunk = n - off;
-        if (chunk > RINGS_RENDER_BLOCK) chunk = RINGS_RENDER_BLOCK;
+        if (chunk > kFxChunk) chunk = kFxChunk;
 
-        float exc[RINGS_RENDER_BLOCK];
-        float wl[RINGS_RENDER_BLOCK];
-        float wr[RINGS_RENDER_BLOCK];
-        for (uint32_t i = 0; i < chunk; i++) {
+        float exc[kFxChunk];
+        float *wl = out_l + off;
+        float *wr = out_r + off;
+        for (uint32_t i = 0; i < chunk; i++)
             exc[i] = fast_soft_limit(in[off + i] * 0.70f);
-            wl[i] = 0.0f;
-            wr[i] = 0.0f;
-        }
         fx->dc_in.Process(exc, chunk);
 
         if (model == RINGS_MODEL_MODAL) {
@@ -444,75 +459,73 @@ extern "C" void rings_fx_process_block(void *workspace, const rings_fx_params_t 
                 wr[i] = fast_soft_limit(wr[i] * 1.4f);
             }
         } else if (model == RINGS_MODEL_SYMPATHETIC) {
+            float aux_e[kFxChunk], aux_o[kFxChunk];
             float open = 1.0f - damping;
-            for (uint32_t i = 0; i < chunk; i++) exc[i] *= 0.38f;
+            for (uint32_t i = 0; i < chunk; i++) {
+                exc[i] *= 0.38f;
+                wl[i] = 0.0f;
+                wr[i] = 0.0f;
+                aux_e[i] = 0.0f;
+                aux_o[i] = 0.0f;
+            }
             for (int s = 0; s < kFxSympathStrings; s++) {
-                float so[RINGS_RENDER_BLOCK], sa[RINGS_RENDER_BLOCK];
-                for (uint32_t i = 0; i < chunk; i++) so[i] = sa[i] = 0.0f;
                 float lfo_v = fx->u.sympath.lfo[s].Next();
-                float si = (float)s / (float)kFxSympathStrings;
+                float si = (float)s * (1.0f / (float)kFxSympathStrings);
                 fx->u.sympath.str[s].set_frequency(sym_freq[s], 0.25f);
                 fx->u.sympath.str[s].set_dispersion(0.0f);
                 fx->u.sympath.str[s].set_brightness(brightness);
                 fx->u.sympath.str[s].set_damping(open + si * (0.94f - open) * 0.35f);
                 fx->u.sympath.str[s].set_position(0.25f + 0.50f * si + 0.08f * lfo_v);
-                fx->u.sympath.str[s].Process(exc, so, sa, chunk);
-                for (uint32_t i = 0; i < chunk; i++) {
-                    if (s & 1) {
-                        wr[i] += so[i] + 0.5f * sa[i];
-                        wl[i] += 0.35f * sa[i];
-                    } else {
-                        wl[i] += so[i] + 0.5f * sa[i];
-                        wr[i] += 0.35f * sa[i];
-                    }
-                }
+                /* String::Process accumulates (+=) directly into out and aux */
+                if (s & 1) fx->u.sympath.str[s].Process(exc, wr, aux_o, chunk);
+                else       fx->u.sympath.str[s].Process(exc, wl, aux_e, chunk);
             }
             for (uint32_t i = 0; i < chunk; i++) {
-                wl[i] = fast_soft_limit(wl[i] * 0.85f);
-                wr[i] = fast_soft_limit(wr[i] * 0.85f);
+                float l = wl[i] + 0.5f * aux_e[i] + 0.35f * aux_o[i];
+                float r = wr[i] + 0.5f * aux_o[i] + 0.35f * aux_e[i];
+                wl[i] = fast_soft_limit(l * 0.85f);
+                wr[i] = fast_soft_limit(r * 0.85f);
             }
         } else if (model == RINGS_MODEL_STRING) {
+            float sa[kFxChunk];
             float open = 1.0f - damping;
-            for (uint32_t i = 0; i < chunk; i++) exc[i] *= 0.65f;
+            for (uint32_t i = 0; i < chunk; i++) {
+                exc[i] *= 0.65f;
+                wl[i] = 0.0f;
+                wr[i] = 0.0f;
+            }
             for (int s = 0; s < 2; s++) {
-                float so[RINGS_RENDER_BLOCK], sa[RINGS_RENDER_BLOCK];
-                for (uint32_t i = 0; i < chunk; i++) so[i] = sa[i] = 0.0f;
+                float *dst = (s == 0) ? wl : wr;
+                for (uint32_t i = 0; i < chunk; i++) sa[i] = 0.0f;
                 float lfo_v = fx->u.str2.lfo[s].Next();
                 fx->u.str2.str[s].set_frequency(s == 0 ? freq : str_fr, 0.35f);
                 fx->u.str2.str[s].set_dispersion(str_disp);
                 fx->u.str2.str[s].set_brightness(brightness);
                 fx->u.str2.str[s].set_damping(open);
                 fx->u.str2.str[s].set_position(0.35f + 0.25f * (float)s + 0.10f * lfo_v);
-                fx->u.str2.str[s].Process(exc, so, sa, chunk);
-                for (uint32_t i = 0; i < chunk; i++) {
-                    if (s == 0) wl[i] = fast_soft_limit((so[i] + 0.6f * sa[i]) * 1.15f);
-                    else        wr[i] = fast_soft_limit((so[i] + 0.6f * sa[i]) * 1.15f);
-                }
+                fx->u.str2.str[s].Process(exc, dst, sa, chunk);
+                for (uint32_t i = 0; i < chunk; i++)
+                    dst[i] = fast_soft_limit((dst[i] + 0.6f * sa[i]) * 1.15f);
             }
         } else {
             // RINGS_MODEL_FM
+            float sa[kFxChunk];
             for (int s = 0; s < 2; s++) {
-                float so[RINGS_RENDER_BLOCK], sa[RINGS_RENDER_BLOCK];
+                float *dst = (s == 0) ? wl : wr;
                 fx->u.fm2.fm[s].set_frequency(s == 0 ? freq : fm_fr);
                 fx->u.fm2.fm[s].set_ratio(structure);
                 fx->u.fm2.fm[s].set_brightness(brightness);
                 fx->u.fm2.fm[s].set_damping(damping);
                 fx->u.fm2.fm[s].set_feedback_amount(0.35f + 0.30f * (float)s);
                 fx->u.fm2.fm[s].set_position(0.0f);
-                fx->u.fm2.fm[s].Process(exc, so, sa, chunk);
-                for (uint32_t i = 0; i < chunk; i++) {
-                    if (s == 0) wl[i] = fast_soft_limit((so[i] + 0.4f * sa[i]) * 0.90f);
-                    else        wr[i] = fast_soft_limit((so[i] + 0.4f * sa[i]) * 0.90f);
-                }
+                fx->u.fm2.fm[s].Process(exc, dst, sa, chunk);
+                for (uint32_t i = 0; i < chunk; i++)
+                    dst[i] = fast_soft_limit((dst[i] + 0.4f * sa[i]) * 0.90f);
             }
         }
 
         fx->dc_l.Process(wl, chunk);
         fx->dc_r.Process(wr, chunk);
-        for (uint32_t i = 0; i < chunk; i++) {
-            out_l[off + i] = wl[i];
-            out_r[off + i] = wr[i];
-        }
         off += chunk;
     }
 }

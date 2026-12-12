@@ -43,12 +43,18 @@ typedef struct {
     uint16_t comb_write;
     int16_t *comb_buf;
     uint32_t noise_state; /* subtle thermal noise floor (-96 dBFS) to ignite self-oscillation instantaneously */
+    float last_cutoff, last_reso; /* coefficient cache: avoids 32x/block fm_tanf + fdiv when cutoff/reso are steady */
 } filter_multi_t;
 
 static inline float filter_fast_tanh(float x)
 {
-    if (x < -3.0f) return -1.0f;
-    if (x > 3.0f) return 1.0f;
+    float ax = fm_fabsf(x);
+    if (ax <= 0.65f) {
+        /* 5th-order Maclaurin polynomial: < 0.0026 max error vs tanh(x), zero float divisions (covers >95% of SVF/ladder calls) */
+        float x2 = x * x;
+        return x * (1.0f - x2 * (0.33333334f - 0.13333334f * x2));
+    }
+    if (ax >= 3.0f) return x < 0.0f ? -1.0f : 1.0f;
     {
         float x2 = x * x;
         return x * (27.0f + x2) / (27.0f + 9.0f * x2);
@@ -82,6 +88,8 @@ static inline void filter_multi_init(filter_multi_t *f, int16_t *comb_buf)
     f->comb_fb = 0.0f;
     f->comb_out_gain = 1.0f;
     f->noise_state = 0x51A7BEEFu;
+    f->last_cutoff = -1.0f;
+    f->last_reso = -10.0f;
     filter_multi_reset(f);
 }
 
@@ -90,6 +98,7 @@ static inline void filter_multi_set_type(filter_multi_t *f, uint8_t type)
     if (type >= N_FILTER) type = FILTER_LP12;
     if (f->type != type) {
         f->type = type;
+        f->last_cutoff = -1.0f;
         filter_multi_reset(f);
     }
 }
@@ -101,10 +110,15 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
     if (type >= N_FILTER) type = FILTER_LP12;
     if (f->type != type) {
         f->type = type;
+        f->last_cutoff = -1.0f;
         filter_multi_reset(f);
     }
     if (cutoff_hz < 5.0f) cutoff_hz = 5.0f;
     if (cutoff_hz > nyquist_guard) cutoff_hz = nyquist_guard;
+    if (cutoff_hz == f->last_cutoff && resonance == f->last_reso)
+        return;
+    f->last_cutoff = cutoff_hz;
+    f->last_reso = resonance;
 
     if (type == FILTER_COMB) {
         float r = fm_clampf(resonance, -1.0f, 1.0f);
@@ -225,7 +239,9 @@ static inline float filter_multi_process(filter_multi_t *f, float in)
         }
         v3 = in - f->ic2eq;
         if (bp_sq > 0.002f || f->k < 0.02f) {
-            float a1 = 1.0f / (1.0f + g * (g + k_nl));
+            float e = f->a1 * g * (k_nl - f->k);
+            float a1 = (e >= -0.15f && e <= 0.15f) ? (f->a1 * (1.0f - e + e * e))
+                                                  : (1.0f / (1.0f + g * (g + k_nl)));
             v1 = a1 * (f->ic1eq + g * v3);
             v2 = f->ic2eq + g * v1;
         } else {
