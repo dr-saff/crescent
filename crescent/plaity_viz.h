@@ -3026,6 +3026,7 @@ enum { RV_DROPS = 20, RV_HOTS = 12, RV_RIPS = 5, RV_NPLATES = 9 };
 typedef struct {
     float x, y, vx, vy, tx, ty, tonal, rel;
     uint8_t active, bounces;
+    int8_t plate_idx;
 } rv_drop_t;
 typedef struct {
     float x, y, glow, tonal, rel;
@@ -3039,7 +3040,7 @@ static struct {
     rv_rip_t rips[RV_RIPS];
     float obj_glow[10], obj_tonal[10], obj_rel[10];
     uint8_t hot_rr, rip_rr;
-    uint32_t rng, last_seq;
+    uint32_t rng, last_seq[POLY];
     float acc;
 } rv;
 
@@ -3648,21 +3649,17 @@ static PV_NOINLINE void rv_clamp_in_geode(float *x, float *y)
 
 static PV_NOINLINE void draw_rains_viz(float attack, float body01)
 {
-    float k[4], s_u = 0.5f, s_tonal = 0.5f, s_rel = 0.5f;
+    float k[4];
     float dt = pv_begin_frame(k, 1, 0), t = pv_anim_t;
     float tonal = k[0], decay = k[1], spread = k[2], flow = k[3];
-    uint32_t seq = voice_rains_telemetry(voices, &s_u, &s_tonal, &s_rel);
+    voice_rains_ev_t evs[6];
+    int n_ev = voice_rains_pop_events(voices, rv.last_seq, evs, 6);
     float bf = rv_clampf(body01, 0.0f, 1.0f) * 4.0f;
     int is_snow = (bf < 0.55f && attack >= 0.48f);
-    int in_geode = (bf > 1.55f && bf < 2.45f);
+    int is_metal = (bf >= 0.55f && bf <= 1.45f);
+    int in_geode = (bf > 1.38f && bf < 2.45f);
     float span = 0.26f + 0.74f * spread;
-    int i, k_i, new_strikes = 0, to_spawn = 0;
-
-    if (seq != rv.last_seq) {
-        uint32_t diff = seq - rv.last_seq;
-        new_strikes = diff > 3u ? 3 : (int)diff;
-        rv.last_seq = seq;
-    }
+    int i, k_i, ev_i = 0, to_spawn = 0;
 
     for (i = 0; i < RV_HOTS; i++) {
         if (rv.hots[i].glow > 0.0f)
@@ -3673,15 +3670,15 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
             rv.obj_glow[i] = rv_clampf(rv.obj_glow[i] - pv_lerp(6.8f, 0.70f, rv.obj_rel[i]) * dt, 0.0f, 1.0f);
     }
 
-    if (pv_hit_env > 0.02f || new_strikes > 0) {
-        to_spawn = new_strikes;
+    if (pv_hit_env > 0.02f || n_ev > 0) {
+        to_spawn = n_ev;
         rv.acc = 0.0f;
     } else {
         float idle_hz = 0.70f + flow * 5.5f + flow * flow * 9.5f;
         rv.acc += idle_hz * dt;
         while (rv.acc >= 1.0f) { rv.acc -= 1.0f; to_spawn++; }
+        if (to_spawn > 3) to_spawn = 3;
     }
-    if (to_spawn > 3) to_spawn = 3;
 
     while (to_spawn > 0) {
         int slot = -1;
@@ -3690,24 +3687,45 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
         if (slot < 0) break;
         {
             rv_drop_t *d = &rv.drops[slot];
-            float ti = new_strikes > 0 ? s_tonal : rv_clampf(tonal + (rv_rand01() - 0.5f) * 5.8f * spread * tonal * (1.0f - tonal), 0.0f, 1.0f);
-            float ri = new_strikes > 0 ? s_rel   : rv_clampf(decay + (rv_rand01() - 0.5f) * 0.90f * spread, 0.04f, 1.0f);
-            float u = rv_clampf(0.5f + ((new_strikes > 0 ? s_u : rv_rand01()) - 0.5f) * span, 0.08f, 0.92f);
-            float tx = 24.0f + u * 192.0f;
-            float ty = (bf > 3.2f && tx < 115.0f && rv_rand01() < 0.45f)
-                     ? (48.0f + rv_rand01() * 58.0f) : (78.0f + rv_rand01() * 44.0f);
-            if (new_strikes > 0) new_strikes--;
-            if (in_geode) {
+            int from_dsp = (ev_i < n_ev);
+            float ti = from_dsp ? evs[ev_i].tonal : rv_clampf(tonal + (rv_rand01() - 0.5f) * 5.8f * spread * tonal * (1.0f - tonal), 0.0f, 1.0f);
+            float ri = from_dsp ? evs[ev_i].rel   : rv_clampf(decay + (rv_rand01() - 0.5f) * 0.90f * spread, 0.04f, 1.0f);
+            float u = from_dsp ? rv_clampf(evs[ev_i].u, 0.04f, 0.96f) : rv_clampf(0.5f + (rv_rand01() - 0.5f) * span, 0.08f, 0.92f);
+            float lead_s = from_dsp ? evs[ev_i].lead_s : (is_snow ? 0.72f : (0.34f + attack * 0.22f));
+            float tx, ty;
+            int8_t pk = -1;
+            if (from_dsp) ev_i++;
+
+            if (is_metal) {
+                int pi = (int)(u * 8.99f);
+                if (pi < 0) pi = 0; else if (pi >= RV_NPLATES) pi = RV_NPLATES - 1;
+                pk = (int8_t)pi;
+                tx = (float)RV_PLATES[pi].met_x;
+                ty = (float)RV_PLATES[pi].met_y;
+            } else if (in_geode) {
                 tx = 48.0f + u * 144.0f;
                 ty = 78.0f + rv_rand01() * 38.0f;
                 rv_clamp_in_geode(&tx, &ty);
+            } else {
+                tx = 24.0f + u * 192.0f;
+                ty = (bf > 3.2f && tx < 115.0f && rv_rand01() < 0.45f)
+                   ? (48.0f + rv_rand01() * 58.0f) : (78.0f + rv_rand01() * 44.0f);
             }
-            d->tx = tx; d->ty = ty;
-            d->x = tx + (rv_rand01() - 0.5f) * 6.0f;
-            d->y = 14.0f + rv_rand01() * 10.0f;
-            d->vx = (tx - d->x) * 1.1f;
-            d->vy = is_snow ? (16.0f + rv_rand01() * 14.0f) : (70.0f + rv_rand01() * 54.0f + (1.0f - attack) * 42.0f);
+
+            d->tx = tx; d->ty = ty; d->plate_idx = pk;
             d->tonal = ti; d->rel = ri; d->bounces = 0; d->active = 1u;
+            if (from_dsp && lead_s <= 0.02f) {
+                /* 0 ms key-down splash: arrive directly on surface for immediate impact flash + bounce! */
+                d->x = tx; d->y = ty; d->vx = 0.0f; d->vy = 40.0f;
+            } else {
+                /* Lookahead flight: exact velocity so drop strikes (tx, ty) right as the DSP rings its note! */
+                float flight = lead_s - 0.015f;
+                if (flight < 0.06f) flight = 0.06f;
+                d->y = 14.0f;
+                d->x = tx + (rv_rand01() - 0.5f) * 8.0f;
+                d->vx = (tx - d->x) / flight;
+                d->vy = (ty - d->y) / flight;
+            }
         }
     }
 
@@ -3736,18 +3754,30 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
         d->y += d->vy * dt;
         if (!is_snow && d->bounces > 0u) d->vy += 230.0f * dt;
 
-        if (bf >= 0.55f && bf <= 1.45f) {
-            for (k_i = 0; k_i < RV_NPLATES; k_i++) {
-                float px = (float)RV_PLATES[k_i].met_x, py = (float)RV_PLATES[k_i].met_y;
-                if (fm_fabsf(d->x - px) < 15.0f && fm_fabsf(d->y - py) < 6.0f && d->vy > 0.0f) {
-                    rv.obj_glow[k_i] = 1.0f; rv.obj_tonal[k_i] = d->tonal; rv.obj_rel[k_i] = d->rel;
-                    if (d->bounces < 2u) {
-                        d->bounces++;
-                        d->vx = ((float)RV_PLATES[k_i].tilt_q * (1.0f / 64.0f)) * 115.0f + (rv_rand01() - 0.5f) * 32.0f;
-                        d->vy = -34.0f - rv_rand01() * 28.0f;
-                        d->y = py - 5.5f;
-                    } else d->active = 0u;
-                    break;
+        if (is_metal) {
+            if (d->bounces == 0u && d->plate_idx >= 0) {
+                if (d->y >= d->ty) {
+                    int pk = (int)d->plate_idx;
+                    rv.obj_glow[pk] = 1.0f; rv.obj_tonal[pk] = d->tonal; rv.obj_rel[pk] = d->rel;
+                    d->bounces = 1u;
+                    d->x = d->tx;
+                    d->y = d->ty - 5.5f;
+                    d->vx = ((float)RV_PLATES[pk].tilt_q * (1.0f / 64.0f)) * 115.0f + (rv_rand01() - 0.5f) * 32.0f;
+                    d->vy = -34.0f - rv_rand01() * 28.0f;
+                }
+            } else {
+                for (k_i = 0; k_i < RV_NPLATES; k_i++) {
+                    float px = (float)RV_PLATES[k_i].met_x, py = (float)RV_PLATES[k_i].met_y;
+                    if (fm_fabsf(d->x - px) < 15.0f && fm_fabsf(d->y - py) < 6.0f && d->vy > 0.0f) {
+                        rv.obj_glow[k_i] = 1.0f; rv.obj_tonal[k_i] = d->tonal; rv.obj_rel[k_i] = d->rel;
+                        if (d->bounces < 2u) {
+                            d->bounces++;
+                            d->vx = ((float)RV_PLATES[k_i].tilt_q * (1.0f / 64.0f)) * 115.0f + (rv_rand01() - 0.5f) * 32.0f;
+                            d->vy = -34.0f - rv_rand01() * 28.0f;
+                            d->y = py - 5.5f;
+                        } else d->active = 0u;
+                        break;
+                    }
                 }
             }
             if (!d->active || d->y > 146.0f || d->x < 2.0f || d->x > 238.0f) { d->active = 0u; continue; }
