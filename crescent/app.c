@@ -5673,13 +5673,20 @@ static void draw_sel_screen(void)
         else draw_sel_waveform();
     } else if (patch.osc_algo == OSC_DRYAD) {
         char tc[8];
+        float k[4];
+        float ec = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
         float base_m = (float)patch.dryad_morph * 0.01f;
         float em = fm_clampf(base_m + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         sel_pfx_int(tc, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
         select_knob("CYCLE", patch.osc_aux_mix, tc);
         algo_knob("MORPH", base_m, dryad_morph_label(em));
+        if (patch.sel_viz == 0u) {
+            (void)pv_begin_frame(k, 1, 0);
+            draw_dryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env);
+        } else {
+            draw_sel_waveform();
+        }
         draw_subtitle(dryad_morph_label(em), em != base_m ? CR_GREEN : CR_WHITE);
-        draw_sel_waveform();
     } else if (patch.sel_viz == 0u && osc_is_plaits(patch.osc_algo)) {
         draw_plaity_viz(eff_plaits);
     } else {
@@ -8398,18 +8405,20 @@ static void draw_pingpong_knobs(int slot)
     knob(3, "TONE", k3, t);
 }
 
-/* Sound-engine-only generic coupled-energy scope placeholder for FX_DRYAD (custom Dryad art added after sketch selection). */
+/* Approved V1C Dryad visualization for FX_DRYAD (FX1 / FX2). */
 static void draw_fx_dryad_scope(int slot)
 {
     const fx_slot_t *s = &fx.slot[slot];
-    int32_t cy = (CONTENT_Y0 + CONTENT_Y1) / 2;
-    int32_t x0 = 20, x1 = 220;
-    int32_t w = x1 - x0;
-    int32_t ein = clampi((int32_t)(s->env_in * 140.0f), 0, w / 2);
-    int32_t ewet = clampi((int32_t)(s->env_wet * 160.0f), 0, w / 2);
-    cv_line(x0, cy, x1, cy, C_LINE);
-    if (ein > 1) cv_rect(120 - ein, cy - 8, ein * 2, 4, C_GRAY);
-    if (ewet > 1) cv_rect(120 - ewet, cy + 4, ewet * 2, 5, CR_YELLOW);
+    float k0 = fm_clampf(fx_slot_k(slot, 0) + mod_now(fx_slot_k_dest(slot, 0)), 0.0f, 1.0f);
+    float k1 = fm_clampf(fx_slot_k(slot, 1) + mod_now(fx_slot_k_dest(slot, 1)), 0.0f, 1.0f);
+    float k2 = fm_clampf(fx_slot_k(slot, 2) + mod_now(fx_slot_k_dest(slot, 2)), 0.0f, 1.0f);
+    float k3 = fm_clampf(fx_slot_k(slot, 3) + mod_now(fx_slot_k_dest(slot, 3)), 0.0f, 1.0f);
+    float mix = fm_clampf(fx_slot_mix(slot) + (slot ? 0.0f : mod_now(LFODEST_FXKS)), 0.0f, 1.0f);
+    float morph = fm_clampf(fx_slot_width(slot) + mod_now(slot ? LFODEST_FX2_KA : LFODEST_FXKA), 0.0f, 1.0f);
+    float wave = fx_slot_freeze(slot) ? fm_clampf(0.58f + 0.42f * mix, 0.0f, 1.0f) : (mix * 0.85f);
+    float env = fm_clampf(s->env_wet * 4.5f, 0.0f, 1.0f);
+    (void)pv_begin_frame(0, 0, 0);
+    draw_dryad_viz(k0, k1, k2, k3, wave, morph, env);
 }
 static void draw_dryad_fx_knobs(int slot)
 {

@@ -4069,6 +4069,657 @@ static PV_NOINLINE void draw_rains_viz(float env, float body01)
     }
 }
 
+/* =================================================== DRYAD (V1C) === */
+/* Coupled physical-modeling resonators (OSC_DRYAD & FX_DRYAD):
+ * Approved V1C design: W1 (Athel Loren Sapling-Fury) & W2 (Branchwraith Aspect) facing each other at
+ * +-66 deg intense near-profile 3/4 angles in locked eye contact, seen from an 18 deg high-angle camera.
+ * Pure #000000 solid occlusion + multi-shade chiaroscuro relief wireframe ONLY (zero fills/textures,
+ * zero hanging moss/strings, zero idle breathing jitter, zero extra global SRAM).
+ *
+ * Parameter mapping:
+ * - KA MORPH (0..1): 5-world continuous morph (WOOD -> SKIN -> METAL -> REED -> TWIN-T) reshaping crowns,
+ *   angular facets, relief-wire textures, metal cool-steel tint, and Twin-T halos.
+ * - K1 COUPLE + K2 DRIVE: NEUTRAL -> FROWNING -> SHOUTING facial expressions + Star-Corona Scream Burst.
+ * - K3 RATIO: Resonator B (W2) subtle elevation/pitch stance relative to W1.
+ * - KS CYCLE (OSC) / MIX+CYCLE (FX): 3D-occluded Circular Magic Wave amplitude, ring count & mint core.
+ * - K4 FILTER: Circular Magic Wave harmonic lobe count (5..12 lobes) & standing-wave sharpness. */
 
+typedef struct {
+    float r[9];
+    float t[3];
+    float sc;
+} dy_pose_t;
 
+typedef struct {
+    float wood, skin, metal, reed, twint;
+    uint16_t c_hi;    /* bright ivory / steel-white key rim & fangs */
+    uint16_t c_rim;   /* primary lit silhouette (amber -> cool gold-steel in METAL) */
+    uint16_t c_mid;   /* secondary sculptural relief wire (warm ochre) */
+    uint16_t c_dim;   /* softer interior grain / shadow contour */
+    uint16_t c_mint;  /* electric mint highlight (shouting eyes, throat, burst, inner magic wave) */
+    uint16_t c_mdim;  /* softer mint dim accent */
+} dy_mat_t;
 
+static PV_NOINLINE void dy_set_pose(dy_pose_t *p, float tx, float ty, float tz,
+                                    float yaw_deg, float pitch_deg, float roll_deg, float sc)
+{
+    const float d2r = FM_PI * (1.0f / 180.0f);
+    float cy = pv_cos(yaw_deg * d2r),   sy = pv_sin(yaw_deg * d2r);
+    float cx = pv_cos(pitch_deg * d2r), sx = pv_sin(pitch_deg * d2r);
+    float cz = pv_cos(roll_deg * d2r),  sz = pv_sin(roll_deg * d2r);
+    p->r[0] = cz * cy + sz * sx * sy; p->r[1] = -sz * cx; p->r[2] = cz * sy - sz * sx * cy;
+    p->r[3] = sz * cy - cz * sx * sy; p->r[4] =  cz * cx; p->r[5] = sz * sy + cz * sx * cy;
+    p->r[6] = -cx * sy;               p->r[7] =  sx;      p->r[8] = cx * cy;
+    p->t[0] = tx; p->t[1] = ty; p->t[2] = tz;
+    p->sc = sc;
+}
+
+static PV_NOINLINE void dy_xform(const dy_pose_t *p, float lx, float ly, float lz,
+                                 float *wx, float *wy, float *wz)
+{
+    float s = p->sc;
+    *wx = (p->r[0] * lx + p->r[1] * ly + p->r[2] * lz) * s + p->t[0];
+    *wy = (p->r[3] * lx + p->r[4] * ly + p->r[5] * lz) * s + p->t[1];
+    *wz = (p->r[6] * lx + p->r[7] * ly + p->r[8] * lz) * s + p->t[2];
+}
+
+/* Elevated 18-deg high-angle perspective projection into local [0..239] x [0..153] */
+static PV_NOINLINE float dy_proj_w(float wx, float wy, float wz, float *sx, float *sy)
+{
+    /* camPitch = 18 deg: cos = 0.95106, sin = 0.30902; camY = -0.18, camDist = 7.05, scale = 304 */
+    float y0 = wy + 0.18f;
+    float y2 = y0 * 0.95106f - wz * 0.30902f;
+    float z2 = y0 * 0.30902f + wz * 0.95106f;
+    float zc = z2 + 7.05f;
+    float invz = 304.0f / (zc > 0.4f ? zc : 0.4f);
+    *sx = 120.0f + wx * invz;
+    *sy = 84.0f  + y2 * invz;
+    return invz;
+}
+
+static PV_NOINLINE float dy_proj_l(const dy_pose_t *p, float lx, float ly, float lz, float *sx, float *sy)
+{
+    float wx, wy, wz;
+    dy_xform(p, lx, ly, lz, &wx, &wy, &wz);
+    return dy_proj_w(wx, wy, wz, sx, sy);
+}
+
+static PV_NOINLINE void dy_wire_l(const dy_pose_t *p, float x0, float y0, float z0,
+                                  float x1, float y1, float z1, uint16_t col)
+{
+    float sx0, sy0, sx1, sy1;
+    dy_proj_l(p, x0, y0, z0, &sx0, &sy0);
+    dy_proj_l(p, x1, y1, z1, &sx1, &sy1);
+    pv_linef(sx0, sy0, sx1, sy1, col);
+}
+
+static PV_NOINLINE void dy_init_mat(dy_mat_t *m, float morph01)
+{
+    float bf = fm_clampf(morph01, 0.0f, 1.0f) * 4.0f;
+    float cool;
+    int r1, g1, b1, r2, g2, b2, r3, g3, b3;
+    m->wood  = bf < 1.0f ? (1.0f - bf) : 0.0f;
+    m->skin  = bf < 1.0f ? bf : (bf < 2.0f ? (2.0f - bf) : 0.0f);
+    m->metal = (bf >= 1.0f && bf < 2.0f) ? (bf - 1.0f) : ((bf >= 2.0f && bf < 3.0f) ? (3.0f - bf) : 0.0f);
+    m->reed  = (bf >= 2.0f && bf < 3.0f) ? (bf - 2.0f) : ((bf >= 3.0f && bf < 4.0f) ? (4.0f - bf) : 0.0f);
+    m->twint = bf > 3.0f ? (bf - 3.0f) : 0.0f;
+    cool = m->metal * 0.78f + m->twint * 0.45f;
+
+    r1 = 255; g1 = (int)(186.0f + cool * 46.0f); b1 = (int)(12.0f + cool * 170.0f);
+    r2 = (int)(142.0f + cool * 28.0f); g2 = (int)(102.0f + cool * 44.0f); b2 = (int)(10.0f + cool * 102.0f);
+    r3 = (int)(74.0f  + cool * 18.0f); g3 = (int)(52.0f  + cool * 28.0f); b3 = (int)(6.0f  + cool * 56.0f);
+    m->c_hi   = CR_WHITE;
+    m->c_rim  = RGB(r1, g1, b1);
+    m->c_mid  = RGB(r2, g2, b2);
+    m->c_dim  = RGB(r3, g3, b3);
+    m->c_mint = RGB(92, 236, 178);
+    m->c_mdim = CR_GREEN_DIM;
+}
+
+/* Solid-black (#000000) occluded tapered 3D branch / bough with chiaroscuro interior relief wire */
+static PV_NOINLINE void dy_tube_poly(const dy_pose_t *p, const dy_mat_t *m,
+                                     const float pts[][4], int n, int relief_mode)
+{
+    float sx[6], sy[6], sr[6];
+    int16_t px[12], py[12];
+    float lx_a[6], ly_a[6], rx_a[6], ry_a[6];
+    int i;
+    if (n < 2) return;
+    if (n > 6) n = 6;
+    for (i = 0; i < n; i++) {
+        float invz = dy_proj_l(p, pts[i][0], pts[i][1], pts[i][2], &sx[i], &sy[i]);
+        sr[i] = pts[i][3] * p->sc * invz;
+        if (sr[i] < 0.55f) sr[i] = 0.55f;
+    }
+    for (i = 0; i < n; i++) {
+        int i0 = i > 0 ? i - 1 : 0;
+        int i1 = i < n - 1 ? i + 1 : n - 1;
+        float dx = sx[i1] - sx[i0], dy = sy[i1] - sy[i0];
+        float len = pv_sqrt(dx * dx + dy * dy);
+        float nx = (len > 0.05f) ? (-dy / len) : 1.0f;
+        float ny = (len > 0.05f) ? ( dx / len) : 0.0f;
+        lx_a[i] = sx[i] + nx * sr[i]; ly_a[i] = sy[i] + ny * sr[i];
+        rx_a[i] = sx[i] - nx * sr[i]; ry_a[i] = sy[i] - ny * sr[i];
+        px[i] = (int16_t)pv_irnd(lx_a[i]);
+        py[i] = (int16_t)pv_irnd(ly_a[i]);
+        px[2 * n - 1 - i] = (int16_t)pv_irnd(rx_a[i]);
+        py[2 * n - 1 - i] = (int16_t)pv_irnd(ry_a[i]);
+    }
+    pv_fill_poly(px, py, 2 * n, PV_BG, m->c_rim);
+
+    /* Chiaroscuro interior relief wire (morphs across WOOD / SKIN / METAL / REED / TWIN-T!) */
+    if (relief_mode && sr[0] > 1.8f) {
+        if (m->skin > 0.45f || m->twint > 0.45f) {
+            for (i = 1; i < n - 1; i++) {
+                pv_linef(pv_lerp(lx_a[i], rx_a[i], 0.16f), pv_lerp(ly_a[i], ry_a[i], 0.16f),
+                         pv_lerp(lx_a[i], rx_a[i], 0.84f), pv_lerp(ly_a[i], ry_a[i], 0.84f), m->c_dim);
+            }
+        } else {
+            uint16_t rc = (m->metal > 0.40f) ? m->c_hi : m->c_mid;
+            for (i = 0; i < n - 1; i++) {
+                float u0 = (m->wood > 0.35f) ? (0.28f + 0.44f * ((float)i / (float)(n - 1))) : 0.36f;
+                float u1 = (m->wood > 0.35f) ? (0.28f + 0.44f * ((float)(i + 1) / (float)(n - 1))) : 0.36f;
+                pv_linef(pv_lerp(lx_a[i], rx_a[i], u0), pv_lerp(ly_a[i], ry_a[i], u0),
+                         pv_lerp(lx_a[i + 1], rx_a[i + 1], u1), pv_lerp(ly_a[i + 1], ry_a[i + 1], u1), rc);
+            }
+        }
+    }
+}
+
+/* Crisp Warhammer geometric lance-leaf blade (solid-black occluded diamond + central vein) */
+static PV_NOINLINE void dy_leaf3d(const dy_pose_t *p, const dy_mat_t *m,
+                                  float bx, float by, float bz, float dx, float dy, float dz, float len, float wid)
+{
+    float dlen = pv_sqrt(dx * dx + dy * dy + dz * dz);
+    float rx, ry, rz, sx, sy, sz, slen;
+    float p0[3], p1[3], p2[3], p3[3];
+    int16_t xs[4], ys[4];
+    float fx, fy;
+    if (dlen < 0.001f) return;
+    dx /= dlen; dy /= dlen; dz /= dlen;
+    rx = (fm_fabsf(dy) < 0.9f) ? 0.0f : 1.0f;
+    ry = (fm_fabsf(dy) < 0.9f) ? 1.0f : 0.0f;
+    rz = 0.0f;
+    sx = dy * rz - dz * ry; sy = dz * rx - dx * rz; sz = dx * ry - dy * rx;
+    slen = pv_sqrt(sx * sx + sy * sy + sz * sz);
+    if (slen < 0.001f) return;
+    sx = (sx / slen) * wid; sy = (sy / slen) * wid; sz = (sz / slen) * wid;
+
+    p0[0] = bx; p0[1] = by; p0[2] = bz;
+    p1[0] = bx + dx * len * 0.44f + sx; p1[1] = by + dy * len * 0.44f + sy; p1[2] = bz + dz * len * 0.44f + sz;
+    p2[0] = bx + dx * len;              p2[1] = by + dy * len;              p2[2] = bz + dz * len;
+    p3[0] = bx + dx * len * 0.44f - sx; p3[1] = by + dy * len * 0.44f - sy; p3[2] = bz + dz * len * 0.44f - sz;
+
+    dy_proj_l(p, p0[0], p0[1], p0[2], &fx, &fy); xs[0] = (int16_t)pv_irnd(fx); ys[0] = (int16_t)pv_irnd(fy);
+    dy_proj_l(p, p1[0], p1[1], p1[2], &fx, &fy); xs[1] = (int16_t)pv_irnd(fx); ys[1] = (int16_t)pv_irnd(fy);
+    dy_proj_l(p, p2[0], p2[1], p2[2], &fx, &fy); xs[2] = (int16_t)pv_irnd(fx); ys[2] = (int16_t)pv_irnd(fy);
+    dy_proj_l(p, p3[0], p3[1], p3[2], &fx, &fy); xs[3] = (int16_t)pv_irnd(fx); ys[3] = (int16_t)pv_irnd(fy);
+    pv_fill_poly(xs, ys, 4, PV_BG, m->c_rim);
+    pv_line(xs[0], ys[0], xs[2], ys[2], m->c_dim);
+}
+
+/* Gnarled forked timber bough (morphs smoothly: gnarled WOOD -> sleek SKIN -> sharp METAL -> straight REED) */
+static PV_NOINLINE void dy_bough(const dy_pose_t *p, const dy_mat_t *m,
+                                 float sx, float sy, float sz, float dx, float dy, float dz,
+                                 float len, float r0, int forked, int seed)
+{
+    float pts[4][4];
+    float cx = sx, cy = sy, cz = sz;
+    float jag = 0.30f * m->wood + 0.14f * m->skin + 0.46f * m->metal + 0.04f * m->reed + 0.14f * m->twint;
+    int i;
+    {
+        float dl = pv_sqrt(dx * dx + dy * dy + dz * dz);
+        if (dl > 0.001f) { dx /= dl; dy /= dl; dz /= dl; }
+    }
+    for (i = 0; i < 4; i++) {
+        float u = (float)i * (1.0f / 3.0f);
+        float n1 = (pv_hash(seed * 17 + i * 5) - 0.5f) * jag;
+        float n2 = (pv_hash(seed * 31 + i * 7 + 3) - 0.5f) * jag;
+        pts[i][0] = cx; pts[i][1] = cy; pts[i][2] = cz;
+        pts[i][3] = pv_lerp(r0, r0 * (forked ? 0.28f : 0.07f), u);
+        dx = pv_lerp(dx + n1, dx * 0.24f, m->reed * 0.65f);
+        dy = pv_lerp(dy - 0.08f, -0.97f, m->reed * 0.65f);
+        dz += n2;
+        {
+            float dl = pv_sqrt(dx * dx + dy * dy + dz * dz);
+            if (dl > 0.001f) { dx /= dl; dy /= dl; dz /= dl; }
+        }
+        cx += dx * (len * (1.0f / 3.0f));
+        cy += dy * (len * (1.0f / 3.0f));
+        cz += dz * (len * (1.0f / 3.0f));
+    }
+    dy_tube_poly(p, m, pts, 4, 1);
+
+    if (forked) {
+        float f1x = dx + (pv_hash(seed + 11) - 0.5f) * 1.15f;
+        float f1y = dy - 0.22f, f1z = dz - 0.20f;
+        float f2x = dx - (pv_hash(seed + 23) - 0.5f) * 1.05f;
+        float f2y = dy - 0.16f, f2z = dz + 0.14f;
+        dy_bough(p, m, pts[2][0], pts[2][1], pts[2][2], f1x, f1y, f1z, len * 0.50f, r0 * 0.46f, 0, seed + 41);
+        dy_bough(p, m, pts[3][0], pts[3][1], pts[3][2], f2x, f2y, f2z, len * 0.44f, r0 * 0.34f, 0, seed + 67);
+    } else if (m->wood > 0.25f || m->skin > 0.20f) {
+        dy_leaf3d(p, m, pts[2][0], pts[2][1], pts[2][2],
+                  dx + (pv_hash(seed + 5) - 0.5f) * 0.9f, dy - 0.32f, dz - 0.18f,
+                  0.21f * (0.6f + 0.4f * m->wood), 0.072f);
+    }
+}
+
+/* Hollow Warhammer Spirit Eye projected in 3D onto the +-66 deg face plane (near eye + far eye glint!) */
+static PV_NOINLINE void dy_draw_eye(const dy_pose_t *p, const dy_mat_t *m,
+                                    float cx, float cy, float cz, float r, float side,
+                                    int expr, float gaze_x, int is_far)
+{
+    float tilt = (expr == 1) ? -0.44f : ((expr == 2) ? -0.10f : 0.16f);
+    float open_y = (expr == 1) ? 0.42f : ((expr == 2) ? 0.96f : 0.64f);
+    float lid_y = (expr == 1) ? 0.22f * r : ((expr == 2) ? -0.20f * r : 0.0f);
+    float rx = r * (is_far ? 1.15f : 1.52f);
+    float ry = r * open_y;
+    int16_t ex[6], ey[6];
+    float fx, fy;
+    int k;
+    static const float CA[6] = { -1.0f, -0.35f,  0.35f,  1.0f,  0.35f, -0.35f };
+    static const float SA[6] = {  0.04f, -0.92f, -0.92f, -0.06f, 0.86f,  0.86f };
+    for (k = 0; k < 6; k++) {
+        float lx = CA[k] * rx;
+        float ly = SA[k] * ry + (k < 4 ? lid_y : 0.0f) + (lx * side) * (-tilt);
+        dy_proj_l(p, cx + lx, cy + ly, cz - (k == 1 || k == 2 ? 0.02f : 0.0f), &fx, &fy);
+        ex[k] = (int16_t)pv_irnd(fx);
+        ey[k] = (int16_t)pv_irnd(fy);
+    }
+    pv_fill_poly(ex, ey, 6, PV_BG, is_far ? m->c_mid : m->c_rim);
+    pv_line(ex[0], ey[0], ex[1], ey[1], m->c_hi);
+    pv_line(ex[1], ey[1], ex[2], ey[2], m->c_hi);
+    pv_line(ex[2], ey[2], ex[3], ey[3], m->c_rim);
+
+    {
+        float gx = cx + gaze_x * r * 0.44f;
+        float gz = cz - 0.045f;
+        float ir = r * (expr == 2 ? 0.64f : 0.48f);
+        if (expr == 0) {
+            dy_wire_l(p, gx - ir * 0.85f, cy, gz, gx + ir * 0.85f, cy, gz, m->c_rim);
+            dy_wire_l(p, gx, cy - ir * 0.50f, gz, gx, cy + ir * 0.50f, gz, m->c_hi);
+        } else if (expr == 1) {
+            float dy = ir * 0.40f * side;
+            dy_wire_l(p, gx - ir * 1.22f, cy - dy, gz, gx + ir * 1.22f, cy + dy, gz, m->c_hi);
+            dy_wire_l(p, gx - ir * 0.56f, cy - ir * 0.28f, gz, gx + ir * 0.56f, cy + ir * 0.28f, gz, m->c_rim);
+        } else {
+            float sx_d = ir * (is_far ? 0.95f : 1.24f), sy_d = ir * 0.92f;
+            dy_wire_l(p, gx - sx_d, cy, gz, gx, cy - sy_d, gz, m->c_mint);
+            dy_wire_l(p, gx, cy - sy_d, gz, gx + sx_d, cy, gz, m->c_mint);
+            dy_wire_l(p, gx + sx_d, cy, gz, gx, cy + sy_d, gz, m->c_mint);
+            dy_wire_l(p, gx, cy + sy_d, gz, gx - sx_d, cy, gz, m->c_mint);
+            dy_wire_l(p, gx, cy - sy_d * 0.80f, gz, gx, cy + sy_d * 0.80f, gz, m->c_hi);
+        }
+    }
+}
+
+/* Sculpted Warhammer Dryad Bust + +-66 deg Near-Profile 3/4 Head (W1 Sapling-Fury if is_w2==0, W2 Branchwraith if is_w2==1) */
+static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
+                                      int is_w2, int expr, float *out_mx, float *out_my, float *out_mz)
+{
+    float face_dir = is_w2 ? -1.0f : 1.0f;
+    float near_side = -face_dir;
+    float jaw_drop = (expr == 2) ? 0.26f : ((expr == 1) ? 0.03f : 0.0f);
+    float sx = is_w2 ? 0.86f : 0.90f;
+    float sy = is_w2 ? 1.06f : 1.02f;
+    float sz = is_w2 ? 0.98f : 0.96f;
+    float cy = is_w2 ? -0.18f : -0.20f;
+    float cz = is_w2 ? -0.16f : -0.14f;
+
+    /* 0. Optional Twin-T resonance halo behind crown at high morph */
+    if (m->twint > 0.25f) {
+        float hr = 0.84f * (0.72f + 0.28f * m->twint);
+        float px0 = 0.0f, py0 = 0.0f;
+        uint16_t hc = (m->twint > 0.65f) ? m->c_mint : m->c_mid;
+        int k;
+        for (k = 0; k <= 18; k++) {
+            float a = (float)k * (FM_TWO_PI * (1.0f / 18.0f));
+            float fx, fy;
+            dy_proj_l(p, pv_cos(a) * hr, cy - 0.24f + pv_sin(a) * hr, cz + 0.30f, &fx, &fy);
+            if (k > 0) pv_linef(px0, py0, fx, fy, hc);
+            px0 = fx; py0 = fy;
+        }
+    }
+
+    /* 1. Back / Outer Sweeping Shoulder Boughs & Back Crown Branches */
+    if (!is_w2) {
+        dy_bough(p, m, -0.48f, 0.58f, 0.14f, -0.78f, -0.58f, 0.28f, 0.84f, 0.106f, 1, 118);
+        dy_bough(p, m,  0.10f, -0.68f, -0.14f,  0.22f, -0.94f, 0.14f, 0.92f, 0.102f, 1, 149);
+        dy_bough(p, m,  0.26f, -0.62f, -0.10f,  0.64f, -0.70f, 0.12f, 0.84f, 0.102f, 1, 159);
+    } else {
+        /* W2 soaring outer Branchwraith wing-bough flaring heroically back-right! */
+        static const float W2_WING[4][4] = {
+            { 0.34f,  0.62f, 0.14f, 0.124f },
+            { 0.62f,  0.28f, 0.54f, 0.112f },
+            { 0.72f, -0.18f, 0.88f, 0.074f },
+            { 0.70f, -0.58f, 1.08f, 0.018f }
+        };
+        dy_tube_poly(p, m, W2_WING, 4, 1);
+        if (m->wood > 0.25f) dy_leaf3d(p, m, 0.72f, -0.18f, 0.88f, 0.2f, -0.7f, 0.6f, 0.22f, 0.072f);
+        /* W2 inner forward-arching crown fork */
+        dy_bough(p, m, -0.20f, -0.62f, -0.16f, -0.56f, -0.78f, -0.22f, 0.82f, 0.104f, 1, 224);
+    }
+
+    /* 2. Sculpted Organic Rounded Shoulders & Sinuous Twisted Sinew-Root Neck */
+    {
+        /* Smooth organic 8-point dome-arch bust silhouette (eliminates boxy trapezoid base!) */
+        float bp[8][3] = {
+            { near_side * 0.20f, 0.50f, -0.10f },
+            { face_dir  * 0.22f, 0.54f, -0.22f },
+            { face_dir  * 0.42f, 0.76f, -0.34f },
+            { face_dir  * 0.36f, 1.16f, -0.26f },
+            { 0.0f,              1.28f,  0.04f },
+            { near_side * 0.48f, 1.18f,  0.34f },
+            { near_side * 0.68f, 0.82f,  0.46f },
+            { near_side * 0.44f, 0.58f,  0.26f }
+        };
+        int16_t bsx[8], bsy[8];
+        int i;
+        for (i = 0; i < 8; i++) {
+            float fx, fy;
+            dy_proj_l(p, bp[i][0], bp[i][1], bp[i][2], &fx, &fy);
+            bsx[i] = (int16_t)pv_irnd(fx);
+            bsy[i] = (int16_t)pv_irnd(fy);
+        }
+        pv_fill_poly(bsx, bsy, 8, PV_BG, m->c_rim);
+        /* Sculpted clavicle & shoulder-bark relief wires */
+        dy_wire_l(p, face_dir * 0.14f, 0.62f, -0.22f, near_side * 0.52f, 0.76f, 0.30f, m->c_mid);
+        dy_wire_l(p, face_dir * 0.26f, 0.88f, -0.28f, near_side * 0.44f, 1.04f, 0.28f, m->c_dim);
+
+        {
+            float neck[3][4] = {
+                { 0.0f, 0.58f,  0.04f, 0.23f },
+                { 0.0f, 0.26f, -0.02f, 0.19f },
+                { 0.0f,-0.02f, -0.08f, 0.18f }
+            };
+            float cord[3][4] = {
+                { near_side * 0.32f, 0.66f, -0.10f, 0.072f },
+                { near_side * 0.19f, 0.40f, -0.08f, 0.054f },
+                { near_side * 0.15f, 0.12f, -0.04f, 0.038f }
+            };
+            if (expr == 2) { neck[0][3] += 0.02f; neck[1][3] += 0.015f; }
+            dy_tube_poly(p, m, neck, 3, 1);
+            dy_tube_poly(p, m, cord, 3, 0);
+        }
+    }
+
+    /* 3. Gaunt Sculpted +-66 deg Near-Profile 3/4 Warhammer Skull */
+    {
+        float nose_z = cz - 0.66f * sz;
+        float brow_z = cz - 0.52f * sz;
+        float jaw_y  = cy + (0.48f + jaw_drop * 0.90f) * sy;
+        float lp[12][3] = {
+            { 0.0f,              cy - 0.58f * sy, cz + 0.10f * sz },
+            { face_dir * 0.10f,  cy - 0.36f * sy, cz - 0.34f * sz },
+            { face_dir * 0.08f,  cy - 0.18f * sy, brow_z          },
+            { face_dir * 0.04f,  cy - 0.04f * sy, cz - 0.47f * sz },
+            { face_dir * 0.02f,  cy + 0.06f * sy, nose_z          },
+            { face_dir * 0.04f,  cy + 0.15f * sy, cz - 0.50f * sz },
+            { face_dir * 0.02f,  cy + (0.28f + jaw_drop * 0.45f) * sy, cz - 0.52f * sz },
+            { 0.0f,              jaw_y,           cz - 0.20f * sz },
+            { near_side * 0.26f, cy + (0.30f + jaw_drop * 0.35f) * sy, cz + 0.08f * sz },
+            { near_side * 0.38f, cy + 0.02f * sy, cz + 0.32f * sz },
+            { near_side * 0.34f, cy - 0.34f * sy, cz + 0.42f * sz },
+            { near_side * 0.16f, cy - 0.54f * sy, cz + 0.30f * sz }
+        };
+        int16_t hsx[12], hsy[12];
+        int i;
+        for (i = 0; i < 12; i++) {
+            float fx, fy;
+            float mfac = m->metal * 0.045f * ((i & 1) ? 1.0f : -1.0f);
+            dy_proj_l(p, lp[i][0] * sx, lp[i][1] + mfac, lp[i][2], &fx, &fy);
+            hsx[i] = (int16_t)pv_irnd(fx);
+            hsy[i] = (int16_t)pv_irnd(fy);
+        }
+        pv_fill_poly(hsx, hsy, 12, PV_BG, m->c_rim);
+        for (i = 1; i <= 6; i++) pv_line(hsx[i], hsy[i], hsx[i + 1], hsy[i + 1], m->c_hi);
+
+        {
+            float ck_lift = (expr == 1) ? -0.032f : ((expr == 2) ? 0.020f : 0.0f);
+            dy_wire_l(p, near_side * 0.16f * sx, cy + (0.09f + ck_lift) * sy, cz - 0.45f * sz,
+                         near_side * 0.38f * sx, cy + (0.04f + ck_lift) * sy, cz - 0.24f * sz, m->c_mid);
+            dy_wire_l(p, near_side * 0.38f * sx, cy + (0.04f + ck_lift) * sy, cz - 0.24f * sz,
+                         near_side * 0.42f * sx, cy - 0.06f * sy, cz + 0.04f * sz, m->c_dim);
+
+            {
+                float in_y  = (expr == 1) ? -0.048f : ((expr == 2) ? -0.220f : -0.148f);
+                float mid_y = (expr == 1) ? -0.160f : ((expr == 2) ? -0.258f : -0.195f);
+                float tl_y  = (expr == 1) ? -0.200f : ((expr == 2) ? -0.195f : -0.220f);
+                dy_wire_l(p, near_side * 0.05f * sx, cy + in_y  * sy, cz - 0.51f * sz,
+                             near_side * 0.26f * sx, cy + mid_y * sy, cz - 0.46f * sz, m->c_hi);
+                dy_wire_l(p, near_side * 0.26f * sx, cy + mid_y * sy, cz - 0.46f * sz,
+                             near_side * 0.42f * sx, cy + tl_y  * sy, cz - 0.22f * sz, m->c_rim);
+                dy_wire_l(p, near_side * 0.24f * sx, cy + mid_y * sy, cz - 0.46f * sz,
+                             near_side * 0.28f * sx, cy - 0.48f * sy, cz - 0.22f * sz, m->c_dim);
+                dy_wire_l(p, near_side * 0.38f * sx, cy + tl_y  * sy, cz - 0.22f * sz,
+                             near_side * 0.36f * sx, cy - 0.46f * sy, cz + 0.06f * sz, m->c_dim);
+            }
+
+            if (m->skin > 0.38f || m->twint > 0.38f) {
+                dy_wire_l(p, near_side * 0.22f * sx, cy + 0.16f * sy, cz - 0.32f * sz,
+                             near_side * 0.38f * sx, cy + 0.14f * sy, cz + 0.10f * sz, m->c_dim);
+                dy_wire_l(p, near_side * 0.20f * sx, cy - 0.30f * sy, cz - 0.30f * sz,
+                             near_side * 0.36f * sx, cy - 0.28f * sy, cz + 0.18f * sz, m->c_dim);
+            } else if (m->metal > 0.35f) {
+                dy_wire_l(p, near_side * 0.14f * sx, cy - 0.36f * sy, cz - 0.34f * sz,
+                             near_side * 0.38f * sx, cy + 0.04f * sy, cz - 0.20f * sz, m->c_hi);
+                dy_wire_l(p, near_side * 0.38f * sx, cy + 0.04f * sy, cz - 0.20f * sz,
+                             near_side * 0.24f * sx, cy + 0.30f * sy, cz + 0.02f * sz, m->c_mid);
+            } else {
+                dy_wire_l(p, near_side * 0.30f * sx, cy - 0.34f * sy, cz - 0.08f * sz,
+                             near_side * 0.30f * sx, cy + 0.26f * sy, cz - 0.06f * sz, m->c_dim);
+            }
+        }
+
+        /* 4. Locked Eye Contact */
+        {
+            float eye_r = 0.086f * sx;
+            float gz_x = face_dir;
+            dy_draw_eye(p, m, face_dir  * 0.18f * sx, cy - 0.04f * sy, cz - 0.45f * sz, eye_r * 0.90f, face_dir,  expr, gz_x, 1);
+            dy_draw_eye(p, m, near_side * 0.21f * sx, cy - 0.04f * sy, cz - 0.46f * sz, eye_r,         near_side, expr, gz_x, 0);
+        }
+
+        /* 5. Mouth & Split-Timber Roaring Maw */
+        {
+            float lip_w = 0.20f * sx;
+            float my = cy + 0.23f * sy;
+            if (expr == 0) {
+                dy_wire_l(p, near_side * lip_w, my + 0.01f * sy, cz - 0.42f * sz,
+                             0.0f,              my - 0.01f * sy, cz - 0.53f * sz, m->c_rim);
+                dy_wire_l(p, 0.0f,              my - 0.01f * sy, cz - 0.53f * sz,
+                             face_dir * lip_w * 0.7f, my + 0.01f * sy, cz - 0.45f * sz, m->c_mid);
+                dy_wire_l(p, near_side * lip_w * 0.7f, my + 0.03f * sy, cz - 0.46f * sz,
+                             0.0f,              my + 0.04f * sy, cz - 0.52f * sz, m->c_mid);
+            } else if (expr == 1) {
+                int16_t mx[5], myp[5];
+                float fx, fy;
+                dy_proj_l(p, near_side * lip_w * 1.12f, my + 0.085f * sy, cz - 0.39f * sz, &fx, &fy); mx[0]=(int16_t)pv_irnd(fx); myp[0]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, near_side * lip_w * 0.35f, my - 0.040f * sy, cz - 0.52f * sz, &fx, &fy); mx[1]=(int16_t)pv_irnd(fx); myp[1]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, face_dir  * lip_w * 0.55f, my - 0.015f * sy, cz - 0.51f * sz, &fx, &fy); mx[2]=(int16_t)pv_irnd(fx); myp[2]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, face_dir  * lip_w * 0.42f, my + 0.075f * sy, cz - 0.49f * sz, &fx, &fy); mx[3]=(int16_t)pv_irnd(fx); myp[3]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, near_side * lip_w * 0.58f, my + 0.085f * sy, cz - 0.45f * sz, &fx, &fy); mx[4]=(int16_t)pv_irnd(fx); myp[4]=(int16_t)pv_irnd(fy);
+                pv_fill_poly(mx, myp, 5, PV_BG, m->c_hi);
+                dy_wire_l(p, near_side * lip_w * 0.46f, my - 0.015f * sy, cz - 0.51f * sz,
+                             near_side * lip_w * 0.38f, my + 0.068f * sy, cz - 0.51f * sz, m->c_hi);
+                dy_wire_l(p, face_dir  * lip_w * 0.25f, my - 0.010f * sy, cz - 0.52f * sz,
+                             face_dir  * lip_w * 0.20f, my + 0.060f * sy, cz - 0.52f * sz, m->c_hi);
+            } else {
+                float top_y = my - 0.036f * sy;
+                float bot_y = cy + (0.40f + jaw_drop * 0.64f) * sy;
+                float mw2 = lip_w * 1.15f;
+                int16_t mx[6], myp[6];
+                float fx, fy;
+                dy_proj_l(p, near_side * mw2,        my + 0.08f * sy, cz - 0.40f * sz, &fx, &fy); mx[0]=(int16_t)pv_irnd(fx); myp[0]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, near_side * mw2 * 0.36f, top_y,          cz - 0.53f * sz, &fx, &fy); mx[1]=(int16_t)pv_irnd(fx); myp[1]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, face_dir  * mw2 * 0.58f, top_y + 0.02f,  cz - 0.52f * sz, &fx, &fy); mx[2]=(int16_t)pv_irnd(fx); myp[2]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, face_dir  * mw2 * 0.45f, bot_y - 0.02f,  cz - 0.50f * sz, &fx, &fy); mx[3]=(int16_t)pv_irnd(fx); myp[3]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, 0.0f,                    bot_y + 0.01f,  cz - 0.51f * sz, &fx, &fy); mx[4]=(int16_t)pv_irnd(fx); myp[4]=(int16_t)pv_irnd(fy);
+                dy_proj_l(p, near_side * mw2 * 0.62f, bot_y - 0.03f,  cz - 0.46f * sz, &fx, &fy); mx[5]=(int16_t)pv_irnd(fx); myp[5]=(int16_t)pv_irnd(fy);
+                pv_fill_poly(mx, myp, 6, PV_BG, m->c_hi);
+                dy_wire_l(p, near_side * mw2 * 0.48f, top_y + 0.01f, cz - 0.53f * sz,
+                             near_side * mw2 * 0.40f, top_y + 0.118f * sy, cz - 0.53f * sz, m->c_hi);
+                dy_wire_l(p, face_dir  * mw2 * 0.28f, top_y + 0.01f, cz - 0.53f * sz,
+                             face_dir  * mw2 * 0.22f, top_y + 0.108f * sy, cz - 0.53f * sz, m->c_hi);
+                dy_wire_l(p, near_side * mw2 * 0.40f, bot_y - 0.02f, cz - 0.49f * sz,
+                             near_side * mw2 * 0.34f, bot_y - 0.092f * sy, cz - 0.50f * sz, m->c_rim);
+                dy_wire_l(p, near_side * mw2 * 0.38f, (top_y + bot_y) * 0.52f, cz - 0.44f * sz,
+                             face_dir  * mw2 * 0.30f, (top_y + bot_y) * 0.52f, cz - 0.44f * sz, m->c_mint);
+            }
+        }
+    }
+
+    /* 6. Front Crown Branches & Swept Temple Bark-Fin */
+    if (!is_w2) {
+        static const float W1_FIN[4][4] = {
+            { -0.30f, -0.52f, -0.32f, 0.092f },
+            { -0.56f, -0.66f, -0.08f, 0.084f },
+            { -0.78f, -0.80f,  0.18f, 0.044f },
+            { -0.90f, -0.92f,  0.30f, 0.012f }
+        };
+        dy_tube_poly(p, m, W1_FIN, 4, 1);
+        dy_bough(p, m, -0.28f, -0.62f, -0.14f, -0.64f, -0.72f, 0.16f, 0.90f, 0.112f, 1, 130);
+        dy_bough(p, m, -0.12f, -0.68f, -0.16f, -0.24f, -0.94f, 0.18f, 0.92f, 0.104f, 1, 139);
+    } else {
+        /* W2 iconic sweeping asymmetric Branchwraith crest arching heroically back-and-up (clears top-right subtitle!) */
+        static const float W2_CREST[5][4] = {
+            { 0.12f, -0.62f, -0.10f, 0.136f },
+            { 0.22f, -0.88f,  0.18f, 0.120f },
+            { 0.32f, -1.10f,  0.50f, 0.092f },
+            { 0.42f, -1.24f,  0.78f, 0.052f },
+            { 0.50f, -1.30f,  0.98f, 0.016f }
+        };
+        dy_tube_poly(p, m, W2_CREST, 5, 1);
+        /* Branchwraith fierce upward forks erupting along the sweeping back-crest! */
+        dy_bough(p, m, 0.18f, -0.84f, 0.15f, -0.26f, -0.92f, 0.22f, 0.70f, 0.076f, 1, 233);
+        dy_bough(p, m, 0.30f, -1.06f, 0.46f,  0.10f, -0.94f, 0.24f, 0.52f, 0.062f, 0, 241);
+        dy_bough(p, m, 0.40f, -1.18f, 0.70f,  0.26f, -0.62f, 0.62f, 0.38f, 0.044f, 0, 249);
+    }
+
+    dy_xform(p, 0.0f, 0.10f, -0.58f, out_mx, out_my, out_mz);
+}
+
+/* True 3D painter-split Circular Magic Wave (pass 0 = back half behind Dryads, pass 1 = front half in front!) */
+static PV_NOINLINE void dy_draw_magic_wave(const dy_mat_t *m, float wave01, float filt01, float phase, int pass)
+{
+    int num_rings, r, k;
+    float lobes, amp;
+    if (wave01 < 0.04f) return;
+    num_rings = 2 + (int)(wave01 * 2.0f + 0.5f);
+    if (num_rings > 4) num_rings = 4;
+    lobes = (float)(5 + (int)(filt01 * 7.0f + 0.5f));
+    amp = (0.04f + 0.13f * wave01) * (0.55f + 0.45f * filt01);
+
+    for (r = 0; r < num_rings; r++) {
+        float u = (num_rings > 1) ? ((float)r / (float)(num_rings - 1)) : 0.0f;
+        float sc_r = 0.86f + 0.15f * wave01;
+        float rad_x = pv_lerp(1.90f, 2.72f, u) * sc_r;
+        float rad_z = pv_lerp(1.36f, 2.04f, u) * sc_r;
+        float y_off = 0.54f + ((float)r - 1.2f) * 0.11f;
+        uint16_t col;
+        float px = 0.0f, py = 0.0f;
+        int segs = 36;
+        float a0 = pass ? FM_PI : 0.0f;
+        float a1 = pass ? FM_TWO_PI : FM_PI;
+
+        if (r == 0 && wave01 > 0.60f) col = pass ? m->c_mint : m->c_mdim;
+        else if (r == 0)              col = pass ? m->c_rim  : m->c_mid;
+        else if (r == 1)              col = pass ? m->c_mid  : m->c_dim;
+        else                          col = m->c_dim;
+
+        for (k = 0; k <= segs; k++) {
+            float a = pv_lerp(a0, a1, (float)k * (1.0f / (float)segs));
+            float ph = (r & 1) ? -phase : phase;
+            float ripple = pv_sin(a * lobes + (float)r * 1.4f + ph) * amp;
+            float y_wave = pv_cos(a * (lobes - 2.0f) - (float)r * 1.1f - ph * 0.7f) * amp * 0.72f;
+            float wx = pv_cos(a) * (rad_x + ripple);
+            float wz = pv_sin(a) * (rad_z + ripple * 0.80f);
+            float sx, sy;
+            dy_proj_w(wx, y_off + y_wave, wz, &sx, &sy);
+            if (k > 0) pv_linef(px, py, sx, sy, col);
+            px = sx; py = sy;
+        }
+    }
+}
+
+/* High-Scream Star-Corona Energy Burst detonating in the void between W1 & W2's roaring jaws! */
+static PV_NOINLINE void dy_draw_star_burst(const dy_mat_t *m,
+                                           float ax, float ay, float az,
+                                           float bx, float by, float bz,
+                                           float scream01, float drive01, float t_anim)
+{
+    float k, midx, midy, midz;
+    int rays, i;
+    int32_t tick;
+    if (scream01 < 0.62f) return;
+    k = fm_clampf((scream01 - 0.62f) * (1.0f / 0.38f), 0.0f, 1.0f);
+    midx = (ax + bx) * 0.5f;
+    midy = (ay + by) * 0.5f - 0.05f;
+    midz = (az + bz) * 0.5f - 0.08f;
+    rays = 10 + (int)(k * 8.0f);
+    tick = (int32_t)pv_floor(t_anim * 14.0f);
+
+    for (i = 0; i < rays; i++) {
+        float a = (float)i * (FM_TWO_PI / (float)rays) + 0.22f + pv_sin(t_anim * 1.5f) * 0.04f;
+        float len = (0.34f + (0.48f + 0.20f * drive01) * k) * ((i & 1) ? 0.60f : 1.0f);
+        float dx = pv_cos(a) * 0.94f, dy = pv_sin(a) * 0.86f, dz = pv_sin(a * 3.0f) * 0.25f;
+        float jx = (pv_hash(i * 19 + tick * 3) - 0.5f) * (0.10f + 0.07f * drive01) * k;
+        float jy = (pv_hash(i * 29 + tick * 5 + 7) - 0.5f) * (0.10f + 0.07f * drive01) * k;
+        float mx = midx + dx * len * 0.48f + jx;
+        float my = midy + dy * len * 0.48f + jy;
+        float mz = midz + dz * len * 0.48f;
+        float tx = midx + dx * len, ty = midy + dy * len, tz = midz + dz * len;
+        float s0x, s0y, s1x, s1y, s2x, s2y;
+        uint16_t c1 = (i & 1) ? m->c_hi : m->c_mint;
+        uint16_t c2 = (i & 1) ? m->c_rim : m->c_mint;
+        dy_proj_w(midx, midy, midz, &s0x, &s0y);
+        dy_proj_w(mx, my, mz, &s1x, &s1y);
+        dy_proj_w(tx, ty, tz, &s2x, &s2y);
+        pv_linef(s0x, s0y, s1x, s1y, c1);
+        pv_linef(s1x, s1y, s2x, s2y, c2);
+    }
+
+    {
+        float cr = 0.11f + 0.10f * k;
+        float cx0, cy0, cx1, cy1, cx2, cy2, cx3, cy3;
+        dy_proj_w(midx - cr, midy, midz, &cx0, &cy0);
+        dy_proj_w(midx, midy - cr * 1.1f, midz, &cx1, &cy1);
+        dy_proj_w(midx + cr, midy, midz, &cx2, &cy2);
+        dy_proj_w(midx, midy + cr * 1.1f, midz, &cx3, &cy3);
+        pv_linef(cx0, cy0, cx1, cy1, m->c_hi);
+        pv_linef(cx1, cy1, cx2, cy2, m->c_hi);
+        pv_linef(cx2, cy2, cx3, cy3, m->c_hi);
+        pv_linef(cx3, cy3, cx0, cy0, m->c_hi);
+    }
+}
+
+static PV_NOINLINE void draw_dryad_viz(float couple, float drive, float ratio, float filt,
+                                       float wave01, float morph01, float env01)
+{
+    dy_mat_t mat;
+    dy_pose_t p1, p2;
+    float s01, r_shift, wave_phase;
+    float m1x, m1y, m1z, m2x, m2y, m2z;
+    int expr;
+
+    dy_init_mat(&mat, morph01);
+    s01 = fm_clampf(couple * 0.78f + drive * 0.24f + env01 * 0.14f, 0.0f, 1.0f);
+    expr = (s01 < 0.35f) ? 0 : ((s01 < 0.70f) ? 1 : 2);
+    r_shift = (ratio - 0.5f) * 0.24f;
+    /* Magic wave ripples smoothly when audio/cycle is active; Dryad busts themselves NEVER jitter/breathe! */
+    wave_phase = pv_anim_t * (0.35f + 1.25f * wave01) * (0.25f + 0.75f * env01);
+
+    /* 1. Back half of the 3D Circular Magic Wave (strictly BEHIND both Dryads!) */
+    dy_draw_magic_wave(&mat, wave01, filt, wave_phase, 0);
+
+    /* 2. Approved V1C (+-66 deg intense near-profile 3/4) W1 Sapling-Fury & W2 Branchwraith busts */
+    dy_set_pose(&p1, -1.24f, 0.04f,           -0.04f, -66.0f, 4.0f,  11.0f, 0.94f);
+    dy_set_pose(&p2,  1.24f, 0.02f - r_shift,  0.04f,  66.0f, 4.0f, -11.0f, 0.94f);
+    dy_draw_dryad(&p1, &mat, 0, expr, &m1x, &m1y, &m1z);
+    dy_draw_dryad(&p2, &mat, 1, expr, &m2x, &m2y, &m2z);
+
+    /* 3. Star-Corona Scream Energy Burst erupting between their roaring jaws at high intensity */
+    dy_draw_star_burst(&mat, m1x, m1y, m1z, m2x, m2y, m2z, s01, drive, pv_anim_t);
+
+    /* 4. Front half of the 3D Circular Magic Wave (sweeping IN FRONT of both lower busts!) */
+    dy_draw_magic_wave(&mat, wave01, filt, wave_phase, 1);
+}
