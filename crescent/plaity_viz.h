@@ -4114,6 +4114,13 @@ static PV_NOINLINE void dy_set_pose(dy_pose_t *p, float tx, float ty, float tz,
     p->sc = sc;
 }
 
+static PV_NOINLINE void dy_mirror_x(dy_pose_t *p)
+{
+    p->r[0] = -p->r[0];
+    p->r[3] = -p->r[3];
+    p->r[6] = -p->r[6];
+}
+
 static PV_NOINLINE void dy_xform(const dy_pose_t *p, float lx, float ly, float lz,
                                  float *wx, float *wy, float *wz)
 {
@@ -4658,7 +4665,8 @@ static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
 }
 
 /* True 3D painter-split Circular Magic Wave (pass 0 = back half behind Dryads, pass 1 = front half in front!) */
-static PV_NOINLINE void dy_draw_magic_wave(const dy_mat_t *m, float wave01, float filt01, float phase, int pass)
+static PV_NOINLINE void dy_draw_magic_wave(const dy_mat_t *m, float wave01, float filt01,
+                                           float phase, int pass, int is_fx)
 {
     int num_rings, r, k;
     float lobes, amp;
@@ -4671,14 +4679,14 @@ static PV_NOINLINE void dy_draw_magic_wave(const dy_mat_t *m, float wave01, floa
     for (r = 0; r < num_rings; r++) {
         float u = (num_rings > 1) ? ((float)r / (float)(num_rings - 1)) : 0.0f;
         float sc_r = 0.86f + 0.15f * wave01;
-        float rad_x = pv_lerp(1.90f, 2.72f, u) * sc_r;
-        float rad_z = pv_lerp(1.36f, 2.04f, u) * sc_r;
+        float rad_x = pv_lerp(is_fx ? 2.12f : 1.90f, is_fx ? 2.60f : 2.72f, u) * sc_r;
+        float rad_z = pv_lerp(is_fx ? 1.46f : 1.36f, is_fx ? 1.78f : 2.04f, u) * sc_r;
         float y_off = 0.54f + ((float)r - 1.2f) * 0.11f;
         uint16_t col;
         float px = 0.0f, py = 0.0f;
         int segs = 36;
-        float a0 = pass ? FM_PI : 0.0f;
-        float a1 = pass ? FM_TWO_PI : FM_PI;
+        float a0 = is_fx ? (pass ? 0.0f : FM_PI) : (pass ? FM_PI : 0.0f);
+        float a1 = is_fx ? (pass ? FM_PI : FM_TWO_PI) : (pass ? FM_TWO_PI : FM_PI);
 
         if (r == 0 && wave01 > 0.60f) col = pass ? m->c_mint : m->c_mdim;
         else if (r == 0)              col = pass ? m->c_rim  : m->c_mid;
@@ -4689,11 +4697,19 @@ static PV_NOINLINE void dy_draw_magic_wave(const dy_mat_t *m, float wave01, floa
             float a = pv_lerp(a0, a1, (float)k * (1.0f / (float)segs));
             float ph = (r & 1) ? -phase : phase;
             float ripple = pv_sin(a * lobes + (float)r * 1.4f + ph) * amp;
-            float y_wave = pv_cos(a * (lobes - 2.0f) - (float)r * 1.1f - ph * 0.7f) * amp * 0.72f;
-            float wx = pv_cos(a) * (rad_x + ripple);
-            float wz = pv_sin(a) * (rad_z + ripple * 0.80f);
-            float sx, sy;
-            dy_proj_w(wx, y_off + y_wave, wz, &sx, &sy);
+            float wx, wy, wz, sx, sy;
+            if (is_fx) {
+                float z_wave = pv_cos(a * (lobes - 2.0f) - (float)r * 1.1f - ph * 0.7f) * amp * 0.50f;
+                wx = pv_cos(a) * (rad_x + ripple);
+                wy = -0.18f + pv_sin(a) * (rad_z + ripple * 0.75f);
+                wz = 0.45f - pv_sin(a) * 0.40f + z_wave;
+            } else {
+                float y_wave = pv_cos(a * (lobes - 2.0f) - (float)r * 1.1f - ph * 0.7f) * amp * 0.72f;
+                wx = pv_cos(a) * (rad_x + ripple);
+                wy = y_off + y_wave;
+                wz = pv_sin(a) * (rad_z + ripple * 0.80f);
+            }
+            dy_proj_w(wx, wy, wz, &sx, &sy);
             if (k > 0) pv_linef(px, py, sx, sy, col);
             px = sx; py = sy;
         }
@@ -4752,7 +4768,7 @@ static PV_NOINLINE void dy_draw_star_burst(const dy_mat_t *m,
 }
 
 static PV_NOINLINE void draw_dryad_viz(float couple, float drive, float ratio, float filt,
-                                       float wave01, float morph01, float env01)
+                                       float wave01, float morph01, float env01, int is_fx)
 {
     dy_mat_t matA, matB, matMid;
     dy_pose_t p1, p2;
@@ -4774,19 +4790,25 @@ static PV_NOINLINE void draw_dryad_viz(float couple, float drive, float ratio, f
     wave_phase = pv_anim_t * (0.35f + 1.25f * wave01) * (0.25f + 0.75f * env01);
 
     /* 1. Back half of the 3D Circular Magic Wave (strictly BEHIND both Dryads!) */
-    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 0);
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 0, is_fx);
 
-    /* 2. Approved V1C (+-66 deg intense near-profile 3/4) W1 Sapling-Fury (matA) & W2 Branchwraith (matB) */
-    dy_set_pose(&p1, -1.24f, 0.04f,           -0.04f, -66.0f, 4.0f,  11.0f, 0.94f);
-    dy_set_pose(&p2,  1.24f, 0.02f - r_shift,  0.04f,  66.0f, 4.0f, -11.0f, 0.94f);
+    /* 2. OSC: V1C (+-66 deg intense confrontation); FX: side-view 2-arm spiral (W1 upright, W2 upside down) */
+    if (is_fx) {
+        dy_set_pose(&p1, -1.16f, -0.52f + r_shift * 0.25f, -0.06f, -70.0f, 0.0f,  20.0f, 0.76f);
+        dy_set_pose(&p2,  1.16f,  0.10f - r_shift * 0.25f,  0.06f, -70.0f, 0.0f, 200.0f, 0.76f);
+        dy_mirror_x(&p2);
+    } else {
+        dy_set_pose(&p1, -1.24f, 0.04f,           -0.04f, -66.0f, 4.0f,  11.0f, 0.94f);
+        dy_set_pose(&p2,  1.24f, 0.02f - r_shift,  0.04f,  66.0f, 4.0f, -11.0f, 0.94f);
+    }
     dy_draw_dryad(&p1, &matA, 0, expr, &m1x, &m1y, &m1z);
     dy_draw_dryad(&p2, &matB, 1, expr, &m2x, &m2y, &m2z);
 
     /* 3. Star-Corona Scream Energy Burst erupting between their roaring jaws at high intensity */
     dy_draw_star_burst(&matMid, m1x, m1y, m1z, m2x, m2y, m2z, s01, drive, pv_anim_t);
 
-    /* 4. Front half of the 3D Circular Magic Wave (sweeping IN FRONT of both lower busts!) */
-    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1);
+    /* 4. Front half of the 3D Circular Magic Wave (FX keeps outer ring behind Dryads' upside-down crown) */
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1, is_fx);
 }
 
 /* =================================================== TRYADS (3D EQUILATERAL RING) === */
@@ -4813,7 +4835,7 @@ static PV_NOINLINE void ty_morph_weights(float morph01, float w[3][5])
 }
 
 static PV_NOINLINE void draw_tryad_viz(float couple, float drive, float ratio, float filt,
-                                       float wave01, float morph01, float env01)
+                                       float wave01, float morph01, float env01, int is_fx)
 {
     dy_mat_t mat[3], matMid;
     dy_pose_t pA, pB, pC;
@@ -4836,9 +4858,35 @@ static PV_NOINLINE void draw_tryad_viz(float couple, float drive, float ratio, f
     wave_phase = pv_anim_t * (0.35f + 1.25f * wave01) * (0.25f + 0.75f * env01);
 
     /* 1. Back half of the 3D Circular Magic Wave (strictly BEHIND all 3 Dryads!) */
-    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 0);
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 0, is_fx);
 
-    /* 2. Upright equilateral cyclic gaze ring (1 -> 2 -> 3 -> 1):
+    if (is_fx) {
+        /* FX 3-arm 120-deg rotational swirl reminiscent of a triskell (NO triskell symbol drawn!):
+         * Busts anchor the 3 outer lobes while all 3 heads & roaring jaws sweep inward around the centre. */
+        float cy0 = -0.22f;
+        float rad_x = 1.06f, rad_y = 0.88f;
+        float rot_off = (ratio - 0.5f) * 14.0f;
+        const float d2r = FM_PI * (1.0f / 180.0f);
+        float a0 = (  8.0f + rot_off) * d2r;
+        float a1 = (128.0f + rot_off) * d2r;
+        float a2 = (248.0f + rot_off) * d2r;
+        dy_set_pose(&pA, pv_sin(a0) * rad_x, cy0 - pv_cos(a0) * rad_y,  0.14f, -68.0f, 0.0f, 152.0f + rot_off, 0.62f);
+        dy_set_pose(&pB, pv_sin(a1) * rad_x, cy0 - pv_cos(a1) * rad_y,  0.00f, -68.0f, 0.0f, 272.0f + rot_off, 0.62f);
+        dy_mirror_x(&pB);
+        dy_set_pose(&pC, pv_sin(a2) * rad_x, cy0 - pv_cos(a2) * rad_y, -0.14f, -68.0f, 0.0f,  32.0f + rot_off, 0.62f);
+
+        dy_draw_dryad(&pA, &mat[0], 2, expr, &mx[0], &my[0], &mz[0]);
+        dy_draw_dryad(&pB, &mat[1], 1, expr, &mx[1], &my[1], &mz[1]);
+        dy_draw_dryad(&pC, &mat[2], 0, expr, &mx[2], &my[2], &mz[2]);
+        cx = (mx[0] + mx[1] + mx[2]) * (1.0f / 3.0f);
+        cy = (my[0] + my[1] + my[2]) * (1.0f / 3.0f);
+        cz = (mz[0] + mz[1] + mz[2]) * (1.0f / 3.0f);
+        dy_draw_star_burst(&matMid, cx + 0.50f, cy, cz, cx - 0.50f, cy, cz, s01, drive, pv_anim_t);
+        dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1, is_fx);
+        return;
+    }
+
+    /* 2. OSC Upright equilateral cyclic gaze ring (1 -> 2 -> 3 -> 1):
      *    1 (W3 back-top)    -> stands upright, looks down-right-forward at 2 (W2)
      *    2 (W2 front-right) -> stands upright, looks left across at 3 (W1)
      *    3 (W1 front-left)  -> stands upright, turns in over-the-shoulder lost-profile up-back-right at 1 (W3) */
@@ -4876,6 +4924,6 @@ static PV_NOINLINE void draw_tryad_viz(float couple, float drive, float ratio, f
     dy_draw_dryad(&pC, &mat[2], 0, expr, &mx[2], &my[2], &mz[2]);
 
     /* 5. Front half of the 3D Circular Magic Wave (sweeping IN FRONT of foreground busts!) */
-    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1);
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1, is_fx);
 }
 

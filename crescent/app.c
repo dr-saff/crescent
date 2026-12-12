@@ -5989,9 +5989,9 @@ static void draw_sel_screen(void)
         if (patch.sel_viz == 0u) {
             (void)pv_begin_frame(k, 1, 0);
             if (is_try)
-                draw_tryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env);
+                draw_tryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
             else
-                draw_dryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env);
+                draw_dryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
         } else {
             draw_sel_waveform();
         }
@@ -8730,9 +8730,9 @@ static void draw_fx_dryad_scope(int slot)
     float env = fm_clampf(s->env_wet * 4.5f, 0.0f, 1.0f);
     (void)pv_begin_frame(0, 0, 0);
     if (is_try)
-        draw_tryad_viz(k0, k1, k2, k3, wave, morph, env);
+        draw_tryad_viz(k0, k1, k2, k3, wave, morph, env, 1);
     else
-        draw_dryad_viz(k0, k1, k2, k3, wave, morph, env);
+        draw_dryad_viz(k0, k1, k2, k3, wave, morph, env, 1);
 }
 static void draw_dryad_fx_knobs(int slot)
 {

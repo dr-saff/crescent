@@ -83,7 +83,8 @@ typedef struct {
     float env[3];
     float sag1[3], sag2[3];
     float sag_lfo;
-    float exc_env, exc_lp;
+    float exc_env, exc_atk, exc_lp;
+    float retrig_duck;
     float prev_y[3];
 
     /* Smoothed per-body & per-edge targets (zero zipper noise) */
@@ -104,6 +105,7 @@ typedef struct {
     float vel;
     uint32_t rng;
     uint8_t excited;
+    uint8_t snap_pitch;
 } tryad_t;
 
 static inline void tryad_init(tryad_t *t, uint32_t seed)
@@ -128,7 +130,9 @@ static inline void tryad_init(tryad_t *t, uint32_t seed)
     t->sm_rev = 0.2f;
     t->sag_lfo = 0.0f;
     t->exc_env = 0.0f;
+    t->exc_atk = 0.0f;
     t->exc_lp = 0.0f;
+    t->retrig_duck = 0.0f;
     t->k_couple = 0.45f;
     t->k_drive = 0.30f;
     t->k_ratio = 0.50f;
@@ -139,6 +143,7 @@ static inline void tryad_init(tryad_t *t, uint32_t seed)
     t->vel = 1.0f;
     t->rng = seed ? seed : 0x54525941u;
     t->excited = 0u;
+    t->snap_pitch = 1u;
 }
 
 static inline void tryad_set_params(tryad_t *t, float couple, float drive, float ratio,
@@ -159,14 +164,15 @@ static inline void tryad_set_note(tryad_t *t, float midi_note)
 
 static inline void tryad_trigger(tryad_t *t, float midi_note, float vel)
 {
-    int b;
     t->note = fm_clampf(midi_note, 24.0f, 108.0f);
     t->vel = fm_clampf(vel, 0.05f, 1.0f);
     t->exc_env = 1.0f;
+    t->exc_atk = 0.0f; /* smooth ~1.4 ms rise eliminates sample-0 click while keeping guitar pluck */
     t->excited = 1u;
-    for (b = 0; b < 3; b++) {
-        t->sag1[b] *= 0.25f;
-        t->sag2[b] *= 0.35f;
+    if (t->env[0] + t->env[1] + t->env[2] < 0.03f) {
+        t->snap_pitch = 1u;
+    } else {
+        t->retrig_duck = 1.0f;
     }
 }
 
@@ -297,15 +303,21 @@ static inline void tryad_render_core(tryad_t *t, const float *in_l, const float 
         }
     }
 
-    /* Staggered 3-phase 2-pole CdS vactrol governor from KS CYCLE */
-    float sag_lin = cyc > 0.12f ? fm_clampf((cyc - 0.12f) * (1.0f / 0.88f), 0.0f, 1.0f) : 0.0f;
-    float sag_depth = sag_lin * (1.65f - 0.65f * sag_lin);
+    /* Staggered 3-phase 2-pole CdS vactrol governor from KS CYCLE:
+     *   0..15%:   Plucked-only mallet zone (pure guitar-like triad pluck at 0% -> bow fades in to 15%)
+     *   15..32%:  Steady sustained triad
+     *   32..100%: Staggered 3-phase CdS vactrol waves (accelerating to fast chaotic bursts above 72%) */
+    float bow_mix = is_fx ? 0.0f : fm_clampf(cyc * (1.0f / 0.15f), 0.0f, 1.0f);
+    float sag_lin = cyc > 0.30f ? fm_clampf((cyc - 0.30f) * (1.0f / 0.70f), 0.0f, 1.0f) : 0.0f;
+    float sag_depth = sag_lin * (1.70f - 0.70f * sag_lin);
+    float fast_z = cyc > 0.72f ? fm_clampf((cyc - 0.72f) * (1.0f / 0.28f), 0.0f, 1.0f) : 0.0f;
+    float spd_scale = 1.0f - 0.72f * fast_z;
     for (b = 0; b < 3; b++) {
-        float sc = SAG_STAG[b];
-        sag1_a[b] = 1.0f - fm_clampf(inv_sr / ((0.020f + 0.022f * sag_lin) * sc), 0.0001f, 0.02f);
-        sag1_r[b] = 1.0f - fm_clampf(inv_sr / ((0.045f + 0.145f * sag_lin) * sc), 0.00005f, 0.01f);
-        sag2_a[b] = 1.0f - fm_clampf(inv_sr / ((0.028f + 0.052f * sag_lin) * sc), 0.0001f, 0.015f);
-        sag2_r[b] = 1.0f - fm_clampf(inv_sr / ((0.065f + 0.230f * sag_lin) * sc), 0.00004f, 0.008f);
+        float sc = SAG_STAG[b] * spd_scale;
+        sag1_a[b] = 1.0f - fm_clampf(inv_sr / ((0.020f + 0.022f * sag_lin) * sc), 0.0001f, 0.04f);
+        sag1_r[b] = 1.0f - fm_clampf(inv_sr / ((0.045f + 0.145f * sag_lin) * sc), 0.00005f, 0.025f);
+        sag2_a[b] = 1.0f - fm_clampf(inv_sr / ((0.028f + 0.052f * sag_lin) * sc), 0.0001f, 0.03f);
+        sag2_r[b] = 1.0f - fm_clampf(inv_sr / ((0.065f + 0.230f * sag_lin) * sc), 0.00004f, 0.02f);
     }
 
     /* Per-body material-normalized physical constants */
@@ -322,14 +334,29 @@ static inline void tryad_render_core(tryad_t *t, const float *in_l, const float 
         target_len[b] = fm_clampf((sr / fm_clampf(f[b], 44.0f, 5500.0f)) - 1.5f, 4.0f, (float)(DRYAD_DLEN - 6u));
         target_g[b]   = dryad_tpt_g(fm_clampf(f[b] * (1.0f + 0.10f * ww * (b == 1 ? 1.0f : 0.0f)), 35.0f, 10500.0f), inv_sr);
     }
+    if (t->snap_pitch) {
+        for (b = 0; b < 3; b++) {
+            t->sm_len[b] = target_len[b];
+            t->sm_g[b]   = target_g[b];
+        }
+        t->snap_pitch = 0u;
+    }
 
-    float xfm_depth = (0.46f * m_twint + 0.16f * m_metal + 0.08f * m_reed + 0.05f)
+    float xfm_depth = (0.46f * m_twint + 0.20f * m_metal + 0.12f * m_reed + 0.08f)
                     * (0.18f + 0.82f * kc) * (0.65f + 0.35f * cyc);
+    float wg_xfm = (0.036f + 0.044f * m_metal + 0.024f * m_reed + 0.015f * m_twint)
+                 * kc * kc * (0.65f + 0.35f * cyc);
     float exc_decay = 1.0f - fm_clampf(inv_sr / (0.022f + 0.012f * w[0][0] + 0.008f * w[0][1]), 0.0003f, 0.05f);
-    float exc_lp_c  = 0.26f * w[0][0] + 0.42f * w[0][1] + 0.90f * w[0][2] + 0.48f * w[0][3] + 0.56f * w[0][4];
-    float therm     = kc > 0.52f ? ((kc - 0.52f) * 0.0052f * (1.0f + 1.4f * sag_depth)) : 0.0f;
-    float bow_tgt_base = is_fx ? 0.0f : (0.26f * (1.0f - 0.25f * kc) * t->vel);
-    float bow_noise_lvl = is_fx ? 0.0f : (0.013f * (0.45f + 0.55f * (1.0f - kc)) * t->vel);
+    float exc_lp_c  = 0.24f * w[0][0] + 0.38f * w[0][1] + 0.58f * w[0][2] + 0.42f * w[0][3] + 0.48f * w[0][4];
+    float therm     = (kc > 0.52f && (is_fx || bow_mix > 0.25f))
+                    ? ((kc - 0.52f) * 0.0052f * (1.0f + 1.4f * sag_depth) * (is_fx ? 1.0f : bow_mix)) : 0.0f;
+    float pluck_damp = is_fx ? 0.0f : ((1.0f - bow_mix) * (0.024f - 0.012f * kc));
+    for (b = 0; b < 3; b++) {
+        ret_base[b]  -= pluck_damp;
+        sv_k_base[b] += pluck_damp * 1.8f;
+    }
+    float bow_tgt_base = is_fx ? 0.0f : (0.26f * bow_mix * (1.0f - 0.22f * kc) * t->vel);
+    float bow_noise_lvl = is_fx ? 0.0f : (0.013f * bow_mix * (0.45f + 0.55f * (1.0f - kc)) * t->vel);
 
     uint32_t i;
     for (i = 0; i < n; i++) {
@@ -337,13 +364,27 @@ static inline void tryad_render_core(tryad_t *t, const float *in_l, const float 
         float ext[3], coup[3], choke[3], out_b[3];
 
         t->sm_rev += 0.012f * (rev_tgt - t->sm_rev);
-        t->sag_lfo += (0.00020f + 0.00028f * cyc) * (noise * 0.45f - t->sag_lfo);
+        t->sag_lfo += (0.00020f + 0.00050f * fast_z) * (noise * 0.48f - t->sag_lfo);
         t->exc_lp += exc_lp_c * (noise - t->exc_lp);
 
-        /* 1. Staggered 3-phase vactrol chokes + external excitation */
+        float duck = t->retrig_duck;
+        if (duck > 1e-4f) {
+            t->retrig_duck *= 0.990f;
+            for (b = 0; b < 3; b++) {
+                t->sag1[b] *= (1.0f - 0.035f * duck);
+                t->sag2[b] *= (1.0f - 0.030f * duck);
+            }
+        } else {
+            duck = 0.0f;
+            t->retrig_duck = 0.0f;
+        }
+
+        /* 1. Staggered 3-phase vactrol chokes + crackle-free smooth mallet/pick excitation */
         float strike = 0.0f;
         if (!is_fx && t->exc_env > 1e-5f) {
-            strike = (t->exc_lp * 0.88f + (t->exc_env > 0.86f ? 0.38f : 0.0f)) * t->exc_env * t->vel;
+            t->exc_atk += 0.016f * (1.0f - t->exc_atk);
+            float bump = t->exc_env * t->exc_env * (1.0f - t->exc_atk) * 0.48f;
+            strike = (t->exc_lp * 0.90f + bump) * t->exc_env * t->exc_atk * t->vel;
             t->exc_env *= exc_decay;
         }
         float il = (is_fx && in_l) ? in_l[i] : 0.0f;
@@ -370,9 +411,9 @@ static inline void tryad_render_core(tryad_t *t, const float *in_l, const float 
             ext[1] = 0.56f * (il + ir);
             ext[2] = ir * 0.90f + il * 0.12f;
         } else {
-            float w0 = t->excited ? (t->exc_lp * bow_noise_lvl * (1.0f - 0.85f * choke[0])) : 0.0f;
-            float w1 = t->excited ? (-t->exc_lp * bow_noise_lvl * (1.0f - 0.85f * choke[1])) : 0.0f;
-            float w2 = t->excited ? (noise * 0.65f * bow_noise_lvl * (1.0f - 0.85f * choke[2])) : 0.0f;
+            float w0 = t->excited ? (t->exc_lp * bow_noise_lvl * (1.0f - 0.88f * choke[0])) : 0.0f;
+            float w1 = t->excited ? (-t->exc_lp * bow_noise_lvl * (1.0f - 0.88f * choke[1])) : 0.0f;
+            float w2 = t->excited ? (noise * 0.65f * bow_noise_lvl * (1.0f - 0.88f * choke[2])) : 0.0f;
             ext[0] = strike * 1.05f + w0;
             ext[1] = strike * 0.72f + w1;
             ext[2] = strike * 0.54f + w2;
@@ -403,22 +444,25 @@ static inline void tryad_render_core(tryad_t *t, const float *in_l, const float 
         /* 3. Three coupled physical-modeling resonators (Body A, Body B, Body C) */
         for (b = 0; b < 3; b++) {
             int src_fm = (b + 2) % 3;
-            float ret = ret_base[b] - 0.165f * choke[b];
-            float sv_k = sv_k_base[b] + 0.42f * choke[b];
-            float bow_tgt = bow_tgt_base * (1.0f - 0.92f * choke[b]);
-            float def = (!is_fx && t->excited) ? fm_clampf(bow_tgt - t->env[b], -0.05f, 0.28f) : 0.0f;
+            float ret = ret_base[b] - 0.22f * choke[b] - 0.06f * duck;
+            float sv_k = sv_k_base[b] + 0.44f * choke[b];
+            float lp_eff = wg_lp[b] * (1.0f - 0.40f * choke[b]);
+            float bow_tgt = bow_tgt_base * (1.0f - 0.94f * choke[b]);
+            float def = (!is_fx && t->excited && bow_mix > 0.001f) ? fm_clampf(bow_tgt - t->env[b], -0.05f, 0.28f) : 0.0f;
             float th = therm * noise * (b == 1 ? -1.0f : 1.0f);
             float y_wg = 0.0f, y_sv = 0.0f;
 
             if (svf_blend[b] < 0.995f) {
-                float len_m = t->sm_len[b] / (1.0f + duff[b] * t->env[b] * t->env[b])
-                            * (1.0f + rail_sag * t->env[b] + 0.018f * xfm_depth * t->prev_y[src_fm]);
+                float len_m = fm_clampf(
+                    t->sm_len[b] / (1.0f + duff[b] * t->env[b] * t->env[b])
+                    * (1.0f + rail_sag * t->env[b] + 0.022f * choke[b] + wg_xfm * t->prev_y[src_fm]),
+                    4.0f, (float)(DRYAD_DLEN - 6u));
                 float rd = dryad_delay_read(t->d[b], t->wr[b], len_m);
                 if (w[b][3] > 0.005f) {
                     float rd_h = dryad_delay_read(t->d[b], t->wr[b], 0.5f * len_m);
                     rd = rd * (1.0f - w[b][3]) - rd_h * w[b][3];
                 }
-                t->lp[b] += wg_lp[b] * (rd - t->lp[b]);
+                t->lp[b] += lp_eff * (rd - t->lp[b]);
                 t->wg_dc[b] += 0.004f * (t->lp[b] - t->wg_dc[b]);
                 float sig = t->lp[b] - t->wg_dc[b];
                 if (disp[b] > 0.01f) {
@@ -435,11 +479,13 @@ static inline void tryad_render_core(tryad_t *t, const float *in_l, const float 
                 float wr_val = 1.35f * (dryad_tanh(wr_raw + sgn * body_bias) - sgn * body_dc) * body_norm;
                 t->wr[b] = (t->wr[b] + 1u) & DRYAD_DMASK;
                 t->d[b][t->wr[b]] = wr_val;
-                y_wg = wr_val;
+                /* Output resonated body wave (sig), never raw pre-delay exciter noise! */
+                y_wg = sig;
             }
 
             if (svf_blend[b] > 0.005f) {
-                float fm = 1.0f + xfm_depth * 0.72f * t->prev_y[src_fm] + duff[b] * 0.42f * t->env[b] - rail_sag * t->env[b];
+                float fm = 1.0f + xfm_depth * 0.72f * t->prev_y[src_fm] + duff[b] * 0.42f * t->env[b]
+                         - rail_sag * t->env[b] - 0.028f * choke[b];
                 float g = fm_clampf(t->sm_g[b] * fm, 0.003f, 0.85f);
                 float a1 = 1.0f / (1.0f + g * (g + sv_k));
                 float a2 = g * a1;
