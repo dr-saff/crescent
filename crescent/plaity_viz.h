@@ -3025,7 +3025,7 @@ static void draw_riftia_viz(float eff_bumps, float eff_twist)
 enum { RV_DROPS = 20, RV_HOTS = 12, RV_RIPS = 5, RV_NPLATES = 9 };
 typedef struct {
     float x, y, vx, vy, tx, ty, tonal, rel;
-    uint8_t active, bounces;
+    uint8_t active, bounces, shape;
     int8_t plate_idx;
 } rv_drop_t;
 typedef struct {
@@ -3041,7 +3041,6 @@ static struct {
     float obj_glow[10], obj_tonal[10], obj_rel[10];
     uint8_t hot_rr, rip_rr;
     uint32_t rng, last_seq[POLY];
-    float acc;
 } rv;
 
 typedef struct {
@@ -3090,16 +3089,21 @@ static PV_NOINLINE uint16_t rv_tone_col(float tonal, float bright)
     return PV_G;
 }
 
-static PV_NOINLINE void rv_obj_cols(int idx, uint16_t rest_fl, uint16_t rest_ec, uint16_t *fl, uint16_t *ec)
+static PV_NOINLINE void rv_obj_wires(int idx, uint16_t rest_ec, uint16_t rest_sec, uint16_t *ec, uint16_t *sec)
 {
     float e = rv.obj_glow[idx], ton = rv.obj_tonal[idx];
-    *ec = (e > 0.06f) ? rv_tone_col(ton, 0.35f + e * 0.65f) : rest_ec;
-    *fl = (e > 0.30f) ? (ton > 0.55f ? PV_GF : PV_YF) : rest_fl;
+    if (e > 0.06f) {
+        *ec = rv_tone_col(ton, 0.35f + e * 0.65f);
+        *sec = rv_tone_col(ton, 0.14f + e * 0.34f);
+    } else {
+        *ec = rest_ec;
+        *sec = rest_sec;
+    }
 }
 
 static PV_NOINLINE void rv_morph_poly(const int8_t *a, const int8_t *b, int n,
                                       float ox, float oy, float sx, float sy, float m,
-                                      uint16_t fl, uint16_t ec)
+                                      uint16_t ec)
 {
     int16_t px[10], py[10];
     int i;
@@ -3109,11 +3113,11 @@ static PV_NOINLINE void rv_morph_poly(const int8_t *a, const int8_t *b, int n,
         px[i] = (int16_t)pv_irnd(ox + lx * sx);
         py[i] = (int16_t)pv_irnd(oy + ly * sy);
     }
-    pv_fill_poly(px, py, n, fl, ec);
+    pv_fill_poly(px, py, n, PV_BG, ec);
 }
 
 static PV_NOINLINE void rv_draw_plate_poly(const rv_plate_t *pl, float cx, float cy,
-                                           float sc, float rot, uint16_t fill, uint16_t stroke)
+                                           float sc, float rot, uint16_t stroke)
 {
     float cs = pv_cos(rot), sn = pv_sin(rot);
     int16_t ox[6], oy[6];
@@ -3123,15 +3127,69 @@ static PV_NOINLINE void rv_draw_plate_poly(const rv_plate_t *pl, float cx, float
         ox[i] = (int16_t)pv_irnd(cx + px * cs - py * sn);
         oy[i] = (int16_t)pv_irnd(cy + px * sn + py * cs);
     }
-    pv_fill_poly(ox, oy, n, fill, stroke);
+    pv_fill_poly(ox, oy, n, PV_BG, stroke);
 }
 
-static PV_NOINLINE void rv_draw_snowflake(int32_t ix, int32_t iy, uint16_t col)
+/* Small crisp drop & snowflake micro-shapes (2-4 px): uniform at SCATR=0%, varied shapes as SCATR rises! */
+static PV_NOINLINE void rv_draw_drop_shape(int32_t gx, int32_t gy, uint8_t shape, int is_snow, uint16_t col)
 {
-    pv_line(ix, iy - 2, ix, iy + 2, col);
-    pv_line(ix - 2, iy, ix + 2, iy, col);
-    pv_pset(ix - 1, iy - 1, col); pv_pset(ix + 1, iy - 1, col);
-    pv_pset(ix - 1, iy + 1, col); pv_pset(ix + 1, iy + 1, col);
+    if (is_snow) {
+        switch (shape) {
+        case 1: /* compact 3x3 + frost star */
+            pv_line(gx, gy - 1, gx, gy + 1, col);
+            pv_line(gx - 1, gy, gx + 1, gy, col);
+            break;
+        case 2: /* compact 3x3 x ice crystal */
+            pv_pset(gx, gy, col);
+            pv_pset(gx - 1, gy - 1, col); pv_pset(gx + 1, gy - 1, col);
+            pv_pset(gx - 1, gy + 1, col); pv_pset(gx + 1, gy + 1, col);
+            break;
+        case 3: /* tiny 3x3 hollow diamond flake */
+            pv_pset(gx, gy - 1, col); pv_pset(gx, gy + 1, col);
+            pv_pset(gx - 1, gy, col); pv_pset(gx + 1, gy, col);
+            break;
+        case 4: /* delicate 4px vertical ice needle */
+            pv_line(gx, gy - 2, gx, gy + 1, col);
+            pv_pset(gx - 1, gy, col); pv_pset(gx + 1, gy, col);
+            break;
+        case 5: /* tiny 3x3 asymmetric frost mote */
+            pv_pset(gx, gy - 1, col); pv_pset(gx, gy, col);
+            pv_pset(gx + 1, gy, col); pv_pset(gx - 1, gy + 1, col);
+            break;
+        default: /* classic 5x5 snowflake (SCATR=0% uniform baseline) */
+            pv_line(gx, gy - 2, gx, gy + 2, col);
+            pv_line(gx - 2, gy, gx + 2, gy, col);
+            pv_pset(gx - 1, gy - 1, col); pv_pset(gx + 1, gy - 1, col);
+            pv_pset(gx - 1, gy + 1, col); pv_pset(gx + 1, gy + 1, col);
+            break;
+        }
+        return;
+    }
+    switch (shape) {
+    case 1: /* tiny 3px vertical raindrop teardrop */
+        pv_line(gx, gy - 1, gx, gy + 1, col);
+        pv_pset(gx - 1, gy, col);
+        break;
+    case 2: /* tiny 3x3 hollow diamond */
+        pv_pset(gx, gy - 1, col); pv_pset(gx, gy + 1, col);
+        pv_pset(gx - 1, gy, col); pv_pset(gx + 1, gy, col);
+        break;
+    case 3: /* tiny 3px angled crystal shard */
+        pv_pset(gx - 1, gy - 1, col); pv_pset(gx, gy, col);
+        pv_pset(gx + 1, gy + 1, col); pv_pset(gx, gy - 1, col);
+        break;
+    case 4: /* tiny 3x3 crisp + micro-spark */
+        pv_line(gx, gy - 1, gx, gy + 1, col);
+        pv_line(gx - 1, gy, gx + 1, gy, col);
+        break;
+    case 5: /* tiny 3x2 pebble / grain splinter */
+        pv_pset(gx - 1, gy, col); pv_pset(gx, gy - 1, col);
+        pv_pset(gx, gy, col);     pv_pset(gx + 1, gy, col);
+        break;
+    default: /* classic 2x2 droplet (SCATR=0% uniform baseline) */
+        pv_rect(gx - 1, gy - 1, 2, 2, col);
+        break;
+    }
 }
 
 static PV_NOINLINE void rv_stem(float x0, float y0, float x1, float y1, float hw, uint16_t col)
@@ -3149,7 +3207,7 @@ static PV_NOINLINE void rv_plate_pt(const rv_plate_t *pl, int idx, float cx, flo
 }
 
 static PV_NOINLINE void rv_lerp_u8_poly(const uint8_t *ux, const uint8_t *uy, int n,
-                                        float ax, float ay, float g, uint16_t fl, uint16_t ec)
+                                        float ax, float ay, float g, uint16_t ec)
 {
     int16_t px[8], py[8];
     int i;
@@ -3157,41 +3215,42 @@ static PV_NOINLINE void rv_lerp_u8_poly(const uint8_t *ux, const uint8_t *uy, in
         px[i] = (int16_t)pv_irnd(pv_lerp(ax, (float)ux[i], g));
         py[i] = (int16_t)pv_irnd(pv_lerp(ay, (float)uy[i], g));
     }
-    pv_fill_poly(px, py, n, fl, ec);
+    pv_fill_poly(px, py, n, PV_BG, ec);
 }
 
-static PV_NOINLINE float rv_wood_bob(int idx, float sm, float t, uint16_t rest_fl, uint16_t rest_ec,
-                                     uint16_t *fl, uint16_t *ec)
+static PV_NOINLINE float rv_wood_bob(int idx, float sm, float t, uint16_t rest_ec, uint16_t rest_sec,
+                                     uint16_t *ec, uint16_t *sec)
 {
-    rv_obj_cols(idx, rest_fl, rest_ec, fl, ec);
+    rv_obj_wires(idx, rest_ec, rest_sec, ec, sec);
     return sm * (pv_sin(t * 17.0f + (float)idx) * 2.8f + 2.1f) * rv.obj_glow[idx];
 }
 
-/* Shared Glass silhouettes ([x0..x_{n-1}, y0..y_{n-1}]) & relief shade tables */
+/* Shared Glass silhouettes ([x0..x_{n-1}, y0..y_{n-1}]) for seamless CRYSTAL -> GLASS -> WOOD morphing */
 static const int8_t RV_G1[14] = {
-    -4,-14,-13,  0, 13, 14,  4,
-    -4,-17,-38,-38,-38,-17, -4
+    -4,-13,-12,  0, 12, 13,  4,
+    -4,-16,-36,-36,-36,-16, -4
+};
+static const int8_t RV_G2[14] = {
+   -15,-10, -5,  0,  5, 11, 16,
+     0,-16,-33,-48,-31,-15,  1
 };
 static const int8_t RV_G3[20] = {
-    -5, -5,-17,-17,-10, 10, 17, 17,  5,  5,
-   -53,-38,-25, -8,  0,  0, -8,-25,-38,-53
+    -5, -5,-16,-16, -9,  9, 16, 16,  5,  5,
+   -49,-35,-23, -7,  0,  0, -7,-23,-35,-49
 };
-static const int8_t RV_G4[10] = {
-   -17,-11,  0, 11, 17,
-   -14, -3,  0, -3,-14
-};
-static const uint16_t RV_GLA_FL[5] = {
-    RGB(14, 20, 22), RGB(18, 26, 26), RGB(24, 34, 32), RGB(14, 24, 22), RGB(18, 24, 26)
+static const int8_t RV_G4[12] = {
+   -16,-10,  0, 10, 16,  0,
+   -13, -3,  0, -3,-13,-13
 };
 
-/* 0.0 ICE <-> 1.0 METAL <-> 1.38 Converging & Cracking Obsidian Slabs (with cool-frost & forged-bronze relief!) */
+/* 0.0 ICE <-> 1.0 METAL <-> 1.38 Converging Obsidian Slabs (pure-black wireframe + secondary relief wires!) */
 static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
 {
-    /* Plate relief palette: [0=ICE, 1=METAL, 2=OBSIDIAN] -> { fl_even, fl_odd, ec_even, ec_odd } */
-    static const uint16_t PL_COL[3][4] = {
-        { RGB(13, 21, 25), RGB(22, 34, 38), RGB(104, 108, 110), RGB(96, 122, 128) },
-        { RGB(28, 19,  4), RGB(42, 29,  6), RGB(114,  80,  16), RGB(176, 124, 16) },
-        { RGB(14, 16, 20), RGB(24, 27, 32), RGB( 62,  64,  68), RGB(108, 106, 102) }
+    /* Wire palette: [0=ICE, 1=METAL, 2=OBSIDIAN] -> { primary_even, primary_odd, secondary_wire } */
+    static const uint16_t PL_W[3][3] = {
+        { RGB(144, 162, 172), RGB(172, 198, 206), RGB( 56,  72,  82) },
+        { RGB(178, 126,  24), RGB(214, 154,  34), RGB( 96,  68,  16) },
+        { RGB( 96, 102, 112), RGB(136, 142, 152), RGB( 48,  52,  60) }
     };
     float sm_im = pv_smoothstep(0.0f, 1.0f, bf);            /* 0 = ICE, 1 = METAL */
     float sm_mc = pv_smoothstep(1.0f, 1.38f, bf);           /* 0 = METAL, 1 = converged cracked slabs */
@@ -3199,12 +3258,12 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
 
     /* 1. Thawing alpine lake basin, far winter bank & open-water ripples (on ICE) */
     if (sm_im < 0.72f) {
-        uint16_t c_bank = (sm_im < 0.35f) ? RGB(52, 68, 74) : PV_FILL;
+        uint16_t c_bank = (sm_im < 0.35f) ? RGB(64, 80, 90) : PV_FILL;
         pv_quad(0.0f, 84.0f, 62.0f, 70.0f, 120.0f, 76.0f, c_bank);
         pv_quad(120.0f, 76.0f, 182.0f, 69.0f, 240.0f, 82.0f, c_bank);
         if (sm_im < 0.45f) {
             for (i = 0; i < 5; i++)
-                pv_line(86 + (i & 1) * 7, 96 + i * 6, 152 - (i & 2) * 5, 96 + i * 6, RGB(18, 30, 36));
+                pv_line(86 + (i & 1) * 7, 96 + i * 6, 152 - (i & 2) * 5, 96 + i * 6, RGB(28, 42, 50));
         }
         for (i = 0; i < RV_RIPS; i++) {
             rv_rip_t *rp = &rv.rips[i];
@@ -3219,7 +3278,7 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
         }
     }
 
-    /* 2. Draw the 9 morphing plates with layered tonal relief (glacial ice -> terraced bronze -> cracked obsidian) */
+    /* 2. Draw the 9 circular plates: pure-black occlusion fill + crisp primary & softer secondary relief wires */
     for (k = 0; k < RV_NPLATES; k++) {
         const rv_plate_t *pl = &RV_PLATES[k];
         float e = rv.obj_glow[k], ton = rv.obj_tonal[k];
@@ -3233,22 +3292,25 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
         float sc = 1.0f + 0.86f * sm_mc;
         float rot = ((float)pl->tilt_q * (1.0f / 64.0f)) * met_w + wob;
         int pm = (met_w > 0.44f) ? 1 : (sm_mc > 0.22f ? 2 : 0);
-        uint16_t fill = (e > 0.30f) ? (ton > 0.55f ? PV_GF : PV_YF) : PL_COL[pm][k & 1];
-        uint16_t edge = (e > 0.06f) ? rv_tone_col(ton, 0.32f + e * 0.68f) : PL_COL[pm][2 + (k & 1)];
+        uint16_t edge = (e > 0.06f) ? rv_tone_col(ton, 0.34f + e * 0.66f) : PL_W[pm][k & 1];
+        uint16_t sec  = (e > 0.06f) ? rv_tone_col(ton, 0.16f + e * 0.32f) : PL_W[pm][2];
 
+        /* Thickness underside bevel wire (gives crisp 3D slab relief without colored fills!) */
         if (met_w > 0.18f)
-            rv_draw_plate_poly(pl, cx, cy + 2.4f * met_w, sc, rot, RGB(14, 10, 2), PV_FILL);
-        rv_draw_plate_poly(pl, cx, cy, sc, rot, fill, edge);
+            rv_draw_plate_poly(pl, cx, cy + 2.6f * met_w, sc, rot, RGB(64, 46, 12));
+        else if (sm_mc < 0.20f)
+            rv_draw_plate_poly(pl, cx, cy + 2.0f * (1.0f - sm_im), sc, rot, RGB(40, 54, 62));
+
+        rv_draw_plate_poly(pl, cx, cy, sc, rot, edge);
 
         if (met_w > 0.36f) {
-            uint16_t s2 = (e > 0.08f) ? rv_tone_col(ton, 0.45f + e * 0.55f) : RGB(84, 60, 14);
-            rv_draw_plate_poly(pl, cx, cy + 1.1f * met_w, sc * 0.66f, rot, RGB(20, 14, 3), s2);
-            rv_draw_plate_poly(pl, cx, cy + 1.9f * met_w, sc * 0.34f, rot, RGB(8, 6, 1), e > 0.10f ? PV_W_C : PV_D);
+            rv_draw_plate_poly(pl, cx, cy + 1.1f * met_w, sc * 0.66f, rot, sec);
+            rv_draw_plate_poly(pl, cx, cy + 1.9f * met_w, sc * 0.34f, rot, e > 0.10f ? PV_W_C : RGB(72, 52, 12));
         } else {
             float cs = pv_cos(rot), sn = pv_sin(rot), x0, y0, x1, y1, x2, y2;
             rv_plate_pt(pl, 0, cx, cy, sc, cs, sn, &x0, &y0);
             rv_plate_pt(pl, (int)pl->nv / 2, cx, cy, sc, cs, sn, &x1, &y1);
-            pv_linef(x0, y0, x1, y1, e > 0.12f ? PV_W_C : (sm_mc > 0.2f ? PV_L : RGB(44, 62, 68)));
+            pv_linef(x0, y0, x1, y1, e > 0.12f ? PV_W_C : sec);
             if (sm_mc > 0.25f) {
                 rv_plate_pt(pl, 1, cx, cy, sc, cs, sn, &x2, &y2);
                 pv_linef(x2, y2, x1, y1, sm_mc > 0.62f ? PV_L : PV_FILL);
@@ -3260,7 +3322,7 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
         }
     }
 
-    /* 3. Curved foreground rocky shoreline + frosted reeds (on ICE) */
+    /* 3. Curved foreground rocky shoreline + frosted reeds (pure-black wireframe + secondary reed/pebble relief) */
     if (sm_im < 0.68f) {
         static const int8_t SH[16] = {
             0, 21, 46, 73, 99, 120, 120, 0,
@@ -3271,16 +3333,16 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
         };
         float dy = sm_im * 28.0f;
         uint16_t sc = (sm_im < 0.35f) ? PV_D : PV_L;
-        rv_morph_poly(SH, 0, 8, 0.0f, 120.0f + dy, 2.0f, 1.0f, 0.0f, RGB(14, 17, 19), sc);
-        pv_felle(26.0f, 137.0f + dy, 8.0f, 3.5f, RGB(24, 28, 30), PV_L);
-        pv_felle(194.0f, 140.0f + dy, 9.0f, 3.8f, RGB(24, 28, 30), PV_L);
+        rv_morph_poly(SH, 0, 8, 0.0f, 120.0f + dy, 2.0f, 1.0f, 0.0f, sc);
+        pv_felle(26.0f, 137.0f + dy, 8.0f, 3.5f, PV_BG, PV_L);
+        pv_felle(194.0f, 140.0f + dy, 9.0f, 3.8f, PV_BG, PV_L);
         for (i = 0; i < 4; i++)
             pv_linef((float)RD[i][0], (float)RD[i][1] + dy,
                      (float)RD[i][2], (float)RD[i][3] + dy, (i & 1) ? PV_L : sc);
     }
 }
 
-/* Concave Obsidian Geode Crater vertex with continuous flattening (flat=0 -> concave geode, flat=1 -> flat table!) */
+/* Concave Obsidian Geode Crater vertex with continuous flattening (flat=0 -> concave geode, flat=1 -> round table!) */
 static PV_NOINLINE float rv_geode_jh(int c, int r, int k)
 {
     return pv_hash(c * 127 + r * 311 + k * 74) - 0.5f;
@@ -3296,9 +3358,10 @@ static PV_NOINLINE void rv_geode_vert(int c, int r, float z_sc, float flat, floa
     float lip = (v > 0.25f) ? (1.0f - (v - 0.25f) * 0.55f) : 1.0f;
     float z = (rc * rc * 30.0f * lip + rv_geode_jh(c, r, 1) * 9.0f) * z_sc * j;
     *ox = 120.0f + (u + rv_geode_jh(c, r, 2) * 0.11f * j) * 104.0f;
-    *oy = pv_lerp(94.0f, 134.0f, flat) + (v + rv_geode_jh(c, r, 3) * 0.10f * j) * pv_lerp(48.0f, 13.0f, flat) - z * 0.54f;
+    *oy = pv_lerp(94.0f, 124.0f, flat) + (v + rv_geode_jh(c, r, 3) * 0.10f * j) * pv_lerp(48.0f, 23.0f, flat) - z * 0.54f;
 }
 
+/* Pure-black wireframe obsidian facet with subtle secondary edge relief & hit-edge ignition */
 static PV_NOINLINE void rv_draw_facet(float x0, float y0, float x1, float y1, float x2, float y2,
                                       float lit, float flat)
 {
@@ -3306,7 +3369,7 @@ static PV_NOINLINE void rv_draw_facet(float x0, float y0, float x1, float y1, fl
     float gmax = 0.0f, gton = 0.5f;
     int i;
     int16_t px[3], py[3];
-    uint16_t rest_fl, fill, edge;
+    uint16_t edge;
 
     for (i = 0; i < RV_HOTS; i++) {
         if (rv.hots[i].glow > 0.04f) {
@@ -3322,96 +3385,248 @@ static PV_NOINLINE void rv_draw_facet(float x0, float y0, float x1, float y1, fl
     px[0] = (int16_t)pv_irnd(x0); py[0] = (int16_t)pv_irnd(y0);
     px[1] = (int16_t)pv_irnd(x1); py[1] = (int16_t)pv_irnd(y1);
     px[2] = (int16_t)pv_irnd(x2); py[2] = (int16_t)pv_irnd(y2);
-    rest_fl = (flat > 0.55f) ? RGB(11, 12, 14)
-            : ((lit > 0.62f) ? RGB(26, 29, 34) : ((lit > 0.36f) ? RGB(15, 17, 21) : RGB(6, 7, 9)));
-    fill = (gmax > 0.34f && gton > 0.42f && flat < 0.65f) ? (gton > 0.68f ? PV_GF : PV_YF) : rest_fl;
     edge = (gmax > 0.08f && flat < 0.72f) ? rv_tone_col(gton, 0.32f + gmax * 0.68f)
          : ((flat > 0.55f) ? PV_FILL : ((lit > 0.68f) ? PV_D : ((lit > 0.36f) ? PV_L : PV_FILL)));
-    pv_fill_poly(px, py, 3, fill, edge);
+    pv_fill_poly(px, py, 3, PV_BG, edge);
 }
 
-static PV_NOINLINE float rv_cg_site(int idx, float x0, float y0, float y1, float m_cg, float t,
-                                    uint16_t rest_fl, uint16_t rest_c, float *by,
-                                    uint16_t *fl, uint16_t *ec, uint16_t *rim)
+/* 3D terminated hexagonal quartz crystal prism rooted at (bx, by) aiming toward floating sphere center (120, 26) */
+static PV_NOINLINE void rv_quartz_prism(float bx, float by, float len, float hw, float ang_bias,
+                                        uint16_t ec, uint16_t sec, float skew)
 {
-    rv_obj_cols(idx, rest_fl, rest_c, fl, ec);
-    *rim = (rv.obj_glow[idx] > 0.06f) ? PV_W_C : PV_GR;
-    *by = pv_lerp(y0, y1, m_cg);
-    return x0 + pv_sin(t * 40.0f + (float)idx) * rv.obj_glow[idx] * (1.6f * m_cg);
+    float dx = 120.0f - bx, dy = 26.0f - by;
+    float inv = 1.0f / (pv_sqrt(dx * dx + dy * dy) + 1e-4f);
+    float ax = dx * inv, ay = dy * inv;
+    if (ang_bias != 0.0f) {
+        float ca = pv_cos(ang_bias), sa = pv_sin(ang_bias);
+        float nax = ax * ca - ay * sa;
+        ay = ax * sa + ay * ca;
+        ax = nax;
+    }
+    {
+        float px = -ay, py = ax;
+        float sl = len * 0.66f, sw = hw * 0.94f;
+        float bLx = bx - px * hw, bLy = by - py * hw;
+        float bMx = bx + px * (hw * 0.18f) - ax * (hw * 0.35f);
+        float bMy = by + py * (hw * 0.18f) - ay * (hw * 0.35f);
+        float bRx = bx + px * hw, bRy = by + py * hw;
+        float sLx = bx + ax * sl - px * sw, sLy = by + ay * sl - py * sw;
+        float sMx = bx + ax * (sl - hw * 0.18f) + px * (sw * (0.16f + skew));
+        float sMy = by + ay * (sl - hw * 0.18f) + py * (sw * (0.16f + skew));
+        float sRx = bx + ax * sl + px * sw, sRy = by + ay * sl + py * sw;
+        float apx = bx + ax * len + px * (hw * skew * 0.5f);
+        float apy = by + ay * len + py * (hw * skew * 0.5f);
+        int16_t vx[6], vy[6];
+
+        vx[0] = (int16_t)pv_irnd(bLx); vy[0] = (int16_t)pv_irnd(bLy);
+        vx[1] = (int16_t)pv_irnd(sLx); vy[1] = (int16_t)pv_irnd(sLy);
+        vx[2] = (int16_t)pv_irnd(apx); vy[2] = (int16_t)pv_irnd(apy);
+        vx[3] = (int16_t)pv_irnd(sRx); vy[3] = (int16_t)pv_irnd(sRy);
+        vx[4] = (int16_t)pv_irnd(bRx); vy[4] = (int16_t)pv_irnd(bRy);
+        vx[5] = (int16_t)pv_irnd(bMx); vy[5] = (int16_t)pv_irnd(bMy);
+        pv_fill_poly(vx, vy, 6, PV_BG, ec);
+        /* Secondary darker interior facet relief wires (front ridge + 3 pyramidal crown bevels) */
+        pv_linef(bMx, bMy, sMx, sMy, sec);
+        pv_linef(sMx, sMy, apx, apy, sec);
+        pv_linef(sLx, sLy, sMx, sMy, sec);
+        pv_linef(sMx, sMy, sRx, sRy, sec);
+    }
 }
 
-/* 5-object vertex-morphing silhouettes: CRYSTAL (m=0) -> GLASS (m=1) with smoky mineral & glass shades! */
+/* Smooth vertex morph from a 3D spherical-inward quartz crystal (m=0) into a GLASS curiosity (m=1) */
+static PV_NOINLINE void rv_cry_to_glass_poly(float bx, float by, float len, float hw, float skew,
+                                             const int8_t *gp, int n, float gx, float gy,
+                                             float m, float grow, uint16_t ec, uint16_t sec)
+{
+    /* Parametric (t_along, t_perp) coordinates on the canted prism matched 1:1 with glass vertices! */
+    float dx = 120.0f - bx, dy = 26.0f - by;
+    float inv = 1.0f / (pv_sqrt(dx * dx + dy * dy) + 1e-4f);
+    float ax = dx * inv, ay = dy * inv;
+    float px = -ay, py = ax;
+    float sl = len * 0.66f, sw = hw * 0.94f;
+    float cx[10], cy[10];
+    int16_t vx[10], vy[10];
+    int i;
+
+    if (n == 7) {
+        /* 7-pt winding: bL -> midL -> sL -> apex -> sR -> midR -> bR (matches RV_G1 wineglass & RV_G2 prism!) */
+        static const float TA[7] = { 0.00f, 0.34f, 0.66f, 1.00f, 0.66f, 0.34f, 0.00f };
+        static const float TP[7] = {-1.00f,-0.98f,-0.94f, 0.00f, 0.94f, 0.98f, 1.00f };
+        for (i = 0; i < 7; i++) {
+            float along = len * TA[i] * grow;
+            float perp = hw * (TP[i] + (i == 3 ? skew * 0.5f : 0.0f)) * grow;
+            cx[i] = bx + ax * along + px * perp;
+            cy[i] = by + ay * along + py * perp;
+        }
+    } else if (n == 10) {
+        /* 10-pt winding: apex -> upL -> sL -> midL -> bL -> bR -> midR -> sR -> upR -> apex (matches RV_G3 decanter!) */
+        static const float TA[10] = { 1.00f, 0.83f, 0.66f, 0.34f, 0.00f, 0.00f, 0.34f, 0.66f, 0.83f, 1.00f };
+        static const float TP[10] = { 0.00f,-0.48f,-0.94f,-0.98f,-1.00f, 1.00f, 0.98f, 0.94f, 0.48f, 0.00f };
+        for (i = 0; i < 10; i++) {
+            float along = len * TA[i] * grow;
+            float perp = hw * TP[i] * grow;
+            cx[i] = bx + ax * along + px * perp;
+            cy[i] = by + ay * along + py * perp;
+        }
+    } else if (n == 8) {
+        /* 8-pt winding: bL -> midL -> sL -> apex -> sR -> midR -> bR -> bM (matches Fishbowl orb!) */
+        static const float TA[8] = { 0.00f, 0.34f, 0.66f, 1.00f, 0.66f, 0.34f, 0.00f,-0.14f };
+        static const float TP[8] = {-1.00f,-0.98f,-0.94f, 0.00f, 0.94f, 0.98f, 1.00f, 0.16f };
+        for (i = 0; i < 8; i++) {
+            float along = len * TA[i] * grow;
+            float perp = hw * TP[i] * grow;
+            cx[i] = bx + ax * along + px * perp;
+            cy[i] = by + ay * along + py * perp;
+        }
+    } else {
+        /* 6-pt winding: sL -> bL -> bM -> bR -> sR -> apex (matches RV_G4 coupe!) */
+        static const float TA[6] = { 0.66f, 0.00f,-0.14f, 0.00f, 0.66f, 1.00f };
+        static const float TP[6] = {-0.94f,-1.00f, 0.16f, 1.00f, 0.94f, 0.00f };
+        for (i = 0; i < 6; i++) {
+            float along = len * TA[i] * grow;
+            float perp = hw * TP[i] * grow;
+            cx[i] = bx + ax * along + px * perp;
+            cy[i] = by + ay * along + py * perp;
+        }
+    }
+
+    for (i = 0; i < n; i++) {
+        float tx = gx + (float)gp[i] * grow;
+        float ty = gy + (float)gp[i + n] * grow;
+        vx[i] = (int16_t)pv_irnd(pv_lerp(cx[i], tx, m));
+        vy[i] = (int16_t)pv_irnd(pv_lerp(cy[i], ty, m));
+    }
+    pv_fill_poly(vx, vy, n, PV_BG, ec);
+
+    /* Secondary interior quartz bevel wires while in CRYSTAL stage */
+    if (m < 0.42f) {
+        float k = (1.0f - m * (1.0f / 0.42f)) * grow;
+        float bMx = bx + px * (hw * 0.18f * k) - ax * (hw * 0.35f * k);
+        float bMy = by + py * (hw * 0.18f * k) - ay * (hw * 0.35f * k);
+        float sLx = bx + ax * (sl * k) - px * (sw * k), sLy = by + ay * (sl * k) - py * (sw * k);
+        float sMx = bx + ax * ((sl - hw * 0.18f) * k) + px * (sw * (0.16f + skew) * k);
+        float sMy = by + ay * ((sl - hw * 0.18f) * k) + py * (sw * (0.16f + skew) * k);
+        float sRx = bx + ax * (sl * k) + px * (sw * k), sRy = by + ay * (sl * k) + py * (sw * k);
+        float apx = bx + ax * (len * k) + px * (hw * skew * 0.5f * k);
+        float apy = by + ay * (len * k) + py * (hw * skew * 0.5f * k);
+        pv_linef(bMx, bMy, sMx, sMy, sec);
+        pv_linef(sMx, sMy, apx, apy, sec);
+        pv_linef(sLx, sLy, sMx, sMy, sec);
+        pv_linef(sMx, sMy, sRx, sRy, sec);
+    }
+}
+
+/* 3D Circular Ring: Spherical-center Geode Crystals (m=0) -> 3D Perspective Table Glass Ring (m=1)!
+ * Drawn strictly BACK-TO-FRONT so foreground objects cleanly occlude background ones with PV_BG fill! */
 static PV_NOINLINE void rv_draw_cry_glass(float m_cg, float grow, float t)
 {
-    static const int8_t C0[16]  = { -19,-15, -7,  0,  7, 15, 19,  0,   4,-12,-21,-17,-21,-12,  4,  8 };
-    static const int8_t G0[16]  = { -20,-14, -6,  0,  6, 14, 20,  0,   0,-14,-19,-20,-19,-14,  0, 20 };
-    static const int8_t C1[14]  = {  -4,-10, -8, -1,  7,  9,  4,      -3,-12,-25,-42,-25,-12, -3 };
-    static const int8_t C2F[6]  = {   0,-15,  7,                     -42,  0,  3 };
-    static const int8_t G2F[6]  = {   0,-16,  9,                     -50,  0,  2 };
-    static const int8_t C2S[8]  = {   0,  7, 17,  8,                 -42,  3, -4,-38 };
-    static const int8_t G2S[8]  = {   0,  7, 21,  9,                 -50,-45, -5,  2 };
-    static const int8_t C3[20]  = {  -3, -7,-16,-14,-11, 11, 14, 16,  7,  3,
-                                    -40,-27,-28,-14,  0,  0,-14,-25,-27,-40 };
-    static const int8_t C4[10]  = { -17, -9,  0,  9, 17,             -22,-31,-33,-30,-22 };
-    static const uint16_t CRY_FL[5] = {
-        RGB(28, 34, 38), RGB(20, 34, 30), RGB(34, 38, 44), RGB(24, 28, 34), RGB(30, 36, 36)
+    static const int8_t G0_ORB[16] = {
+       -18,-13, -6,  0,  6, 13, 18,  0,
+         0,-13,-17,-18,-17,-13,  0, 18
     };
-    int is_cry = (m_cg < 0.45f);
-    uint16_t rest_c = is_cry ? PV_GR : PV_D, fl, ec, rim;
-    const uint16_t *ft = is_cry ? CRY_FL : RV_GLA_FL;
-    float cx, by, ny;
+    float aux_sc = (m_cg < 0.50f) ? (1.0f - m_cg * 2.0f) * grow : 0.0f;
+    uint16_t base_ec = (m_cg < 0.45f) ? PV_W_C : PV_GR;
+    uint16_t base_sc = (m_cg < 0.45f) ? PV_D   : PV_L;
+    uint16_t ec, sec, rim;
+    float sx, by, ny;
 
-    /* 0 (x=48): Drusy Rosette -> Fishbowl Orb */
-    cx = rv_cg_site(0, 48.0f, 103.0f, 109.0f, m_cg, t, ft[0], rest_c, &by, &fl, &ec, &rim);
-    if (m_cg < 0.78f) {
-        rv_morph_poly(C0, G0, 8, cx, by, grow, grow, m_cg, fl, ec);
-        if (m_cg < 0.40f) {
-            pv_linef(cx, by + 4.0f, cx - 7.0f * grow, by - 19.0f * grow, PV_D);
-            pv_linef(cx, by + 4.0f, cx + 7.0f * grow, by - 19.0f * grow, PV_D);
-        }
-    } else pv_felle(cx, 109.0f, 20.0f, 20.0f, fl, ec);
-    if (m_cg > 0.35f) {
-        float sc = (m_cg - 0.35f) * (1.0f / 0.65f);
-        pv_felle(cx, by - 17.0f * sc, 11.0f * sc, 3.0f * sc, PV_BG, rim);
-        pv_ello(cx, by + 2.0f, 17.5f * sc, 4.0f * sc, rv.obj_glow[0] > 0.08f ? ec : PV_L);
+    /* 0a. Back-center small interstitial quartz twin (retracts smoothly into obsidian as geode flattens) */
+    if (aux_sc > 0.06f) {
+        rv_obj_wires(2, PV_GR, PV_L, &ec, &sec);
+        rv_quartz_prism(127.0f, 76.0f, 11.0f * aux_sc, 2.8f * aux_sc,  0.14f, sec, PV_FILL, 0.10f);
+        rv_quartz_prism(120.0f, 74.0f, 18.0f * aux_sc, 4.0f * aux_sc,  0.00f, ec,  sec,    -0.08f);
     }
 
-    /* 1 (x=88): Pointed Quartz Sceptre Spire -> Tall Wineglass */
-    cx = rv_cg_site(1, 88.0f, 105.0f, 136.0f, m_cg, t, ft[1], rest_c, &by, &fl, &ec, &rim);
-    ny = by - pv_lerp(18.0f, 39.0f, m_cg) * grow;
-    if (m_cg > 0.25f) pv_felle(88.0f, by, 11.0f * m_cg, 2.8f * m_cg, RGB(12, 16, 17), PV_L);
-    rv_stem(88.0f, by, cx, ny, pv_lerp(3.5f, 1.0f, m_cg), is_cry ? PV_D : PV_L);
-    rv_morph_poly(C1, RV_G1, 7, cx, ny, grow, grow, m_cg, fl, ec);
-    if (m_cg < 0.45f) pv_linef(cx - 1.0f, ny - 40.0f * grow, cx, ny, PV_W_C);
-    else pv_ello(cx, ny - 38.0f * grow, 13.0f * m_cg, 4.0f * m_cg, rim);
-
-    /* 2 (x=126): Triangular Quartz Wedge -> Upright Triangular Optical Prism (lit front + shadowed side!) */
-    cx = rv_cg_site(2, 126.0f, 111.0f, 132.0f, m_cg, t, ft[2], rest_c, &by, &fl, &ec, &rim);
-    rv_morph_poly(C2S, G2S, 4, cx, by, grow, grow, m_cg, RGB(12, 16, 18), PV_L);
-    rv_morph_poly(C2F, G2F, 3, cx, by, grow, grow, m_cg, fl, ec);
-
-    /* 3 (x=164): Stepped Cathedral Quartz Block -> Bulbous Apothecary Decanter */
-    cx = rv_cg_site(3, 164.0f, 111.0f, 134.0f, m_cg, t, ft[3], rest_c, &by, &fl, &ec, &rim);
-    rv_morph_poly(C3, RV_G3, 10, cx, by, grow, grow, m_cg, fl, ec);
-    if (m_cg < 0.45f) rv_stem(cx, by, cx, by - 25.0f * grow, 6.0f * grow, PV_D);
-    else {
-        float sc = (m_cg - 0.45f) * (1.0f / 0.55f);
-        pv_ello(cx, by - 53.0f * grow, 6.5f * sc, 2.0f * sc, rim);
-        pv_ello(cx, by - 16.0f * grow, 14.0f * sc, 3.2f * sc, PV_L);
+    /* 1. Site 1 — BACK-LEFT (x=82): Tall Quartz Twin (82, 79) -> Tall Wineglass (82, 112) */
+    rv_obj_wires(1, base_ec, base_sc, &ec, &sec);
+    rim = (rv.obj_glow[1] > 0.06f) ? PV_W_C : PV_GR;
+    sx = 82.0f + pv_sin(t * 40.0f + 1.0f) * rv.obj_glow[1] * (1.5f * m_cg);
+    by = 112.0f; ny = by - 36.0f * grow;
+    if (aux_sc > 0.06f)
+        rv_quartz_prism(73.0f, 82.0f, 18.0f * aux_sc, 3.6f * aux_sc, -0.18f, sec, PV_FILL, 0.12f);
+    if (m_cg > 0.25f) {
+        float gs = (m_cg - 0.25f) * (1.0f / 0.75f);
+        pv_felle(82.0f, by, 10.0f * gs, 2.6f * gs, PV_BG, sec);
+        rv_stem(82.0f, by, sx, ny, 1.0f, sec);
+    }
+    rv_cry_to_glass_poly(82.0f, 79.0f, 32.0f, 5.2f, -0.10f, RV_G1, 7, sx, ny, m_cg, grow, ec, sec);
+    if (m_cg > 0.45f) {
+        float gs = (m_cg - 0.45f) * (1.0f / 0.55f);
+        pv_ello(sx, ny - 36.0f * grow, 12.0f * gs, 3.6f * gs, rim);
+        pv_ello(sx, ny - 18.0f * grow, 11.0f * gs, 2.4f * gs, sec);
     }
 
-    /* 4 (x=198): Radiating Crystal Needles -> Wide Shallow Coupe Glass */
-    cx = rv_cg_site(4, 198.0f, 106.0f, 131.0f, m_cg, t, ft[4], rest_c, &by, &fl, &ec, &rim);
-    ny = by - pv_lerp(0.0f, 33.0f, m_cg) * grow;
-    if (m_cg > 0.22f) {
-        pv_felle(198.0f, by, 10.0f * m_cg, 2.6f * m_cg, RGB(12, 16, 17), PV_L);
-        rv_stem(198.0f, by, cx, ny, 1.0f, PV_L);
+    /* 2. Site 3 — BACK-RIGHT (x=158): Stout Cathedral Quartz (158, 79) -> Bulbous Apothecary Decanter (158, 112) */
+    rv_obj_wires(3, base_ec, base_sc, &ec, &sec);
+    rim = (rv.obj_glow[3] > 0.06f) ? PV_W_C : PV_GR;
+    sx = 158.0f + pv_sin(t * 40.0f + 3.0f) * rv.obj_glow[3] * (1.5f * m_cg);
+    if (aux_sc > 0.06f)
+        rv_quartz_prism(168.0f, 82.0f, 15.0f * aux_sc, 3.4f * aux_sc,  0.18f, sec, PV_FILL, 0.12f);
+    rv_cry_to_glass_poly(158.0f, 79.0f, 28.0f, 6.2f,  0.10f, RV_G3, 10, sx, 112.0f, m_cg, grow, ec, sec);
+    if (m_cg > 0.45f) {
+        float gs = (m_cg - 0.45f) * (1.0f / 0.55f);
+        pv_ello(sx, 112.0f - 49.0f * grow, 6.0f * gs, 2.0f * gs, rim);
+        pv_ello(sx, 112.0f - 15.0f * grow, 13.5f * gs, 3.2f * gs, sec);
+        pv_linef(sx - 9.0f * gs, 112.0f - 23.0f * grow, sx - 9.0f * gs, 112.0f - 8.0f * grow, PV_FILL);
     }
-    rv_morph_poly(C4, RV_G4, 5, cx, ny, grow, grow, m_cg, fl, ec);
-    if (m_cg < 0.42f) {
-        pv_linef(cx, ny, cx - 9.0f * grow, ny - 30.0f * grow, PV_D);
-        pv_linef(cx, ny, cx + 9.0f * grow, ny - 29.0f * grow, PV_D);
-    } else pv_ello(cx, ny - 14.0f * grow, 17.0f * m_cg, 4.2f * m_cg, rim);
+
+    /* 3. Site 0 — MID-LEFT (x=48): Splayed Quartz Twin (52, 96) -> Round Fishbowl Orb (48, 126) */
+    rv_obj_wires(0, base_ec, base_sc, &ec, &sec);
+    rim = (rv.obj_glow[0] > 0.06f) ? PV_W_C : PV_GR;
+    sx = 48.0f + pv_sin(t * 40.0f) * rv.obj_glow[0] * (1.5f * m_cg);
+    if (aux_sc > 0.06f)
+        rv_quartz_prism(57.0f, 103.0f, 17.0f * aux_sc, 3.6f * aux_sc,  0.22f, sec, PV_FILL, 0.12f);
+    if (m_cg < 0.78f)
+        rv_cry_to_glass_poly(52.0f, 96.0f, 29.0f, 5.4f, -0.10f, G0_ORB, 8, sx, 108.0f, m_cg, grow, ec, sec);
+    else
+        pv_felle(sx, 108.0f, 18.0f, 18.0f, PV_BG, ec);
+    if (m_cg > 0.38f) {
+        float gs = (m_cg - 0.38f) * (1.0f / 0.62f);
+        pv_felle(sx, 108.0f - 15.0f * gs, 10.0f * gs, 2.8f * gs, PV_BG, rim);
+        pv_ello(sx, 108.0f + 2.0f, 16.0f * gs, 3.8f * gs, sec);
+    }
+
+    /* 4. Site 4 — MID-RIGHT (x=192): Leaning Quartz Sceptre (188, 96) -> Wide Shallow Coupe (192, 126) */
+    rv_obj_wires(4, base_ec, base_sc, &ec, &sec);
+    rim = (rv.obj_glow[4] > 0.06f) ? PV_W_C : PV_GR;
+    sx = 192.0f + pv_sin(t * 40.0f + 4.0f) * rv.obj_glow[4] * (1.5f * m_cg);
+    by = 126.0f; ny = by - 31.0f * grow;
+    if (aux_sc > 0.06f)
+        rv_quartz_prism(182.0f, 103.0f, 14.0f * aux_sc, 3.2f * aux_sc, -0.20f, sec, PV_FILL, 0.12f);
+    if (m_cg > 0.25f) {
+        float gs = (m_cg - 0.25f) * (1.0f / 0.75f);
+        pv_felle(192.0f, by, 9.5f * gs, 2.5f * gs, PV_BG, sec);
+        rv_stem(192.0f, by, sx, ny, 1.0f, sec);
+    }
+    rv_cry_to_glass_poly(188.0f, 96.0f, 27.0f, 5.0f,  0.10f, RV_G4, 6, sx, ny, m_cg, grow, ec, sec);
+    if (m_cg > 0.42f) {
+        float gs = (m_cg - 0.42f) * (1.0f / 0.58f);
+        pv_ello(sx, ny - 13.0f * grow, 16.0f * gs, 3.8f * gs, rim);
+        pv_ello(sx, ny - 6.0f * grow, 12.0f * gs, 2.2f * gs, sec);
+    }
+
+    /* 4b. Front-left & front-right small interstitial quartz stubs (retract smoothly as geode flattens) */
+    if (aux_sc > 0.06f) {
+        rv_obj_wires(0, PV_GR, PV_L, &ec, &sec);
+        rv_quartz_prism( 76.0f, 112.0f, 12.0f * aux_sc, 2.8f * aux_sc, -0.16f, sec, PV_FILL, 0.10f);
+        rv_quartz_prism( 84.0f, 114.0f, 19.0f * aux_sc, 4.0f * aux_sc,  0.00f, ec,  sec,    -0.08f);
+        rv_obj_wires(4, PV_GR, PV_L, &ec, &sec);
+        rv_quartz_prism(164.0f, 112.0f, 11.0f * aux_sc, 2.8f * aux_sc,  0.16f, sec, PV_FILL, 0.10f);
+        rv_quartz_prism(156.0f, 114.0f, 20.0f * aux_sc, 4.2f * aux_sc,  0.00f, ec,  sec,     0.08f);
+    }
+
+    /* 5. Site 2 — FRONT-CENTER (x=122): Bold Foreground Quartz (122, 120) -> Triangular Optical Prism (122, 141) */
+    rv_obj_wires(2, base_ec, base_sc, &ec, &sec);
+    sx = 122.0f + pv_sin(t * 40.0f + 2.0f) * rv.obj_glow[2] * (1.5f * m_cg);
+    if (aux_sc > 0.06f)
+        rv_quartz_prism(112.0f, 118.0f, 16.0f * aux_sc, 3.6f * aux_sc, -0.18f, sec, PV_FILL, 0.12f);
+    rv_cry_to_glass_poly(122.0f, 120.0f, 31.0f, 6.4f, -0.06f, RV_G2, 7, sx, 141.0f, m_cg, grow, ec, sec);
+    if (m_cg > 0.42f) {
+        /* Crisp optical prism front refraction edge & inner shadow rib */
+        float gs = (m_cg - 0.42f) * (1.0f / 0.58f);
+        pv_linef(sx, 141.0f - 48.0f * grow, sx + 5.0f * gs, 141.0f + 1.0f, ec);
+        pv_linef(sx, 141.0f - 48.0f * grow, sx - 4.0f * gs, 141.0f, sec);
+    }
 }
 
 /* 1.38 Coarse Tectonic Shards -> 1.58 Subdividing Geode -> 2.0 CRYSTAL -> 3.0 GLASS */
@@ -3482,8 +3697,9 @@ static PV_NOINLINE void rv_draw_geode_stage(float z_sc, float flat, float m_cg, 
             }
         }
 
+        /* Draw rows 0..4, then all 3D spherical-inward crystals on top, then row 5 front obsidian lip! */
         for (r = 0; r < 6; r++) {
-            if (r == 5 && grow > 0.04f) rv_draw_cry_glass(m_cg, grow, t);
+            if (r == 5 && grow > 0.04f && flat < 0.55f) rv_draw_cry_glass(m_cg, grow, t);
             for (c = 0; c < 10; c++) {
                 float mu = ((float)c + 0.5f) * (2.0f / 10.0f) - 1.0f;
                 float mv = ((float)r + 0.5f) * (2.0f / 6.0f) - 1.0f;
@@ -3501,14 +3717,18 @@ static PV_NOINLINE void rv_draw_geode_stage(float z_sc, float flat, float m_cg, 
                 }
             }
         }
+        /* Once flattening past halfway into table, draw vessels cleanly ON TOP of the flattened front rim! */
+        if (grow > 0.04f && flat >= 0.55f) rv_draw_cry_glass(m_cg, grow, t);
     } else {
-        pv_felle(120.0f, 134.0f, 100.0f, 13.0f, RGB(12, 14, 15), PV_L);
+        /* 3.0 GLASS: Pure-black round dark table with softer secondary inner perspective ring */
+        pv_felle(120.0f, 124.0f, 102.0f, 23.0f, PV_BG, PV_L);
+        pv_ello(120.0f, 124.0f, 78.0f, 15.0f, PV_FILL);
         rv_draw_cry_glass(1.0f, 1.0f, t);
     }
 }
 
-/* 4 distinct wild shelf/oyster/polypore organic irregular silhouettes (8 pts each, packed [x0..x7, y0..y7]) */
-static PV_NOINLINE void rv_shelf(int sh, float ox, float oy, float sx, float sy, uint16_t fl, uint16_t ec)
+/* 4 distinct wild shelf/oyster/polypore organic irregular silhouettes + secondary concentric growth ring */
+static PV_NOINLINE void rv_shelf(int sh, float ox, float oy, float sx, float sy, uint16_t ec, uint16_t sec)
 {
     static const int8_t SH[4][16] = {
         { -10, -7, -2,  3,  8, 10,  5, -5,   2, -7, -9, -6,-10, -1,  7,  5 }, /* 0: scalloped 3-lobed turkey-tail */
@@ -3516,121 +3736,148 @@ static PV_NOINLINE void rv_shelf(int sh, float ox, float oy, float sx, float sy,
         { -10, -8, -2,  4, 10,  9,  2, -6,  -2, -9,-10, -7, -2,  6,  9,  6 }, /* 2: chunky knobby polypore */
         { -10, -6, -1,  5, 10,  7,  1, -7,   0, -9, -6,-10,  1,  7,  5,  6 }  /* 3: asymmetrical wavy cap */
     };
-    rv_morph_poly(SH[sh], 0, 8, ox, oy, sx, sy, 0.0f, fl, ec);
+    rv_morph_poly(SH[sh], 0, 8, ox, oy, sx, sy, 0.0f, ec);
+    if (fm_fabsf(sx) > 0.65f)
+        rv_morph_poly(SH[sh], 0, 8, ox, oy, sx * 0.56f, sy * 0.56f, 0.0f, sec);
 }
 
-/* 3.0 GLASS -> 4.0 WOOD: Layered dark bark, ochre shelf clusters & varied dark woodland mushroom caps! */
+/* 3.0 GLASS -> 4.0 WOOD: 3D Fairy-Ring Circular Woodland Clearing + Bark-Grained Tree & Wild Shelf Clusters!
+ * Pure-black wireframe + softer darker secondary relief wires, drawn strictly BACK-TO-FRONT! */
 static PV_NOINLINE void rv_draw_glass_wood(float m, float t)
 {
     static const uint8_t TRK_X[8] = {   4,  10,  14,  34, 114,  96,  38,  46 };
-    static const uint8_t TRK_Y[8] = { 138,  84,  28,  34,  48,  55,  56, 138 };
+    static const uint8_t TRK_Y[8] = { 134,  82,  28,  34,  48,  55,  56, 134 };
     static const uint8_t SNG_X[5] = { 206, 212, 226, 232, 234 };
-    static const uint8_t SNG_Y[5] = { 136,  86,  64,  70, 136 };
+    static const uint8_t SNG_Y[5] = { 132,  84,  62,  68, 132 };
     static const int8_t W1[14] = { -10, -8, -5,  0,  5,  8, 10,    4, -4,-12,-20,-12, -4,  4 };
-    static const int8_t G2[14] = { -16,-11, -5,  0,  4,  6,  9,    0,-17,-34,-50,-32,-16,  2 };
     static const int8_t W2[14] = { -28,-22, -7,  0,  7, 22, 28,    2, -9,-13,-17,-13, -9,  2 };
     static const int8_t W3[20] = { -18,-16,-11, -5,  0,  5, 11, 16, 18,  0,
                                      2, -7,-13,-16,-17,-16,-13, -7,  2,  4 };
-    static const int8_t W4[10] = { -14, -8,  0,  8, 14,          -10, -2,  4, -2,-10 };
-    static const uint8_t COMP[4][6] = {
-        {  60, 138, 8, 5,   0, 0 }, {  38, 136, 7, 5,   0, 0 },
-        { 138, 116, 9, 6, 136, 2 }, { 112, 122, 7, 5, 137, 2 }
-    };
-    static const int8_t TUFT[3][3] = { { -14, 48, 8 }, { 11, 44, 8 }, { 19, 30, 7 } };
-    static const uint16_t WOOD_FL[5] = {
-        RGB(24, 32, 16), RGB(36, 28, 14), RGB(50, 34, 8), RGB(54, 24, 7), RGB(58, 40, 6)
-    };
+    static const int8_t W4[12] = { -14, -8,  0,  8, 14,  0,      -10, -2,  4, -2,-10,-10 };
+    static const int8_t TUFT[3][3] = { { -14, 44, 8 }, { 11, 41, 8 }, { 18, 28, 7 } };
     float sm = pv_smoothstep(0.0f, 1.0f, m), tg = pv_smoothstep(0.08f, 0.92f, m);
     int is_w = (sm > 0.45f);
-    const uint16_t *ft = is_w ? WOOD_FL : RV_GLA_FL;
-    uint16_t rest_ec = is_w ? PV_YD : PV_D, stem_c = is_w ? RGB(88, 64, 18) : PV_L, fl, ec;
+    uint16_t rest_ec  = is_w ? PV_YD : PV_GR;
+    uint16_t rest_sec = is_w ? RGB(92, 66, 16) : PV_L;
+    uint16_t stem_c   = is_w ? RGB(96, 68, 18) : PV_L;
+    uint16_t ec, sec;
     int i;
-    float bob, ny;
+    float bob, bx, by, ny;
 
-    /* 1. Table warms into dark mossy woodland loam */
-    pv_felle(120.0f, 136.0f, 104.0f + 8.0f * sm, 13.0f + 2.0f * sm,
-             is_w ? RGB(18, 13, 5) : RGB(12, 14, 15), is_w ? PV_YF : PV_L);
+    /* 1. Round dark table warms into 3D circular mossy fairy-ring clearing */
+    pv_felle(120.0f, 124.0f, 102.0f + 3.0f * sm, 23.0f + 1.0f * sm, PV_BG,
+             is_w ? RGB(104, 74, 18) : PV_L);
+    pv_ello(120.0f, 124.0f, 78.0f, 15.0f, is_w ? RGB(54, 38, 10) : PV_FILL);
 
-    /* 2. Gnarled dark-bark tree trunk, overarching bough, right snag & 13 varied organic wild shelf clusters! */
+    /* 2. Gnarled tree trunk, overarching bough, right snag (with vertical bark-grain wires) + 13 wild shelves */
     if (tg > 0.04f) {
-        rv_lerp_u8_poly(TRK_X, TRK_Y, 8, 18.0f, 138.0f, tg, RGB(26, 18, 6), RGB(80, 56, 14));
-        rv_lerp_u8_poly(SNG_X, SNG_Y, 5, 222.0f, 136.0f, tg, RGB(22, 15, 5), RGB(74, 52, 12));
+        rv_lerp_u8_poly(TRK_X, TRK_Y, 8, 18.0f, 134.0f, tg, RGB(116, 82, 18));
+        rv_lerp_u8_poly(SNG_X, SNG_Y, 5, 222.0f, 132.0f, tg, RGB(104, 74, 16));
+        if (tg > 0.45f) {
+            uint16_t bk = RGB(62, 44, 10);
+            pv_linef(16.0f, 132.0f, 20.0f, 44.0f, bk);
+            pv_linef(28.0f, 132.0f, 30.0f, 52.0f, bk);
+            pv_linef(220.0f, 130.0f, 224.0f, 76.0f, bk);
+        }
         for (i = 0; i < 13; i++) {
             int g = RV_TREE_SHELVES[i][4];
             float sh_g = pv_smoothstep(0.18f + (float)(i & 3) * 0.12f, 0.96f, m);
             if (sh_g <= 0.05f) continue;
-            rv_obj_cols(g, (i & 1) ? RGB(54, 38, 7) : RGB(36, 24, 4),
-                           (i & 1) ? PV_YD : RGB(122, 86, 18), &fl, &ec);
+            rv_obj_wires(g, (i & 1) ? PV_YD : RGB(154, 108, 22), RGB(76, 54, 12), &ec, &sec);
             bob = pv_sin(t * 18.0f + (float)i) * rv.obj_glow[g] * 1.8f;
             rv_shelf((i + (i >> 2)) & 3, (float)RV_TREE_SHELVES[i][0], (float)RV_TREE_SHELVES[i][1] + bob,
                      ((g == 4 || i == 7 || i == 9) ? -0.10f : 0.10f) * (float)RV_TREE_SHELVES[i][2] * sh_g,
-                     0.13f * (float)RV_TREE_SHELVES[i][3] * sh_g, fl, ec);
+                     0.13f * (float)RV_TREE_SHELVES[i][3] * sh_g, ec, sec);
         }
     }
 
-    /* 3. Site 0 (x=48): Fishbowl Orb -> Irregular Lumpy Root Puffball */
-    ny = pv_lerp(109.0f, 134.0f, sm) + rv_wood_bob(0, sm, t, ft[0], rest_ec, &fl, &ec);
-    if (sm < 0.55f) {
-        float gs = 1.0f - sm * (1.0f / 0.55f);
-        pv_felle(48.0f, ny, pv_lerp(20.0f, 10.5f, sm), pv_lerp(20.0f, 8.0f, sm), fl, ec);
-        pv_felle(48.0f, ny - 17.0f * gs, 11.0f * gs, 3.0f * gs, PV_BG, PV_D);
-    } else {
-        rv_shelf(2, 48.0f, ny, 1.05f, 0.82f, fl, ec);
-    }
-
-    /* 4. Site 1 (x=88): Wineglass -> Caespitose Fanning Inkcap Tuft */
-    bob = rv_wood_bob(1, sm, t, ft[1], rest_ec, &fl, &ec);
-    ny = pv_lerp(97.0f, 78.0f, sm) + bob;
-    rv_stem(88.0f, 136.0f, 88.0f, ny + 2.0f, 1.5f, stem_c);
-    rv_morph_poly(RV_G1, W1, 7, 88.0f, ny, 1.0f, 1.0f, sm, fl, ec);
+    /* 3. Site 1 — BACK-LEFT (82, 112 -> 114): Tall Wineglass -> Caespitose Fanning Inkcap Tuft */
+    bob = rv_wood_bob(1, sm, t, rest_ec, rest_sec, &ec, &sec);
+    by = pv_lerp(112.0f, 114.0f, sm);
+    ny = pv_lerp(76.0f, 68.0f, sm) + bob;
     if (sm > 0.30f) {
         float ts = (sm - 0.30f) * (1.0f / 0.70f);
         for (i = 0; i < 3; i++) {
-            float tx1 = 88.0f + (float)TUFT[i][0] * ts;
-            float ty1 = 136.0f - (float)TUFT[i][1] * ts + bob * 0.7f;
-            pv_linef(88.0f, 136.0f, tx1, ty1 + 2.0f, PV_YF);
-            rv_morph_poly(W1, 0, 7, tx1, ty1, (float)TUFT[i][2] * 0.10f * ts, 0.85f * ts, 0.0f,
-                          rv.obj_glow[1] > 0.30f ? fl : RGB(24, 18, 8), ec);
+            float tx1 = 82.0f + (float)TUFT[i][0] * ts;
+            float ty1 = by - (float)TUFT[i][1] * ts + bob * 0.7f;
+            pv_linef(82.0f, by, tx1, ty1 + 2.0f, sec);
+            rv_morph_poly(W1, 0, 7, tx1, ty1, (float)TUFT[i][2] * 0.10f * ts, 0.85f * ts, 0.0f, ec);
+            pv_linef(tx1, ty1 - 14.0f * ts, tx1, ty1 + 2.0f * ts, sec);
         }
     }
+    rv_stem(82.0f, by, 82.0f, ny + 2.0f, 1.4f, stem_c);
+    rv_morph_poly(RV_G1, W1, 7, 82.0f, ny, 1.0f, 1.0f, sm, ec);
+    if (sm > 0.45f) pv_linef(82.0f, ny - 18.0f, 82.0f, ny + 3.0f, sec);
+    else pv_ello(82.0f, ny - 36.0f, 12.0f * (1.0f - sm * 2.0f), 3.6f * (1.0f - sm * 2.0f), ec);
 
-    /* 5. Site 2 (x=126): Triangular Prism -> Broad Umbrella Parasol (dark shadowed gill underside!) */
-    ny = pv_lerp(132.0f, 82.0f, sm) + rv_wood_bob(2, sm, t, ft[2], rest_ec, &fl, &ec);
+    /* 4. Site 3 — BACK-RIGHT (158, 112 -> 114): Bulbous Decanter -> Spotted Amanita Toadstool */
+    bob = rv_wood_bob(3, sm, t, rest_ec, rest_sec, &ec, &sec);
+    by = pv_lerp(112.0f, 114.0f, sm);
+    ny = pv_lerp(112.0f, 76.0f, sm) + bob;
     if (sm > 0.25f) {
-        rv_stem(126.0f, 134.0f, 126.0f, ny, 3.2f * sm, stem_c);
-        pv_felle(126.0f, ny + 3.0f, 26.0f * sm, 4.4f * sm, RGB(20, 14, 4), PV_YF);
+        rv_stem(158.0f, by, 158.0f, ny + 2.0f, 2.8f, stem_c);
+        pv_felle(158.0f, ny + 2.5f, 16.5f * sm, 3.2f * sm, PV_BG, sec);
     }
-    rv_morph_poly(G2, W2, 7, 126.0f, ny, 1.0f, 1.0f, sm, fl, ec);
-
-    /* 6. Site 3 (x=164): Decanter -> Spotted Amanita Toadstool */
-    ny = pv_lerp(134.0f, 92.0f, sm) + rv_wood_bob(3, sm, t, ft[3], rest_ec, &fl, &ec);
-    if (sm > 0.25f) {
-        rv_stem(164.0f, 134.0f, 164.0f, ny + 2.0f, 3.0f, stem_c);
-        pv_felle(164.0f, ny + 2.5f, 16.5f * sm, 3.4f * sm, RGB(20, 14, 4), PV_YF);
-    }
-    rv_morph_poly(RV_G3, W3, 10, 164.0f, ny, 1.0f, 1.0f, sm, fl, ec);
+    rv_morph_poly(RV_G3, W3, 10, 158.0f, ny, 1.0f, 1.0f, sm, ec);
     if (sm > 0.50f) {
         uint16_t spc = rv.obj_glow[3] > 0.12f ? PV_W_C : PV_GR;
-        pv_rect(158, pv_irnd(ny - 8.0f), 2, 2, spc);
-        pv_rect(168, pv_irnd(ny - 10.0f), 2, 2, spc);
+        pv_rect(152, pv_irnd(ny - 8.0f), 2, 2, spc);
+        pv_rect(162, pv_irnd(ny - 10.0f), 2, 2, spc);
     }
 
-    /* 7. Site 4 (x=196): Coupe Glass -> Upturned Chanterelle Clump */
-    ny = pv_lerp(98.0f, 108.0f, sm) + rv_wood_bob(4, sm, t, ft[4], rest_ec, &fl, &ec);
-    rv_stem(197.0f, 134.0f, 196.0f, ny + 2.0f, 2.0f, stem_c);
-    rv_morph_poly(RV_G4, W4, 5, 196.0f, ny, 1.0f, 1.0f, sm, fl, ec);
-    pv_ello(196.0f, ny - pv_lerp(14.0f, 9.5f, sm), pv_lerp(17.0f, 12.0f, sm), pv_lerp(4.2f, 2.8f, sm), ec);
+    /* 5. Site 0 — MID-LEFT (48, 126 -> 128): Fishbowl Orb -> Irregular Mossy Root Puffball Cluster */
+    bob = rv_wood_bob(0, sm, t, is_w ? RGB(140, 172, 108) : PV_GR, is_w ? RGB(74, 96, 54) : PV_L, &ec, &sec);
+    bx = pv_lerp(48.0f, 50.0f, sm);
+    ny = pv_lerp(108.0f, 127.0f, sm) + bob;
+    if (sm < 0.55f) {
+        float gs = 1.0f - sm * (1.0f / 0.55f);
+        pv_felle(bx, ny, pv_lerp(18.0f, 10.0f, sm), pv_lerp(18.0f, 7.5f, sm), PV_BG, ec);
+        pv_felle(bx, ny - 15.0f * gs, 10.0f * gs, 2.8f * gs, PV_BG, ec);
+        pv_ello(bx, ny + 2.0f, 15.0f * gs, 3.5f * gs, sec);
+    } else {
+        float bs = (sm - 0.55f) * (1.0f / 0.45f);
+        rv_shelf(1, bx + 12.0f * bs, ny + 2.0f, 0.72f * bs, 0.65f * bs, ec, sec);
+        rv_shelf(3, bx - 10.0f * bs, ny + 1.0f, 0.68f * bs, 0.62f * bs, ec, sec);
+        rv_shelf(2, bx, ny, 1.05f, 0.82f, ec, sec);
+    }
 
-    /* 8. Varied organic companion root puffballs & wavy understory baby caps */
+    /* 6. Site 4 — MID-RIGHT (192, 126): Coupe Glass -> Upturned Chanterelle Clump */
+    bob = rv_wood_bob(4, sm, t, rest_ec, rest_sec, &ec, &sec);
+    ny = pv_lerp(95.0f, 102.0f, sm) + bob;
+    rv_stem(192.0f, 126.0f, 192.0f, ny + 2.0f, 1.8f, stem_c);
+    rv_morph_poly(RV_G4, W4, 6, 192.0f, ny, 1.0f, 1.0f, sm, ec);
+    pv_ello(192.0f, ny - pv_lerp(13.0f, 9.5f, sm), pv_lerp(16.0f, 12.0f, sm), pv_lerp(3.8f, 2.8f, sm), ec);
     if (sm > 0.45f) {
-        float bs = (sm - 0.45f) * (1.0f / 0.55f);
-        for (i = 0; i < 4; i++) {
-            rv_obj_cols(COMP[i][5], (i < 2) ? RGB(18, 24, 12) : RGB(34, 23, 6), RGB(114, 82, 20), &fl, &ec);
-            if (COMP[i][4]) pv_linef((float)COMP[i][0], (float)COMP[i][4], (float)COMP[i][0], (float)COMP[i][1], PV_YF);
-            rv_shelf((i + 1) & 3, (float)COMP[i][0], (float)COMP[i][1],
-                     ((i & 1) ? -0.10f : 0.10f) * (float)COMP[i][2] * bs,
-                     0.12f * (float)COMP[i][3] * bs, fl, ec);
+        pv_linef(184.0f, ny - 6.0f, 190.0f, ny + 3.0f, sec);
+        pv_linef(200.0f, ny - 6.0f, 194.0f, ny + 3.0f, sec);
+    }
+
+    /* 7. Site 2 — FRONT-CENTER (122, 141): Triangular Optical Prism -> Broad Umbrella Parasol + Understory */
+    bob = rv_wood_bob(2, sm, t, rest_ec, rest_sec, &ec, &sec);
+    ny = pv_lerp(141.0f, 95.0f, sm) + bob;
+    if (sm > 0.25f) {
+        rv_stem(122.0f, 141.0f, 122.0f, ny + 2.0f, 3.0f * sm, stem_c);
+        pv_felle(122.0f, ny + 3.0f, 26.0f * sm, 4.4f * sm, PV_BG, sec);
+        if (sm > 0.50f) {
+            /* Softer secondary radial gill ribs under the broad parasol cap */
+            pv_linef(104.0f, ny + 2.0f, 118.0f, ny + 4.0f, sec);
+            pv_linef(140.0f, ny + 2.0f, 126.0f, ny + 4.0f, sec);
         }
+    }
+    rv_morph_poly(RV_G2, W2, 7, 122.0f, ny, 1.0f, 1.0f, sm, ec);
+    if (sm > 0.50f) {
+        /* Subtle secondary cap ribs on parasol dome + 2 irregular baby understory caps framing front */
+        float bs = (sm - 0.50f) * 2.0f;
+        pv_linef(122.0f, ny - 16.0f, 108.0f, ny - 2.0f, sec);
+        pv_linef(122.0f, ny - 16.0f, 136.0f, ny - 2.0f, sec);
+        pv_linef(105.0f, 141.0f, 105.0f, 130.0f, sec);
+        rv_shelf(3, 105.0f, 128.0f, 0.70f * bs, 0.56f * bs, ec, sec);
+        pv_linef(138.0f, 140.0f, 138.0f, 128.0f, sec);
+        rv_shelf(0, 138.0f, 126.0f, 0.78f * bs, 0.62f * bs, ec, sec);
+    } else {
+        float gs = 1.0f - sm * 2.0f;
+        pv_linef(122.0f, ny - 48.0f, 122.0f + 5.0f * gs, ny + 1.0f, ec);
+        pv_linef(122.0f, ny - 48.0f, 122.0f - 4.0f * gs, ny, sec);
     }
 }
 
@@ -3647,19 +3894,18 @@ static PV_NOINLINE void rv_clamp_in_geode(float *x, float *y)
     }
 }
 
-static PV_NOINLINE void draw_rains_viz(float attack, float body01)
+static PV_NOINLINE void draw_rains_viz(float env, float body01)
 {
     float k[4];
     float dt = pv_begin_frame(k, 1, 0), t = pv_anim_t;
-    float tonal = k[0], decay = k[1], spread = k[2], flow = k[3];
+    float pitch = k[1], scatr = k[2];
     voice_rains_ev_t evs[6];
     int n_ev = voice_rains_pop_events(voices, rv.last_seq, evs, 6);
     float bf = rv_clampf(body01, 0.0f, 1.0f) * 4.0f;
-    int is_snow = (bf < 0.55f && attack >= 0.48f);
+    int is_snow = (bf < 0.55f && env < 0.45f);
     int is_metal = (bf >= 0.55f && bf <= 1.45f);
     int in_geode = (bf > 1.38f && bf < 2.45f);
-    float span = 0.26f + 0.74f * spread;
-    int i, k_i, ev_i = 0, to_spawn = 0;
+    int i, k_i, ev_i;
 
     for (i = 0; i < RV_HOTS; i++) {
         if (rv.hots[i].glow > 0.0f)
@@ -3670,31 +3916,19 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
             rv.obj_glow[i] = rv_clampf(rv.obj_glow[i] - pv_lerp(6.8f, 0.70f, rv.obj_rel[i]) * dt, 0.0f, 1.0f);
     }
 
-    if (pv_hit_env > 0.02f || n_ev > 0) {
-        to_spawn = n_ev;
-        rv.acc = 0.0f;
-    } else {
-        float idle_hz = 0.70f + flow * 5.5f + flow * flow * 9.5f;
-        rv.acc += idle_hz * dt;
-        while (rv.acc >= 1.0f) { rv.acc -= 1.0f; to_spawn++; }
-        if (to_spawn > 3) to_spawn = 3;
-    }
-
-    while (to_spawn > 0) {
+    /* Spawn drops strictly from real DSP events (no idle drops when nothing is playing!) */
+    for (ev_i = 0; ev_i < n_ev; ev_i++) {
         int slot = -1;
-        to_spawn--;
         for (i = 0; i < RV_DROPS; i++) if (!rv.drops[i].active) { slot = i; break; }
         if (slot < 0) break;
         {
             rv_drop_t *d = &rv.drops[slot];
-            int from_dsp = (ev_i < n_ev);
-            float ti = from_dsp ? evs[ev_i].tonal : rv_clampf(tonal + (rv_rand01() - 0.5f) * 5.8f * spread * tonal * (1.0f - tonal), 0.0f, 1.0f);
-            float ri = from_dsp ? evs[ev_i].rel   : rv_clampf(decay + (rv_rand01() - 0.5f) * 0.90f * spread, 0.04f, 1.0f);
-            float u = from_dsp ? rv_clampf(evs[ev_i].u, 0.04f, 0.96f) : rv_clampf(0.5f + (rv_rand01() - 0.5f) * span, 0.08f, 0.92f);
-            float lead_s = from_dsp ? evs[ev_i].lead_s : (is_snow ? 0.72f : (0.34f + attack * 0.22f));
+            float ti = evs[ev_i].tonal;
+            float ri = evs[ev_i].rel;
+            float u = rv_clampf(evs[ev_i].u, 0.04f, 0.96f);
+            float lead_s = evs[ev_i].lead_s;
             float tx, ty;
             int8_t pk = -1;
-            if (from_dsp) ev_i++;
 
             if (is_metal) {
                 int pi = (int)(u * 8.99f);
@@ -3704,17 +3938,20 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
                 ty = (float)RV_PLATES[pi].met_y;
             } else if (in_geode) {
                 tx = 48.0f + u * 144.0f;
-                ty = 78.0f + rv_rand01() * 38.0f;
+                ty = 96.0f + (rv_rand01() - 0.5f) * (10.0f + 28.0f * pitch);
                 rv_clamp_in_geode(&tx, &ty);
             } else {
                 tx = 24.0f + u * 192.0f;
                 ty = (bf > 3.2f && tx < 115.0f && rv_rand01() < 0.45f)
-                   ? (48.0f + rv_rand01() * 58.0f) : (78.0f + rv_rand01() * 44.0f);
+                   ? (48.0f + rv_rand01() * 58.0f)
+                   : (106.0f + (rv_rand01() - 0.5f) * (12.0f + 34.0f * pitch));
             }
 
             d->tx = tx; d->ty = ty; d->plate_idx = pk;
             d->tonal = ti; d->rel = ri; d->bounces = 0; d->active = 1u;
-            if (from_dsp && lead_s <= 0.02f) {
+            /* K3 SCATR controls drop shape variety (uniform at 0% -> 5 tiny varied micro-shapes at 100%) */
+            d->shape = (rv_rand01() < scatr) ? (uint8_t)(1u + (rv.rng % 5u)) : 0u;
+            if (lead_s <= 0.02f) {
                 /* 0 ms key-down splash: arrive directly on surface for immediate impact flash + bounce! */
                 d->x = tx; d->y = ty; d->vx = 0.0f; d->vy = 40.0f;
             } else {
@@ -3803,7 +4040,7 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
                     if (oi < 0) oi = 0; else if (oi > 8) oi = 8;
                     rv.obj_glow[oi] = 1.0f; rv.obj_tonal[oi] = d->tonal; rv.obj_rel[oi] = d->rel;
                 }
-                if (!is_snow && d->bounces < (in_geode ? 2u : 1u) && (in_geode || attack < 0.65f)) {
+                if (!is_snow && d->bounces < (in_geode ? 2u : 1u) && (in_geode || env >= 0.45f)) {
                     float nx = d->x + (120.0f - d->x) * 0.25f + (rv_rand01() - 0.5f) * 30.0f;
                     float ny = d->ty + (98.0f - d->ty) * 0.22f + (rv_rand01() - 0.5f) * 14.0f;
                     float hop_t = 0.24f + rv_rand01() * 0.14f;
@@ -3817,8 +4054,7 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
         {
             int32_t gx = pv_irnd(d->x), gy = pv_irnd(d->y);
             uint16_t gc = d->bounces > 0u ? PV_W_C : rv_tone_col(d->tonal, 0.95f);
-            if (is_snow) rv_draw_snowflake(gx, gy, gc);
-            else pv_rect(gx - 1, gy - 1, 2, 2, gc);
+            rv_draw_drop_shape(gx, gy, d->shape, is_snow, gc);
         }
     }
 }
