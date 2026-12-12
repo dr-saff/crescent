@@ -17,7 +17,7 @@ wait 30
 # Select SAMPLER on SEL (from default PLAITY fam 1 -> turn PRESET -3 wraps across DRYAD to SAMPLER fam 5 = algo 24)
 tap SEL
 wait 30
-turn PRESET -3
+turn PRESET -4
 wait 1550
 expect osc_algo 24
 expect sampler_inst 0

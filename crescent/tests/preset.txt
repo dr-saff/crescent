@@ -46,7 +46,7 @@ expect osc_k4_pct 40
 expect osc_aux_mix_pct 40
 # Step to SAMPLER (PLAITY fam 1 -> -3 wraps across DRYAD to SAMPLER fam 5 = algo 24):
 # loads instrument defaults (E.PIANO: 0/32/92/35%) so loop points are valid immediately
-turn PRESET -3
+turn PRESET -4
 wait 30
 expect osc_algo 24
 expect osc_k1_pct 0
@@ -59,7 +59,7 @@ expect osc_aux_mix_pct 35
 turn K4 15
 wait 30
 expect osc_k4_pct 50
-turn PRESET 3
+turn PRESET 4
 wait 30
 expect osc_algo 7
 expect osc_k1_pct 70

@@ -13,7 +13,7 @@ wait 30
 
 # Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 5 steps (incl peek -> -6) -> pos 9 (FX_RING_MOD = 10)
 tap FX
-turn PRESET -6
+turn PRESET -7
 wait 30
 expect fx_algo 10
 shot fx_ring_mod_menu.png

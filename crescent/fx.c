@@ -19,7 +19,9 @@
 #define fm_exp2f cr_exp2f
 #define fm_log2f cr_log2f
 #include "osc_dryad.h"
+#include "osc_tryad.h"
 typedef char fx_dryad_fits_mem_[(sizeof(dryad_t) <= sizeof(((fx_slot_t *)0)->mem.grain_buf)) ? 1 : -1];
+typedef char fx_tryad_fits_mem_[(sizeof(tryad_t) <= sizeof(((fx_slot_t *)0)->mem.grain_buf)) ? 1 : -1];
 
 static FX_NOINLINE FX_MINSIZE void fx_slot_init(fx_slot_t *s)
 {
@@ -761,6 +763,8 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
                       sub_mode < N_RINGS_MODEL ? (int)sub_mode : RINGS_MODEL_MODAL);
     } else if (algo == FX_DRYAD) {
         dryad_init((dryad_t *)(void *)s->mem.grain_buf, 0x44525941u);
+    } else if (algo == FX_TRYAD) {
+        tryad_init((tryad_t *)(void *)s->mem.grain_buf, 0x54525941u);
     } else if (algo == FX_DISTORT) {
         int c;
         for (c = 0; c < 2; c++) {
@@ -1034,9 +1038,9 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
         return;
     }
 
-    if (fx_algo == FX_DRYAD) {
+    if (fx_algo == FX_DRYAD || fx_algo == FX_TRYAD) {
         /* Chunked stereo coupled resonators (64-sample chunks keep Core-2 stack small). */
-        dryad_t *dr = (dryad_t *)(void *)s->mem.grain_buf;
+        int is_try = (fx_algo == FX_TRYAD);
         float wet_l[64], wet_r[64];
         float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
         float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
@@ -1050,13 +1054,26 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
             float mf = (sl == 6 ? mid_lfo : 0.0f) + (sd == 6 ? mid_dr : 0.0f);
             cur_freeze = (uint8_t)(mf >= 0.0f);
         }
-        dryad_set_note(dr, track_note);
-        dryad_set_params(dr, cur_k[0], cur_k[1], cur_k[2], cur_k[3],
-                         cur_freeze ? 0.90f : 0.22f, cur_morph);
+        if (is_try) {
+            tryad_t *tr = (tryad_t *)(void *)s->mem.grain_buf;
+            tryad_set_note(tr, track_note);
+            tryad_set_params(tr, cur_k[0], cur_k[1], cur_k[2], cur_k[3],
+                             cur_freeze ? 0.90f : 0.22f, cur_morph);
+        } else {
+            dryad_t *dr = (dryad_t *)(void *)s->mem.grain_buf;
+            dryad_set_note(dr, track_note);
+            dryad_set_params(dr, cur_k[0], cur_k[1], cur_k[2], cur_k[3],
+                             cur_freeze ? 0.90f : 0.22f, cur_morph);
+        }
         while (off < n) {
             uint32_t chunk = n - off;
             if (chunk > 64u) chunk = 64u;
-            dryad_render_fx(dr, buf_l + off, mono_in ? 0 : (buf_r + off), wet_l, wet_r, chunk, 44100.0f);
+            if (is_try)
+                tryad_render_fx((tryad_t *)(void *)s->mem.grain_buf, buf_l + off, mono_in ? 0 : (buf_r + off),
+                                wet_l, wet_r, chunk, 44100.0f);
+            else
+                dryad_render_fx((dryad_t *)(void *)s->mem.grain_buf, buf_l + off, mono_in ? 0 : (buf_r + off),
+                                wet_l, wet_r, chunk, 44100.0f);
             for (i = 0; i < chunk; i++) {
                 float dl = buf_l[off + i], dr_s = mono_in ? dl : buf_r[off + i];
                 float mix = base_mix;

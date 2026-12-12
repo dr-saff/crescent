@@ -68,6 +68,8 @@ void voice_rains_preview(float k0, float k1, float k2, float k3,
                          float attack, float body01, float *out, int n);
 void voice_dryad_preview(void *storage, float k0, float k1, float k2, float k3,
                          float cycle, float morph, float *out, int n);
+void voice_tryad_preview(void *storage, float k0, float k1, float k2, float k3,
+                         float cycle, float morph, float *out, int n);
 typedef struct {
     float u, tonal, rel, lead_s;
 } voice_rains_ev_t;
