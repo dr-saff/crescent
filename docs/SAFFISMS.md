@@ -21,6 +21,7 @@ On the `SEL` screen, these would live under a fourth top-level instrument catego
   - `voice_render_range()` (`crescent/voice.c`) sums all voices through mono per-voice `filter_multi_t` and `envelope_adsr_t` into a **mono** `fx_dry` buffer (`crescent/app.c`).
   - **True stereo** currently starts inside Core 2's `fx_process_block()` (`crescent/fx.c`). Any Saffism that needs native stereo panning/spread must either (a) realize stereo in a companion `FX` slot (like `FX_RINGS`), or (b) motivate a Beyond-1.0 stereo voice-bus upgrade.
 - **Control surface per screen:** 4 always-visible performance dials (`K1`–`K4`) + hidden `SELECT` (`KS`) and `ALGORITHM` (`KA`), with LFO modulation support.
+- **Visual style direction (preferred going forward):** Pure-black (`#000000`) solid-occlusion wireframe — **no colored fills or textures**, minimal color palette, with 3D depth, relief, and interior detail expressed strictly through **softer/darker wire shades** (reference: `RAINS` 5-material circular 3D scenes).
 - **Backward compatibility:** Append new `OSC_*` enums after `OSC_RINGS` before `N_OSC` (and new `FX_*` after `FX_RINGS` before `N_FX`); append any new `patch_t` fields with a new `PATCH_SIZE_V*` version and TLV tags in `crescent/preset.h`.
 
 ---

@@ -23,6 +23,7 @@ real hardware showed. This file is the handoff between sessions and machines: up
   - `SELECT` and `ALGORITHM` are hidden: a dial top-left only while turned.
   - `K1`–`K4` are Digitakt-style dials, each with its name and value underneath.
   - **No grey backgrounds**: outlines instead.
+  - **Visual style (preferred going forward):** Pure-black (`#000000`) occlusion wireframe — **no colored fills or textures**, minimal color palette, and 3D relief/interior details conveyed strictly through **softer/darker wire shades** (as in `RAINS`).
   - Palette: Digitakt yellow `#FFB800`, warm white, light green for "alive" things (playheads, read heads, high-resonance glow).
 - The RAINTREE arp spec is in `docs/raintree_midi_arpeggiator_specification.md`.
 
