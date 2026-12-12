@@ -24,18 +24,16 @@
  *   KA BODY   : Continuous 0..100% morph across ICE -> METAL -> CRYSTAL -> GLASS -> WOOD
  *
  * Unconditionally stable & ultra-light on AC7911B FPU:
- *   - Reuses rings::lut_sine via rings_sine_lut() (4096-pt float sine already in Flash, 0 B extra memory).
- *   - 32-bit phase accumulators + LUT phase-modulation & LUT sinusoidal wavefolding are mathematically
- *     bounded in [-1, +1] for ALL possible FM/feedback/decay settings (impossible to blow up or NaN!).
- *   - 6 parallel micro-droplets/voice, block-rate envelopes + linear sample ramp, zero function calls or
- *     trig inside the 24-sample hot loop — lighter than RIFTIA even at 3-note chords + max FLOW & DECAY!
+ *   - Pure-register 32-bit phase -> sine polynomial (rains_sin32 / rains_sin32_fast): ZERO SPI-Flash LUT
+ *     reads, ZERO cache thrashing when running Unison X3 alongside raintree, ringy, and reverb!
+ *   - 4 parallel micro-droplets/voice (12 simultaneous drops in Unison X3), 4 specialized register-only
+ *     inner loops (1-sine tail fast-path, 2-sine tonal, 2-sine PM, 3-sine shatter + fold), cached flow LFO.
  * Strict single-precision float only (no double literals/calls, no 64-bit mul beside load). */
 #pragma once
 #include <stdint.h>
 #include "fastmath.h"
-#include "rings_dsp.h"
 
-#define RAINS_N_DROPS   6
+#define RAINS_N_DROPS   4
 #define RAINS_N_BODIES  5
 #define RAINS_Q_LEN     8
 #define RAINS_EV_LEN    8
@@ -46,13 +44,13 @@ typedef struct {
     float chirp_a;             /* per-block ICE pitch-glide coefficient */
     float env1, r1_blk;        /* carrier amplitude envelope & per-block decay multiplier */
     float env2, r2_blk;        /* modulator amplitude envelope & per-block decay multiplier */
-    float fm_idx;              /* percussive/atonal phase-mod index (in LUT index units!) */
+    float fm_idx;              /* percussive/atonal phase-mod index (in Q12 cycle units!) */
     float rm_amt;              /* zero-pitch-bend 3rd-partial inharmonic ring-shatter (50% -> 0% TONAL) */
     float ov_mix;              /* additive overtone balance */
     float ov_atk, ov_atk_a;    /* CRYSTAL slow high-harmonic shimmer bloom (stepped per block) */
     float atk_env, atk_a;      /* smooth clickless attack ramp (1.2 ms at 0% -> 68 ms at 100%) */
     float gain;                /* droplet output gain */
-    float fold_idx;            /* sinusoidal LUT wavefold scale (0 = bypass, >1024 = folding!) */
+    float fold_idx;            /* sinusoidal wavefold scale (0 = bypass, >960 = folding!) */
     uint8_t active;
 } rains_drop_t;
 
@@ -84,9 +82,13 @@ typedef struct {
     uint8_t rr_idx;            /* round-robin steal cursor */
     uint8_t burst;             /* organic doublet-cluster burst counter */
     uint8_t immediate_hit;     /* 1 on note-on -> 0 ms audio latency first splash! */
+    uint8_t q_active;          /* number of active entries in q[] (0 -> skip loop in 1 branch!) */
+    uint8_t flow_div;          /* 16-block divider for slow gust/flurry flow LFO cache */
     uint32_t rng;              /* fast xorshift32 PRNG */
     float trig_acc;            /* stochastic Poisson trigger accumulator */
     float trig_next;           /* randomized next inter-arrival threshold (breaks clock/arp regularity!) */
+    float rate_hz;             /* cached modulated flow rate (refreshed every ~8.7 ms) */
+    float u_bias;              /* cached modulated flow u_bias (refreshed every ~8.7 ms) */
     float phys_t;              /* organic gust/flurry modulation clock (seconds) */
     float wood_lp;             /* WOOD dark warm low-pass mute filter state */
     float dc_x, dc_y;          /* 1-pole DC blocker */
@@ -134,7 +136,43 @@ static const uint16_t RAINS_REG_MUL[RAINS_N_BODIES] = {
     128  /* 4 WOOD:    0.50x (-1 octave deep dark woody!) */
 };
 
-static RAINS_MINSIZE float rains_rand01(uint32_t *st)
+/* Pure-register C1 parabolic sine (~4 cycles, ZERO Flash/RAM loads) for FM modulators, ring-shatter & wavefold */
+static inline float rains_sin32_fast(uint32_t p)
+{
+    float x = (float)(int32_t)p * (1.0f / 2147483648.0f);
+    return 4.0f * x * (1.0f - fm_fabsf(x));
+}
+
+/* Pure-register -60 dB sine (~7 cycles, ZERO Flash/RAM loads) for clean tonal carriers */
+static inline float rains_sin32(uint32_t p)
+{
+    float y = rains_sin32_fast(p);
+    return y * (0.775f + 0.225f * fm_fabsf(y));
+}
+
+/* Register-only Buchla sinusoidal wavefolder (Q12 cycle scale: 4096 = 1 full cycle, zero int32 overflow!) */
+static inline float rains_sin_fold(float sig, float scale_q12)
+{
+    return rains_sin32_fast((uint32_t)(int32_t)(sig * scale_q12) << 20);
+}
+
+static inline float rains_rad_sin(float rad)
+{
+    return rains_sin32_fast((uint32_t)(int32_t)(rad * 651.8986469f) << 20);
+}
+
+static inline float rains_tri_w(float bf, float center)
+{
+    float d = fm_fabsf(bf - center);
+    return d < 1.0f ? (1.0f - d) : 0.0f;
+}
+
+static inline float rains_q8_lerp(uint16_t a, uint16_t b, float m)
+{
+    return ((float)a + ((float)b - (float)a) * m) * (1.0f / 256.0f);
+}
+
+static inline float rains_rand01(uint32_t *st)
 {
     uint32_t x = *st;
     x ^= x << 13;
@@ -142,18 +180,6 @@ static RAINS_MINSIZE float rains_rand01(uint32_t *st)
     x ^= x << 5;
     *st = x;
     return (float)(x & 0xFFFFu) * (1.0f / 65536.0f);
-}
-
-static RAINS_MINSIZE float rains_tri_w(float bf, float center)
-{
-    float d = fm_fabsf(bf - center);
-    return d < 1.0f ? (1.0f - d) : 0.0f;
-}
-
-static RAINS_MINSIZE float rains_lut_sin(const float *lut, float rad)
-{
-    int32_t idx = (int32_t)(rad * 651.8986469f); /* 4096 / (2*pi) */
-    return lut[(uint32_t)idx & 4095u];
 }
 
 static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
@@ -175,9 +201,13 @@ static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
     s->rr_idx = 0u;
     s->burst = 0u;
     s->immediate_hit = 0u;
+    s->q_active = 0u;
+    s->flow_div = 15u;
     s->rng = seed ? seed : 0x5241494Eu;
     s->trig_acc = 0.0f;
     s->trig_next = 0.65f;
+    s->rate_hz = 4.5f;
+    s->u_bias = 0.5f;
     s->phys_t = 0.0f;
     s->wood_lp = 0.0f;
     s->dc_x = s->dc_y = 0.0f;
@@ -187,10 +217,12 @@ static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
 static RAINS_MINSIZE void osc_rains_set_params(osc_rains_t *s, float k0, float k1, float k2, float k3,
                                                float attack, float body01)
 {
+    float nk3 = fm_clampf(k3, 0.0f, 1.0f);
+    if (nk3 != s->k[3]) s->flow_div = 15u; /* refresh cached rate_hz immediately on FLOW knob turn */
     s->k[0] = fm_clampf(k0, 0.0f, 1.0f);
     s->k[1] = fm_clampf(k1, 0.0f, 1.0f);
     s->k[2] = fm_clampf(k2, 0.0f, 1.0f);
-    s->k[3] = fm_clampf(k3, 0.0f, 1.0f);
+    s->k[3] = nk3;
     s->attack = fm_clampf(attack, 0.0f, 1.0f);
     s->body = fm_clampf(body01, 0.0f, 1.0f);
 }
@@ -205,6 +237,8 @@ static RAINS_MINSIZE void osc_rains_trigger(osc_rains_t *s, float note_f)
     int i;
     s->note_f = note_f;
     for (i = 0; i < RAINS_Q_LEN; i++) s->q[i].active = 0u;
+    s->q_active = 0u;
+    s->flow_div = 15u;
     /* Immediate 0 ms tactile splash on note-on, plus pre-scheduled falling follow-up drops! */
     s->immediate_hit = 1u;
     s->burst = (s->k[3] < 0.25f) ? 0u : 1u;
@@ -212,18 +246,13 @@ static RAINS_MINSIZE void osc_rains_trigger(osc_rains_t *s, float note_f)
     s->trig_next = 0.28f + rains_rand01(&s->rng) * 0.36f;
 }
 
-static RAINS_MINSIZE float rains_q8_lerp(uint16_t a, uint16_t b, float m)
-{
-    return ((float)a + ((float)b - (float)a) * m) * (1.0f / 256.0f);
-}
-
-static RAINS_MINSIZE float rains_lead_time(const osc_rains_t *s)
+static inline float rains_lead_time(const osc_rains_t *s)
 {
     if (s->body < 0.14f && s->attack >= 0.48f) return 0.72f; /* drifting snowflakes on ICE */
     return 0.34f + s->attack * 0.22f; /* crisp 340 ms hail -> velvety 560 ms swell */
 }
 
-static RAINS_MINSIZE void rains_push_ev(osc_rains_t *s, float u, float ti, float ri, float lead_s)
+static inline void rains_push_ev(osc_rains_t *s, float u, float ti, float ri, float lead_s)
 {
     uint32_t seq = s->ev_seq;
     rains_ev_t *ev = &s->ev_ring[seq & (RAINS_EV_LEN - 1u)];
@@ -235,8 +264,8 @@ static RAINS_MINSIZE void rains_push_ev(osc_rains_t *s, float u, float ti, float
     s->ev_seq = seq + 1u;
 }
 
-static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
-                                          float r_a, float r_b, float r_c, float r_d, float u_bias)
+static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
+                                                      float r_a, float r_b, float r_c, float r_d, float u_bias)
 {
     float tonal_base = s->k[0], decay_base = s->k[1], spread = s->k[2], attack = s->attack;
     float bf = s->body * 4.0f;
@@ -342,7 +371,7 @@ static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr
     d->active = 1u;
 }
 
-static RAINS_MINSIZE void rains_schedule_drop(osc_rains_t *s, float f0, float inv_sr, float u_bias, int immediate)
+static __attribute__((noinline)) void rains_schedule_drop(osc_rains_t *s, float f0, float inv_sr, float u_bias, int immediate)
 {
     float r_a = rains_rand01(&s->rng), r_b = rains_rand01(&s->rng);
     float r_c = rains_rand01(&s->rng), r_d = rains_rand01(&s->rng);
@@ -352,7 +381,7 @@ static RAINS_MINSIZE void rains_schedule_drop(osc_rains_t *s, float f0, float in
     float u = fm_clampf(0.5f + (u_bias - 0.5f) * spread + (r_c - 0.5f) * (0.12f + 0.86f * spread), 0.03f, 0.97f);
     int i, slot = -1;
 
-    if (!immediate) {
+    if (!immediate && s->q_active < RAINS_Q_LEN) {
         for (i = 0; i < RAINS_Q_LEN; i++) if (!s->q[i].active) { slot = i; break; }
     }
     if (slot >= 0) {
@@ -361,6 +390,7 @@ static RAINS_MINSIZE void rains_schedule_drop(osc_rains_t *s, float f0, float in
         s->q[slot].r_a = r_a; s->q[slot].r_b = r_b; s->q[slot].r_c = r_c; s->q[slot].r_d = r_d;
         s->q[slot].u_bias = u_bias;
         s->q[slot].active = 1u;
+        s->q_active++;
         rains_push_ev(s, u, ti, ri, lead_s);
     } else {
         rains_fire_drop(s, f0, inv_sr, r_a, r_b, r_c, r_d, u_bias);
@@ -368,62 +398,73 @@ static RAINS_MINSIZE void rains_schedule_drop(osc_rains_t *s, float f0, float in
     }
 }
 
-static RAINS_MINSIZE void rains_step_flow(osc_rains_t *s, const float *lut, float f0, float inv_sr, float dt_blk)
+static __attribute__((noinline)) void rains_refresh_flow_lfo(osc_rains_t *s)
 {
     float flow = s->k[3];
-    float rate_hz, u_bias = 0.5f;
-    int j;
+    float rate_hz = 0.70f + flow * 7.5f + flow * flow * 16.5f;
+    float u_bias = 0.5f;
+    float pt = s->phys_t;
 
+    if (flow > 0.62f) {
+        float hi = (flow - 0.62f) * (1.0f / 0.38f);
+        if (flow < 0.85f) {
+            float g = 0.5f + 0.5f * rains_rad_sin(pt * 1.35f + 0.7f * rains_rad_sin(pt * 0.53f));
+            rate_hz *= 0.45f + (0.65f + 0.75f * hi) * g * g;
+            u_bias = 0.5f + 0.28f * rains_rad_sin(pt * 0.85f);
+        } else {
+            float sb = fm_fabsf(rains_rad_sin(pt * 3.8f + 0.9f * rains_rad_sin(pt * 1.1f)));
+            rate_hz *= 0.32f + 1.48f * sb * sb;
+            u_bias = 0.5f + 0.34f * rains_rad_sin(pt * 2.1f);
+        }
+    } else {
+        rate_hz *= 0.78f + 0.44f * (0.5f + 0.5f * rains_rad_sin(pt * 0.92f));
+    }
+    s->rate_hz = rate_hz;
+    s->u_bias = u_bias;
+}
+
+static inline void rains_step_flow(osc_rains_t *s, float f0, float inv_sr, float dt_blk)
+{
     s->phys_t += dt_blk;
     if (s->phys_t > 3600.0f) s->phys_t -= 3600.0f;
 
     /* 1. Fire any pre-scheduled falling drops whose exact flight ETA just hit the decor! */
-    for (j = 0; j < RAINS_Q_LEN; j++) {
-        if (s->q[j].active) {
-            s->q[j].eta_s -= dt_blk;
-            if (s->q[j].eta_s <= 0.0f) {
-                s->q[j].active = 0u;
-                rains_fire_drop(s, f0, inv_sr, s->q[j].r_a, s->q[j].r_b,
-                                s->q[j].r_c, s->q[j].r_d, s->q[j].u_bias);
+    if (s->q_active) {
+        int j;
+        for (j = 0; j < RAINS_Q_LEN; j++) {
+            if (s->q[j].active) {
+                s->q[j].eta_s -= dt_blk;
+                if (s->q[j].eta_s <= 0.0f) {
+                    s->q[j].active = 0u;
+                    s->q_active--;
+                    rains_fire_drop(s, f0, inv_sr, s->q[j].r_a, s->q[j].r_b,
+                                    s->q[j].r_c, s->q[j].r_d, s->q[j].u_bias);
+                }
             }
         }
     }
 
-    /* 2. Tamed musical K4 FLOW curve with organic pattern flavours (zero metronomic MIDI-arp feel!) */
-    rate_hz = 0.70f + flow * 7.5f + flow * flow * 16.5f;
-    if (flow > 0.62f) {
-        float hi = (flow - 0.62f) * (1.0f / 0.38f);
-        float pt = s->phys_t;
-        if (flow < 0.85f) {
-            float g = 0.5f + 0.5f * rains_lut_sin(lut, pt * 1.35f + 0.7f * rains_lut_sin(lut, pt * 0.53f));
-            rate_hz *= 0.45f + (0.65f + 0.75f * hi) * g * g;
-            u_bias = 0.5f + 0.28f * rains_lut_sin(lut, pt * 0.85f);
-        } else {
-            float sb = fm_fabsf(rains_lut_sin(lut, pt * 3.8f + 0.9f * rains_lut_sin(lut, pt * 1.1f)));
-            rate_hz *= 0.32f + 1.48f * sb * sb;
-            u_bias = 0.5f + 0.34f * rains_lut_sin(lut, pt * 2.1f);
-        }
-    } else {
-        rate_hz *= 0.78f + 0.44f * (0.5f + 0.5f * rains_lut_sin(lut, s->phys_t * 0.92f));
-    }
+    /* 2. Refresh slow gust/flurry flow LFO only once every 16 blocks (~8.7 ms, zero Flash reads!) */
+    if ((++s->flow_div & 15u) == 0u) rains_refresh_flow_lfo(s);
 
     /* 3. Key-down 0 ms immediate splash + lookahead scheduling for every subsequent falling drop */
     if (s->immediate_hit) {
         s->immediate_hit = 0u;
-        rains_schedule_drop(s, f0, inv_sr, u_bias, 1);
+        rains_schedule_drop(s, f0, inv_sr, s->u_bias, 1);
     }
     if (s->burst > 0u) {
         s->burst--;
-        rains_schedule_drop(s, f0, inv_sr, u_bias, 0);
+        rains_schedule_drop(s, f0, inv_sr, s->u_bias, 0);
         s->trig_acc = 0.0f;
         s->trig_next = 0.28f + rains_rand01(&s->rng) * 0.42f;
     } else {
-        s->trig_acc += rate_hz * dt_blk;
+        s->trig_acc += s->rate_hz * dt_blk;
         if (s->trig_acc >= s->trig_next) {
             float r = rains_rand01(&s->rng);
+            float flow = s->k[3];
             s->trig_acc = 0.0f;
             s->trig_next = 0.22f + 2.13f * r * r;
-            rains_schedule_drop(s, f0, inv_sr, u_bias, 0);
+            rains_schedule_drop(s, f0, inv_sr, s->u_bias, 0);
             if (flow > 0.35f && rains_rand01(&s->rng) < (flow - 0.30f) * 0.38f) {
                 s->burst = 1u;
             }
@@ -431,12 +472,11 @@ static RAINS_MINSIZE void rains_step_flow(osc_rains_t *s, const float *lut, floa
     }
 }
 
-/* Hot per-block DSP render: compiled at full -O2 (NEVER minsize!), zero function calls or trig
- * inside the 24-sample inner loop, mathematically bounded [-1,+1] LUT PM-FM + ring-shatter + wavefold! */
+/* Hot per-block DSP render: compiled at full -O2 (NEVER minsize!), ZERO SPI-Flash LUT reads,
+ * pure-register sine/PM/ring-shatter/wavefold so Unison X3 + raintree + ringy + reverb never thrash cache! */
 static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *out, int n, float sr)
 {
-    const float *lut = rings_sine_lut();
-    float inv_sr = 1.0f / (sr > 1.0f ? sr : 44100.0f);
+    float inv_sr = (sr == 44100.0f) ? (1.0f / 44100.0f) : (1.0f / (sr > 1.0f ? sr : 44100.0f));
     float inv_n;
     float bf = s->body * 4.0f;
     float w_met = rains_tri_w(bf, 1.0f);
@@ -445,17 +485,17 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
 
     if (n > 24) n = 24;
     if (n <= 0) return;
-    inv_n = 1.0f / (float)n;
+    inv_n = (n == 24) ? (1.0f / 24.0f) : (1.0f / (float)n);
 
     if (s->note_f != s->last_note_f) {
         s->last_note_f = s->note_f;
         s->f0_cache = 440.0f * fm_exp2f((s->note_f - 69.0f) * (1.0f / 12.0f));
     }
-    rains_step_flow(s, lut, s->f0_cache, inv_sr, (float)n * inv_sr);
+    rains_step_flow(s, s->f0_cache, inv_sr, (float)n * inv_sr);
 
     for (i = 0; i < n; i++) out[i] = 0.0f;
 
-    /* Ultra-fast loop-inverted LUT synthesis across 6 active micro-droplets */
+    /* Ultra-fast pure-register synthesis across 4 active micro-droplets (0 Flash data reads!) */
     for (k = 0; k < RAINS_N_DROPS; k++) {
         rains_drop_t *d = &s->drops[k];
         if (!d->active) continue;
@@ -473,7 +513,6 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
             float ovm;
             float fmi = d->fm_idx * e2;
             float rm = d->rm_amt;
-            float rm_keep = 1.0f - rm;
             float fdrv = d->fold_idx;
 
             /* Block-rate ICE chirp & CRYSTAL shimmer bloom */
@@ -488,27 +527,52 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
             }
             ovm = d->ov_mix * e2 * ova;
 
-            if (fmi > 8.0f || rm > 0.01f || fdrv > 0.0f) {
-                /* Percussive PM-FM + zero-pitch-bend 3-partial ring-shatter + Buchla sinusoidal wavefold */
+            if (rm > 0.01f) {
+                /* Tier 3 (TONAL 0..55%): 3-partial inharmonic PM + ring-shatter + sinusoidal wavefold (all in regs!) */
+                float rm_keep = 1.0f - rm;
                 float fd = (fdrv > 0.0f) ? fdrv : 960.0f;
                 for (i = 0; i < n; i++) {
                     float s2, s1, sig;
-                    int32_t pm, fi;
                     p1 += dp1; p2 += dp2;
-                    s2 = lut[p2 >> 20];
-                    pm = (int32_t)(fmi * s2);
-                    s1 = lut[((p1 >> 20) + (uint32_t)pm) & 4095u];
-                    s1 *= (rm_keep + rm * lut[(p1 + (p2 << 1)) >> 20]);
+                    s2 = rains_sin32_fast(p2);
+                    s1 = rains_sin32_fast(p1 + ((uint32_t)(int32_t)(fmi * s2) << 20));
+                    s1 *= (rm_keep + rm * rains_sin32_fast(p1 + (p2 << 1)));
                     sig = s1 + s2 * ovm;
-                    fi = (int32_t)(sig * fd);
-                    out[i] += lut[(uint32_t)fi & 4095u] * amp;
+                    out[i] += rains_sin_fold(sig, fd) * amp;
+                    amp += amp_step;
+                }
+            } else if (fdrv > 0.0f) {
+                /* Tier 2 (TONAL 55..88% & METAL): 2-op PM + sinusoidal wavefold (no wasted ring-shatter sine!) */
+                for (i = 0; i < n; i++) {
+                    float s2, s1;
+                    p1 += dp1; p2 += dp2;
+                    s2 = rains_sin32_fast(p2);
+                    s1 = rains_sin32_fast(p1 + ((uint32_t)(int32_t)(fmi * s2) << 20));
+                    out[i] += rains_sin_fold(s1 + s2 * ovm, fdrv) * amp;
+                    amp += amp_step;
+                }
+            } else if (fmi > 8.0f) {
+                /* Tier 1 (TONAL 88..99%): lean 2-op PM without wavefold */
+                for (i = 0; i < n; i++) {
+                    float s2, s1;
+                    p1 += dp1; p2 += dp2;
+                    s2 = rains_sin32_fast(p2);
+                    s1 = rains_sin32(p1 + ((uint32_t)(int32_t)(fmi * s2) << 20));
+                    out[i] += (s1 + s2 * ovm) * amp;
+                    amp += amp_step;
+                }
+            } else if (ovm > 0.004f) {
+                /* Tier 0b (pure tonal with active overtone): 2 register sines */
+                for (i = 0; i < n; i++) {
+                    p1 += dp1; p2 += dp2;
+                    out[i] += (rains_sin32(p1) + rains_sin32_fast(p2) * ovm) * amp;
                     amp += amp_step;
                 }
             } else {
-                /* Ultra-light pure tonal path (GLASS / CRYSTAL / WOOD at high TONAL): 2 LUT loads + 2 FMAs! */
+                /* Tier 0a (pure tonal decaying tail): 1 register sine fast-path! */
                 for (i = 0; i < n; i++) {
-                    p1 += dp1; p2 += dp2;
-                    out[i] += (lut[p1 >> 20] + lut[p2 >> 20] * ovm) * amp;
+                    p1 += dp1;
+                    out[i] += rains_sin32(p1) * amp;
                     amp += amp_step;
                 }
             }
@@ -517,38 +581,51 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
             d->env1 = e1_1;
             d->env2 = e2 * d->r2_blk;
             d->atk_env = ae1;
-            if (e1_1 < 0.004f) d->active = 0u;
+            if (e1_1 < 0.006f) d->active = 0u;
         }
     }
 
-    /* Post-mix material sculpting:
-     *   - METAL extra subtle sinusoidal LUT wavefold shimmer
-     *   - WOOD dark warm low-pass mute (~1.5 kHz)
-     *   - 1-pole DC blocker + smooth soft headroom limiter */
+    /* Hoisted post-mix material sculpting (0 Flash reads, zero per-sample material branches!) */
     {
         float dcx = s->dc_x, dcy = s->dc_y, wlp = s->wood_lp;
-        float wlp_a = 1.0f - 0.80f * w_woo;
-        float m_drv = (1.0f + 1.35f * w_met) * 1024.0f;
-        float m_mix = w_met * 0.48f;
-        for (i = 0; i < n; i++) {
-            float x = out[i] * 0.86f;
-            if (w_met > 0.08f) {
-                float fx = lut[(uint32_t)(int32_t)(x * m_drv) & 4095u] * 0.82f;
+        if (w_met > 0.08f) {
+            float m_drv = (1.0f + 1.35f * w_met) * 1024.0f;
+            float m_mix = w_met * 0.48f;
+            for (i = 0; i < n; i++) {
+                float x = out[i] * 0.86f;
+                float fx = rains_sin_fold(x, m_drv) * 0.82f;
+                float y;
                 x += (fx - x) * m_mix;
+                y = x - dcx + 0.995f * dcy;
+                dcx = x; dcy = y;
+                if (y > 0.92f) y = 0.92f + 0.08f * (y - 0.92f) / (1.0f + (y - 0.92f));
+                else if (y < -0.92f) y = -0.92f + 0.08f * (y + 0.92f) / (1.0f - (y + 0.92f));
+                out[i] = y;
             }
-            if (w_woo > 0.05f) {
+            wlp = dcx;
+        } else if (w_woo > 0.05f) {
+            float wlp_a = 1.0f - 0.80f * w_woo;
+            for (i = 0; i < n; i++) {
+                float x = out[i] * 0.86f;
+                float y;
                 wlp += wlp_a * (x - wlp);
                 x = wlp;
-            } else {
-                wlp = x;
+                y = x - dcx + 0.995f * dcy;
+                dcx = x; dcy = y;
+                if (y > 0.92f) y = 0.92f + 0.08f * (y - 0.92f) / (1.0f + (y - 0.92f));
+                else if (y < -0.92f) y = -0.92f + 0.08f * (y + 0.92f) / (1.0f - (y + 0.92f));
+                out[i] = y;
             }
-            {
+        } else {
+            for (i = 0; i < n; i++) {
+                float x = out[i] * 0.86f;
                 float y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
                 if (y > 0.92f) y = 0.92f + 0.08f * (y - 0.92f) / (1.0f + (y - 0.92f));
                 else if (y < -0.92f) y = -0.92f + 0.08f * (y + 0.92f) / (1.0f - (y + 0.92f));
                 out[i] = y;
             }
+            wlp = dcx;
         }
         s->wood_lp = wlp;
         s->dc_x = dcx;
