@@ -3052,14 +3052,14 @@ typedef struct {
 
 /* 9 irregular plates: ICE lake coords -> METAL floating coords -> CRYSTAL assembled geode-hull coords! */
 static const rv_plate_t RV_PLATES[RV_NPLATES] = {
-    {  46,  96,  44,  50,  46,  94,  18, 5, { -18,  -4, 17, 13, -12,  0 }, { -5,  -9, -4,  6,  7, 0 } },
-    {  48, 114,  64,  94,  56, 114, -22, 5, { -20,   4, 22, 12, -15,  0 }, { -3,  -6, -1,  5,  5, 0 } },
+    {  46,  96,  44,  50,  46,  86,  18, 5, { -18,  -4, 17, 13, -12,  0 }, { -5,  -9, -4,  6,  7, 0 } },
+    {  48, 114,  64,  94,  58, 112, -22, 5, { -20,   4, 22, 12, -15,  0 }, { -3,  -6, -1,  5,  5, 0 } },
     {  74, 127,  98, 120,  92, 124,  10, 4, { -15,  12, 17,-10,   0,  0 }, { -6,  -7,  4,  6,  0, 0 } },
-    {  92,  87,  96,  40,  94,  82, -14, 4, { -11,   0, 12,  1,   0,  0 }, { -2,  -8, -1,  7,  0, 0 } },
-    { 116, 107, 124,  74, 120, 102,  12, 6, { -22,  -6, 19, 23,   5,-17 }, { -4, -10, -6,  3,  9, 6 } },
-    { 146,  88, 158,  44, 148,  83, -17, 6, { -15,   2, 16, 13,  -3,-14 }, { -4,  -8, -3,  5,  7, 3 } },
-    { 192,  97, 198,  58, 192,  95,  20, 4, { -13,  11, 14, -8,   0,  0 }, { -5,  -6,  3,  6,  0, 0 } },
-    { 190, 116, 182, 100, 184, 114, -15, 6, { -19,  -2, 18, 15,  -6,-16 }, { -3,  -8, -4,  6,  7, 4 } },
+    {  92,  87,  96,  40,  86,  64, -14, 4, { -11,   0, 12,  1,   0,  0 }, { -2,  -8, -1,  7,  0, 0 } },
+    { 116, 107, 124,  74, 120,  94,  12, 6, { -22,  -6, 19, 23,   5,-17 }, { -4, -10, -6,  3,  9, 6 } },
+    { 146,  88, 158,  44, 154,  64, -17, 6, { -15,   2, 16, 13,  -3,-14 }, { -4,  -8, -3,  5,  7, 3 } },
+    { 192,  97, 198,  58, 192,  86,  20, 4, { -13,  11, 14, -8,   0,  0 }, { -5,  -6,  3,  6,  0, 0 } },
+    { 190, 116, 182, 100, 182, 112, -15, 6, { -19,  -2, 18, 15,  -6,-16 }, { -3,  -8, -4,  6,  7, 4 } },
     { 154, 129, 148, 124, 148, 124,   9, 4, { -14,   8, 15, -9,   0,  0 }, { -5,  -6,  4,  6,  0, 0 } }
 };
 
@@ -3183,7 +3183,7 @@ static const uint16_t RV_GLA_FL[5] = {
     RGB(14, 20, 22), RGB(18, 26, 26), RGB(24, 34, 32), RGB(14, 24, 22), RGB(18, 24, 26)
 };
 
-/* 0.0 ICE <-> 1.0 METAL <-> 1.56 Assembled Geode Hull (with cool-frost & forged-bronze tonal relief!) */
+/* 0.0 ICE <-> 1.0 METAL <-> 1.38 Converging & Cracking Obsidian Slabs (with cool-frost & forged-bronze relief!) */
 static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
 {
     /* Plate relief palette: [0=ICE, 1=METAL, 2=OBSIDIAN] -> { fl_even, fl_odd, ec_even, ec_odd } */
@@ -3193,7 +3193,7 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
         { RGB(14, 16, 20), RGB(24, 27, 32), RGB( 62,  64,  68), RGB(108, 106, 102) }
     };
     float sm_im = pv_smoothstep(0.0f, 1.0f, bf);            /* 0 = ICE, 1 = METAL */
-    float sm_mc = pv_smoothstep(1.0f, 1.56f, bf);           /* 0 = METAL, 1 = assembled geode hull */
+    float sm_mc = pv_smoothstep(1.0f, 1.38f, bf);           /* 0 = METAL, 1 = converged cracked slabs */
     int i, k;
 
     /* 1. Thawing alpine lake basin, far winter bank & open-water ripples (on ICE) */
@@ -3218,7 +3218,7 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
         }
     }
 
-    /* 2. Draw the 9 morphing plates with layered tonal relief (glacial ice -> terraced bronze -> obsidian hull) */
+    /* 2. Draw the 9 morphing plates with layered tonal relief (glacial ice -> terraced bronze -> cracked obsidian) */
     for (k = 0; k < RV_NPLATES; k++) {
         const rv_plate_t *pl = &RV_PLATES[k];
         float e = rv.obj_glow[k], ton = rv.obj_tonal[k];
@@ -3229,9 +3229,9 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
                                 : pv_lerp((float)pl->met_x, (float)pl->geo_x, sm_mc);
         float cy = ((bf <= 1.0f) ? pv_lerp((float)pl->ice_y, (float)pl->met_y, sm_im)
                                  : pv_lerp((float)pl->met_y, (float)pl->geo_y, sm_mc)) + bob;
-        float sc = 1.0f + 0.68f * sm_mc;
+        float sc = 1.0f + 0.86f * sm_mc;
         float rot = ((float)pl->tilt_q * (1.0f / 64.0f)) * met_w + wob;
-        int pm = (met_w > 0.42f) ? 1 : (sm_mc > 0.25f ? 2 : 0);
+        int pm = (met_w > 0.44f) ? 1 : (sm_mc > 0.22f ? 2 : 0);
         uint16_t fill = (e > 0.30f) ? (ton > 0.55f ? PV_GF : PV_YF) : PL_COL[pm][k & 1];
         uint16_t edge = (e > 0.06f) ? rv_tone_col(ton, 0.32f + e * 0.68f) : PL_COL[pm][2 + (k & 1)];
 
@@ -3239,7 +3239,7 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
             rv_draw_plate_poly(pl, cx, cy + 2.4f * met_w, sc, rot, RGB(14, 10, 2), PV_FILL);
         rv_draw_plate_poly(pl, cx, cy, sc, rot, fill, edge);
 
-        if (met_w > 0.38f) {
+        if (met_w > 0.36f) {
             uint16_t s2 = (e > 0.08f) ? rv_tone_col(ton, 0.45f + e * 0.55f) : RGB(84, 60, 14);
             rv_draw_plate_poly(pl, cx, cy + 1.1f * met_w, sc * 0.66f, rot, RGB(20, 14, 3), s2);
             rv_draw_plate_poly(pl, cx, cy + 1.9f * met_w, sc * 0.34f, rot, RGB(8, 6, 1), e > 0.10f ? PV_W_C : PV_D);
@@ -3250,6 +3250,10 @@ static PV_NOINLINE void rv_draw_plates(float bf, float t, float dt)
             pv_linef(x0, y0, x1, y1, e > 0.12f ? PV_W_C : (sm_mc > 0.2f ? PV_L : RGB(44, 62, 68)));
             if (sm_mc > 0.25f) {
                 rv_plate_pt(pl, 1, cx, cy, sc, cs, sn, &x2, &y2);
+                pv_linef(x2, y2, x1, y1, sm_mc > 0.62f ? PV_L : PV_FILL);
+            }
+            if (sm_mc > 0.58f && pl->nv >= 5) {
+                rv_plate_pt(pl, (int)pl->nv - 1, cx, cy, sc, cs, sn, &x2, &y2);
                 pv_linef(x2, y2, x1, y1, PV_FILL);
             }
         }
@@ -3409,8 +3413,9 @@ static PV_NOINLINE void rv_draw_cry_glass(float m_cg, float grow, float t)
     } else pv_ello(cx, ny - 14.0f * grow, 17.0f * m_cg, 4.2f * m_cg, rim);
 }
 
-/* 2.0 CRYSTAL -> 3.0 GLASS: concave obsidian geode hull flattens into table while crystals morph into glasses */
-static PV_NOINLINE void rv_draw_geode_stage(float z_sc, float flat, float m_cg, float grow, float t)
+/* 1.38 Coarse Tectonic Shards -> 1.58 Subdividing Geode -> 2.0 CRYSTAL -> 3.0 GLASS */
+static PV_NOINLINE void rv_draw_geode_stage(float z_sc, float flat, float m_cg, float grow,
+                                            float detail, float sep, float t)
 {
     int r, c;
     float vx[11 * 7], vy[11 * 7];
@@ -3418,6 +3423,64 @@ static PV_NOINLINE void rv_draw_geode_stage(float z_sc, float flat, float m_cg, 
         for (r = 0; r <= 6; r++)
             for (c = 0; c <= 10; c++)
                 rv_geode_vert(c, r, z_sc, flat, &vx[r * 11 + c], &vy[r * 11 + c]);
+
+        if (detail <= 0.01f) {
+            /* Intermediary Stage 1: 11 coarse 2x2 irregular obsidian shards drifting together & welding shut */
+            for (r = 0; r < 6; r += 2) {
+                for (c = 0; c < 10; c += 2) {
+                    float mu = ((float)c + 1.0f) * (2.0f / 10.0f) - 1.0f;
+                    float mv = ((float)r + 1.0f) * (2.0f / 6.0f) - 1.0f;
+                    if (mu * mu + mv * mv > 1.06f) continue;
+                    {
+                        int a = r * 11 + c, b = a + 2, d = a + 22, e = d + 2;
+                        float cx = (vx[a] + vx[b] + vx[d] + vx[e]) * 0.25f;
+                        float cy = (vy[a] + vy[b] + vy[d] + vy[e]) * 0.25f;
+                        float jx = rv_geode_jh(c, r, 4) * sep * 34.0f;
+                        float jy = rv_geode_jh(c, r, 5) * sep * 26.0f;
+                        float sk = rv_geode_jh(c, r, 6) * sep * 22.0f;
+                        float ax = pv_lerp(vx[a], cx, sep) + jx + sk, ay = pv_lerp(vy[a], cy, sep) + jy;
+                        float bx = pv_lerp(vx[b], cx, sep) + jx + sk, by = pv_lerp(vy[b], cy, sep) + jy - sk * 0.4f;
+                        float dx = pv_lerp(vx[d], cx, sep) + jx - sk, dy = pv_lerp(vy[d], cy, sep) + jy + sk * 0.4f;
+                        float ex = pv_lerp(vx[e], cx, sep) + jx - sk, ey = pv_lerp(vy[e], cy, sep) + jy;
+                        float lit1 = (r < 3) ? (0.45f + (float)c * 0.04f) : (0.18f + (float)(10 - c) * 0.04f);
+                        if ((((c + r) >> 1) & 1) == 0) {
+                            rv_draw_facet(ax, ay, bx, by, ex, ey, lit1, flat);
+                            rv_draw_facet(ax, ay, ex, ey, dx, dy, lit1 * 0.72f, flat);
+                        } else {
+                            rv_draw_facet(ax, ay, bx, by, dx, dy, lit1, flat);
+                            rv_draw_facet(bx, by, ex, ey, dx, dy, lit1 * 0.72f, flat);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        /* Intermediary Stage 2: smoothly buckle odd-indexed sub-vertices out of the coarse 2x2 planes */
+        if (detail < 0.99f) {
+            for (r = 0; r <= 6; r += 2) {
+                for (c = 1; c < 10; c += 2) {
+                    int idx = r * 11 + c;
+                    vx[idx] = pv_lerp(0.5f * (vx[idx - 1] + vx[idx + 1]), vx[idx], detail);
+                    vy[idx] = pv_lerp(0.5f * (vy[idx - 1] + vy[idx + 1]), vy[idx], detail);
+                }
+            }
+            for (r = 1; r < 6; r += 2) {
+                for (c = 0; c <= 10; c += 2) {
+                    int idx = r * 11 + c;
+                    vx[idx] = pv_lerp(0.5f * (vx[idx - 11] + vx[idx + 11]), vx[idx], detail);
+                    vy[idx] = pv_lerp(0.5f * (vy[idx - 11] + vy[idx + 11]), vy[idx], detail);
+                }
+                for (c = 1; c < 10; c += 2) {
+                    int idx = r * 11 + c;
+                    float mx = 0.25f * (vx[idx - 12] + vx[idx - 10] + vx[idx + 10] + vx[idx + 12]);
+                    float my = 0.25f * (vy[idx - 12] + vy[idx - 10] + vy[idx + 10] + vy[idx + 12]);
+                    vx[idx] = pv_lerp(mx, vx[idx], detail);
+                    vy[idx] = pv_lerp(my, vy[idx], detail);
+                }
+            }
+        }
+
         for (r = 0; r < 6; r++) {
             if (r == 5 && grow > 0.04f) rv_draw_cry_glass(m_cg, grow, t);
             for (c = 0; c < 10; c++) {
@@ -3648,16 +3711,19 @@ static PV_NOINLINE void draw_rains_viz(float attack, float body01)
         }
     }
 
-    /* Continuous 4-transition physical morphing body behind particles (4-click CRYSTAL zenith 46..54%) */
-    if (bf < 1.56f) {
+    /* Continuous 4-transition physical morphing body behind particles (with 2 intermediary METAL<->CRYSTAL stages!) */
+    if (bf < 1.38f) {
         rv_draw_plates(bf, t, dt);
-        if (bf > 1.40f) rv_draw_cry_glass(0.0f, pv_smoothstep(1.40f, 1.84f, bf), t);
+    } else if (bf < 1.56f) {
+        float p_weld = pv_smoothstep(1.38f, 1.56f, bf);
+        rv_draw_geode_stage(0.22f + 0.34f * p_weld, 0.0f, 0.0f, 0.0f, 0.0f, 0.24f * (1.0f - p_weld), t);
     } else if (bf <= 2.16f) {
-        float p_cry = pv_smoothstep(1.52f, 1.84f, bf);
-        rv_draw_geode_stage(0.55f + 0.45f * p_cry, 0.0f, 0.0f, p_cry, t);
+        float p_sub = pv_smoothstep(1.56f, 1.84f, bf);
+        float p_grow = pv_smoothstep(1.62f, 1.86f, bf);
+        rv_draw_geode_stage(0.56f + 0.44f * p_sub, 0.0f, 0.0f, p_grow, p_sub, 0.0f, t);
     } else if (bf <= 3.04f) {
         float m = pv_smoothstep(2.16f, 2.96f, bf);
-        rv_draw_geode_stage(1.0f, m, m, 1.0f, t);
+        rv_draw_geode_stage(1.0f, m, m, 1.0f, 1.0f, 0.0f, t);
     } else {
         rv_draw_glass_wood(pv_smoothstep(3.04f, 4.0f, bf), t);
     }
