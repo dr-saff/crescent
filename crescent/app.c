@@ -3425,6 +3425,8 @@ static void draw_ctl_popup(uint32_t now)
 {
     int sel = ctl_shown(EN_SELECT, now) && sel_pending.set;
     int alg = ctl_shown(EN_ALGO, now) && alg_pending.set;
+    /* Only RINGY and SAMPLER alias SELECT (KS) and ALGORITHM (KA) to the same parameter. */
+    int osc_alias_ks_ka = (patch.osc_algo == OSC_RINGS || patch.osc_algo == OSC_SAMPLER);
     if (sel && alg) { if (ui_turned_at[EN_ALGO] > ui_turned_at[EN_SELECT]) sel = 0; else alg = 0; }
     if (sel) {
         knob_at_ex(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val, sel_pending.bipolar);
@@ -3441,8 +3443,10 @@ static void draw_ctl_popup(uint32_t now)
         else if (screen == SCR_ARP && lfo_mods(LFODEST_ARPKS) &&
                  (arp.mode == ARP_TURING || arp.mode == ARP_MARBLES))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_ARPKS) * (8.0f / 63.0f));
-        else if (screen == SCR_SEL && !osc_is_plaits(patch.osc_algo) && (lfo_mods(LFODEST_OSCKS) || lfo_mods(LFODEST_OSCKA)))
-            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_OSCKS) + mod_now(LFODEST_OSCKA));
+        else if (screen == SCR_SEL && !osc_is_plaits(patch.osc_algo) &&
+                 (lfo_mods(LFODEST_OSCKS) || (osc_alias_ks_ka && lfo_mods(LFODEST_OSCKA))))
+            mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
+                       sel_pending.v + mod_now(LFODEST_OSCKS) + (osc_alias_ks_ka ? mod_now(LFODEST_OSCKA) : 0.0f));
         else if (screen == SCR_SEQ && seq.mode == SEQ_STEP && lfo_mods(LFODEST_SEQ_LEN))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
                        sel_pending.v + mod_now(LFODEST_SEQ_LEN) * (8.0f / (float)(NSTEPS - 2)));
@@ -3457,9 +3461,9 @@ static void draw_ctl_popup(uint32_t now)
         else if (screen == SCR_LFO && lfo_mods(LFODEST_LFOKA) &&
                  (patch.lfo_shape == LFO_MARBLES || patch.lfo_shape == LFO_STEPS))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_LFOKA) * (8.0f / (patch.lfo_shape == LFO_STEPS ? 15.0f : 63.0f)));
-        else if (screen == SCR_SEL && (lfo_mods(LFODEST_OSCKA) || (!osc_is_plaits(patch.osc_algo) && lfo_mods(LFODEST_OSCKS))))
+        else if (screen == SCR_SEL && (lfo_mods(LFODEST_OSCKA) || (osc_alias_ks_ka && lfo_mods(LFODEST_OSCKS))))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
-                       alg_pending.v + mod_now(LFODEST_OSCKA) + (osc_is_plaits(patch.osc_algo) ? 0.0f : mod_now(LFODEST_OSCKS)));
+                       alg_pending.v + mod_now(LFODEST_OSCKA) + (osc_alias_ks_ka ? mod_now(LFODEST_OSCKS) : 0.0f));
     }
 }
 
