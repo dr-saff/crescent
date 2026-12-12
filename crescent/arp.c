@@ -1273,68 +1273,62 @@ static ARP_NOINLINE ARP_MINSIZE void coster_mark_all_dying(arp_t *a)
             a->cs.blobs[i].dying = 1u;
 }
 
-/* Territorial non-mixing check: (x, y) must be empty and have zero 8-neighbors belonging to another colony,
- * keeping a crisp 1-cell black seam where neighboring boundaries press and rub without mixing. */
-static ARP_NOINLINE ARP_MINSIZE int cs_can_occupy(const uint8_t *grid, int x, int y, uint8_t bid)
+/* Shared 8-neighbor inspection: returns count of neighbors owned by `bid`, sets *foreign=1 if any
+ * 8-neighbor belongs to a different colony, and (if pdir!=0) picks a random matching neighbor dir. */
+static ARP_NOINLINE ARP_MINSIZE int cs_nb_info(const uint8_t *grid, int x, int y, uint8_t bid,
+                                               uint32_t *rng, int *pdir, int *foreign)
 {
-    int d;
-    if (x < 0 || x >= CS_W || y < 0 || y >= CS_H) return 0;
-    if (grid[y * CS_W + x] != 0u) return 0;
+    int d, same = 0, pd = -1, fr = 0;
     for (d = 0; d < 8; d++) {
         int nx = x + (int)CS_DX[d], ny = y + (int)CS_DY[d];
         if (nx >= 0 && nx < CS_W && ny >= 0 && ny < CS_H) {
             uint8_t o = CS_OWN(grid[ny * CS_W + nx]);
-            if (o != 0u && o != bid) return 0;
+            if (o == bid) {
+                same++;
+                if (pdir && (pd < 0 || (cs_rng_next(rng) & 3u) == 0u)) pd = d;
+            } else if (o != 0u) {
+                fr = 1;
+            }
         }
     }
-    return 1;
+    if (pdir) *pdir = pd;
+    if (foreign) *foreign = fr;
+    return same;
+}
+
+static ARP_NOINLINE ARP_MINSIZE int cs_can_occupy(const uint8_t *grid, int x, int y, uint8_t bid)
+{
+    int fr = 0;
+    if (x < 0 || x >= CS_W || y < 0 || y >= CS_H || grid[y * CS_W + x] != 0u) return 0;
+    cs_nb_info(grid, x, y, bid, 0, 0, &fr);
+    return !fr;
 }
 
 /* Grow 1 dendritic Eden cell for blob `slot`. When `bias` != 0, favors candidates along (dx, dy). */
 static ARP_NOINLINE ARP_MINSIZE int cs_grow_one(coster_work_t *cs, int slot, int bias, float dx, float dy)
 {
+    static const uint8_t GW[4] = {0u, 9u, 7u, 3u};
     uint8_t bid = (uint8_t)(slot + 1);
     coster_blob_t *b = &cs->blobs[slot];
-    int x, y, d, best_x = -1, best_y = -1, best_pdir = 0;
+    int x, y, best_x = -1, best_y = -1, best_pdir = 0;
     uint32_t total_w = 0u;
     if (b->n_cells >= CS_MAX_BLOB_CELLS) return 0;
 
     for (y = 0; y < CS_H; y++) {
         for (x = 0; x < CS_W; x++) {
-            int same_n = 0, pdir = -1, foreign = 0;
+            int pdir = -1, foreign = 0, same_n;
             uint32_t w;
             if (cs->grid[y * CS_W + x] != 0u) continue;
-            for (d = 0; d < 8; d++) {
-                int nx = x + (int)CS_DX[d], ny = y + (int)CS_DY[d];
-                if (nx >= 0 && nx < CS_W && ny >= 0 && ny < CS_H) {
-                    uint8_t o = CS_OWN(cs->grid[ny * CS_W + nx]);
-                    if (o == bid) {
-                        same_n++;
-                        if (pdir < 0 || (cs_rng_next(&cs->rng) & 3u) == 0u) pdir = d;
-                    } else if (o != 0u) {
-                        foreign = 1;
-                        break;
-                    }
-                }
-            }
+            same_n = cs_nb_info(cs->grid, x, y, bid, &cs->rng, &pdir, &foreign);
             if (foreign || same_n == 0) continue;
-            /* Dendritic Bacillus coral bias: branching lobes with rich reticulation and crisp seams. */
-            if (same_n == 1) w = 9u;
-            else if (same_n == 2) w = 7u;
-            else if (same_n == 3) w = 3u;
-            else w = (b->n_cells < 12u) ? 1u : 0u;
+            w = (same_n <= 3) ? (uint32_t)GW[same_n] : (b->n_cells < 12u ? 1u : 0u);
             if (w == 0u) continue;
             if (bias) {
-                /* Growth vector from parent -> child is (-CS_DX[pdir], -CS_DY[pdir]). */
                 float dot = -(float)CS_DX[pdir] * dx - (float)CS_DY[pdir] * dy;
-                if (dot > 0.25f) w *= 5u;
-                else if (dot > -0.15f) w *= 2u;
-                else w = 1u;
+                w = dot > 0.25f ? w * 5u : (dot > -0.15f ? w * 2u : 1u);
             }
             total_w += w;
-            if ((cs_rng_next(&cs->rng) % total_w) < w) {
-                best_x = x; best_y = y; best_pdir = pdir;
-            }
+            if ((cs_rng_next(&cs->rng) % total_w) < w) { best_x = x; best_y = y; best_pdir = pdir; }
         }
     }
     if (best_x < 0) return 0;
@@ -1351,14 +1345,14 @@ static ARP_NOINLINE ARP_MINSIZE int cs_grow_one(coster_work_t *cs, int slot, int
     return 1;
 }
 
-/* Lyse 1 perimeter cell from blob `slot` (outer tips first; trailing side first when `bias` != 0).
- * Returns 1 if the blob died (reached 0 cells). */
+/* Lyse 1 perimeter cell from blob `slot` (outer tips first; trailing side first when `bias` != 0). */
 static ARP_NOINLINE ARP_MINSIZE int cs_shrink_one(arp_t *a, voice_t v[POLY], int slot, int bias, float dx, float dy)
 {
+    static const uint8_t SW[4] = {14u, 14u, 5u, 2u};
     coster_work_t *cs = &a->cs;
     uint8_t bid = (uint8_t)(slot + 1);
     coster_blob_t *b = &cs->blobs[slot];
-    int x, y, d, best_x = -1, best_y = -1;
+    int x, y, best_x = -1, best_y = -1;
     uint32_t total_w = 0u;
     float cx = 0.0f, cy = 0.0f;
 
@@ -1373,47 +1367,25 @@ static ARP_NOINLINE ARP_MINSIZE int cs_shrink_one(arp_t *a, voice_t v[POLY], int
 
     for (y = 0; y < CS_H; y++) {
         for (x = 0; x < CS_W; x++) {
-            int same_n = 0;
+            int same_n;
             uint32_t w;
             if (CS_OWN(cs->grid[y * CS_W + x]) != bid) continue;
-            for (d = 0; d < 8; d++) {
-                int nx = x + (int)CS_DX[d], ny = y + (int)CS_DY[d];
-                if (nx >= 0 && nx < CS_W && ny >= 0 && ny < CS_H && CS_OWN(cs->grid[ny * CS_W + nx]) == bid)
-                    same_n++;
-            }
-            if (same_n <= 1) w = 14u;
-            else if (same_n == 2) w = 5u;
-            else if (same_n == 3) w = 2u;
-            else w = 1u;
+            same_n = cs_nb_info(cs->grid, x, y, bid, 0, 0, 0);
+            w = (same_n <= 3) ? (uint32_t)SW[same_n] : 1u;
             if (bias) {
                 float dot = ((float)x - cx) * dx + ((float)y - cy) * dy;
-                if (dot > 0.5f) w *= 6u;
-                else if (dot > -0.5f) w *= 2u;
-                else w = 1u;
+                w = dot > 0.5f ? w * 6u : (dot > -0.5f ? w * 2u : 1u);
             }
             total_w += w;
-            if ((cs_rng_next(&cs->rng) % total_w) < w) {
-                best_x = x; best_y = y;
-            }
+            if ((cs_rng_next(&cs->rng) % total_w) < w) { best_x = x; best_y = y; }
         }
     }
-    if (best_x < 0) {
-        b->n_cells = 0u;
-    } else {
-        cs->grid[best_y * CS_W + best_x] = 0u;
-        b->n_cells--;
-    }
+    if (best_x < 0) b->n_cells = 0u;
+    else { cs->grid[best_y * CS_W + best_x] = 0u; b->n_cells--; }
     if (b->n_cells == 0u) {
         int8_t dead = b->note;
-        if (dead != NOTE_NONE) {
-            voice_note_off(v, dead);
-            held_remove(a, dead);
-            cs_push_dead(cs, dead);
-        }
-        b->note = NOTE_NONE;
-        b->dying = 0u;
-        b->samp_flash = 0.0f;
-        b->act_acc = 0.0f;
+        if (dead != NOTE_NONE) { voice_note_off(v, dead); held_remove(a, dead); cs_push_dead(cs, dead); }
+        b->note = NOTE_NONE; b->dying = 0u; b->samp_flash = 0.0f; b->act_acc = 0.0f;
         return 1;
     }
     return 0;
@@ -1431,48 +1403,36 @@ static ARP_NOINLINE ARP_MINSIZE void cs_seed_blob(arp_t *a, voice_t v[POLY], int
     if (sy < 2) sy = 2;
     if (sy > CS_H - 3) sy = CS_H - 3;
 
-    /* Pick a random unoccupied X near sy that respects territorial non-mixing seams. */
     for (t = 0; t < 32; t++) {
         int cand_x = 3 + (int)(cs_rng_next(&cs->rng) % (uint32_t)(CS_W - 6));
         int cand_y = sy + (t >= 16 ? ((int)(cs_rng_next(&cs->rng) % 5u) - 2) : 0);
         if (cand_y < 2) cand_y = 2;
         if (cand_y > CS_H - 3) cand_y = CS_H - 3;
-        if (cs_can_occupy(cs->grid, cand_x, cand_y, bid)) {
-            sx = cand_x; sy = cand_y; break;
-        }
+        if (cs_can_occupy(cs->grid, cand_x, cand_y, bid)) { sx = cand_x; sy = cand_y; break; }
     }
     if (sx < 0) {
-        /* Crowded dish fallback: nearest legal cell to sy. */
         int best_dist = 9999;
-        for (y = 1; y < CS_H - 1; y++) {
-            for (x = 1; x < CS_W - 1; x++) {
+        for (y = 1; y < CS_H - 1; y++)
+            for (x = 1; x < CS_W - 1; x++)
                 if (cs_can_occupy(cs->grid, x, y, bid)) {
                     int dy = y > sy ? y - sy : sy - y;
                     if (dy < best_dist) { best_dist = dy; sx = x; sy = y; }
                 }
-            }
-        }
     }
     if (sx < 0) { sx = CS_W / 2; sy = CS_H / 2; }
 
-    b->note = note;
-    b->dying = 0u;
-    b->seed_x = (uint8_t)sx;
-    b->seed_y = (uint8_t)sy;
-    b->samp_x = (uint8_t)sx;
-    b->samp_y = (uint8_t)sy;
+    b->note = note; b->dying = 0u;
+    b->seed_x = b->samp_x = (uint8_t)sx;
+    b->seed_y = b->samp_y = (uint8_t)sy;
     b->born_seq = ++cs->seq_gen;
     b->drift_ang = cs_rand01(&cs->rng) * 6.2831853f;
     b->cur_x = b->tgt_x = ((float)sx + 0.5f) * (1.0f / (float)CS_W);
     b->cur_y = b->tgt_y = ((float)sy + 0.5f) * (1.0f / (float)CS_H);
-    b->samp_flash = 1.0f;
-    b->act_acc = 0.0f;
+    b->samp_flash = 1.0f; b->act_acc = 0.0f;
 
     cs->grid[sy * CS_W + sx] = CS_PACK(bid, 0u, 2u);
     b->n_cells = 1u;
-    /* Sprout 4 tiny initial coral buds so the new colony is immediately visible and alive. */
     for (t = 0; t < 4; t++) cs_grow_one(cs, slot, 0, 0.0f, 0.0f);
-
     voice_note_on(v, note, 1.0f, now_ms);
 }
 
@@ -1483,17 +1443,14 @@ static ARP_NOINLINE ARP_MINSIZE void cs_sample_blob(coster_work_t *cs, int slot)
     uint32_t seen = 0u;
     int x, y, pick_x = (int)b->samp_x, pick_y = (int)b->samp_y;
     if (b->n_cells == 0u) return;
-    for (y = 0; y < CS_H; y++) {
-        for (x = 0; x < CS_W; x++) {
+    for (y = 0; y < CS_H; y++)
+        for (x = 0; x < CS_W; x++)
             if (CS_OWN(cs->grid[y * CS_W + x]) == bid) {
                 seen++;
                 if ((cs_rng_next(&cs->rng) % seen) == 0u) { pick_x = x; pick_y = y; }
             }
-        }
-    }
     if (seen > 0u) {
-        b->samp_x = (uint8_t)pick_x;
-        b->samp_y = (uint8_t)pick_y;
+        b->samp_x = (uint8_t)pick_x; b->samp_y = (uint8_t)pick_y;
         b->tgt_x = ((float)pick_x + cs_rand01(&cs->rng)) * (1.0f / (float)CS_W);
         b->tgt_y = ((float)pick_y + cs_rand01(&cs->rng)) * (1.0f / (float)CS_H);
         b->samp_flash = 1.0f;
@@ -1503,31 +1460,30 @@ static ARP_NOINLINE ARP_MINSIZE void cs_sample_blob(coster_work_t *cs, int slot)
 static ARP_NOINLINE ARP_MINSIZE void arp_coster_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms,
                                                      const mod_t *mod, uint32_t n_samples)
 {
+    static const float COS16[16] = {
+        1.0f, 0.924f, 0.707f, 0.383f, 0.0f, -0.383f, -0.707f, -0.924f,
+        -1.0f, -0.924f, -0.707f, -0.383f, 0.0f, 0.383f, 0.707f, 0.924f
+    };
     coster_work_t *cs = &a->cs;
     int max_blobs = (p->voice_mode == VMODE_POLY) ? voice_max_poly(p->osc_algo) : 1;
     float dt = (float)n_samples * (1.0f / 44100.0f);
-    float eff_rate, eff_grow, eff_slew, eff_depth;
+    float eff_rate, eff_grow, eff_slew, eff_depth, bio_base, samp_hz, slew_a, sum_x = 0.0f, sum_y = 0.0f;
     int zone, i, j, k = 0, n_act = 0;
     int8_t want[POLY];
-    float samp_hz, slew_tau, slew_a, sum_x = 0.0f, sum_y = 0.0f;
 
     if (!cs->init_done) coster_init_work(a);
     if (max_blobs < 1) max_blobs = 1;
     if (max_blobs > POLY) max_blobs = POLY;
 
-    /* Voice mode switched (e.g. POLY <-> MONO/UNISON): voice_set_mode stopped all voices, so resync cleanly. */
     if (cs->last_vmode != p->voice_mode) {
-        if (cs->last_vmode != 0xFFu) {
+        if (cs->last_vmode != 0xFFu)
             for (i = 0; i < POLY; i++) cs_kill_slot_now(a, v, i, 0);
-        }
         cs->last_vmode = p->voice_mode;
     }
 
-    /* Gather up to max_blobs newest held notes (matching ARP_DRONE's voice budget). */
     for (i = ARP_MAX_HELD - 1; i >= 0 && k < max_blobs; i--)
         if (a->held[i] != NOTE_NONE) want[k++] = a->held[i];
 
-    /* Any older held notes beyond max_blobs (e.g. Mono switching note or Poly overflow) get evicted cleanly. */
     for (i = 0; i < ARP_MAX_HELD; i++) {
         int8_t hn = a->held[i];
         if (hn == NOTE_NONE) continue;
@@ -1541,7 +1497,6 @@ static ARP_NOINLINE ARP_MINSIZE void arp_coster_tick(arp_t *a, voice_t v[POLY], 
         }
     }
 
-    /* Spawn or revive blobs for wanted held notes. */
     for (j = 0; j < k; j++) {
         int found = -1, free_s = -1, dying_s = -1, oldest_s = 0;
         uint32_t oldest_seq = 0xFFFFFFFFu;
@@ -1552,105 +1507,66 @@ static ARP_NOINLINE ARP_MINSIZE void arp_coster_tick(arp_t *a, voice_t v[POLY], 
             if (cs->blobs[i].dying && cs->blobs[i].n_cells < min_dying) { min_dying = cs->blobs[i].n_cells; dying_s = i; }
             if (cs->blobs[i].born_seq < oldest_seq) { oldest_seq = cs->blobs[i].born_seq; oldest_s = i; }
         }
-        if (found >= 0) {
-            cs->blobs[found].dying = 0u; /* re-tapped while shrinking -> revive! */
-            continue;
-        }
+        if (found >= 0) { cs->blobs[found].dying = 0u; continue; }
         i = (free_s >= 0) ? free_s : (dying_s >= 0 ? dying_s : oldest_s);
         if (cs->blobs[i].note != NOTE_NONE) cs_kill_slot_now(a, v, i, 1);
         cs_seed_blob(a, v, i, want[j], now_ms);
     }
 
-    /* Effective knobs (modulated by LFO if pointed at ARP K1..4). */
     eff_rate  = fm_clampf(a->cs_rate  + (mod ? mod_at(mod, LFODEST_ARPK1) : 0.0f), 0.0f, 1.0f);
     eff_grow  = fm_clampf(a->cs_grow  + (mod ? mod_at(mod, LFODEST_ARPK2) : 0.0f), 0.0f, 1.0f);
     eff_slew  = fm_clampf(a->cs_slew  + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.0f, 1.0f);
     eff_depth = fm_clampf(a->cs_depth + (mod ? mod_at(mod, LFODEST_ARPK4) : 0.0f), 0.0f, 1.0f);
     zone = arp_coster_zone(eff_grow);
+    bio_base = 1.6f * fm_exp2f(eff_rate * 4.2f);
 
-    /* Biological evolution (grow / stay / roam / shrink + organic dying shrink). */
-    {
-        float bio_base = 1.6f * fm_exp2f(eff_rate * 4.2f); /* ~1.6..29 cells/sec at full intensity */
-        for (i = 0; i < POLY; i++) {
-            coster_blob_t *b = &cs->blobs[i];
-            int steps = 0;
-            if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
-            if (b->samp_flash > 0.0f) {
-                b->samp_flash -= dt * 3.5f;
-                if (b->samp_flash < 0.0f) b->samp_flash = 0.0f;
-            }
-            if (b->dying) {
-                float die_rate = 24.0f + 1.25f * (float)b->n_cells;
-                b->act_acc += die_rate * dt;
-                while (b->act_acc >= 1.0f && steps < 4) {
-                    b->act_acc -= 1.0f;
-                    steps++;
-                    if (cs_shrink_one(a, v, i, 0, 0.0f, 0.0f)) break;
-                }
-                continue;
-            }
-            if (zone == 0) {
-                /* SHRINK (0.00..0.30) */
-                float inten = (0.30f - eff_grow) * (1.0f / 0.30f);
-                b->act_acc += bio_base * (0.15f + 1.35f * inten) * dt;
-                while (b->act_acc >= 1.0f && steps < 3) {
-                    b->act_acc -= 1.0f;
-                    steps++;
-                    if (cs_shrink_one(a, v, i, 0, 0.0f, 0.0f)) break;
-                }
-            } else if (zone == 2) {
-                /* ROAM (0.45..0.65): Brownian chemotaxis treadmilling preserving approximate blob size */
-                float inten = (eff_grow - 0.45f) * (1.0f / 0.20f);
-                b->act_acc += bio_base * (0.20f + 1.15f * inten) * dt;
-                while (b->act_acc >= 1.0f && steps < 2) {
-                    static const float COS16[16] = {
-                        1.0f, 0.924f, 0.707f, 0.383f, 0.0f, -0.383f, -0.707f, -0.924f,
-                        -1.0f, -0.924f, -0.707f, -0.383f, 0.0f, 0.383f, 0.707f, 0.924f
-                    };
-                    int ai;
-                    float dx, dy;
-                    b->act_acc -= 1.0f;
-                    steps++;
-                    b->drift_ang += (cs_rand01(&cs->rng) - 0.5f) * 1.15f;
-                    ai = (int)(b->drift_ang * 2.546479f) & 15;
-                    dx = COS16[ai];
-                    dy = COS16[(ai + 12) & 15];
-                    if (cs_grow_one(cs, i, 1, dx, dy)) {
-                        if (b->n_cells > 3u) cs_shrink_one(a, v, i, 1, -dx, -dy);
-                    } else {
-                        /* Bumped wall or neighbor seam -> deflect heading smoothly to rub along boundary */
-                        b->drift_ang += 1.57f + (cs_rand01(&cs->rng) - 0.5f) * 1.2f;
-                    }
-                }
-            } else if (zone == 3) {
-                /* GROW (0.65..1.00): stochastic Eden dendritic coral growth */
-                float inten = (eff_grow - 0.65f) * (1.0f / 0.35f);
-                b->act_acc += bio_base * (0.15f + 1.45f * inten) * dt;
-                while (b->act_acc >= 1.0f && steps < 3) {
-                    b->act_acc -= 1.0f;
-                    steps++;
-                    if (!cs_grow_one(cs, i, 0, 0.0f, 0.0f)) break;
+    for (i = 0; i < POLY; i++) {
+        coster_blob_t *b = &cs->blobs[i];
+        int act, max_s, steps = 0;
+        float rate;
+        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
+        if (b->samp_flash > 0.0f) { b->samp_flash -= dt * 3.5f; if (b->samp_flash < 0.0f) b->samp_flash = 0.0f; }
+        act = b->dying ? 0 : zone;
+        if (act == 1) { b->act_acc = 0.0f; continue; }
+        if (b->dying) { rate = 24.0f + 1.25f * (float)b->n_cells; max_s = 4; }
+        else if (act == 0) { rate = bio_base * (0.15f + 4.5f * (0.30f - eff_grow)); max_s = 3; }
+        else if (act == 2) { rate = bio_base * (0.20f + 5.75f * (eff_grow - 0.45f)); max_s = 2; }
+        else { rate = bio_base * (0.15f + 4.14f * (eff_grow - 0.65f)); max_s = 3; }
+        b->act_acc += rate * dt;
+        while (b->act_acc >= 1.0f && steps < max_s) {
+            b->act_acc -= 1.0f;
+            steps++;
+            if (act == 0) {
+                if (cs_shrink_one(a, v, i, 0, 0.0f, 0.0f)) break;
+            } else if (act == 2) {
+                int ai;
+                float dx, dy;
+                b->drift_ang += (cs_rand01(&cs->rng) - 0.5f) * 1.15f;
+                ai = (int)(b->drift_ang * 2.546479f) & 15;
+                dx = COS16[ai]; dy = COS16[(ai + 12) & 15];
+                if (cs_grow_one(cs, i, 1, dx, dy)) {
+                    if (b->n_cells > 3u) cs_shrink_one(a, v, i, 1, -dx, -dy);
+                } else {
+                    b->drift_ang += 1.57f + (cs_rand01(&cs->rng) - 0.5f) * 1.2f;
                 }
             } else {
-                /* STAY (0.30..0.45): stasis */
-                b->act_acc = 0.0f;
+                if (!cs_grow_one(cs, i, 0, 0.0f, 0.0f)) break;
             }
         }
     }
 
-    /* Sample a uniform live cell from each living blob at RATE. */
-    samp_hz = 0.30f * fm_exp2f(eff_rate * 5.2f); /* ~0.3 Hz .. 11 Hz */
+    samp_hz = 0.30f * fm_exp2f(eff_rate * 5.2f);
     cs->sample_phase += samp_hz * dt;
     if (cs->sample_phase >= 1.0f) {
         cs->sample_phase -= fm_floorf(cs->sample_phase);
         for (i = 0; i < POLY; i++)
-            if (cs->blobs[i].note != NOTE_NONE && cs->blobs[i].n_cells > 0u)
-                cs_sample_blob(cs, i);
+            if (cs->blobs[i].note != NOTE_NONE && cs->blobs[i].n_cells > 0u) cs_sample_blob(cs, i);
     }
 
-    /* Slew positions, update continuous microtonal voice pitch (when Y=PITCH), and average poly modulation. */
-    slew_tau = 0.012f * fm_exp2f(eff_slew * 7.6f); /* 12 ms .. 2.3 s */
-    slew_a = dt / (slew_tau + dt);
+    {
+        float slew_tau = 0.012f * fm_exp2f(eff_slew * 7.6f);
+        slew_a = dt / (slew_tau + dt);
+    }
     for (i = 0; i < POLY; i++) {
         coster_blob_t *b = &cs->blobs[i];
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
@@ -1658,19 +1574,14 @@ static ARP_NOINLINE ARP_MINSIZE void arp_coster_tick(arp_t *a, voice_t v[POLY], 
         b->cur_y += (b->tgt_y - b->cur_y) * slew_a;
         if (a->cs_dest_y == LFODEST_NONE) {
             float dy_cells = b->cur_y * (float)CS_H - ((float)b->seed_y + 0.5f);
-            float pf = fm_clampf((float)b->note + dy_cells * 1.5f, 12.0f, 115.0f);
-            voice_set_pitch_live(v, b->note, pf);
+            voice_set_pitch_live(v, b->note, fm_clampf((float)b->note + dy_cells * 1.5f, 12.0f, 115.0f));
         }
-        sum_x += b->cur_x;
-        sum_y += b->cur_y;
-        n_act++;
+        sum_x += b->cur_x; sum_y += b->cur_y; n_act++;
     }
     if (n_act > 0) {
         float inv = 1.0f / (float)n_act;
-        float tx = ((sum_x * inv) * 2.0f - 1.0f) * eff_depth;
-        float ty = ((sum_y * inv) * 2.0f - 1.0f) * eff_depth;
-        cs->mod_x += (tx - cs->mod_x) * slew_a;
-        cs->mod_y += (ty - cs->mod_y) * slew_a;
+        cs->mod_x += (((sum_x * inv) * 2.0f - 1.0f) * eff_depth - cs->mod_x) * slew_a;
+        cs->mod_y += (((sum_y * inv) * 2.0f - 1.0f) * eff_depth - cs->mod_y) * slew_a;
     } else {
         cs->mod_x *= (1.0f - slew_a);
         cs->mod_y *= (1.0f - slew_a);
