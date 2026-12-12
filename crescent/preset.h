@@ -141,6 +141,7 @@ enum {
     PTAG_LFO_ST_VALS    = 0xC0, /* 16 bytes int8_t */
     PTAG_ARP_TM_REG64   = 0xC1, /* 8 bytes LE uint64_t */
     PTAG_SEQ_STEPS      = 0xC2, /* sparse packed STEP notes + P-Locks + probs (repeatable chunk) */
+    PTAG_TAPE_EV        = 0xC3, /* packed TAPE events: 5 B/ev [pos_lo, pos_hi, type, a, b] (repeatable chunk) */
     PTAG_ACTIVE_NAME    = 0xF8  /* up to 15 bytes ASCII (global, save_log only) */
 };
 
@@ -512,57 +513,86 @@ static uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, co
         for (i = 0; i < 8u; i++) { out[pos++] = (uint8_t)(r & 0xFFu); r >>= 8; }
     }
 
-    /* Sequencer mode/length/rate + sparse active steps (notes, P-Locks, non-100% probs). */
+    /* Sequencer mode/length/rate + sparse active steps OR TAPE loop events. */
     {
         const seq_t *sq = preset_global_seq();
-        uint32_t sidx = 0u;
         if ((!delta_only || sq->mode != SEQ_KEYS) && pos + 2u <= cap) {
             out[pos++] = PTAG_SEQ_MODE;
             out[pos++] = sq->mode;
         }
-        if ((!delta_only || sq->length != 8u) && pos + 2u <= cap) {
-            out[pos++] = PTAG_SEQ_LEN;
-            out[pos++] = sq->length;
-        }
-        if ((!delta_only || sq->rate != SEQRATE_16) && pos + 2u <= cap) {
-            out[pos++] = PTAG_SEQ_RATE;
-            out[pos++] = sq->rate;
-        }
-        while (sidx < NSTEPS && pos + 5u <= cap) {
-            uint32_t hdr_pos = pos;
-            uint32_t chunk_lim = cap - (pos + 2u);
-            uint32_t cpos = 0u;
-            if (chunk_lim > 255u) chunk_lim = 255u;
-            while (sidx < NSTEPS) {
-                const step_t *st = &sq->steps[sidx];
-                uint8_t nn = 0u, nl = 0u, j;
-                uint32_t need;
-                for (j = 0u; j < STEP_NOTES; j++) if (st->notes[j] != NOTE_NONE) nn++;
-                for (j = 0u; j < PLOCK_PER_STEP; j++)
-                    if (st->locks[j].dest != LFODEST_NONE && st->locks[j].dest < N_LFODEST) nl++;
-                if (nn == 0u && nl == 0u && st->prob == 100u) { sidx++; continue; }
-                need = 2u + (st->prob != 100u ? 1u : 0u) + (uint32_t)nn + 2u * (uint32_t)nl;
-                if (cpos + need > chunk_lim) break;
-                if (cpos == 0u) {
-                    out[pos++] = PTAG_SEQ_STEPS;
-                    out[pos++] = 0u; /* chunk payload len patched below */
-                }
-                out[pos++] = (uint8_t)((sidx & 63u) | (st->prob != 100u ? 0x40u : 0u) | (nl > 0u ? 0x80u : 0u));
-                out[pos++] = (uint8_t)((nn & 0x0Fu) | ((nl & 0x0Fu) << 4));
-                if (st->prob != 100u) out[pos++] = st->prob;
-                for (j = 0u; j < STEP_NOTES; j++)
-                    if (st->notes[j] != NOTE_NONE) out[pos++] = (uint8_t)st->notes[j];
-                for (j = 0u; j < PLOCK_PER_STEP; j++) {
-                    if (st->locks[j].dest != LFODEST_NONE && st->locks[j].dest < N_LFODEST) {
-                        out[pos++] = st->locks[j].dest;
-                        out[pos++] = st->locks[j].val;
-                    }
-                }
-                cpos += need;
-                sidx++;
+        if (sq->mode == SEQ_TAPE && sq->store_kind == 1u) {
+            uint32_t eidx = 0u;
+            if ((!delta_only || sq->tape.len_16 != 16u) && pos + 2u <= cap) {
+                out[pos++] = PTAG_SEQ_LEN;
+                out[pos++] = sq->tape.len_16;
             }
-            if (cpos > 0u) out[hdr_pos + 1u] = (uint8_t)cpos;
-            else break;
+            while (eidx < (uint32_t)sq->tape.n_ev && pos + 7u <= cap) {
+                uint32_t hdr_pos = pos;
+                uint32_t chunk_lim = cap - (pos + 2u);
+                uint32_t cpos = 0u;
+                if (chunk_lim > 255u) chunk_lim = 255u;
+                while (eidx < (uint32_t)sq->tape.n_ev && cpos + 5u <= chunk_lim) {
+                    const tape_ev_t *ev = &sq->tape.ev[eidx++];
+                    if (cpos == 0u) {
+                        out[pos++] = PTAG_TAPE_EV;
+                        out[pos++] = 0u; /* patched below */
+                    }
+                    out[pos++] = (uint8_t)(ev->pos & 0xFFu);
+                    out[pos++] = (uint8_t)(ev->pos >> 8);
+                    out[pos++] = ev->type;
+                    out[pos++] = ev->a;
+                    out[pos++] = ev->b;
+                    cpos += 5u;
+                }
+                if (cpos > 0u) out[hdr_pos + 1u] = (uint8_t)cpos;
+                else break;
+            }
+        } else if (sq->store_kind == 0u) {
+            uint32_t sidx = 0u;
+            if ((!delta_only || sq->length != 8u) && pos + 2u <= cap) {
+                out[pos++] = PTAG_SEQ_LEN;
+                out[pos++] = sq->length;
+            }
+            if ((!delta_only || sq->rate != SEQRATE_16) && pos + 2u <= cap) {
+                out[pos++] = PTAG_SEQ_RATE;
+                out[pos++] = sq->rate;
+            }
+            while (sidx < NSTEPS && pos + 5u <= cap) {
+                uint32_t hdr_pos = pos;
+                uint32_t chunk_lim = cap - (pos + 2u);
+                uint32_t cpos = 0u;
+                if (chunk_lim > 255u) chunk_lim = 255u;
+                while (sidx < NSTEPS) {
+                    const step_t *st = &sq->steps[sidx];
+                    uint8_t nn = 0u, nl = 0u, j;
+                    uint32_t need;
+                    for (j = 0u; j < STEP_NOTES; j++) if (st->notes[j] != NOTE_NONE) nn++;
+                    for (j = 0u; j < PLOCK_PER_STEP; j++)
+                        if (st->locks[j].dest != LFODEST_NONE && st->locks[j].dest < N_LFODEST) nl++;
+                    if (nn == 0u && nl == 0u && st->prob == 100u) { sidx++; continue; }
+                    need = 2u + (st->prob != 100u ? 1u : 0u) + (uint32_t)nn + 2u * (uint32_t)nl;
+                    if (cpos + need > chunk_lim) break;
+                    if (cpos == 0u) {
+                        out[pos++] = PTAG_SEQ_STEPS;
+                        out[pos++] = 0u; /* chunk payload len patched below */
+                    }
+                    out[pos++] = (uint8_t)((sidx & 63u) | (st->prob != 100u ? 0x40u : 0u) | (nl > 0u ? 0x80u : 0u));
+                    out[pos++] = (uint8_t)((nn & 0x0Fu) | ((nl & 0x0Fu) << 4));
+                    if (st->prob != 100u) out[pos++] = st->prob;
+                    for (j = 0u; j < STEP_NOTES; j++)
+                        if (st->notes[j] != NOTE_NONE) out[pos++] = (uint8_t)st->notes[j];
+                    for (j = 0u; j < PLOCK_PER_STEP; j++) {
+                        if (st->locks[j].dest != LFODEST_NONE && st->locks[j].dest < N_LFODEST) {
+                            out[pos++] = st->locks[j].dest;
+                            out[pos++] = st->locks[j].val;
+                        }
+                    }
+                    cpos += need;
+                    sidx++;
+                }
+                if (cpos > 0u) out[hdr_pos + 1u] = (uint8_t)cpos;
+                else break;
+            }
         }
     }
 
@@ -618,9 +648,12 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
             if (tag == PTAG_ACTIVE_SLOT) {
                 if (accept_globals && act_slot_out) *act_slot_out = in[pos];
             } else if (tag == PTAG_SEQ_MODE) {
-                if (sq) sq->mode = in[pos] % N_SEQMODE;
+                if (sq) seq_set_mode(sq, in[pos]);
             } else if (tag == PTAG_SEQ_LEN) {
-                if (sq) seq_set_length(sq, in[pos]);
+                if (sq) {
+                    if (sq->mode == SEQ_TAPE) tape_set_length(sq, in[pos]);
+                    else seq_set_length(sq, in[pos]);
+                }
             } else if (tag == PTAG_SEQ_RATE) {
                 if (sq && in[pos] < N_SEQRATE) sq->rate = in[pos];
             } else {
@@ -659,7 +692,7 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
                 for (i = 0; i < 8u; i++) r |= ((uint64_t)in[pos + i]) << (i * 8u);
                 as->tm_reg64 = r;
                 as->tm_reg = (uint16_t)(r & 0xFFFFu);
-            } else if (tag == PTAG_SEQ_STEPS && sq) {
+            } else if (tag == PTAG_SEQ_STEPS && sq && sq->store_kind == 0u) {
                 uint32_t sp = pos, end = pos + (uint32_t)blen;
                 while (sp + 2u <= end) {
                     uint8_t b0 = in[sp++], b1 = in[sp++];
@@ -680,6 +713,18 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
                         uint8_t ld = in[sp++], lv = in[sp++];
                         step_lock_set(&sq->steps[si], ld, lv);
                     }
+                }
+            } else if (tag == PTAG_TAPE_EV && sq) {
+                uint32_t sp = pos, end = pos + (uint32_t)blen;
+                if (sq->store_kind != 1u) tape_init_storage(sq);
+                while (sp + 5u <= end && sq->tape.n_ev < TAPE_MAX_EV) {
+                    tape_ev_t *ev = &sq->tape.ev[sq->tape.n_ev++];
+                    ev->pos = (uint16_t)in[sp] | ((uint16_t)in[sp + 1u] << 8);
+                    ev->type = in[sp + 2u];
+                    ev->a = in[sp + 3u];
+                    ev->b = in[sp + 4u];
+                    ev->flags = 0u;
+                    sp += 5u;
                 }
             } else if (tag == PTAG_ACTIVE_NAME && accept_globals && act_name_out) {
                 char tmp[16];

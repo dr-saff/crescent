@@ -297,7 +297,7 @@ static const uint8_t RT_ORDER[N_RT_TOPOLOGY] = {
 };
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
-static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP"};
+static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH"};
 static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
 #define N_LFO_MENU 5
@@ -1116,7 +1116,7 @@ static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
     uint32_t f = plat_lock();
     seq_key_event(&seq, &arp, voices, note, on, cur_keys, screen == SCR_SEQ, now_ms);
     plat_unlock(f);
-    if (on && seq.mode == SEQ_STEP && seq.recording) patch_dirty = 1u;
+    if (on && (seq.mode == SEQ_STEP || (seq.mode == SEQ_TAPE && seq.running)) && seq.recording) patch_dirty = 1u;
 }
 
 /* GLO CLOCK's SYNC: the tempo from the pulses on the TRS jack (plat_trs_clock), measured over the last ~3 s of them
@@ -1469,7 +1469,7 @@ static void midi_in(uint32_t now_ms)
         if (st == 0xF8u || st == 0xFEu) continue; /* skip 24 ppqn clock & active sensing */
         perf_cap_midi_isr(pkt, (uint8_t)port, now_ms);
         if (st == 0xFAu) {         /* MIDI Start */
-            if (seq.mode == SEQ_STEP) {
+            if (seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) {
                 seq_chord_release(&seq, &arp, voices, now_ms);
                 arp_panic(&arp, voices);
                 seq_play(&seq, &arp, voices, 1);
@@ -1518,8 +1518,9 @@ static int filter_has_bipolar_reso(uint8_t ft);
 #include "plock.h"
 
 /* per-screen encoder handling: each returns nonzero if it changed something worth a SAVE */
-/* PRESET picks the sequencer (KEYS/STEP). KEYS: K4 chord hold. STEP: SELECT = LENGTH, ALGORITHM = PROB,
- * K1 = STEP cursor, K2 = RATE, K3 = DEST (P-Lock target), K4 = LOCK (absolute P-Lock value, CCW past 0 = OFF). */
+/* PRESET picks the sequencer (KEYS/STEP/TAPE). KEYS: K4 chord hold. STEP: SELECT = LENGTH, ALGORITHM = PROB,
+ * K1 = STEP cursor, K2 = RATE, K3 = DEST (P-Lock target), K4 = LOCK (absolute P-Lock value, CCW past 0 = OFF).
+ * TAPE: SELECT/K1 = LENGTH (1/16 steps), K2 = ERASE N, K3 = ERASE P, K4 = CLEAR (playhead while playing, all when stopped). */
 static int input_seq(uint32_t k, int32_t e)
 {
     if (!e) return 0;
@@ -1528,10 +1529,40 @@ static int input_seq(uint32_t k, int32_t e)
         if (d) {
             uint8_t next = (uint8_t)step_enum(seq.mode, d, N_SEQMODE);
             uint32_t f = plat_lock();
-            if (seq.mode == SEQ_STEP && next != SEQ_STEP && seq.running)
+            if (next != seq.mode && seq.running)
                 seq_play(&seq, &arp, voices, 0);
             seq_set_mode(&seq, next);
             plat_unlock(f);
+            return 1;
+        }
+    } else if (seq.mode == SEQ_TAPE) {
+        if (k == EN_SELECT || k == EN_K1) {
+            uint32_t f = plat_lock();
+            tape_set_length(&seq, (uint8_t)clampi((int32_t)seq.tape.len_16 + e,
+                                                  (int32_t)TAPE_MIN_LEN, (int32_t)TAPE_MAX_LEN));
+            plat_unlock(f);
+            touch_param("LENGTH");
+            return 1;
+        } else if (k == EN_K2) {
+            uint32_t f = plat_lock();
+            tape_erase_notes(&seq, &arp, voices);
+            plat_unlock(f);
+            if (!seq.running) app_say("NOTES", "CLEARED");
+            touch_param("ERASE N");
+            return 1;
+        } else if (k == EN_K3) {
+            uint32_t f = plat_lock();
+            tape_erase_params(&seq);
+            plat_unlock(f);
+            if (!seq.running) app_say("PARAMS", "CLEARED");
+            touch_param("ERASE P");
+            return 1;
+        } else if (k == EN_K4) {
+            uint32_t f = plat_lock();
+            tape_erase_all(&seq, &arp, voices);
+            plat_unlock(f);
+            if (!seq.running) app_say("PARCH", "CLEARED");
+            touch_param("CLEAR");
             return 1;
         }
     } else if (seq.mode == SEQ_STEP) {
@@ -2387,6 +2418,24 @@ static uint32_t latched_keys(void)
 {
     uint32_t bits = 0;
     int i;
+    if (seq.mode == SEQ_TAPE) {
+        if (seq.running) {
+            if (arp.mode != ARP_DISABLED) {
+                for (i = 0; i < ARP_MAX_HELD; i++) {
+                    int8_t n = arp.held[i];
+                    int32_t k = (int32_t)n - 53 - 12 * octave;
+                    if (n != NOTE_NONE && k >= 0 && k < NKEYS) bits |= 1u << k;
+                }
+            } else {
+                for (i = 0; i < STEP_NOTES; i++) {
+                    int8_t n = seq.playing[i];
+                    int32_t k = (int32_t)n - 53 - 12 * octave;
+                    if (n != NOTE_NONE && k >= 0 && k < NKEYS) bits |= 1u << k;
+                }
+            }
+        }
+        return bits;
+    }
     if (seq.mode == SEQ_STEP) {
         if (seq.recording)
             return step_keys_mask(&seq.steps[seq_target_step(&seq)]);
@@ -2413,6 +2462,67 @@ static uint32_t latched_keys(void)
         if (n != NOTE_NONE && k >= 0 && k < NKEYS) bits |= 1u << k;
     }
     return bits;
+}
+
+/* Map an active (screen, encoder) turn to its LFODEST_* target for live TAPE parameter recording. */
+static uint8_t tape_enc_to_dest(uint8_t scr, uint32_t enc)
+{
+    switch (scr) {
+    case SCR_SEL:
+        if (enc == EN_K1) return LFODEST_OSCK1;
+        if (enc == EN_K2) return LFODEST_OSCK2;
+        if (enc == EN_K3) return LFODEST_OSCK3;
+        if (enc == EN_K4) return LFODEST_OSCK4;
+        if (enc == EN_SELECT) return LFODEST_OSCKS;
+        if (enc == EN_ALGO) return LFODEST_OSCKA;
+        break;
+    case SCR_EDIT:
+        if (enc == EN_K1) return LFODEST_CUTOFF;
+        if (enc == EN_K2) return LFODEST_FLT_RESO;
+        if (enc == EN_K3) return LFODEST_FLT_DRIVE;
+        if (enc == EN_K4) return LFODEST_FLT_KEY;
+        if (enc == EN_SELECT) return LFODEST_FLT_ENV;
+        break;
+    case SCR_ENV:
+        if (enc == EN_K1) return LFODEST_ENV_ATK;
+        if (enc == EN_K2) return LFODEST_ENV_DCY;
+        if (enc == EN_K3) return LFODEST_ENV_SUS;
+        if (enc == EN_K4) return LFODEST_ENV_REL;
+        if (enc == EN_SELECT) return (patch.env_mode == ENVMODE_GATE) ? LFODEST_FLT_ENV : LFODEST_ENV_SHP;
+        break;
+    case SCR_LFO:
+        if (enc == EN_K1) return LFODEST_LFOK1;
+        if (enc == EN_K2) return LFODEST_LFOK2;
+        if (enc == EN_K3) return LFODEST_LFOK3;
+        if (enc == EN_K4) return LFODEST_LFOK4;
+        if (enc == EN_ALGO) return LFODEST_LFOKA;
+        break;
+    case SCR_FX:
+        if (enc == EN_K1) return LFODEST_FXK1;
+        if (enc == EN_K2) return LFODEST_FXK2;
+        if (enc == EN_K3) return LFODEST_FXK3;
+        if (enc == EN_K4) return LFODEST_FXK4;
+        if (enc == EN_SELECT) return LFODEST_FXKS;
+        if (enc == EN_ALGO) return LFODEST_FXKA;
+        break;
+    case SCR_HOME:
+        if (enc == EN_K1) return LFODEST_REV_DCY;
+        if (enc == EN_K2) return LFODEST_REV_LO;
+        if (enc == EN_K3) return LFODEST_REV_HI;
+        if (enc == EN_K4) return LFODEST_REV_WID;
+        if (enc == EN_SELECT) return LFODEST_REV_MIX;
+        if (enc == EN_ALGO) return LFODEST_FX2_KA;
+        break;
+    case SCR_ARP:
+        if (enc == EN_K1) return LFODEST_ARPK1;
+        if (enc == EN_K2) return LFODEST_ARPK2;
+        if (enc == EN_K3) return LFODEST_ARPK3;
+        if (enc == EN_K4) return LFODEST_ARPK4;
+        if (enc == EN_SELECT) return LFODEST_ARPKS;
+        break;
+    default: break;
+    }
+    return LFODEST_NONE;
 }
 
 /* Map a MIDI note to its FM-1 keyboard key bit, folding by octaves into the 27-key panel if the arp shifts
@@ -2470,10 +2580,22 @@ static void input(void)
                 oct_chord_used = 1;
                 if (screen == SCR_FX && fx_has_freeze(patch.fx_algo)) {
                     patch.fx_freeze = (uint8_t)(!patch.fx_freeze);
+                    if (seq.mode == SEQ_TAPE && seq.running && seq.recording) {
+                        uint32_t f = plat_lock();
+                        tape_record_param(&seq, LFODEST_FX1_FRZ, plock_base_val(LFODEST_FX1_FRZ));
+                        plat_unlock(f);
+                        patch_dirty = 1u;
+                    }
                     app_say((patch.fx_algo == FX_DRYAD || patch.fx_algo == FX_TRYAD) ? "CYCLE" : "FREEZE", patch.fx_freeze ? "ON" : "OFF");
                     ui_redraw = 1;
                 } else if (screen == SCR_HOME && fx_has_freeze(patch.fx2_algo)) {
                     patch.fx2_freeze = (uint8_t)(!patch.fx2_freeze);
+                    if (seq.mode == SEQ_TAPE && seq.running && seq.recording) {
+                        uint32_t f = plat_lock();
+                        tape_record_param(&seq, LFODEST_FX2_FRZ, plock_base_val(LFODEST_FX2_FRZ));
+                        plat_unlock(f);
+                        patch_dirty = 1u;
+                    }
                     app_say((patch.fx2_algo == FX_DRYAD || patch.fx2_algo == FX_TRYAD) ? "FX2 CYC" : "FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
                     ui_redraw = 1;
                 } else if (screen == SCR_SEQ && seq.mode == SEQ_STEP) {
@@ -2505,11 +2627,11 @@ static void input(void)
         if (k == B_OCTDN || k == B_OCTUP || k == B_SAVE) continue; /* handled separately (chords / long-press) */
         if (!(btn & bit) || (ui_btn & bit)) continue;
         if (k == B_PLAY) {
-            /* PLAY/STOP stops the arp and releases all held/latched notes and voices. In STEP mode it toggles
-             * the step sequencer (except when stopped with an empty pattern while stopping an active arp off-screen). */
+            /* PLAY/STOP stops the arp and releases all held/latched notes and voices. In STEP/TAPE mode it toggles
+             * the sequencer (except when stopped with an empty pattern while stopping an active arp off-screen). */
             uint32_t f = plat_lock();
-            int next_run = (seq.mode == SEQ_STEP && !seq.running &&
-                            (screen == SCR_SEQ || seq_has_notes(&seq) || arp.held_n == 0)) ? 1 : 0;
+            int next_run = ((seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) && !seq.running &&
+                            (screen == SCR_SEQ || seq_has_notes(&seq) || seq.recording || arp.held_n == 0)) ? 1 : 0;
             seq_chord_release(&seq, &arp, voices, now);
             arp_panic(&arp, voices);
             voice_all_off(voices);
@@ -2518,10 +2640,10 @@ static void input(void)
             app_say(seq.running ? "PLAY" : "STOP", "");
         }
         else if (k == B_REC) {
-            if (seq.mode == SEQ_STEP) {
+            if (seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) {
                 uint32_t f = plat_lock();
                 seq_toggle_rec(&seq);
-                if (seq.recording && !seq.running && arp.mode != ARP_DISABLED)
+                if (seq.mode == SEQ_STEP && seq.recording && !seq.running && arp.mode != ARP_DISABLED)
                     arp_held_set(&arp, voices, 0, 0);
                 plat_unlock(f);
                 app_say("REC", seq.recording ? "ON" : "OFF");
@@ -2537,7 +2659,7 @@ static void input(void)
             else if (k == B_EDIT) screen = SCR_EDIT;
             else if (k == B_GLO) screen = SCR_GLO; /* remembers the last GLO item (e.g. PERF) across screen switches */
             else if (k == B_ARP) screen = SCR_ARP;
-            else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP */
+            else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP/TAPE */
             preset_renaming = 0u;
             preset_confirm = 0u;
             touch_is_list = 0;
@@ -2590,6 +2712,7 @@ static void input(void)
         }
     }
     for (k = 0; k < NE; k++) {
+        int chg = 0;
         if ((e = plat_enc((int)k)) == 0) continue;
         perf_cap_on_enc(k, e, now);
         ui_turns[k] += e;
@@ -2598,17 +2721,27 @@ static void input(void)
         /* PRESET picks each screen's type from a menu (what ALGORITHM did, docs/UI_REDESIGN.md); ALGORITHM holds
          * per-screen secondary controls (DISTORT mode, Cloudy/Beady PITCH, LFO STEPS cursor). */
         switch (screen) {
-        case SCR_SEQ: patch_dirty |= (uint8_t)input_seq(k, e); break;
-        case SCR_ARP: patch_dirty |= (uint8_t)input_arp(k, e); break;
-        case SCR_SEL: patch_dirty |= (uint8_t)input_sel(k, e); break;
-        case SCR_ENV: patch_dirty |= (uint8_t)input_env(k, e); break;
-        case SCR_EDIT: patch_dirty |= (uint8_t)input_edit(k, e); break;
-        case SCR_LFO: patch_dirty |= (uint8_t)input_lfo(k, e); break;
-        case SCR_FX: patch_dirty |= (uint8_t)input_fx(k, e); break;
-        case SCR_GLO: patch_dirty |= (uint8_t)input_glo(k, e); break;
-        case SCR_HOME: patch_dirty |= (uint8_t)input_home(k, e); break;
-        case SCR_PRESET: patch_dirty |= (uint8_t)input_preset(k, e); break;
+        case SCR_SEQ: chg = input_seq(k, e); break;
+        case SCR_ARP: chg = input_arp(k, e); break;
+        case SCR_SEL: chg = input_sel(k, e); break;
+        case SCR_ENV: chg = input_env(k, e); break;
+        case SCR_EDIT: chg = input_edit(k, e); break;
+        case SCR_LFO: chg = input_lfo(k, e); break;
+        case SCR_FX: chg = input_fx(k, e); break;
+        case SCR_GLO: chg = input_glo(k, e); break;
+        case SCR_HOME: chg = input_home(k, e); break;
+        case SCR_PRESET: chg = input_preset(k, e); break;
         default: break;
+        }
+        patch_dirty |= (uint8_t)chg;
+        if (chg && seq.mode == SEQ_TAPE && seq.running && seq.recording) {
+            uint8_t td = tape_enc_to_dest(screen, k);
+            if (td != LFODEST_NONE) {
+                uint32_t f = plat_lock();
+                tape_record_param(&seq, td, plock_base_val(td));
+                plat_unlock(f);
+                patch_dirty = 1u;
+            }
         }
     }
     if (keys != ui_keys || btn != ui_btn) ui_redraw = 1;
@@ -2632,11 +2765,11 @@ static void input(void)
             else if (ao == 2) oct_lit = ob;
             else { if (((now / 180u) & 1u) == 0u) oct_lit = ob; else oct_mid = ob; }
         }
-        int rec_active = (seq.mode == SEQ_STEP && seq.recording);
-        int editing_other_step = rec_active && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
-        int hold_leds = rec_active || (seq.mode == SEQ_STEP) || (seq.hold_mode != HOLD_OFF);
+        int rec_active = ((seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) && seq.recording);
+        int editing_other_step = (seq.mode == SEQ_STEP && seq.recording) && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
+        int hold_leds = (seq.mode == SEQ_STEP) || (seq.mode == SEQ_KEYS && seq.hold_mode != HOLD_OFF);
         uint32_t base_keys = hold_leds ? latched_keys() : (keys | latched_keys());
-        uint32_t arp_keys = (editing_other_step || (rec_active && !seq.running)) ? 0u : arp_playing_keys();
+        uint32_t arp_keys = (editing_other_step || (seq.mode == SEQ_STEP && seq.recording && !seq.running)) ? 0u : arp_playing_keys();
         uint32_t arp_mid = 0u, arp_lit = 0u;
         uint32_t rec_bit = 1u << B_REC;
         uint32_t play_bit = 1u << B_PLAY;
@@ -2649,7 +2782,7 @@ static void input(void)
         /* FM-1 keyboard LEDs are single-colour white with two bright states (mid via plat_lights_mid and full).
          * Held/latched notes stay steady bright white; notes actively played by the arp subtly flicker mid <->
          * bright (~10 Hz, starting on mid at note-on so even short 1/16th hits show a clean pulse without ever
-         * going dark on a held key). REC is completely off unless recording in STEP mode (then fully lit red). */
+         * going dark on a held key). REC is completely off unless recording in STEP/TAPE mode (then fully lit red). */
         for (k = 0; k < NKEYS; k++) {
             uint32_t bit = 1u << k;
             if (arp_keys & bit) {
@@ -2968,8 +3101,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     midi_in(now_ms);
     lfo_check_trigger();
     is_coster = (arp.mode == ARP_COSTER);
-    seq_active = (seq.mode == SEQ_STEP && seq.running);
-    plock_on = (seq.mode == SEQ_STEP && (seq.running || screen == SCR_SEQ) && seq.active_n > 0u);
+    seq_active = ((seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) && seq.running);
+    plock_on = (seq.mode == SEQ_STEP && (seq.running || screen == SCR_SEQ) && seq.active_n > 0u)
+            || (seq.mode == SEQ_TAPE && seq.running && tape_has_active_params(&seq));
     eff_patch = patch;
     if (plock_on) plock_apply_patch(&eff_patch, &seq);
     psig = plock_compute_sig(&seq, plock_on);
@@ -3131,7 +3265,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                     seq_tick_sample(&seq, &arp, voices, ep, now_ms, &m);
                     if (seq.step_fired) {
                         seq.step_fired = 0u;
-                        plock_on = (seq.active_n > 0u);
+                        plock_on = (seq.mode == SEQ_TAPE) ? tape_has_active_params(&seq) : (seq.active_n > 0u);
                         eff_patch = patch;
                         if (plock_on) plock_apply_patch(&eff_patch, &seq);
                         psig = plock_compute_sig(&seq, plock_on);
@@ -4035,6 +4169,8 @@ static void draw_seq_keys_viz(void)
     }
 }
 
+static void draw_seq_tape_viz(const seq_t *s);
+
 static void draw_seq_screen(void)
 {
     int32_t i;
@@ -4048,6 +4184,29 @@ static void draw_seq_screen(void)
         draw_seq_keys_viz();
         select_knob("HOLD", hf, hn);
         knob(3, "HOLD", hf, hn);
+        return;
+    }
+    if (seq.mode == SEQ_TAPE) {
+        int nn = 0, np = 0;
+        char lt[12], nt[8], pt[8];
+        uint8_t l16 = seq.store_kind == 1u ? seq.tape.len_16 : 16u;
+        float lf = (float)(l16 - TAPE_MIN_LEN) / (float)(TAPE_MAX_LEN - TAPE_MIN_LEN);
+        tape_count_events(&seq, &nn, &np);
+        itoa_dec((int32_t)l16, lt);
+        str_append(lt, "/16");
+        if (seq.tape.erase_n_ticks > 0u) str_set(nt, "HEAD");
+        else { itoa_dec(nn, nt); str_append(nt, "N"); }
+        if (seq.tape.erase_p_ticks > 0u) str_set(pt, "HEAD");
+        else { itoa_dec(np, pt); str_append(pt, "P"); }
+
+        if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_RED);
+        draw_seq_tape_viz(&seq);
+        select_num("LENGTH", lf, (int32_t)TAPE_MIN_LEN, (int32_t)TAPE_MAX_LEN, "/16");
+        knob(0, "LENGTH", lf, lt);
+        knob(1, "ERASE N", seq.tape.erase_n_ticks > 0u ? 1.0f : (nn > 0 ? 0.5f : 0.0f), nt);
+        knob(2, "ERASE P", seq.tape.erase_p_ticks > 0u ? 1.0f : (np > 0 ? 0.5f : 0.0f), pt);
+        knob(3, "CLEAR", (seq.tape.erase_n_ticks > 0u && seq.tape.erase_p_ticks > 0u) ? 1.0f : 0.0f,
+             seq.running ? "HEAD" : "ALL");
         return;
     }
     cur = seq_target_step(&seq);
@@ -6651,7 +6810,8 @@ static void draw_edit_response(float cutoff_hz)
  * KEY TRACK + ACCENT), or resting CUTOFF (+ LFO) when silent. Matches voice.c:810-815 exactly. */
 static float edit_live_cutoff_hz(int *live)
 {
-    const patch_t *ep = (seq.mode == SEQ_STEP && seq.running && seq.active_n > 0u) ? &eff_patch : &patch;
+    const patch_t *ep = ((seq.mode == SEQ_STEP && seq.running && seq.active_n > 0u) ||
+                         (seq.mode == SEQ_TAPE && seq.running && tape_has_active_params(&seq))) ? &eff_patch : &patch;
     float mx = -1.0f, env01 = 0.0f, acc = 0.0f;
     int note = 60, i;
     float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
@@ -9633,43 +9793,58 @@ void app_frame(void)
                 arp_anim = (arp_coster_active_blobs(&arp) > 0);
             }
         }
-        if (screen == SCR_SEQ) {
-            if (seq.mode == SEQ_STEP && seq.running) {
-                if (seq.playhead != last_seq_head) { last_seq_head = seq.playhead; seq_anim = 1; }
-            } else if (seq.mode == SEQ_KEYS) {
-                int8_t sn = arp.gate_open ? arp.sounding_note : NOTE_NONE;
-                if (sn != last_keys_note) { last_keys_note = sn; seq_anim = 1; }
+        {
+            static uint32_t last_tape_ms;
+            if (seq.mode == SEQ_TAPE && now - last_tape_ms >= 20u) {
+                uint32_t f = plat_lock();
+                tape_ui_tick(&seq);
+                plat_unlock(f);
+                last_tape_ms = now;
             }
-        }
-        if (screen == SCR_LFO) {
-            if (patch.lfo_shape == LFO_STEPS) {
-                if (lfo_st_pos != last_lfo_step) { last_lfo_step = lfo_st_pos; event_anim = 1; }
-            } else {
-                lfo_anim = 1; /* TRIANGLE / SQUARE / WARBLY / ASR: continuous live sweep & step warble */
-            }
-        }
-        if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
-            if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }
         }
         {
-            static int8_t last_bm = -1, last_bp = -2;
-            int bp = -1, bm = batt_title_mode(&bp);
-            if (bm != (int)last_bm || (screen == SCR_GLO && bp != (int)last_bp)) {
-                last_bm = (int8_t)bm;
-                last_bp = (int8_t)bp;
-                event_anim = 1;
+            int tape_anim = 0;
+            if (screen == SCR_SEQ) {
+                if (seq.mode == SEQ_STEP && seq.running) {
+                    if (seq.playhead != last_seq_head) { last_seq_head = seq.playhead; seq_anim = 1; }
+                } else if (seq.mode == SEQ_TAPE &&
+                           (seq.running || seq.tape.erase_n_ticks > 0u || seq.tape.erase_p_ticks > 0u)) {
+                    tape_anim = 1;
+                } else if (seq.mode == SEQ_KEYS) {
+                    int8_t sn = arp.gate_open ? arp.sounding_note : NOTE_NONE;
+                    if (sn != last_keys_note) { last_keys_note = sn; seq_anim = 1; }
+                }
             }
-        }
+            if (screen == SCR_LFO) {
+                if (patch.lfo_shape == LFO_STEPS) {
+                    if (lfo_st_pos != last_lfo_step) { last_lfo_step = lfo_st_pos; event_anim = 1; }
+                } else {
+                    lfo_anim = 1; /* TRIANGLE / SQUARE / WARBLY / ASR: continuous live sweep & step warble */
+                }
+            }
+            if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
+                if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }
+            }
+            {
+                static int8_t last_bm = -1, last_bp = -2;
+                int bp = -1, bm = batt_title_mode(&bp);
+                if (bm != (int)last_bm || (screen == SCR_GLO && bp != (int)last_bp)) {
+                    last_bm = (int8_t)bm;
+                    last_bp = (int8_t)bp;
+                    event_anim = 1;
+                }
+            }
 
-        if (!(boot_splash_until && now < boot_splash_until)) {
-            if (event_anim || seq_anim || glo_anim)
-                ui_redraw = 1;
-            screen_animating = arp_anim || lfo_anim || fx_anim || home_anim ||
-                (sel_needs_prev && sel_preview_dirty) ||
-                (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && patch.sel_viz == 0u) ||
-                (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
-                (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (v_live || gate_vis_active)) ||
-                screen_has_mod(screen);
+            if (!(boot_splash_until && now < boot_splash_until)) {
+                if (event_anim || seq_anim || glo_anim)
+                    ui_redraw = 1;
+                screen_animating = arp_anim || lfo_anim || fx_anim || home_anim || tape_anim ||
+                    (sel_needs_prev && sel_preview_dirty) ||
+                    (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && patch.sel_viz == 0u) ||
+                    (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
+                    (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (v_live || gate_vis_active)) ||
+                    screen_has_mod(screen);
+            }
         }
     }
     {   /* SELECT's / ALGORITHM's dial: one redraw once it goes, back to the full picture */
@@ -9948,6 +10123,10 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "seq_mode")) *got = seq.mode;
     else if (!strcmp(what, "seq_running")) *got = seq.running;
     else if (!strcmp(what, "seq_recording")) *got = seq.recording;
+    else if (!strcmp(what, "tape_len")) *got = (seq.store_kind == 1u) ? (int)seq.tape.len_16 : 0;
+    else if (!strcmp(what, "tape_notes")) { int nn = 0; tape_count_events(&seq, &nn, 0); *got = nn; }
+    else if (!strcmp(what, "tape_params")) { int np = 0; tape_count_events(&seq, 0, &np); *got = np; }
+    else if (!strcmp(what, "tape_n_ev")) *got = (seq.store_kind == 1u) ? (int)seq.tape.n_ev : 0;
     else if (!strcmp(what, "rec_led_lit")) *got = (dbg_lit_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "rec_led_dim")) *got = (dbg_dim_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "oct_both_lit")) *got = ((dbg_lit_btn & ((1u << B_OCTDN) | (1u << B_OCTUP))) == ((1u << B_OCTDN) | (1u << B_OCTUP))) ? 1 : 0;

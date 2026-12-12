@@ -23,7 +23,7 @@
 /* ------------------------------------------------------------------- screens --- */
 enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, SCR_PRESET, N_SCREEN };
 
-enum { SEQ_KEYS, SEQ_STEP, N_SEQMODE };
+enum { SEQ_KEYS, SEQ_STEP, SEQ_TAPE, N_SEQMODE };
 enum { HOLD_OFF, HOLD_NOTE, HOLD_CHORD, N_HOLDMODE };
 enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, ARP_COSTER, N_ARPMODE };
 /* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
@@ -161,8 +161,38 @@ typedef struct {
 /* STEP's K2 RATE: how long each step lasts, in quarter notes (seq.c SEQ_RATE_QN): 1/16 .. 8 bars */
 enum { SEQRATE_16, SEQRATE_8, SEQRATE_4, SEQRATE_2, SEQRATE_1BAR, SEQRATE_2BAR, SEQRATE_4BAR, SEQRATE_8BAR, N_SEQRATE };
 
+/* TAPE: live unquantized loop recorder (notes + parameter automation) sharing seq_t's 1.6 KiB
+ * step buffer via union -> 0 B extra global SRAM. */
+#define TAPE_MAX_EV   240u  /* 240 * 6 B = 1,440 B */
+#define TAPE_MAX_POLY 8u    /* max simultaneous notes on TAPE; recording past 8 erases oldest overlapping notes */
+#define TAPE_MIN_LEN  2u    /* 2..128 1/16th steps (default 16 = 1 bar, up to 8 bars) */
+#define TAPE_MAX_LEN  128u
+enum { TAPE_EV_NONE = 0, TAPE_EV_NOTE_ON = 1, TAPE_EV_NOTE_OFF = 2, TAPE_EV_PARAM = 3 };
+typedef struct {
+    uint16_t pos;              /* 0..65535 normalized unquantized loop phase */
+    uint8_t  type;             /* TAPE_EV_* */
+    uint8_t  a;                /* MIDI note (0..127) or LFODEST_* */
+    uint8_t  b;                /* velocity (0..127) or normalized plock val (0..PLOCK_VAL_MAX) */
+    uint8_t  flags;            /* bit0: recently triggered/erased UI highlight */
+} tape_ev_t;
+typedef struct {
+    tape_ev_t ev[TAPE_MAX_EV];          /* 1,440 B */
+    uint8_t   param_val[N_LFODEST];     /* 44 B: 0xFF = unautomated, 0..200 = latched automated value */
+    uint16_t  n_ev;                     /* active event count (0..TAPE_MAX_EV) */
+    uint16_t  pos_u16;                  /* current playhead phase 0..65535 */
+    uint16_t  prev_u16;                 /* previous tick playhead phase 0..65535 */
+    uint16_t  last_rec_pos;             /* last recorded param pos for sweep thinning */
+    uint8_t   len_16;                   /* loop length in 1/16th steps (2..128, default 16) */
+    uint8_t   param_dirty;              /* 1 when TAPE playback/erase changed param_val[] */
+    uint8_t   last_rec_dest;            /* last recorded param dest for sweep thinning */
+    uint8_t   erase_n_ticks;            /* playhead note-erase active countdown (~20ms ticks) */
+    uint8_t   erase_p_ticks;            /* playhead param-erase active countdown (~20ms ticks) */
+} tape_state_t;
+typedef char tape_fits_steps_union_[(sizeof(tape_state_t) <= sizeof(step_t) * NSTEPS) ? 1 : -1];
+
 typedef struct {
     uint8_t mode;                      /* SEQ_* (default SEQ_KEYS) */
+    uint8_t store_kind;                /* 0 = steps[] valid, 1 = tape valid */
     uint8_t hold_mode;                 /* KEYS: HOLD_OFF / HOLD_NOTE / HOLD_CHORD (default HOLD_NOTE) */
     uint32_t held_keys_phys;           /* physical keys currently down (plat_keys bitmask) */
     int8_t phys_notes[ARP_MAX_HELD];   /* physically down panel + MIDI notes (NOTE_NONE: unused) */
@@ -174,17 +204,20 @@ typedef struct {
     uint8_t edit_step;         /* STEP: K1's selected step for editing, 0..length-1 */
     uint8_t edit_pinned;       /* STEP: 1 when K1 pinned edit_step independently of playhead while running */
     uint8_t playhead;          /* STEP: which step is current while playing */
-    uint8_t running;           /* STEP: PLAY/STOP */
-    uint8_t recording;         /* STEP: REC toggled on (REC LED bright red; keys edit target step) */
-    int8_t playing[STEP_NOTES]; /* STEP: the notes sounding from the playhead's step (NOTE_NONE: none) */
+    uint8_t running;           /* STEP/TAPE: PLAY/STOP */
+    uint8_t recording;         /* STEP/TAPE: REC toggled on (REC LED bright red) */
+    int8_t playing[STEP_NOTES]; /* STEP/TAPE: the notes currently sounding from playback (NOTE_NONE: none) */
     uint8_t rate;              /* STEP: SEQRATE_*, each step's length */
     uint8_t lock_dest;         /* STEP K3: selected LFODEST_* for viewing/editing locks */
     uint8_t active_n;          /* STEP: number of currently latched active P-Locks (0..PLOCK_PER_STEP) */
-    uint8_t step_fired;        /* STEP: 1 when playhead fired a step on the latest tick (for sub-block split) */
+    uint8_t step_fired;        /* STEP/TAPE: 1 when playhead fired a param/step change on latest tick */
     uint32_t rng;              /* STEP: xorshift32 RNG for per-step trig probability */
     plock_t active_locks[PLOCK_PER_STEP]; /* STEP: currently active latched absolute P-Locks */
-    float clock_phase;         /* 0..1 of one step, sample-accurate (seq.c) */
-    step_t steps[NSTEPS];
+    float clock_phase;         /* 0..1 of one step (STEP) or full loop (TAPE), sample-accurate */
+    union {
+        step_t steps[NSTEPS];
+        tape_state_t tape;
+    };
 } seq_t;
 
 /* -------------------------------------------------------------------------- arp --- */

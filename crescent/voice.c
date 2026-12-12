@@ -23,6 +23,8 @@ V_NOINLINE float cr_exp2f(float x) { return fm_exp2f(x); }
 V_NOINLINE float cr_log2f(float x) { return fm_log2f(x); }
 #define fm_exp2f cr_exp2f
 #define fm_log2f cr_log2f
+#define OSC_DRYAD_EXTERN
+#define OSC_DRYAD_IMPL
 #include "osc_dryad.h"
 #include "osc_tryad.h"
 typedef char osc_dryad_fits_storage_[(sizeof(dryad_t) <= PLAITS_VOICE_BYTES) ? 1 : -1];

@@ -18,6 +18,7 @@
 #endif
 #define fm_exp2f cr_exp2f
 #define fm_log2f cr_log2f
+#define OSC_DRYAD_EXTERN
 #include "osc_dryad.h"
 #include "osc_tryad.h"
 typedef char fx_dryad_fits_mem_[(sizeof(dryad_t) <= sizeof(((fx_slot_t *)0)->mem.grain_buf)) ? 1 : -1];

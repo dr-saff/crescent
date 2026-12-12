@@ -278,10 +278,19 @@ static const float DRYAD_C_KNOTS[5][2] = {
 };
 
 /* Core coupled resonator block renderer shared by OSC_DRYAD (is_fx = 0) and FX_DRYAD (is_fx = 1).
- * noinline avoids 4x code duplication across voice.c / fx.c; sub-block hoisting (<=24 samples) and
- * zero-division inner loops keep CPU low even in 3-voice polyphony. */
-static __attribute__((noinline)) void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
-                                                        float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
+ * Define OSC_DRYAD_EXTERN in translation units sharing one copy (with OSC_DRYAD_IMPL in voice.c)
+ * to avoid duplicating ~9.5 KiB of Flash across voice.c and fx.c. */
+#if defined(OSC_DRYAD_EXTERN) && !defined(OSC_DRYAD_IMPL)
+void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
+                       float *out_l, float *out_r, uint32_t n, float sr, int is_fx);
+#else
+#ifdef OSC_DRYAD_IMPL
+__attribute__((noinline))
+#else
+static __attribute__((noinline))
+#endif
+void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
+                       float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
 {
     float inv_sr = sr > 1.0f ? (1.0f / sr) : (1.0f / 44100.0f);
     float wA[5], wB[5];
@@ -704,6 +713,7 @@ static __attribute__((noinline)) void dryad_render_core(dryad_t *d, const float 
         off += blk;
     }
 }
+#endif
 
 static inline void dryad_render_osc(dryad_t *d, float *out, uint32_t n, float sr)
 {

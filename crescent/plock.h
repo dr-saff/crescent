@@ -403,6 +403,12 @@ static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t
 static void plock_apply_patch(patch_t *p, const seq_t *s)
 {
     uint8_t i;
+    if (s->mode == SEQ_TAPE && s->store_kind == 1u) {
+        for (i = 1u; i < N_LFODEST; i++)
+            if (s->tape.param_val[i] <= PLOCK_VAL_MAX)
+                plock_apply_dest_patch(p, i, s->tape.param_val[i]);
+        return;
+    }
     for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++)
         plock_apply_dest_patch(p, s->active_locks[i].dest, s->active_locks[i].val);
 }
@@ -411,7 +417,19 @@ static uint32_t plock_compute_sig(const seq_t *s, int enabled)
 {
     uint32_t h = 0u;
     uint8_t i;
-    if (!enabled || s->active_n == 0u) return 0u;
+    if (!enabled) return 0u;
+    if (s->mode == SEQ_TAPE && s->store_kind == 1u) {
+        for (i = 1u; i < N_LFODEST; i++) {
+            uint8_t v = s->tape.param_val[i];
+            if (v <= PLOCK_VAL_MAX) {
+                if (!h) h = 0x54415045u;
+                h ^= ((uint32_t)i << 8) | (uint32_t)v;
+                h *= 16777619u;
+            }
+        }
+        return h;
+    }
+    if (s->active_n == 0u) return 0u;
     h = 0x811C9DC5u ^ (uint32_t)s->active_n;
     for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++) {
         h ^= ((uint32_t)s->active_locks[i].dest << 8) | (uint32_t)s->active_locks[i].val;
@@ -428,14 +446,60 @@ typedef struct {
     float cs_rate, cs_grow, cs_slew, cs_depth;
 } arp_plock_snap_t;
 
+static void plock_arp_apply_one(arp_t *a, uint8_t d, uint8_t v)
+{
+    float u = plock_u(v);
+    if (d == LFODEST_ARPK1) {
+        if (a->mode == ARP_ARPEGGIATE) a->subdiv = (uint8_t)plock_u_to_idx(v, N_ARPSUBDIV);
+        else if (a->mode == ARP_TURING) a->tm.probability = u;
+        else if (a->mode == ARP_MARBLES) a->mb.gates = u;
+        else if (a->mode == ARP_RAINTREE) a->rt_speed = u;
+        else if (a->mode == ARP_DRONE) a->dr_rate = (uint8_t)(1 + clampi((int32_t)(u * 100.0f + 0.5f), 0, 100));
+        else if (a->mode == ARP_COSTER) a->cs_rate = u;
+    } else if (d == LFODEST_ARPK2) {
+        if (a->mode == ARP_ARPEGGIATE) a->octaves = (uint8_t)(1 + plock_u_to_idx(v, 4));
+        else if (a->mode == ARP_TURING) a->tm_accent = u;
+        else if (a->mode == ARP_MARBLES) a->mb.deja_vu = u;
+        else if (a->mode == ARP_RAINTREE) a->rt_centre = u;
+        else if (a->mode == ARP_DRONE) a->dr_dejavu = u;
+        else if (a->mode == ARP_COSTER) a->cs_grow = u;
+    } else if (d == LFODEST_ARPK3) {
+        if (a->mode == ARP_ARPEGGIATE) a->gate_len = 0.05f + 0.93f * u;
+        else if (a->mode == ARP_TURING) a->tm_legato = u;
+        else if (a->mode == ARP_MARBLES) a->mb.bias = u;
+        else if (a->mode == ARP_RAINTREE) a->rt_spread = u;
+        else if (a->mode == ARP_DRONE) a->dr_bias = u;
+        else if (a->mode == ARP_COSTER) a->cs_slew = u;
+    } else if (d == LFODEST_ARPK4) {
+        if (a->mode == ARP_ARPEGGIATE) a->direction = (uint8_t)plock_u_to_idx(v, N_ARPDIR);
+        else if (a->mode == ARP_TURING) a->tm_range = (uint8_t)(1 + plock_u_to_idx(v, 4));
+        else if (a->mode == ARP_MARBLES) a->mb.spread = u;
+        else if (a->mode == ARP_RAINTREE) a->rt_bend = u;
+        else if (a->mode == ARP_DRONE) a->dr_depth = u;
+        else if (a->mode == ARP_COSTER) a->cs_depth = u;
+    } else if (d == LFODEST_ARPKS) {
+        if (a->mode == ARP_ARPEGGIATE) a->pattern = (uint8_t)plock_u_to_idx(v, N_ARPPAT);
+        else if (a->mode == ARP_TURING) a->tm_length = (uint8_t)(1 + plock_u_to_idx(v, TM_MAX_LEN));
+        else if (a->mode == ARP_MARBLES) a->mb.length = (uint8_t)(1 + plock_u_to_idx(v, MARBLES_MAX_LEN));
+        else if (a->mode == ARP_DRONE) a->dr_length = (uint8_t)(1 + plock_u_to_idx(v, MARBLES_MAX_LEN));
+    }
+}
+
 static void plock_arp_push(arp_t *a, const seq_t *s, int enabled, arp_plock_snap_t *sn)
 {
     uint8_t i, any = 0u;
+    int is_tape = (s->mode == SEQ_TAPE && s->store_kind == 1u);
     sn->active = 0u;
-    if (!enabled || s->active_n == 0u) return;
-    for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++) {
-        uint8_t d = s->active_locks[i].dest;
-        if (d >= LFODEST_ARPK1 && d <= LFODEST_ARPKS) { any = 1u; break; }
+    if (!enabled) return;
+    if (is_tape) {
+        for (i = LFODEST_ARPK1; i <= LFODEST_ARPKS; i++)
+            if (s->tape.param_val[i] <= PLOCK_VAL_MAX) { any = 1u; break; }
+    } else {
+        if (s->active_n == 0u) return;
+        for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++) {
+            uint8_t d = s->active_locks[i].dest;
+            if (d >= LFODEST_ARPK1 && d <= LFODEST_ARPKS) { any = 1u; break; }
+        }
     }
     if (!any) return;
     sn->active = 1u;
@@ -449,43 +513,12 @@ static void plock_arp_push(arp_t *a, const seq_t *s, int enabled, arp_plock_snap
     sn->dr_rate = a->dr_rate; sn->dr_length = a->dr_length;
     sn->dr_djv = a->dr_dejavu; sn->dr_bias = a->dr_bias; sn->dr_depth = a->dr_depth;
     sn->cs_rate = a->cs_rate; sn->cs_grow = a->cs_grow; sn->cs_slew = a->cs_slew; sn->cs_depth = a->cs_depth;
-    for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++) {
-        uint8_t d = s->active_locks[i].dest, v = s->active_locks[i].val;
-        float u = plock_u(v);
-        if (d == LFODEST_ARPK1) {
-            if (a->mode == ARP_ARPEGGIATE) a->subdiv = (uint8_t)plock_u_to_idx(v, N_ARPSUBDIV);
-            else if (a->mode == ARP_TURING) a->tm.probability = u;
-            else if (a->mode == ARP_MARBLES) a->mb.gates = u;
-            else if (a->mode == ARP_RAINTREE) a->rt_speed = u;
-            else if (a->mode == ARP_DRONE) a->dr_rate = (uint8_t)(1 + clampi((int32_t)(u * 100.0f + 0.5f), 0, 100));
-            else if (a->mode == ARP_COSTER) a->cs_rate = u;
-        } else if (d == LFODEST_ARPK2) {
-            if (a->mode == ARP_ARPEGGIATE) a->octaves = (uint8_t)(1 + plock_u_to_idx(v, 4));
-            else if (a->mode == ARP_TURING) a->tm_accent = u;
-            else if (a->mode == ARP_MARBLES) a->mb.deja_vu = u;
-            else if (a->mode == ARP_RAINTREE) a->rt_centre = u;
-            else if (a->mode == ARP_DRONE) a->dr_dejavu = u;
-            else if (a->mode == ARP_COSTER) a->cs_grow = u;
-        } else if (d == LFODEST_ARPK3) {
-            if (a->mode == ARP_ARPEGGIATE) a->gate_len = 0.05f + 0.93f * u;
-            else if (a->mode == ARP_TURING) a->tm_legato = u;
-            else if (a->mode == ARP_MARBLES) a->mb.bias = u;
-            else if (a->mode == ARP_RAINTREE) a->rt_spread = u;
-            else if (a->mode == ARP_DRONE) a->dr_bias = u;
-            else if (a->mode == ARP_COSTER) a->cs_slew = u;
-        } else if (d == LFODEST_ARPK4) {
-            if (a->mode == ARP_ARPEGGIATE) a->direction = (uint8_t)plock_u_to_idx(v, N_ARPDIR);
-            else if (a->mode == ARP_TURING) a->tm_range = (uint8_t)(1 + plock_u_to_idx(v, 4));
-            else if (a->mode == ARP_MARBLES) a->mb.spread = u;
-            else if (a->mode == ARP_RAINTREE) a->rt_bend = u;
-            else if (a->mode == ARP_DRONE) a->dr_depth = u;
-            else if (a->mode == ARP_COSTER) a->cs_depth = u;
-        } else if (d == LFODEST_ARPKS) {
-            if (a->mode == ARP_ARPEGGIATE) a->pattern = (uint8_t)plock_u_to_idx(v, N_ARPPAT);
-            else if (a->mode == ARP_TURING) a->tm_length = (uint8_t)(1 + plock_u_to_idx(v, TM_MAX_LEN));
-            else if (a->mode == ARP_MARBLES) a->mb.length = (uint8_t)(1 + plock_u_to_idx(v, MARBLES_MAX_LEN));
-            else if (a->mode == ARP_DRONE) a->dr_length = (uint8_t)(1 + plock_u_to_idx(v, MARBLES_MAX_LEN));
-        }
+    if (is_tape) {
+        for (i = LFODEST_ARPK1; i <= LFODEST_ARPKS; i++)
+            if (s->tape.param_val[i] <= PLOCK_VAL_MAX) plock_arp_apply_one(a, i, s->tape.param_val[i]);
+    } else {
+        for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++)
+            plock_arp_apply_one(a, s->active_locks[i].dest, s->active_locks[i].val);
     }
 }
 

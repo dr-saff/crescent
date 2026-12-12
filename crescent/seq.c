@@ -191,9 +191,26 @@ int seq_active_lock_val(const seq_t *s, uint8_t dest)
     return -1;
 }
 
+SEQ_MINSIZE void tape_init_storage(seq_t *s)
+{
+    int i;
+    s->store_kind = 1u;
+    s->tape.n_ev = 0u;
+    s->tape.pos_u16 = 0u;
+    s->tape.prev_u16 = 0u;
+    s->tape.last_rec_pos = 0u;
+    s->tape.len_16 = 16u;
+    s->tape.param_dirty = 1u;
+    s->tape.last_rec_dest = LFODEST_NONE;
+    s->tape.erase_n_ticks = 0u;
+    s->tape.erase_p_ticks = 0u;
+    for (i = 0; i < N_LFODEST; i++) s->tape.param_val[i] = 0xFFu;
+}
+
 SEQ_MINSIZE void seq_clear_pattern(seq_t *s)
 {
     int i, j;
+    s->store_kind = 0u;
     s->length = 8;
     s->edit_step = 0;
     s->edit_pinned = 0;
@@ -213,6 +230,7 @@ SEQ_MINSIZE void seq_init(seq_t *s)
 {
     int i;
     s->mode = SEQ_KEYS;
+    s->store_kind = 0u;
     s->hold_mode = HOLD_NOTE;
     s->chord_release_note = NOTE_NONE;
     s->held_keys_phys = 0;
@@ -232,6 +250,9 @@ SEQ_MINSIZE void seq_init(seq_t *s)
 SEQ_MINSIZE int seq_has_notes(const seq_t *s)
 {
     int i, j;
+    if (s->mode == SEQ_TAPE)
+        return (s->store_kind == 1u && s->tape.n_ev > 0u) ? 1 : 0;
+    if (s->store_kind != 0u) return 0;
     for (i = 0; i < s->length; i++) {
         for (j = 0; j < STEP_NOTES; j++)
             if (s->steps[i].notes[j] != NOTE_NONE) return 1;
@@ -249,8 +270,16 @@ uint8_t seq_target_step(const seq_t *s)
 SEQ_MINSIZE void seq_set_mode(seq_t *s, uint8_t mode)
 {
     s->mode = mode % N_SEQMODE;
-    if (s->mode != SEQ_STEP) {
+    if (s->mode == SEQ_TAPE && s->store_kind != 1u) {
+        tape_init_storage(s);
+    } else if (s->mode == SEQ_STEP && s->store_kind != 0u) {
+        seq_clear_pattern(s);
+    }
+    if (s->mode == SEQ_KEYS) {
         s->recording = 0;
+        s->edit_pinned = 0;
+        seq_clear_active_locks(s);
+    } else if (s->mode == SEQ_TAPE) {
         s->edit_pinned = 0;
         seq_clear_active_locks(s);
     }
@@ -487,8 +516,411 @@ static SEQ_MINSIZE void seq_live_hold_event(seq_t *s, arp_t *a, voice_t v[POLY],
     }
 }
 
+/* ================================================================ TAPE ENGINE === */
+static SEQ_MINSIZE int tape_in_arc(uint16_t p, uint16_t prev, uint16_t cur)
+{
+    if (cur >= prev) return (p > prev && p <= cur);
+    return (p > prev || p <= cur);
+}
+
+static SEQ_MINSIZE void tape_ev_delete_at(tape_state_t *tp, uint16_t idx)
+{
+    uint16_t i;
+    if (idx >= tp->n_ev) return;
+    for (i = idx + 1u; i < tp->n_ev; i++) tp->ev[i - 1u] = tp->ev[i];
+    tp->n_ev--;
+}
+
+/* Find the matching TAPE_EV_NOTE_OFF recorded after on_idx for the same pitch, or -1 if unclosed. */
+static SEQ_MINSIZE int tape_find_matching_off(const tape_state_t *tp, uint16_t on_idx)
+{
+    uint16_t i;
+    uint8_t note;
+    if (on_idx >= tp->n_ev || tp->ev[on_idx].type != TAPE_EV_NOTE_ON) return -1;
+    note = tp->ev[on_idx].a;
+    for (i = (uint16_t)(on_idx + 1u); i < tp->n_ev; i++) {
+        if (tp->ev[i].a != note) continue;
+        if (tp->ev[i].type == TAPE_EV_NOTE_OFF) return (int)i;
+        if (tp->ev[i].type == TAPE_EV_NOTE_ON) return -1;
+    }
+    return -1;
+}
+
+/* True if the recorded note starting at on_idx spans playhead phase pos (handles loop wraparound). */
+static SEQ_MINSIZE int tape_note_covers_pos(const tape_state_t *tp, uint16_t on_idx, uint16_t pos)
+{
+    int off_idx;
+    uint16_t on_p, off_p;
+    if (on_idx >= tp->n_ev || tp->ev[on_idx].type != TAPE_EV_NOTE_ON) return 0;
+    on_p = tp->ev[on_idx].pos;
+    off_idx = tape_find_matching_off(tp, on_idx);
+    if (off_idx < 0) return 1; /* still held / unclosed */
+    off_p = tp->ev[off_idx].pos;
+    if (on_p == off_p) return (pos == on_p);
+    return (uint16_t)(pos - on_p) < (uint16_t)(off_p - on_p);
+}
+
+/* Delete a recorded note (its NOTE_ON and paired NOTE_OFF) and stop it if currently sounding. */
+static SEQ_MINSIZE void tape_delete_note_instance(seq_t *s, arp_t *a, voice_t v[POLY], uint16_t on_idx)
+{
+    tape_state_t *tp = &s->tape;
+    int off_idx;
+    int8_t note;
+    if (on_idx >= tp->n_ev || tp->ev[on_idx].type != TAPE_EV_NOTE_ON) return;
+    note = (int8_t)tp->ev[on_idx].a;
+    off_idx = tape_find_matching_off(tp, on_idx);
+    if (off_idx >= 0) tape_ev_delete_at(tp, (uint16_t)off_idx);
+    tape_ev_delete_at(tp, on_idx);
+    if (playing_has(s, note)) {
+        playing_remove(s, note);
+        if (!phys_has(s, note) && a && v) {
+            if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
+            else voice_note_off(v, note);
+        }
+    }
+}
+
+/* Enforce at most max_notes overlapping recorded notes at phase pos by erasing the oldest ones first.
+ * If protect_idx >= 0, never erase that note index (used to keep the newly recorded note). */
+static SEQ_MINSIZE void tape_enforce_poly_at(seq_t *s, arp_t *a, voice_t v[POLY],
+                                             uint16_t pos, uint8_t max_notes, int protect_on_idx)
+{
+    tape_state_t *tp = &s->tape;
+    for (;;) {
+        uint16_t i;
+        uint8_t cnt = 0u;
+        int oldest = -1;
+        for (i = 0u; i < tp->n_ev; i++) {
+            if (tp->ev[i].type != TAPE_EV_NOTE_ON) continue;
+            if (!tape_note_covers_pos(tp, i, pos)) continue;
+            cnt++;
+            if (oldest < 0 && (int)i != protect_on_idx) oldest = (int)i;
+        }
+        if (cnt <= max_notes || oldest < 0) break;
+        /* Deleting an earlier index shifts protect_on_idx left by 1 or 2. */
+        {
+            int off_idx = tape_find_matching_off(tp, (uint16_t)oldest);
+            int shift = 0;
+            if (protect_on_idx >= 0) {
+                if (oldest < protect_on_idx) shift++;
+                if (off_idx >= 0 && off_idx < protect_on_idx) shift++;
+            }
+            tape_delete_note_instance(s, a, v, (uint16_t)oldest);
+            if (protect_on_idx >= 0) protect_on_idx -= shift;
+        }
+    }
+}
+
+/* Keep s->playing[] in FIFO order capped to TAPE_MAX_POLY (8) simultaneous notes. */
+static SEQ_MINSIZE void tape_playing_add_cap(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note)
+{
+    int i, n = 0;
+    /* Remove if already present so it moves to newest slot */
+    for (i = 0; i < STEP_NOTES; i++) {
+        if (s->playing[i] != NOTE_NONE && s->playing[i] != note)
+            s->playing[n++] = s->playing[i];
+    }
+    while (n >= (int)TAPE_MAX_POLY) {
+        int8_t evict = s->playing[0];
+        for (i = 1; i < n; i++) s->playing[i - 1] = s->playing[i];
+        n--;
+        if (!phys_has(s, evict) && a && v) {
+            if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, evict);
+            else voice_note_off(v, evict);
+        }
+    }
+    s->playing[n++] = note;
+    for (i = n; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
+}
+
+static SEQ_MINSIZE void tape_ev_append(seq_t *s, uint16_t pos, uint8_t type, uint8_t a, uint8_t b)
+{
+    tape_state_t *tp = &s->tape;
+    uint16_t i;
+    if (s->store_kind != 1u) return;
+    if (type == TAPE_EV_PARAM) {
+        /* Thin consecutive moves of the same dest within ~0.6% of loop to keep sweeps silky & compact */
+        if (tp->last_rec_dest == a && (uint16_t)(pos - tp->last_rec_pos) < 384u) {
+            for (i = tp->n_ev; i > 0u; i--) {
+                tape_ev_t *e = &tp->ev[i - 1u];
+                if (e->type == TAPE_EV_PARAM && e->a == a && (uint16_t)(pos - e->pos) < 384u) {
+                    e->pos = pos;
+                    e->b = b;
+                    e->flags = 16u;
+                    tp->last_rec_pos = pos;
+                    return;
+                }
+            }
+        }
+        tp->last_rec_dest = a;
+        tp->last_rec_pos = pos;
+    }
+    if (tp->n_ev >= TAPE_MAX_EV) {
+        /* If recording notes when full, evict oldest param first; otherwise evict oldest full note pair */
+        int evict_param = -1;
+        if (type != TAPE_EV_PARAM) {
+            for (i = 0u; i < tp->n_ev; i++) {
+                if (tp->ev[i].type == TAPE_EV_PARAM) { evict_param = (int)i; break; }
+            }
+        }
+        if (evict_param >= 0) {
+            tape_ev_delete_at(tp, (uint16_t)evict_param);
+        } else if (tp->n_ev > 0u && tp->ev[0].type == TAPE_EV_NOTE_ON) {
+            int off_idx = tape_find_matching_off(tp, 0u);
+            if (off_idx >= 0) tape_ev_delete_at(tp, (uint16_t)off_idx);
+            tape_ev_delete_at(tp, 0u);
+        } else {
+            tape_ev_delete_at(tp, 0u);
+        }
+    }
+    {
+        tape_ev_t *e = &tp->ev[tp->n_ev++];
+        e->pos = pos;
+        e->type = type;
+        e->a = a;
+        e->b = b;
+        e->flags = 16u;
+    }
+}
+
+static SEQ_MINSIZE void tape_recompute_param_presence(seq_t *s, uint8_t dest)
+{
+    uint16_t i;
+    if (dest >= N_LFODEST) return;
+    for (i = 0u; i < s->tape.n_ev; i++)
+        if (s->tape.ev[i].type == TAPE_EV_PARAM && s->tape.ev[i].a == dest) return;
+    if (s->tape.param_val[dest] != 0xFFu) {
+        s->tape.param_val[dest] = 0xFFu;
+        s->tape.param_dirty = 1u;
+        s->step_fired = 1u;
+    }
+}
+
+static SEQ_MINSIZE void tape_erase_window(seq_t *s, arp_t *a, voice_t v[POLY],
+                                          uint16_t lo, uint16_t hi, int do_notes, int do_params)
+{
+    tape_state_t *tp = &s->tape;
+    uint16_t i = 0u;
+    if (s->store_kind != 1u) return;
+    while (i < tp->n_ev) {
+        tape_ev_t *e = &tp->ev[i];
+        if (do_notes && e->type == TAPE_EV_NOTE_ON) {
+            int hit = tape_in_arc(e->pos, lo, hi) || tape_note_covers_pos(tp, i, hi);
+            if (!hit) {
+                int oi = tape_find_matching_off(tp, i);
+                if (oi >= 0 && tape_in_arc(tp->ev[oi].pos, lo, hi)) hit = 1;
+            }
+            if (hit) {
+                tape_delete_note_instance(s, a, v, i);
+                continue;
+            }
+        }
+        if (do_notes && e->type == TAPE_EV_NOTE_OFF && tape_in_arc(e->pos, lo, hi)) {
+            int8_t note = (int8_t)e->a;
+            tape_ev_delete_at(tp, i);
+            if (playing_has(s, note)) {
+                playing_remove(s, note);
+                if (!phys_has(s, note) && a && v) {
+                    if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
+                    else voice_note_off(v, note);
+                }
+            }
+            continue;
+        }
+        if (do_params && e->type == TAPE_EV_PARAM && tape_in_arc(e->pos, lo, hi)) {
+            uint8_t ea = e->a;
+            tape_ev_delete_at(tp, i);
+            tape_recompute_param_presence(s, ea);
+            continue;
+        }
+        i++;
+    }
+}
+
+SEQ_MINSIZE void tape_set_length(seq_t *s, uint8_t len_16)
+{
+    if (s->store_kind != 1u) return;
+    if (len_16 < TAPE_MIN_LEN) len_16 = TAPE_MIN_LEN;
+    if (len_16 > TAPE_MAX_LEN) len_16 = TAPE_MAX_LEN;
+    s->tape.len_16 = len_16;
+}
+
+SEQ_MINSIZE void tape_record_param(seq_t *s, uint8_t dest, uint8_t val)
+{
+    if (s->mode != SEQ_TAPE || s->store_kind != 1u || !s->running || !s->recording) return;
+    if (dest == LFODEST_NONE || dest >= N_LFODEST || dest == LFODEST_SEQ_LEN || dest == LFODEST_SEQ_RATE) return;
+    if (val > PLOCK_VAL_MAX) val = (uint8_t)PLOCK_VAL_MAX;
+    tape_ev_append(s, s->tape.pos_u16, TAPE_EV_PARAM, dest, val);
+    s->tape.param_val[dest] = val;
+    s->tape.param_dirty = 1u;
+    s->step_fired = 1u;
+}
+
+SEQ_MINSIZE void tape_erase_notes(seq_t *s, arp_t *a, voice_t v[POLY])
+{
+    tape_state_t *tp = &s->tape;
+    if (s->store_kind != 1u) return;
+    if (s->running) {
+        tp->erase_n_ticks = 14u;
+        tape_erase_window(s, a, v, (uint16_t)(tp->pos_u16 - 512u), (uint16_t)(tp->pos_u16 + 512u), 1, 0);
+    } else {
+        uint16_t i = 0u, dst = 0u;
+        for (i = 0u; i < tp->n_ev; i++) {
+            if (tp->ev[i].type == TAPE_EV_PARAM) tp->ev[dst++] = tp->ev[i];
+        }
+        tp->n_ev = dst;
+    }
+}
+
+SEQ_MINSIZE void tape_erase_params(seq_t *s)
+{
+    tape_state_t *tp = &s->tape;
+    int k;
+    if (s->store_kind != 1u) return;
+    if (s->running) {
+        tp->erase_p_ticks = 14u;
+        tape_erase_window(s, 0, 0, (uint16_t)(tp->pos_u16 - 512u), (uint16_t)(tp->pos_u16 + 512u), 0, 1);
+    } else {
+        uint16_t i = 0u, dst = 0u;
+        for (i = 0u; i < tp->n_ev; i++) {
+            if (tp->ev[i].type != TAPE_EV_PARAM) tp->ev[dst++] = tp->ev[i];
+        }
+        tp->n_ev = dst;
+        for (k = 0; k < N_LFODEST; k++) tp->param_val[k] = 0xFFu;
+        tp->param_dirty = 1u;
+        s->step_fired = 1u;
+    }
+}
+
+SEQ_MINSIZE void tape_erase_all(seq_t *s, arp_t *a, voice_t v[POLY])
+{
+    tape_erase_notes(s, a, v);
+    tape_erase_params(s);
+}
+
+SEQ_MINSIZE void tape_ui_tick(seq_t *s)
+{
+    uint16_t i;
+    if (s->mode != SEQ_TAPE || s->store_kind != 1u) return;
+    if (s->tape.erase_n_ticks > 0u) s->tape.erase_n_ticks--;
+    if (s->tape.erase_p_ticks > 0u) s->tape.erase_p_ticks--;
+    for (i = 0u; i < s->tape.n_ev; i++)
+        if (s->tape.ev[i].flags > 0u) s->tape.ev[i].flags--;
+}
+
+SEQ_MINSIZE int tape_has_active_params(const seq_t *s)
+{
+    int k;
+    if (s->mode != SEQ_TAPE || s->store_kind != 1u) return 0;
+    for (k = 1; k < N_LFODEST; k++)
+        if (s->tape.param_val[k] <= PLOCK_VAL_MAX) return 1;
+    return 0;
+}
+
+SEQ_MINSIZE void tape_count_events(const seq_t *s, int *out_notes, int *out_params)
+{
+    int nn = 0, np = 0;
+    uint16_t i;
+    if (s->store_kind == 1u) {
+        for (i = 0u; i < s->tape.n_ev; i++) {
+            if (s->tape.ev[i].type == TAPE_EV_NOTE_ON) nn++;
+            else if (s->tape.ev[i].type == TAPE_EV_PARAM) np++;
+        }
+    }
+    if (out_notes) *out_notes = nn;
+    if (out_params) *out_params = np;
+}
+
+static SEQ_MINSIZE void tape_live_note(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
+{
+    if (on) {
+        phys_add(s, note);
+        if (a->mode != ARP_DISABLED) arp_held_add(a, note);
+        else voice_note_on(v, note, 1.0f, now_ms);
+        if (s->running && s->recording && s->store_kind == 1u) {
+            tape_state_t *tp = &s->tape;
+            uint16_t pos = tp->pos_u16;
+            uint16_t i = 0u;
+            /* Replace any older recorded instance of the exact same pitch overlapping pos */
+            while (i < tp->n_ev) {
+                if (tp->ev[i].type == TAPE_EV_NOTE_ON && tp->ev[i].a == (uint8_t)note &&
+                    tape_note_covers_pos(tp, i, pos)) {
+                    tape_delete_note_instance(s, a, v, i);
+                    continue;
+                }
+                i++;
+            }
+            /* Cap overlapping polyphony at TAPE_MAX_POLY (8): erase oldest overlapping notes */
+            tape_enforce_poly_at(s, a, v, pos, (uint8_t)(TAPE_MAX_POLY - 1u), -1);
+            tape_ev_append(s, pos, TAPE_EV_NOTE_ON, (uint8_t)note, 127u);
+        }
+    } else {
+        phys_remove(s, note);
+        if (s->running && s->recording && s->store_kind == 1u) {
+            tape_state_t *tp = &s->tape;
+            uint16_t pos = tp->pos_u16;
+            int on_idx = -1;
+            uint16_t i;
+            for (i = tp->n_ev; i > 0u; i--) {
+                if (tp->ev[i - 1u].a != (uint8_t)note) continue;
+                if (tp->ev[i - 1u].type == TAPE_EV_NOTE_ON) { on_idx = (int)(i - 1u); break; }
+                if (tp->ev[i - 1u].type == TAPE_EV_NOTE_OFF) break;
+            }
+            if (on_idx >= 0) {
+                uint16_t on_p = tp->ev[on_idx].pos;
+                tape_ev_append(s, pos, TAPE_EV_NOTE_OFF, (uint8_t)note, 0u);
+                /* Re-locate on_idx in case tape_ev_append evicted from front */
+                on_idx = -1;
+                for (i = tp->n_ev; i > 0u; i--) {
+                    if (tp->ev[i - 1u].type == TAPE_EV_NOTE_ON && tp->ev[i - 1u].a == (uint8_t)note &&
+                        tp->ev[i - 1u].pos == on_p) {
+                        on_idx = (int)(i - 1u);
+                        break;
+                    }
+                }
+                /* If this sustained note overlapped existing chords, enforce <= 8 at every onset inside its span */
+                if (on_idx >= 0 && pos != on_p) {
+                    uint16_t span = (uint16_t)(pos - on_p);
+                    i = 0u;
+                    while (i < tp->n_ev) {
+                        if (tp->ev[i].type == TAPE_EV_NOTE_ON && (int)i != on_idx &&
+                            (uint16_t)(tp->ev[i].pos - on_p) < span) {
+                            uint16_t check_pos = tp->ev[i].pos;
+                            uint16_t before = tp->n_ev;
+                            tape_enforce_poly_at(s, a, v, check_pos, (uint8_t)TAPE_MAX_POLY, on_idx);
+                            if (tp->n_ev != before) {
+                                /* Refresh on_idx & restart scan cleanly */
+                                on_idx = -1;
+                                for (uint16_t k = tp->n_ev; k > 0u; k--) {
+                                    if (tp->ev[k - 1u].type == TAPE_EV_NOTE_ON &&
+                                        tp->ev[k - 1u].a == (uint8_t)note &&
+                                        tp->ev[k - 1u].pos == on_p) {
+                                        on_idx = (int)(k - 1u);
+                                        break;
+                                    }
+                                }
+                                i = 0u;
+                                continue;
+                            }
+                        }
+                        i++;
+                    }
+                }
+            }
+        }
+        if (!playing_has(s, note)) {
+            if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
+            else voice_note_off(v, note);
+        }
+    }
+}
+
 SEQ_MINSIZE void seq_midi_note(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
 {
+    if (s->mode == SEQ_TAPE) {
+        tape_live_note(s, a, v, note, on, now_ms);
+        return;
+    }
     uint8_t eff_hold = (s->mode == SEQ_STEP) ? HOLD_NOTE : s->hold_mode;
     seq_live_hold_event(s, a, v, note, on, eff_hold, now_ms);
 }
@@ -500,6 +932,10 @@ SEQ_MINSIZE void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note,
 
     if (s->mode == SEQ_KEYS) {
         seq_live_hold_event(s, a, v, note, on, s->hold_mode, now_ms);
+        return;
+    }
+    if (s->mode == SEQ_TAPE) {
+        tape_live_note(s, a, v, note, on, now_ms);
         return;
     }
 
@@ -572,10 +1008,23 @@ SEQ_MINSIZE void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note,
 
 SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 {
+    int k;
     s->running = on ? 1 : 0;
     s->edit_pinned = 0;
     s->step_fired = 0u;
     seq_clear_active_locks(s);
+    if (s->mode == SEQ_TAPE && s->store_kind == 1u) {
+        for (k = 0; k < N_LFODEST; k++) s->tape.param_val[k] = 0xFFu;
+        s->tape.param_dirty = 1u;
+        s->tape.erase_n_ticks = 0u;
+        s->tape.erase_p_ticks = 0u;
+        s->tape.last_rec_dest = LFODEST_NONE;
+        s->clock_phase = 0.0f;
+        s->tape.pos_u16 = 0u;
+        s->tape.prev_u16 = on ? 65535u : 0u;
+        if (!on) playing_off(s, a, v, 0);
+        return;
+    }
     if (on) {
         /* the first sample's tick lands on step 1 at once (it used to wait a whole step, then start on step 2) */
         s->playhead = (uint8_t)(s->length - 1);
@@ -608,7 +1057,53 @@ static const float SEQ_RATE_INV_S[N_SEQRATE] = {
 SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
 {
     int rate_i, pv;
-    if (s->mode != SEQ_STEP || !s->running)
+    if (!s->running) return;
+
+    if (s->mode == SEQ_TAPE) {
+        tape_state_t *tp = &s->tape;
+        uint16_t prev, cur, i;
+        uint8_t len16;
+        if (s->store_kind != 1u) return;
+        len16 = tp->len_16 >= TAPE_MIN_LEN ? tp->len_16 : 16u;
+        s->clock_phase += (p->tempo_bpm * SEQ_RATE_INV_S[SEQRATE_16]) / (float)len16;
+        if (s->clock_phase >= 1.0f) s->clock_phase -= 1.0f;
+        cur = (uint16_t)(s->clock_phase * 65536.0f);
+        prev = tp->prev_u16;
+        tp->pos_u16 = cur;
+        if (cur == prev) return;
+        tp->prev_u16 = cur;
+
+        if (tp->erase_n_ticks > 0u || tp->erase_p_ticks > 0u) {
+            tape_erase_window(s, a, v, prev, (uint16_t)(cur + 768u),
+                              tp->erase_n_ticks > 0u, tp->erase_p_ticks > 0u);
+        }
+        for (i = 0u; i < tp->n_ev; i++) {
+            tape_ev_t *e = &tp->ev[i];
+            if (!tape_in_arc(e->pos, prev, cur)) continue;
+            if (e->type == TAPE_EV_NOTE_ON) {
+                int8_t note = (int8_t)e->a;
+                tape_playing_add_cap(s, a, v, note);
+                if (a->mode != ARP_DISABLED) arp_held_add(a, note);
+                else voice_note_on(v, note, (float)e->b * (1.0f / 127.0f), now_ms);
+                e->flags = 16u;
+            } else if (e->type == TAPE_EV_NOTE_OFF) {
+                int8_t note = (int8_t)e->a;
+                playing_remove(s, note);
+                if (!phys_has(s, note)) {
+                    if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
+                    else voice_note_off(v, note);
+                }
+            } else if (e->type == TAPE_EV_PARAM && e->a > 0u && e->a < N_LFODEST) {
+                tp->param_val[e->a] = e->b <= PLOCK_VAL_MAX ? e->b : (uint8_t)PLOCK_VAL_MAX;
+                tp->param_dirty = 1u;
+                s->step_fired = 1u;
+                e->flags = 16u;
+            }
+        }
+        return;
+    }
+
+    if (s->mode != SEQ_STEP)
         return;
 
     pv = seq_active_lock_val(s, LFODEST_SEQ_RATE);

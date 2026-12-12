@@ -4927,3 +4927,292 @@ static PV_NOINLINE void draw_tryad_viz(float couple, float drive, float ratio, f
     dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1, is_fx);
 }
 
+/* ================================================================ TAPE SEQUENCER VIZ === */
+/* Single-coil illuminated parchment scroll (S5) + Gregorian chant neumes with horizontal
+ * gate-length lines behind notes + S1 vertical stylus read head. Pure-black solid-occlusion
+ * wireframe only (no fills, no textures, no horizontal staff lines). */
+static PV_NOINLINE void tape_viz_roller(int32_t cx, int32_t yT, int32_t yB, float rad, float spin)
+{
+    int32_t rx = pv_irnd(rad);
+    int32_t ry = pv_irnd(rad * 0.42f);
+    int i, k;
+    int16_t capx[18], capy[18];
+    if (ry < 3) ry = 3;
+
+    /* Carved wooden finials extending above & below the parchment cylinder */
+    for (k = -1; k <= 1; k += 2) {
+        int32_t yb = (k < 0) ? (yT - ry + 1) : (yB + ry - 1);
+        int32_t y1 = yb + k * 4, y2 = yb + k * 7, y3 = yb + k * 10, y4 = yb + k * 13;
+        int16_t fx[7] = { (int16_t)(cx - 3), (int16_t)(cx - 5), (int16_t)(cx - 4), (int16_t)cx,
+                          (int16_t)(cx + 4), (int16_t)(cx + 5), (int16_t)(cx + 3) };
+        int16_t fy[7] = { (int16_t)y1, (int16_t)y2, (int16_t)y3, (int16_t)y4,
+                          (int16_t)y3, (int16_t)y2, (int16_t)y1 };
+        pv_line(cx - 3, yb, cx - 3, y1, PV_YD);
+        pv_line(cx + 3, yb, cx + 3, y1, PV_YD);
+        pv_poly(fx, fy, 7, PV_Y, 0);
+        pv_line(cx - 4, y2, cx + 4, y2, PV_YD);
+        pv_line(cx, y1, cx, y3, PV_YF);
+    }
+
+    /* Solid-black occlusion for the rolled parchment body */
+    pv_rect(cx - rx, yT, rx * 2, yB - yT, PV_BG);
+    pv_line(cx - rx, yT, cx - rx, yB, PV_Y);
+    pv_line(cx + rx, yT, cx + rx, yB, PV_Y);
+
+    /* Rotating vertical relief ribs around the parchment cylinder */
+    for (k = 0; k < 3; k++) {
+        float u = pv_frac(spin * 2.0f + (float)k * (1.0f / 3.0f));
+        float a = u * FM_PI;
+        int32_t ox = pv_irnd(pv_cos(a) * (rad - 2.0f));
+        uint16_t col = (pv_sin(a) > 0.65f) ? PV_YD : PV_YF;
+        pv_line(cx + ox, yT + ry / 2, cx + ox, yB - ry / 3, col);
+    }
+    /* Parchment lip crease where sheet unfurls rightward */
+    pv_line(cx + rx - 1, yT + 2, cx + rx - 1, yB - 2, PV_YD);
+
+    /* Bottom elliptical arc (front half) + inner coil lip */
+    {
+        float px0 = (float)cx + rad, py0 = (float)yB;
+        for (i = 1; i <= 14; i++) {
+            float a = (float)i * (FM_PI / 14.0f);
+            float px1 = (float)cx + pv_cos(a) * rad;
+            float py1 = (float)yB + pv_sin(a) * (float)ry;
+            pv_linef(px0, py0, px1, py1, PV_Y);
+            px0 = px1; py0 = py1;
+        }
+        px0 = (float)cx + pv_cos(FM_PI * 0.14f) * rad * 0.62f;
+        py0 = (float)yB + pv_sin(FM_PI * 0.14f) * (float)ry * 0.62f;
+        for (i = 3; i <= 12; i++) {
+            float a = (float)i * (FM_PI / 14.0f);
+            float px1 = (float)cx + pv_cos(a) * rad * 0.62f;
+            float py1 = (float)yB + pv_sin(a) * (float)ry * 0.62f;
+            pv_linef(px0, py0, px1, py1, PV_YD);
+            px0 = px1; py0 = py1;
+        }
+    }
+
+    /* Top elliptical spiral end-cap (solid-black occlude + coiled parchment turns) */
+    for (i = 0; i < 16; i++) {
+        float a = (float)i * (FM_TWO_PI / 16.0f);
+        capx[i] = (int16_t)pv_irnd((float)cx + pv_cos(a) * rad);
+        capy[i] = (int16_t)pv_irnd((float)yT + pv_sin(a) * (float)ry);
+    }
+    pv_fill_poly(capx, capy, 16, PV_BG, PV_Y);
+    {
+        float spin_ang = spin * FM_TWO_PI;
+        float px0 = (float)cx + pv_cos(spin_ang) * rad * 0.22f;
+        float py0 = (float)yT + pv_sin(spin_ang) * (float)ry * 0.22f;
+        for (i = 1; i <= 34; i++) {
+            float t = (float)i * (1.0f / 34.0f);
+            float a = spin_ang + t * 2.4f * FM_TWO_PI;
+            float rr = 0.22f + 0.78f * t;
+            float px1 = (float)cx + pv_cos(a) * rad * rr;
+            float py1 = (float)yT + pv_sin(a) * (float)ry * rr;
+            pv_linef(px0, py0, px1, py1, t > 0.62f ? PV_Y : PV_YD);
+            px0 = px1; py0 = py1;
+        }
+    }
+}
+
+static PV_NOINLINE void tape_viz_neume(int32_t x, int32_t y, int active, int in_erase)
+{
+    uint16_t col = in_erase ? PV_YF : (active ? PV_W_C : PV_Y);
+    uint16_t rel = in_erase ? PV_YF : (active ? PV_G : PV_YD);
+
+    /* Solid-black occlusion behind the neume head so it sits cleanly over its gate line */
+    pv_rect(x - 2, y - 2, 5, 5, PV_BG);
+    /* Broad-nib tilted medieval Gregorian punctum (5x5 footprint) */
+    pv_line(x - 1, y - 2, x + 2, y - 1, col);
+    pv_line(x - 2, y - 1, x + 1, y,     col);
+    pv_line(x - 1, y,     x + 2, y + 1, col);
+    pv_line(x - 2, y + 1, x + 1, y + 2, rel);
+    pv_pset(x + 2, y - 2, rel);
+
+    /* Sounding open wireframe diamond halo */
+    if (active && !in_erase) {
+        int16_t hx[4] = { (int16_t)x, (int16_t)(x + 5), (int16_t)x, (int16_t)(x - 5) };
+        int16_t hy[4] = { (int16_t)(y - 5), (int16_t)y, (int16_t)(y + 5), (int16_t)y };
+        pv_poly(hx, hy, 4, PV_G, 1);
+    }
+}
+
+static PV_NOINLINE void tape_viz_rubric(int32_t x, int32_t y, int active, int in_erase)
+{
+    uint16_t col = in_erase ? PV_YF : (active ? PV_G : PV_YD);
+    pv_pset(x, y - 2, col);
+    pv_pset(x - 1, y - 1, col); pv_pset(x + 1, y - 1, col);
+    pv_pset(x - 2, y, col);     pv_pset(x + 2, y, col);
+    pv_pset(x - 1, y + 1, col); pv_pset(x + 1, y + 1, col);
+    pv_pset(x, y + 2, col);
+    if (active && !in_erase) pv_pset(x, y, PV_W_C);
+}
+
+static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
+{
+    const tape_state_t *tp = &s->tape;
+    const int32_t xCoil = 24, yT = 22, yB = 132;
+    const int32_t xStart = 35, xEnd = 224;
+    const int32_t xN0 = 41, xN1 = 216;
+    const int32_t yNTop = 34, yNBot = 112;
+    const float phase = s->clock_phase;
+    int32_t hx = xN0 + pv_irnd((float)(xN1 - xN0) * phase);
+    int32_t i, beats, min_n = 48, max_n = 84;
+    int16_t topX[26], topY[26], topRY[26], botY[26], botRY[26];
+    int16_t rEX[13], rEY[13], rCX[13], rCY[13];
+
+    /* 1. Unfurled parchment top & bottom wavy deckle edges + softer ochre relief (ZERO staff lines!) */
+    for (i = 0; i <= 25; i++) {
+        float u = (float)i * (1.0f / 25.0f);
+        float curl = (u > 0.88f) ? ((u - 0.88f) * (u - 0.88f) * (1.0f / 0.0144f) * 5.0f) : 0.0f;
+        float wT = pv_sin(u * FM_PI * 2.4f + 0.5f) * 2.3f - curl * 0.6f;
+        float wB = pv_sin(u * FM_PI * 2.1f + 2.2f) * 2.3f - curl * 0.6f;
+        topX[i]  = (int16_t)pv_irnd((float)xStart + (float)(xEnd - xStart) * u);
+        topY[i]  = (int16_t)pv_irnd((float)yT + wT);
+        topRY[i] = (int16_t)(topY[i] + 3);
+        botY[i]  = (int16_t)pv_irnd((float)yB + wB);
+        botRY[i] = (int16_t)(botY[i] - 3);
+    }
+    pv_poly(topX, topY,  26, PV_Y,  0);
+    pv_poly(topX, topRY, 26, PV_YF, 0);
+    pv_poly(topX, botY,  26, PV_Y,  0);
+    pv_poly(topX, botRY, 26, PV_YF, 0);
+
+    /* Deckled, gently curled right parchment tail edge + back-curl relief */
+    for (i = 0; i <= 12; i++) {
+        float v = (float)i * (1.0f / 12.0f);
+        float y = (float)topY[25] + v * (float)(botY[25] - topY[25]);
+        float dx = pv_sin(v * FM_PI * 3.5f) * 2.6f + pv_sin(v * FM_PI) * 2.8f;
+        rEX[i] = (int16_t)pv_irnd((float)xEnd + dx);
+        rEY[i] = (int16_t)pv_irnd(y);
+        rCX[i] = (int16_t)(rEX[i] - 4);
+        rCY[i] = (int16_t)(rEY[i] + 1);
+    }
+    pv_poly(rEX, rEY, 13, PV_Y,  0);
+    pv_poly(rCX, rCY, 13, PV_YF, 0);
+
+    /* Subtle bar/beat notches strictly on outer deckle border */
+    beats = (int32_t)((tp->len_16 + 3u) / 4u);
+    if (beats < 2) beats = 2;
+    if (beats > 16) beats = 16;
+    for (i = 1; i < beats; i++) {
+        int32_t bx = xN0 + ((xN1 - xN0) * i) / beats;
+        pv_line(bx, yT - 1, bx, yT + 4, PV_YD);
+        pv_line(bx, yB - 4, bx, yB + 1, PV_YD);
+    }
+
+    /* Determine vertical pitch span of recorded notes (comfortably framed, default C3..C6) */
+    if (s->store_kind == 1u) {
+        for (i = 0; i < (int32_t)tp->n_ev; i++) {
+            if (tp->ev[i].type == TAPE_EV_NOTE_ON) {
+                int32_t n = (int32_t)tp->ev[i].a;
+                if (n < min_n) min_n = n;
+                if (n > max_n) max_n = n;
+            }
+        }
+        if (max_n - min_n < 12) { min_n -= 6; max_n += 6; }
+
+        /* Pass 1: Horizontal gate-length lines BEHIND notes (softer ochre relief, mint when sounding) */
+        for (i = 0; i < (int32_t)tp->n_ev; i++) {
+            const tape_ev_t *ev = &tp->ev[i];
+            int32_t j, x0, x1, ny;
+            uint16_t off_pos;
+            int has_off = 0, active = 0, in_erase;
+            uint16_t gcol;
+            if (ev->type != TAPE_EV_NOTE_ON) continue;
+            for (j = i + 1; j < (int32_t)tp->n_ev; j++) {
+                if (tp->ev[j].a != ev->a) continue;
+                if (tp->ev[j].type == TAPE_EV_NOTE_OFF) { off_pos = tp->ev[j].pos; has_off = 1; break; }
+                if (tp->ev[j].type == TAPE_EV_NOTE_ON) break;
+            }
+            if (!has_off) off_pos = s->running ? tp->pos_u16 : (uint16_t)(ev->pos + 1600u);
+            x0 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) >> 16);
+            x1 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)off_pos) >> 16);
+            ny = yNBot - ((int32_t)ev->a - min_n) * (yNBot - yNTop) / (max_n - min_n);
+            if (s->running) {
+                if (ev->flags > 0u) active = 1;
+                else if (off_pos != ev->pos && (uint16_t)(tp->pos_u16 - ev->pos) < (uint16_t)(off_pos - ev->pos)) active = 1;
+            }
+            in_erase = (tp->erase_n_ticks > 0u) && (x0 > hx - 9 && x0 < hx + 9);
+            gcol = in_erase ? PV_YF : (active ? PV_G : PV_YD);
+            if (x1 >= x0) {
+                if (x1 > x0 + 2) {
+                    pv_line(x0 + 2, ny, x1, ny, gcol);
+                    pv_line(x1, ny - 1, x1, ny + 1, gcol);
+                }
+            } else {
+                /* Note wraps cleanly around the loop seam */
+                pv_line(x0 + 2, ny, xN1, ny, gcol);
+                pv_line(xN0, ny, x1, ny, gcol);
+                pv_line(x1, ny - 1, x1, ny + 1, gcol);
+            }
+        }
+
+        /* Pass 2: Gregorian square/lozenge neume dots cleanly in front of gate lines */
+        for (i = 0; i < (int32_t)tp->n_ev; i++) {
+            const tape_ev_t *ev = &tp->ev[i];
+            int32_t j, x0, ny;
+            uint16_t off_pos = ev->pos;
+            int has_off = 0, active = 0, in_erase;
+            if (ev->type != TAPE_EV_NOTE_ON) continue;
+            for (j = i + 1; j < (int32_t)tp->n_ev; j++) {
+                if (tp->ev[j].a != ev->a) continue;
+                if (tp->ev[j].type == TAPE_EV_NOTE_OFF) { off_pos = tp->ev[j].pos; has_off = 1; break; }
+                if (tp->ev[j].type == TAPE_EV_NOTE_ON) break;
+            }
+            x0 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) >> 16);
+            ny = yNBot - ((int32_t)ev->a - min_n) * (yNBot - yNTop) / (max_n - min_n);
+            if (s->running) {
+                if (ev->flags > 0u) active = 1;
+                else if (has_off && off_pos != ev->pos &&
+                         (uint16_t)(tp->pos_u16 - ev->pos) < (uint16_t)(off_pos - ev->pos)) active = 1;
+            }
+            in_erase = (tp->erase_n_ticks > 0u) && (x0 > hx - 9 && x0 < hx + 9);
+            tape_viz_neume(x0, ny, active, in_erase);
+        }
+
+        /* Pass 3: Bottom-margin rubrication diamonds for recorded parameter events */
+        for (i = 0; i < (int32_t)tp->n_ev; i++) {
+            const tape_ev_t *ev = &tp->ev[i];
+            int32_t px;
+            int active, in_erase;
+            if (ev->type != TAPE_EV_PARAM) continue;
+            px = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) >> 16);
+            active = (s->running && ev->flags > 0u);
+            in_erase = (tp->erase_p_ticks > 0u) && (px > hx - 9 && px < hx + 9);
+            tape_viz_rubric(px, yB - 9, active, in_erase);
+        }
+    }
+
+    /* 2. S1 Vertical Read Head (dashed vertical line + top & bottom diamond cursor nibs) */
+    {
+        uint16_t headCol = s->recording ? CR_RED : (s->running ? PV_W_C : PV_YD);
+        uint16_t lineCol = s->recording ? CR_RED : PV_YD;
+        int16_t tdx[4] = { (int16_t)hx, (int16_t)(hx + 3), (int16_t)hx, (int16_t)(hx - 3) };
+        int16_t tdy[4] = { (int16_t)(yT + 1), (int16_t)(yT + 5), (int16_t)(yT + 9), (int16_t)(yT + 5) };
+        int16_t bdx[4] = { (int16_t)hx, (int16_t)(hx + 2), (int16_t)hx, (int16_t)(hx - 2) };
+        int16_t bdy[4] = { (int16_t)(yB - 1), (int16_t)(yB - 4), (int16_t)(yB - 7), (int16_t)(yB - 4) };
+        pv_dlinef((float)hx, (float)(yT + 8), (float)hx, (float)(yB - 6), lineCol);
+        pv_poly(tdx, tdy, 4, headCol, 1);
+        pv_poly(bdx, bdy, 4, headCol, 1);
+    }
+
+    /* Live erase-head brackets around playhead while ERASE N / ERASE P / CLEAR is active */
+    if (tp->erase_n_ticks > 0u || tp->erase_p_ticks > 0u) {
+        int32_t ey0 = tp->erase_n_ticks > 0u ? (yT + 10) : (yB - 14);
+        int32_t ey1 = tp->erase_p_ticks > 0u ? (yB - 4)  : (yB - 16);
+        int32_t exL = hx - 8, exR = hx + 8;
+        if (exL < xStart + 2) exL = xStart + 2;
+        if (exR > xEnd - 2)   exR = xEnd - 2;
+        pv_line(exL, ey0, exL, ey1, PV_Y);
+        pv_line(exR, ey0, exR, ey1, PV_Y);
+        pv_line(exL, ey0, exL + 3, ey0, PV_Y);
+        pv_line(exR - 3, ey0, exR, ey0, PV_Y);
+        pv_line(exL, ey1, exL + 3, ey1, PV_Y);
+        pv_line(exR - 3, ey1, exR, ey1, PV_Y);
+    }
+
+    /* 3. Heavy multi-turn 3D left parchment coil drawn last for solid occlusion */
+    tape_viz_roller(xCoil, yT, yB, 11.5f, phase * 4.5f);
+}
+
+

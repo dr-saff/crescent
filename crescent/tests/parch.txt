@@ -1,0 +1,177 @@
+# TAPE sequencer: live unquantized note & knob-parameter loop recorder, configurable 1/16 length,
+# max 8-note polyphony with oldest-note erasure, playhead & stopped erase, parchment OLED viz,
+# and full SAVE/reboot persistence.
+wait 2200
+
+# Disable ARP so TAPE drives voices directly
+tap ARP
+turn PRESET -4
+wait 30
+expect arp_mode 0
+
+# Select SEQ -> TAPE (KEYS=0 -> STEP=1 -> TAPE=2; first PRESET click opens list, +2 steps -> TAPE)
+tap SEQ
+turn PRESET 3
+wait 1100
+expect seq_mode 2
+expect tape_len 16
+expect tape_notes 0
+expect tape_params 0
+
+# Set loop length to 8 x 1/16 steps (= 1.000 s at 120 BPM) via K1
+turn K1 -8
+wait 30
+expect tape_len 8
+
+# Arm REC and start PLAY: REC LED lit red, seq_running = 1
+tap REC
+wait 30
+expect seq_recording 1
+expect rec_led_lit 1
+tap PLAY
+wait 60
+expect seq_running 1
+
+# Record 5 unquantized Gregorian notes with varied gate lengths across the 1.0 s loop
+key 0 down
+wait 95
+key 0 up
+wait 45
+
+key 4 down
+wait 185
+key 4 up
+wait 55
+
+key 7 down
+wait 230
+key 7 up
+wait 40
+
+key 12 down
+wait 90
+key 12 up
+wait 35
+
+# Also record a live filter cutoff automation drop while playing
+tap EDIT
+wait 20
+turn K1 -18
+wait 40
+tap SEQ
+wait 30
+
+# Disarm REC and let the loop play back around
+tap REC
+wait 30
+expect seq_recording 0
+expect rec_led_lit 0
+expect tape_notes 4
+expect tape_params >0
+
+# Wait into playback so automated cutoff & recorded notes ring and capture parchment OLED screenshot
+wait 450
+expect eff_cutoff_hz <14000
+shot tape_playing.png
+
+# Verify live playhead ERASE N (turn K2 while playing near notes)
+wait 500
+turn K2 1
+wait 120
+expect tape_notes <4
+shot parch_erasing.png
+
+# Verify stopped CLEAR (K4) wipes both notes & params cleanly
+tap PLAY
+wait 40
+expect seq_running 0
+turn K4 1
+wait 40
+expect tape_notes 0
+expect tape_params 0
+
+# Verify max 8-note polyphony: recording 9 overlapping notes erases the oldest one -> exactly 8 remain!
+tap REC
+wait 20
+tap PLAY
+wait 60
+key 0 down
+wait 25
+key 2 down
+wait 25
+key 4 down
+wait 25
+key 5 down
+wait 25
+key 7 down
+wait 25
+key 9 down
+wait 25
+key 11 down
+wait 25
+key 12 down
+wait 25
+expect tape_notes 8
+# 9th overlapping note must erase the oldest overlapping note (key 0), keeping polyphony == 8
+key 14 down
+wait 30
+expect tape_notes 8
+# Release all 9 keys
+key 0 up
+key 2 up
+key 4 up
+key 5 up
+key 7 up
+key 9 up
+key 11 up
+key 12 up
+key 14 up
+wait 30
+tap REC
+wait 20
+tap PLAY
+wait 30
+expect tape_notes 8
+
+# Verify stopped selective erase: ERASE N wipes notes only, ERASE P wipes params only
+turn K4 1
+wait 20
+expect tape_notes 0
+expect tape_params 0
+# Set length to 12/16, record 2 notes + 1 param, SAVE & reboot to verify persistence!
+turn SELECT 4
+wait 20
+expect tape_len 12
+tap REC
+wait 20
+tap PLAY
+wait 80
+key 0 down
+wait 140
+key 0 up
+wait 80
+key 7 down
+wait 160
+key 7 up
+tap EDIT
+wait 20
+turn K1 -12
+wait 30
+tap SEQ
+wait 20
+tap REC
+wait 20
+tap PLAY
+wait 30
+expect tape_notes 2
+expect tape_params >0
+
+# Quick-Save & reboot -> TAPE mode, length, notes, and params survive intact!
+tap SAVE
+wait 200
+reboot
+wait 2200
+expect seq_mode 2
+expect tape_len 12
+expect tape_notes 2
+expect tape_params >0

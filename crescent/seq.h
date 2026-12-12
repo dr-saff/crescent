@@ -42,7 +42,18 @@ void seq_latch_step_locks(seq_t *s, uint8_t step_idx);
 void seq_clear_active_locks(seq_t *s);
 int seq_active_lock_val(const seq_t *s, uint8_t dest);
 
-/* Advances the STEP playhead by one sample (a no-op unless running). Call once per sample, every sample. */
+/* TAPE: live unquantized loop recorder helpers (mode == SEQ_TAPE). */
+void tape_init_storage(seq_t *s);
+void tape_set_length(seq_t *s, uint8_t len_16);
+void tape_record_param(seq_t *s, uint8_t dest, uint8_t val);
+void tape_erase_notes(seq_t *s, arp_t *a, voice_t v[POLY]);
+void tape_erase_params(seq_t *s);
+void tape_erase_all(seq_t *s, arp_t *a, voice_t v[POLY]);
+void tape_ui_tick(seq_t *s);
+int  tape_has_active_params(const seq_t *s);
+void tape_count_events(const seq_t *s, int *out_notes, int *out_params);
+
+/* Advances the STEP or TAPE playhead by one sample (a no-op unless running). Call once per sample, every sample. */
 extern const float SEQ_RATE_QN[N_SEQRATE];
 extern const char *const SEQ_RATE_NAMES[N_SEQRATE];
 int step_first(const step_t *st);

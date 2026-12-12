@@ -210,8 +210,17 @@ static const float TRYAD_F_KNOTS[5][3] = {
     { 0.98f, 0.94f, 1.00f }  /* All 3 screaming glassy HP Larsen */
 };
 
-static __attribute__((noinline)) void tryad_render_core(tryad_t *t, const float *in_l, const float *in_r,
-                                                        float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
+#if defined(OSC_DRYAD_EXTERN) && !defined(OSC_DRYAD_IMPL)
+void tryad_render_core(tryad_t *t, const float *in_l, const float *in_r,
+                       float *out_l, float *out_r, uint32_t n, float sr, int is_fx);
+#else
+#ifdef OSC_DRYAD_IMPL
+__attribute__((noinline))
+#else
+static __attribute__((noinline))
+#endif
+void tryad_render_core(tryad_t *t, const float *in_l, const float *in_r,
+                       float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
 {
     static const float SAG_STAG[3] = { 1.00f, 1.24f, 0.80f };
     float inv_sr = sr > 1.0f ? (1.0f / sr) : (1.0f / 44100.0f);
@@ -541,6 +550,7 @@ static __attribute__((noinline)) void tryad_render_core(tryad_t *t, const float 
         off += blk;
     }
 }
+#endif
 
 static inline void tryad_render_osc(tryad_t *t, float *out, uint32_t n, float sr)
 {
