@@ -209,25 +209,31 @@ V_MINSIZE void voice_rains_preview(float k0, float k1, float k2, float k3,
     }
 }
 
-V_MINSIZE uint32_t voice_rains_telemetry(const voice_t v[POLY], float *out_u, float *out_tonal, float *out_rel)
+V_MINSIZE int voice_rains_pop_events(const voice_t v[POLY], uint32_t last_seq[POLY],
+                                     voice_rains_ev_t *out, int max_out)
 {
-    uint32_t sum = 0u, best_age = 0u;
-    int i, found = 0;
-    if (storage_kind != STOR_RAINS) return 0u;
+    int i, count = 0;
+    if (storage_kind != STOR_RAINS) return 0;
     for (i = 0; i < POLY; i++) {
         if (!v[i].engine_busy) {
             const osc_rains_t *rn = (const osc_rains_t *)(const void *)v[i].plaits_storage.bytes;
-            sum += rn->strike_seq;
-            if (v[i].note >= 0 && (!found || v[i].age >= best_age)) {
-                best_age = v[i].age;
-                *out_u = rn->last_u;
-                *out_tonal = rn->last_tonal;
-                *out_rel = rn->last_rel;
-                found = 1;
+            uint32_t seq = rn->ev_seq;
+            uint32_t cur = last_seq[i];
+            if (seq == cur) continue;
+            if (seq - cur > RAINS_EV_LEN) cur = seq - RAINS_EV_LEN;
+            while (cur != seq && count < max_out) {
+                const rains_ev_t *ev = &rn->ev_ring[cur & (RAINS_EV_LEN - 1u)];
+                out[count].u = ev->u;
+                out[count].tonal = ev->tonal;
+                out[count].rel = ev->rel;
+                out[count].lead_s = ev->lead_s;
+                count++;
+                cur++;
             }
+            last_seq[i] = seq;
         }
     }
-    return sum;
+    return count;
 }
 
 V_MINSIZE void voice_set_rings_model(voice_t v[POLY], uint8_t model)

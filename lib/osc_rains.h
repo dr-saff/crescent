@@ -37,6 +37,8 @@
 
 #define RAINS_N_DROPS   6
 #define RAINS_N_BODIES  5
+#define RAINS_Q_LEN     8
+#define RAINS_EV_LEN    8
 
 typedef struct {
     uint32_t p1, dp1, dp1_tgt; /* carrier 32-bit phase, step & ICE chirp target step */
@@ -54,8 +56,25 @@ typedef struct {
     uint8_t active;
 } rains_drop_t;
 
+/* Pre-scheduled lookahead drop: visual launches from sky immediately, audio rings exactly eta_s later on impact! */
+typedef struct {
+    float eta_s;
+    float r_a, r_b, r_c, r_d;
+    float u_bias;
+    uint8_t active;
+} rains_sched_t;
+
+typedef struct {
+    float u;       /* exact target horizontal position [0..1] */
+    float tonal;   /* exact per-drop tonality [0..1] */
+    float rel;     /* exact per-drop decay [0..1] */
+    float lead_s;  /* exact seconds until audio impact (0.0f = immediate key-down surface hit) */
+} rains_ev_t;
+
 typedef struct {
     rains_drop_t drops[RAINS_N_DROPS];
+    rains_sched_t q[RAINS_Q_LEN];
+    rains_ev_t ev_ring[RAINS_EV_LEN];
     float note_f;
     float last_note_f;
     float f0_cache;            /* cached Hz for note_f (avoids fm_exp2f every 0.54 ms block!) */
@@ -63,18 +82,15 @@ typedef struct {
     float attack;              /* SELECT: 0=short crisp (8 o'clock) .. 1=long clickless swell (4 o'clock) */
     float body;                /* KA: 0..1 continuous morph (0=ICE, 0.25=METAL, 0.50=CRYSTAL, 0.75=GLASS, 1.0=WOOD) */
     uint8_t rr_idx;            /* round-robin steal cursor */
-    uint8_t burst;             /* note-on / organic doublet-cluster burst counter */
+    uint8_t burst;             /* organic doublet-cluster burst counter */
+    uint8_t immediate_hit;     /* 1 on note-on -> 0 ms audio latency first splash! */
     uint32_t rng;              /* fast xorshift32 PRNG */
     float trig_acc;            /* stochastic Poisson trigger accumulator */
     float trig_next;           /* randomized next inter-arrival threshold (breaks clock/arp regularity!) */
     float phys_t;              /* organic gust/flurry modulation clock (seconds) */
     float wood_lp;             /* WOOD dark warm low-pass mute filter state */
     float dc_x, dc_y;          /* 1-pole DC blocker */
-    /* Lock-free visual telemetry for pv_rains */
-    uint32_t strike_seq;
-    float last_u;
-    float last_tonal;
-    float last_rel;
+    volatile uint32_t ev_seq;  /* monotonic lock-free visual event cursor */
 } osc_rains_t;
 
 #if defined(__clang__) && defined(__has_attribute)
@@ -149,6 +165,7 @@ static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
         s->drops[i].atk_env = 0.0f;
         s->drops[i].active = 0u;
     }
+    for (i = 0; i < RAINS_Q_LEN; i++) s->q[i].active = 0u;
     s->note_f = 60.0f;
     s->last_note_f = -999.0f;
     s->f0_cache = 261.6256f;
@@ -157,16 +174,14 @@ static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
     s->body = 0.50f;   /* 50% = CRYSTAL */
     s->rr_idx = 0u;
     s->burst = 0u;
+    s->immediate_hit = 0u;
     s->rng = seed ? seed : 0x5241494Eu;
     s->trig_acc = 0.0f;
     s->trig_next = 0.65f;
     s->phys_t = 0.0f;
     s->wood_lp = 0.0f;
     s->dc_x = s->dc_y = 0.0f;
-    s->strike_seq = 0u;
-    s->last_u = 0.5f;
-    s->last_tonal = 0.65f;
-    s->last_rel = 0.55f;
+    s->ev_seq = 0u;
 }
 
 static RAINS_MINSIZE void osc_rains_set_params(osc_rains_t *s, float k0, float k1, float k2, float k3,
@@ -187,10 +202,14 @@ static inline void osc_rains_set_note(osc_rains_t *s, float note_f)
 
 static RAINS_MINSIZE void osc_rains_trigger(osc_rains_t *s, float note_f)
 {
+    int i;
     s->note_f = note_f;
-    /* Immediate tactile splash on note-on (1 single drop at low FLOW, 2 at higher FLOW!) */
-    s->burst = (s->k[3] < 0.25f) ? 1u : 2u;
-    s->trig_acc = s->trig_next;
+    for (i = 0; i < RAINS_Q_LEN; i++) s->q[i].active = 0u;
+    /* Immediate 0 ms tactile splash on note-on, plus pre-scheduled falling follow-up drops! */
+    s->immediate_hit = 1u;
+    s->burst = (s->k[3] < 0.25f) ? 0u : 1u;
+    s->trig_acc = 0.0f;
+    s->trig_next = 0.28f + rains_rand01(&s->rng) * 0.36f;
 }
 
 static RAINS_MINSIZE float rains_q8_lerp(uint16_t a, uint16_t b, float m)
@@ -198,21 +217,37 @@ static RAINS_MINSIZE float rains_q8_lerp(uint16_t a, uint16_t b, float m)
     return ((float)a + ((float)b - (float)a) * m) * (1.0f / 256.0f);
 }
 
-static RAINS_MINSIZE void rains_spawn_drop(osc_rains_t *s, float f0, float inv_sr, float u_bias)
+static RAINS_MINSIZE float rains_lead_time(const osc_rains_t *s)
+{
+    if (s->body < 0.14f && s->attack >= 0.48f) return 0.72f; /* drifting snowflakes on ICE */
+    return 0.34f + s->attack * 0.22f; /* crisp 340 ms hail -> velvety 560 ms swell */
+}
+
+static RAINS_MINSIZE void rains_push_ev(osc_rains_t *s, float u, float ti, float ri, float lead_s)
+{
+    uint32_t seq = s->ev_seq;
+    rains_ev_t *ev = &s->ev_ring[seq & (RAINS_EV_LEN - 1u)];
+    ev->u = u;
+    ev->tonal = ti;
+    ev->rel = ri;
+    ev->lead_s = lead_s;
+    __asm__ volatile("" ::: "memory");
+    s->ev_seq = seq + 1u;
+}
+
+static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
+                                          float r_a, float r_b, float r_c, float r_d, float u_bias)
 {
     float tonal_base = s->k[0], decay_base = s->k[1], spread = s->k[2], attack = s->attack;
     float bf = s->body * 4.0f;
     int b0 = (int)bf;
     float bm, w[RAINS_N_BODIES];
-    float r_a = rains_rand01(&s->rng), r_b = rains_rand01(&s->rng);
-    float r_c = rains_rand01(&s->rng), r_d = rains_rand01(&s->rng);
     /* Arch-gated tonal scatter: 0% TONAL stays 100% shattered atonal rain; 100% stays pure tonal;
      * mid values scatter shattered drops & pure tonal bells side by side via SPREAD! */
     float ti = fm_clampf(tonal_base + (r_a - 0.5f) * 5.8f * spread * tonal_base * (1.0f - tonal_base), 0.0f, 1.0f);
     float chaos = 1.0f - ti;
     float shatter = fm_clampf((0.55f - ti) * (1.0f / 0.55f), 0.0f, 1.0f);
     float ri = fm_clampf(decay_base + (r_b - 0.5f) * 0.85f * spread, 0.01f, 1.0f);
-    float u = fm_clampf(0.5f + (u_bias - 0.5f) * spread + (r_c - 0.5f) * (0.12f + 0.86f * spread), 0.03f, 0.97f);
     float pitch_u = fm_clampf(r_c + (u_bias - 0.5f) * 0.65f, 0.0f, 1.0f);
     int slot = -1, i, mode_idx;
     rains_drop_t *d;
@@ -305,22 +340,56 @@ static RAINS_MINSIZE void rains_spawn_drop(osc_rains_t *s, float f0, float inv_s
     d->atk_a = fm_clampf((24.0f * inv_sr) / (0.0012f + attack * attack * 0.068f), 0.006f, 0.65f);
     d->gain = (0.52f + 0.16f * w[4]) * (1.0f + 0.22f * shatter);
     d->active = 1u;
+}
 
-    s->last_u = u;
-    s->last_tonal = ti;
-    s->last_rel = ri;
-    s->strike_seq++;
+static RAINS_MINSIZE void rains_schedule_drop(osc_rains_t *s, float f0, float inv_sr, float u_bias, int immediate)
+{
+    float r_a = rains_rand01(&s->rng), r_b = rains_rand01(&s->rng);
+    float r_c = rains_rand01(&s->rng), r_d = rains_rand01(&s->rng);
+    float tonal_base = s->k[0], decay_base = s->k[1], spread = s->k[2];
+    float ti = fm_clampf(tonal_base + (r_a - 0.5f) * 5.8f * spread * tonal_base * (1.0f - tonal_base), 0.0f, 1.0f);
+    float ri = fm_clampf(decay_base + (r_b - 0.5f) * 0.85f * spread, 0.01f, 1.0f);
+    float u = fm_clampf(0.5f + (u_bias - 0.5f) * spread + (r_c - 0.5f) * (0.12f + 0.86f * spread), 0.03f, 0.97f);
+    int i, slot = -1;
+
+    if (!immediate) {
+        for (i = 0; i < RAINS_Q_LEN; i++) if (!s->q[i].active) { slot = i; break; }
+    }
+    if (slot >= 0) {
+        float lead_s = rains_lead_time(s);
+        s->q[slot].eta_s = lead_s;
+        s->q[slot].r_a = r_a; s->q[slot].r_b = r_b; s->q[slot].r_c = r_c; s->q[slot].r_d = r_d;
+        s->q[slot].u_bias = u_bias;
+        s->q[slot].active = 1u;
+        rains_push_ev(s, u, ti, ri, lead_s);
+    } else {
+        rains_fire_drop(s, f0, inv_sr, r_a, r_b, r_c, r_d, u_bias);
+        rains_push_ev(s, u, ti, ri, 0.0f);
+    }
 }
 
 static RAINS_MINSIZE void rains_step_flow(osc_rains_t *s, const float *lut, float f0, float inv_sr, float dt_blk)
 {
     float flow = s->k[3];
     float rate_hz, u_bias = 0.5f;
+    int j;
 
     s->phys_t += dt_blk;
     if (s->phys_t > 3600.0f) s->phys_t -= 3600.0f;
 
-    /* Tamed musical K4 FLOW curve with organic pattern flavours (zero metronomic MIDI-arp feel!) */
+    /* 1. Fire any pre-scheduled falling drops whose exact flight ETA just hit the decor! */
+    for (j = 0; j < RAINS_Q_LEN; j++) {
+        if (s->q[j].active) {
+            s->q[j].eta_s -= dt_blk;
+            if (s->q[j].eta_s <= 0.0f) {
+                s->q[j].active = 0u;
+                rains_fire_drop(s, f0, inv_sr, s->q[j].r_a, s->q[j].r_b,
+                                s->q[j].r_c, s->q[j].r_d, s->q[j].u_bias);
+            }
+        }
+    }
+
+    /* 2. Tamed musical K4 FLOW curve with organic pattern flavours (zero metronomic MIDI-arp feel!) */
     rate_hz = 0.70f + flow * 7.5f + flow * flow * 16.5f;
     if (flow > 0.62f) {
         float hi = (flow - 0.62f) * (1.0f / 0.38f);
@@ -338,9 +407,14 @@ static RAINS_MINSIZE void rains_step_flow(osc_rains_t *s, const float *lut, floa
         rate_hz *= 0.78f + 0.44f * (0.5f + 0.5f * rains_lut_sin(lut, s->phys_t * 0.92f));
     }
 
+    /* 3. Key-down 0 ms immediate splash + lookahead scheduling for every subsequent falling drop */
+    if (s->immediate_hit) {
+        s->immediate_hit = 0u;
+        rains_schedule_drop(s, f0, inv_sr, u_bias, 1);
+    }
     if (s->burst > 0u) {
         s->burst--;
-        rains_spawn_drop(s, f0, inv_sr, u_bias);
+        rains_schedule_drop(s, f0, inv_sr, u_bias, 0);
         s->trig_acc = 0.0f;
         s->trig_next = 0.28f + rains_rand01(&s->rng) * 0.42f;
     } else {
@@ -349,7 +423,7 @@ static RAINS_MINSIZE void rains_step_flow(osc_rains_t *s, const float *lut, floa
             float r = rains_rand01(&s->rng);
             s->trig_acc = 0.0f;
             s->trig_next = 0.22f + 2.13f * r * r;
-            rains_spawn_drop(s, f0, inv_sr, u_bias);
+            rains_schedule_drop(s, f0, inv_sr, u_bias, 0);
             if (flow > 0.35f && rains_rand01(&s->rng) < (flow - 0.30f) * 0.38f) {
                 s->burst = 1u;
             }

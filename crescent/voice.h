@@ -66,7 +66,11 @@ void voice_riftia_spectrum(float k0, float k1, float k2, float k3, float bumps,
                            float out_ratio[16], float out_amp[16]);
 void voice_rains_preview(float k0, float k1, float k2, float k3,
                          float attack, float body01, float *out, int n);
-uint32_t voice_rains_telemetry(const voice_t v[POLY], float *out_u, float *out_tonal, float *out_rel);
+typedef struct {
+    float u, tonal, rel, lead_s;
+} voice_rains_ev_t;
+int voice_rains_pop_events(const voice_t v[POLY], uint32_t last_seq[POLY],
+                           voice_rains_ev_t *out, int max_out);
 
 /* Shared ADSR / GATE filter-cutoff modulation formula used by both voice.c and EDIT's live curve. */
 static inline float voice_filter_cutoff_hz(uint8_t env_mode, float base_cutoff, float eff_env_amt,
