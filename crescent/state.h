@@ -49,7 +49,7 @@ enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
        OSC_SAMPLER, OSC_RINGS, OSC_RIFTIA,
        OSC_BODY_RAIN, OSC_PHYSICS_RAIN,
-       OSC_DRYAD,
+       OSC_DRYAD, OSC_TRYAD,
        N_OSC };
 #define OSC_RAINS OSC_BODY_RAIN
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG && algo <= OSC_PLAITS_SIX_OP_3; }
@@ -88,7 +88,7 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_FX1_FRZ, LFODEST_FX2_FRZ,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
-       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, FX_DRYAD, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
+       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, FX_DRYAD, FX_TRYAD, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
     both able to run all effects or bypass (FX_NONE); Cloudy Spectral and Rings restricted to at most one slot. */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
@@ -409,8 +409,9 @@ typedef struct {
     /* OSC_BODY_RAIN ALGORITHM (KA) BODY (0..4) & OSC_PHYSICS_RAIN ALGORITHM (KA) MODE (0..4). */
     uint8_t rains_body;
     uint8_t rains_mode;
-    /* OSC_DRYAD ALGORITHM (KA) MORPH (0..100: 0=WOOD, 25=SKIN, 50=METAL, 75=REED, 100=TWIN-T). Fits in tail padding. */
+    /* OSC_DRYAD / OSC_TRYAD ALGORITHM (KA) MORPH (0..100). Both fit in tail padding (0 B growth). */
     uint8_t dryad_morph;
+    uint8_t tryad_morph;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

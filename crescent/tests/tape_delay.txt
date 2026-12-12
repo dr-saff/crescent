@@ -13,7 +13,7 @@ wait 30
 
 # Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward to FX_TAPE_DELAY (pos 11 -> -4 clicks incl peek)
 tap FX
-turn PRESET -4
+turn PRESET -5
 wait 30
 expect fx_algo 9
 shot fx_tape_delay_menu.png

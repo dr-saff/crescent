@@ -59,6 +59,7 @@ enum {
     PTAG_RAINS_BODY     = 0x29,
     PTAG_RAINS_MODE     = 0x2A,
     PTAG_DRYAD_MORPH    = 0x2B,
+    PTAG_TRYAD_MORPH    = 0x2C,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -370,6 +371,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_RAINS_BODY,    rains_body),
     PD_P(PTAG_RAINS_MODE,    rains_mode),
     PD_P(PTAG_DRYAD_MORPH,   dryad_morph),
+    PD_P(PTAG_TRYAD_MORPH,   tryad_morph),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),

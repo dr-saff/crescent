@@ -7,7 +7,7 @@ tap SEQ
 turn K4 -1
 wait 30
 tap SEL
-turn PRESET -3
+turn PRESET -4
 wait 30
 tap GLO
 turn PRESET 2

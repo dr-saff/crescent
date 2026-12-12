@@ -1,0 +1,84 @@
+# TRYADS (OSC_TRYAD = 30 + FX_TRYAD = 13): coupled triple physical-modeling resonators with irregular
+# multi-edge feedback/drive/filter/ratio curves, 17-stop 3-body cross-material morph, and 3-phase vactrol cycles.
+# Verifies:
+#   1. Selecting TRYADS on SEL (top-level family OSCFAM_TRYAD = 6 -> algo 30), K1..K4 + CYCLE + MORPH + save/reload.
+#   2. Selecting TRYADS on FX1 (FX_TRYAD = 13), MORPH sweep, CYCLE toggle via OCT-/OCT+, and stereo audio output.
+#   3. Live 3D equilateral-triangle host rendering (W3 + W2 + W1) produces clean bounded audio and zero crashes.
+
+# Start on SEL
+press SEL
+wait 80
+
+# --- 1. OSC_TRYAD (30) on SEL ---
+# From default PLAITY (fam 1), turn PRESET -3 (peek + -2 -> DRYAD 0 -> TRYAD 6 = algo 30)
+turn PRESET -3
+wait 80
+expect osc_algo 30
+expect tryad_morph 0
+
+# Play a chord while sweeping KA MORPH across 3-body cross-material stops & K1/K2/K3/K4/CYCLE
+key 0 down
+key 4 down
+wait 200
+turn K1 10
+turn K2 10
+turn K3 8
+turn K4 8
+turn SELECT 15
+# KA MORPH: 0 -> +25 clicks * 2 = 50% (METAL)
+turn ALGO 25
+wait 200
+expect tryad_morph 50
+# Sweep to 100% (TWIN-T)
+turn ALGO 25
+wait 200
+expect tryad_morph 100
+key 0 up
+key 4 up
+wait 120
+
+# Confirm SAVE + reboot preserves OSC_TRYAD (30) and tryad_morph = 100
+press SAVE
+wait 20
+release SAVE
+wait 50
+reboot
+wait 2100
+expect osc_algo 30
+expect tryad_morph 100
+
+# --- 2. FX_TRYAD (13) on FX1 ---
+# Switch SEL back to PLAITY (fam 6 -> +3 -> DRYAD 0 -> PLAITY 1) so FX_TRYAD processes an external synth voice
+press SEL
+wait 80
+turn PRESET 3
+wait 80
+
+press FX
+wait 80
+# Select TRYADS on FX1 (from default CLOUDY GRAN pos 2 -> pos 13 = +11 steps -> +12 from closed)
+turn PRESET 12
+wait 80
+expect fx_algo 13
+
+# Sweep KA MORPH on FX_TRYAD, raise MIX & COUPLE & toggle CYCLE via OCT-/OCT+
+turn ALGO 10
+turn SELECT 15
+turn K1 10
+turn K2 8
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 30
+expect fx_freeze 1
+peakreset
+key 0 down
+wait 500
+key 0 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 150

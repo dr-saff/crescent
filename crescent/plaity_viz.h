@@ -4370,18 +4370,18 @@ static PV_NOINLINE void dy_draw_eye(const dy_pose_t *p, const dy_mat_t *m,
     }
 }
 
-/* Sculpted Warhammer Dryad Bust + +-66 deg Near-Profile 3/4 Head (W1 Sapling-Fury if is_w2==0, W2 Branchwraith if is_w2==1) */
+/* Sculpted Warhammer Dryad Bust (model: 0=W1 Sapling-Fury, 1=W2 Branchwraith, 2=W3 Wildwood Spite-Mask) */
 static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
-                                      int is_w2, int expr, float *out_mx, float *out_my, float *out_mz)
+                                      int model, int expr, float *out_mx, float *out_my, float *out_mz)
 {
-    float face_dir = is_w2 ? -1.0f : 1.0f;
+    float face_dir = (model == 1) ? -1.0f : 1.0f;
     float near_side = -face_dir;
     float jaw_drop = (expr == 2) ? 0.26f : ((expr == 1) ? 0.03f : 0.0f);
-    float sx = is_w2 ? 0.86f : 0.90f;
-    float sy = is_w2 ? 1.06f : 1.02f;
-    float sz = is_w2 ? 0.98f : 0.96f;
-    float cy = is_w2 ? -0.18f : -0.20f;
-    float cz = is_w2 ? -0.16f : -0.14f;
+    float sx = (model == 1) ? 0.86f : ((model == 2) ? 0.88f : 0.90f);
+    float sy = (model == 1) ? 1.06f : ((model == 2) ? 1.04f : 1.02f);
+    float sz = (model == 1) ? 0.98f : 0.96f;
+    float cy = (model == 1 || model == 2) ? -0.18f : -0.20f;
+    float cz = (model == 1 || model == 2) ? -0.16f : -0.14f;
 
     /* 0. Optional Twin-T resonance halo behind crown at high morph */
     if (m->twint > 0.25f) {
@@ -4399,11 +4399,11 @@ static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
     }
 
     /* 1. Back / Outer Sweeping Shoulder Boughs & Back Crown Branches */
-    if (!is_w2) {
+    if (model == 0) {
         dy_bough(p, m, -0.48f, 0.58f, 0.14f, -0.78f, -0.58f, 0.28f, 0.84f, 0.106f, 1, 118);
         dy_bough(p, m,  0.10f, -0.68f, -0.14f,  0.22f, -0.94f, 0.14f, 0.92f, 0.102f, 1, 149);
         dy_bough(p, m,  0.26f, -0.62f, -0.10f,  0.64f, -0.70f, 0.12f, 0.84f, 0.102f, 1, 159);
-    } else {
+    } else if (model == 1) {
         /* W2 soaring outer Branchwraith wing-bough flaring heroically back-right! */
         static const float W2_WING[4][4] = {
             { 0.34f,  0.62f, 0.14f, 0.124f },
@@ -4415,6 +4415,25 @@ static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
         if (m->wood > 0.25f) dy_leaf3d(p, m, 0.72f, -0.18f, 0.88f, 0.2f, -0.7f, 0.6f, 0.22f, 0.072f);
         /* W2 inner forward-arching crown fork */
         dy_bough(p, m, -0.20f, -0.62f, -0.16f, -0.56f, -0.78f, -0.22f, 0.82f, 0.104f, 1, 224);
+    } else {
+        /* W3 Wildwood Spite-Mask: swept shoulder bark-thorns & far arching briar-cage rib */
+        static const float W3_CAGE_R[5][4] = {
+            { 0.34f, -0.54f, -0.20f, 0.110f },
+            { 0.82f, -0.78f, -0.08f, 0.094f },
+            { 1.04f, -1.14f,  0.04f, 0.074f },
+            { 0.70f, -1.46f, -0.04f, 0.048f },
+            { 0.18f, -1.52f, -0.16f, 0.016f }
+        };
+        static const float W3_CHEEK_R[3][4] = {
+            { 0.36f,  0.04f, -0.20f, 0.068f },
+            { 0.64f, -0.06f, -0.02f, 0.056f },
+            { 0.88f, -0.24f,  0.14f, 0.015f }
+        };
+        dy_bough(p, m, -0.48f, 0.56f, -0.04f, -0.72f, -0.68f, -0.06f, 0.62f, 0.086f, 0, 355);
+        dy_bough(p, m,  0.48f, 0.56f, -0.04f,  0.72f, -0.68f, -0.06f, 0.62f, 0.086f, 0, 361);
+        dy_tube_poly(p, m, W3_CHEEK_R, 3, 0);
+        dy_tube_poly(p, m, W3_CAGE_R, 5, 1);
+        dy_bough(p, m, 0.78f, -0.78f, -0.08f, 0.74f, -0.66f, -0.18f, 0.54f, 0.054f, 1, 342);
     }
 
     /* 2. Sculpted Organic Rounded Shoulders & Sinuous Twisted Sinew-Root Neck */
@@ -4585,8 +4604,8 @@ static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
         }
     }
 
-    /* 6. Front Crown Branches & Swept Temple Bark-Fin */
-    if (!is_w2) {
+    /* 6. Front Crown Branches & Swept Temple Bark-Fin / Briar-Cage */
+    if (model == 0) {
         static const float W1_FIN[4][4] = {
             { -0.30f, -0.52f, -0.32f, 0.092f },
             { -0.56f, -0.66f, -0.08f, 0.084f },
@@ -4596,7 +4615,7 @@ static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
         dy_tube_poly(p, m, W1_FIN, 4, 1);
         dy_bough(p, m, -0.28f, -0.62f, -0.14f, -0.64f, -0.72f, 0.16f, 0.90f, 0.112f, 1, 130);
         dy_bough(p, m, -0.12f, -0.68f, -0.16f, -0.24f, -0.94f, 0.18f, 0.92f, 0.104f, 1, 139);
-    } else {
+    } else if (model == 1) {
         /* W2 iconic sweeping asymmetric Branchwraith crest arching heroically back-and-up (clears top-right subtitle!) */
         static const float W2_CREST[5][4] = {
             { 0.12f, -0.62f, -0.10f, 0.136f },
@@ -4610,6 +4629,29 @@ static PV_NOINLINE void dy_draw_dryad(const dy_pose_t *p, const dy_mat_t *m,
         dy_bough(p, m, 0.18f, -0.84f, 0.15f, -0.26f, -0.92f, 0.22f, 0.70f, 0.076f, 1, 233);
         dy_bough(p, m, 0.30f, -1.06f, 0.46f,  0.10f, -0.94f, 0.24f, 0.52f, 0.062f, 0, 241);
         dy_bough(p, m, 0.40f, -1.18f, 0.70f,  0.26f, -0.62f, 0.62f, 0.38f, 0.044f, 0, 249);
+    } else {
+        /* W3 Wildwood Spite-Mask: glowing split heartwood forehead cleft + near cheek-splinter & briar-cage rib! */
+        static const float W3_CAGE_L[5][4] = {
+            { -0.34f, -0.54f, -0.20f, 0.112f },
+            { -0.82f, -0.78f, -0.08f, 0.096f },
+            { -1.04f, -1.14f,  0.04f, 0.074f },
+            { -0.70f, -1.46f, -0.04f, 0.048f },
+            { -0.18f, -1.52f, -0.16f, 0.016f }
+        };
+        static const float W3_CHEEK_L[3][4] = {
+            { -0.36f,  0.04f, -0.20f, 0.070f },
+            { -0.64f, -0.06f, -0.02f, 0.058f },
+            { -0.88f, -0.24f,  0.14f, 0.015f }
+        };
+        uint16_t cleft_c = (expr == 2) ? m->c_mint : m->c_hi;
+        dy_wire_l(p, 0.0f, cy - 0.52f * sy, cz - 0.36f * sz,
+                     0.0f, cy - 0.14f * sy, cz - 0.53f * sz, cleft_c);
+        dy_wire_l(p, -0.05f * sx, cy - 0.44f * sy, cz - 0.41f * sz,
+                      0.0f,       cy - 0.16f * sy, cz - 0.53f * sz, m->c_mid);
+        dy_tube_poly(p, m, W3_CHEEK_L, 3, 0);
+        dy_tube_poly(p, m, W3_CAGE_L, 5, 1);
+        dy_bough(p, m, -0.78f, -0.78f, -0.08f, -0.74f, -0.66f, -0.18f, 0.54f, 0.054f, 1, 334);
+        dy_bough(p, m, -0.94f, -1.18f,  0.02f, -0.34f, -0.90f, -0.16f, 0.48f, 0.048f, 0, 348);
     }
 
     dy_xform(p, 0.0f, 0.10f, -0.58f, out_mx, out_my, out_mz);
@@ -4746,3 +4788,94 @@ static PV_NOINLINE void draw_dryad_viz(float couple, float drive, float ratio, f
     /* 4. Front half of the 3D Circular Magic Wave (sweeping IN FRONT of both lower busts!) */
     dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1);
 }
+
+/* =================================================== TRYADS (3D EQUILATERAL RING) === */
+static PV_NOINLINE void ty_morph_weights(float morph01, float w[3][5])
+{
+    static const uint8_t tripA[17] = { 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 4, 4 };
+    static const uint8_t tripB[17] = { 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 0, 0, 4 };
+    static const uint8_t tripC[17] = { 0, 0, 2, 2, 1, 1, 3, 3, 2, 2, 4, 4, 3, 3, 3, 4, 4 };
+    float p = fm_clampf(morph01, 0.0f, 1.0f) * 16.0f;
+    int idx = (int)p;
+    float f;
+    int b, i;
+    if (idx < 0) idx = 0;
+    if (idx > 15) idx = 15;
+    f = p - (float)idx;
+    for (b = 0; b < 3; b++)
+        for (i = 0; i < 5; i++) w[b][i] = 0.0f;
+    w[0][tripA[idx]]     += 1.0f - f;
+    w[0][tripA[idx + 1]] += f;
+    w[1][tripB[idx]]     += 1.0f - f;
+    w[1][tripB[idx + 1]] += f;
+    w[2][tripC[idx]]     += 1.0f - f;
+    w[2][tripC[idx + 1]] += f;
+}
+
+static PV_NOINLINE void draw_tryad_viz(float couple, float drive, float ratio, float filt,
+                                       float wave01, float morph01, float env01)
+{
+    dy_mat_t mat[3], matMid;
+    dy_pose_t pA, pB, pC;
+    float w[3][5], wM[5];
+    float s01, rB, rC, wave_phase;
+    float mx[3], my[3], mz[3];
+    float cx, cy, cz;
+    int expr, i;
+
+    ty_morph_weights(morph01, w);
+    for (i = 0; i < 5; i++) wM[i] = (w[0][i] + w[1][i] + w[2][i]) * (1.0f / 3.0f);
+    for (i = 0; i < 3; i++) dy_init_mat_w(&mat[i], w[i]);
+    dy_init_mat_w(&matMid, wM);
+
+    s01 = fm_clampf(couple * 0.78f + drive * 0.24f + env01 * 0.14f, 0.0f, 1.0f);
+    expr = (s01 < 0.35f) ? 0 : ((s01 < 0.70f) ? 1 : 2);
+    /* Subtle irregular triad elevation from K3 RATIO */
+    rB = pv_sin(ratio * FM_TWO_PI * 1.5f) * 0.10f;
+    rC = pv_cos(ratio * FM_TWO_PI * 2.0f) * 0.10f;
+    wave_phase = pv_anim_t * (0.35f + 1.25f * wave01) * (0.25f + 0.75f * env01);
+
+    /* 1. Back half of the 3D Circular Magic Wave (strictly BEHIND all 3 Dryads!) */
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 0);
+
+    /* 2. Upright equilateral cyclic gaze ring (1 -> 2 -> 3 -> 1):
+     *    1 (W3 back-top)    -> stands upright, looks down-right-forward at 2 (W2)
+     *    2 (W2 front-right) -> stands upright, looks left across at 3 (W1)
+     *    3 (W1 front-left)  -> stands upright, turns in over-the-shoulder lost-profile up-back-right at 1 (W3) */
+    dy_set_pose(&pA, -0.16f, -0.54f,       1.04f,  -46.0f, -12.0f,   6.0f, 0.77f); /* 1: W3 -> looks at W2 */
+    dy_set_pose(&pB,  1.28f,  0.18f - rB, -0.34f,   72.0f,  -4.0f,  -5.0f, 0.78f); /* 2: W2 -> looks at W1 */
+    dy_set_pose(&pC, -1.18f,  0.22f - rC, -0.46f, -108.0f,  10.0f, -12.0f, 0.78f); /* 3: W1 -> looks back-up-right at W3 */
+
+    /* Draw back apex Dryad (W3) first for true 3D occlusion */
+    dy_draw_dryad(&pA, &mat[0], 2, expr, &mx[0], &my[0], &mz[0]);
+
+    /* Pre-compute foreground jaw positions so central burst + triangular filaments draw cleanly in mid-depth */
+    dy_xform(&pB, 0.0f, 0.10f, -0.58f, &mx[1], &my[1], &mz[1]);
+    dy_xform(&pC, 0.0f, 0.10f, -0.58f, &mx[2], &my[2], &mz[2]);
+    cx = (mx[0] + mx[1] + mx[2]) * (1.0f / 3.0f);
+    cy = (my[0] + my[1] + my[2]) * (1.0f / 3.0f);
+    cz = (mz[0] + mz[1] + mz[2]) * (1.0f / 3.0f);
+
+    /* 3. Cyclic triangular energy filaments + central Star-Corona Burst at exact triangle centroid */
+    if (s01 > 0.36f) {
+        float scx, scy;
+        dy_proj_w(cx, cy, cz, &scx, &scy);
+        for (i = 0; i < 3; i++) {
+            float sx0, sy0, sx1, sy1;
+            int j = (i + 1) % 3;
+            dy_proj_w(mx[i], my[i], mz[i], &sx0, &sy0);
+            dy_proj_w(mx[j], my[j], mz[j], &sx1, &sy1);
+            pv_linef(sx0, sy0, sx1, sy1, (s01 > 0.70f) ? matMid.c_mdim : matMid.c_dim);
+            pv_linef(sx0, sy0, scx, scy, (s01 > 0.70f) ? matMid.c_mint : matMid.c_mid);
+        }
+    }
+    dy_draw_star_burst(&matMid, cx + 0.55f, cy, cz, cx - 0.55f, cy, cz, s01, drive, pv_anim_t);
+
+    /* 4. Draw foreground Dryads (W2 front-right, W1 front-left) over the back apex & burst */
+    dy_draw_dryad(&pB, &mat[1], 1, expr, &mx[1], &my[1], &mz[1]);
+    dy_draw_dryad(&pC, &mat[2], 0, expr, &mx[2], &my[2], &mz[2]);
+
+    /* 5. Front half of the 3D Circular Magic Wave (sweeping IN FRONT of foreground busts!) */
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1);
+}
+
