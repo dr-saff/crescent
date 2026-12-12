@@ -205,39 +205,40 @@ Solid pitch-black 3D-occluded silhouettes with directional chiaroscuro rim-light
 
 ---
 
-## Idea #4 — `DRYAD`: Coupled Physical Resonators with Mutual Feedback, Analog Saturation & Vactrol-Sag Cycles
+## Idea #4 — `DRYADS`: Coupled Dual Physical Resonators (and Future `TRYADS` 3-Resonator Evolution)
 
 ### 1. Concept & Inspirations
-**`DRYAD`** pairs **two heterogeneous physical-modeling resonators (`Body A` ↔ `Body B`)** across a nonlinear analog coupling bridge with **strong mutual feedback**, **asymmetric analog saturation**, **in-loop tilt filtering**, and a **2-pole CdS vactrol optocoupler governor** that pushes supercritical feedback into autonomous rhythmic/chaotic breathing cycles.
+**`DRYADS`** (plural — with a planned 3-resonator sibling **`TRYADS`**) pairs **two heterogeneous physical-modeling resonators (`Body A` ↔ `Body B`)** across a nonlinear analog coupling bridge with **strong mutual feedback**, **3-stage asymmetric analog saturation & West-Coast wavefolding**, **in-loop tilt filtering**, and a **2-pole CdS vactrol optocoupler governor** that pushes supercritical feedback into autonomous rhythmic/chaotic breathing cycles.
 
 - **Hardware & Literature Lineage:** Inspired by Meng Qi *Wing Pinger / 2.0* (coupled self-oscillating Twin-T resonators with cross-FM), Rob Hordijk *TwinPeak / Benjolin*, Ciat-Lonbarde *Plumbutter / Cocoquantus*, Make Noise *Strega* (vactrol-sagged delay/filter feedback), SOMA *Lyra-8*, and nonlinear waveguide / self-oscillating feedback literature (McIntyre & Smith, Sanfilippo & Valle, Di Scipio, Mudd).
 - **Dual-Mode Architecture:** Implemented from day one as both a playable top-level **`SEL` oscillator (`OSC_DRYAD`, 3-voice poly)** and a true-stereo **`FX1`/`FX2` processor (`FX_DRYAD`, Body A leaning L, Body B leaning R)** that tracks played MIDI notes.
 
-### 2. Continuous 5-World Morph (`KA MORPH`: `0% -> 100%`)
-A single unified DSP graph (`lib/osc_dryad.h`, `~8.4 KiB` per instance, **0 B extra global SRAM** via `voice_t.plaits_storage` and `fx_slot_t.mem`) morphs seamlessly without clicks across 5 coupled worlds:
-1. **`0% WOOD`** — Plucked/bowed waveguide string ↔ hollow wooden box cavity (`SVF` box formants).
-2. **`25% SKIN`** — Dispersive spring waveguide ↔ Duffing tension-modulated drum membrane (pitch rises on hard impacts).
-3. **`50% METAL`** — Bright steel string ↔ 2-stage allpass-dispersive inharmonic metal plate + cubic wavefold accent in the coupling bridge.
-4. **`75% REED`** — Sign-inverting closed cylindrical bore pipe (pure odd harmonics at compensated half-length) ↔ dual vocal formant throat cavity.
-5. **`100% TWIN-T`** — Self-oscillating op-amp–style TPT/SVF Twin-T resonator A ↔ Twin-T resonator B with audio-rate cross-FM.
+### 2. Continuous 15-Stop Cross-Material Morph (`KA MORPH`: `0% -> 100%`)
+A single unified DSP graph (`lib/osc_dryad.h`, `~8.4 KiB` per instance, **0 B extra global SRAM** via `voice_t.plaits_storage` and `fx_slot_t.mem`) gives **Body A** and **Body B** independent material weight vectors (`wA[5]` and `wB[5]`) across 5 core physical materials (`WOOD`, `SKIN`, `METAL`, `REED`, `TWIN-T`), traversing **all 15 unique material pairings** (5 pure pairs + all 10 cross-material hybrids) along a smooth single-step path where only one Dryad morphs at a time:
+- `WOOD` → `WOO-SKI` → `SKIN` → `SKI-MET` → `METAL` → `MET-REE` → `REED` → `REE-TWN` → `TWIN-T` → `WOO-TWN` → `WOO-MET` → `TWN-MET` → `TWN-SKI` → `REE-SKI` → `REE-WOO`.
+- Closed-bore `REED` crossfades a half-length inverted tap against the full-length tap (eliminating the `0`-gain null during morph transitions), and both waveguides include an in-loop 1-pole DC blocker so asymmetric drive and bow sustain never DC-lock.
 
 ### 3. Controls
-- **`K1 COUPLE`:** 3-zone warped edge-of-chaos mutual feedback (`0..35%` damped acoustic sympathy, `35..72%` wide critical Larsen surfing, `72..100%` supercritical thermal self-ignition).
-- **`K2 DRIVE`:** Asymmetric analog `tanh` saturation + metallic fold accent + subtle energy-dependent rail-sag pitch pull inside the coupling bridge (DC-blocked on both paths).
+- **`K1 COUPLE`:** Calibrated full-range mutual feedback (`0..32%` decoupled excited bodies with amplitude-regulated bow/reed sustain in OSC mode & crisp resonant decay in FX mode → `32..74%` wide coupled-feedback sweet spot → `74..100%` supercritical chaos, cross-FM multiphonics & thermal self-ignition).
+- **`K2 DRIVE`:** 3-stage analog saturation — asymmetric tube/wavefold in the coupling bridge, unity-normalized in-resonator overdrive + rail-sag pitch pull, and a post-resonator triode + West-Coast wavefolder coloring stage (dramatically audible across the entire `COUPLE` range, including `COUPLE = 0%`).
 - **`K3 RATIO`:** Body B / Body A pitch ratio (`0.50×` / `-12 st` → `1.00×` unison → `1.50×` / `+7 st` at noon → `4.00×` / `+24 st`).
 - **`K4 FILTER`:** In-loop LP/HP tilt shaper (`0%` dark woody rumble → `50%` open midband → `100%` high screaming Larsen overtones).
 - **`KS`:**
-  - `OSC_DRYAD` **`CYCLE` (`0..100%`):** Continuous spectrum from crisp percussive strikes / clean Larsen sustain (`0%`) → continuous bow/breath excitation (`~40%`) → deep 2-pole CdS vactrol-sag autonomous relaxation cycles (`70..100%`).
+  - `OSC_DRYAD` **`CYCLE` (`0..100%`):** Continuous spectrum from steady sustained/coupled resonance (`0..15%`) → organic breathing swells → deep 2-pole CdS vactrol-sag autonomous pulsing cycles (`60..100%`).
   - `FX_DRYAD` **`MIX` (`0..100%`):** Standard dry/wet mix; **`OCT- + OCT+`** toggles autonomous **`CYCLE`** mode (`FX1 FRZ` / `FX2 FRZ` LFO-modulatable).
-- **`KA MORPH` (`0..100%`):** Continuous morph across `WOOD → SKIN → METAL → REED → TWIN-T`.
+- **`KA MORPH` (`0..100%`):** Continuous 15-stop cross-material pairing (`WOOD` through `REE-WOO`), morphing Body A and Body B independently in both DSP and visuals.
 
-### 4. Visual Direction (In Sketch Selection)
-Two wild, fierce, ancient Groot/Treebeard-style **Dryads** facing each other holding hands in a **Yin-Yang** embrace, rendered strictly in the standing **pure-black `#000000` solid-occlusion wireframe + softer darker relief-wire** aesthetic (zero colored fills or textures). Their silhouettes, bark/vein/plate/reed/coil interior relief wires, and clasped hands morph smoothly across the 5 resonator worlds (`WOOD` → `SKIN` → `METAL` → `REED` → `TWIN-T`) and react to `COUPLE`, `DRIVE`, `RATIO`, and `CYCLE`. Sound engine shipped first with generic waveform/scope visuals pending sketch pick.
+### 4. Visuals (`V1C`, Shipped)
+Warhammer-Battle-inspired living-timber **Dryads** (`W1` Sapling-Fury on left = Body A, `W2` Branchwraith Aspect on right = Body B) locked in `±66°` high-angle 3/4 eye contact, rendered strictly in the standing **pure-black `#000000` solid-occlusion wireframe + softer darker relief-wire** aesthetic (zero colored fills or textures, zero idle breathing). Each Dryad independently reflects its own material (`matA` vs `matB`), shifts expression (`NEUTRAL → FROWNING → SHOUTING`) with a central Star-Corona burst at high `COUPLE`/`DRIVE`, and sits inside a 3D painter-split circular magic wave driven by `CYCLE` and `FILTER`.
+
+### 5. Future Evolution: `TRYADS`
+A planned **3-resonator** coupled network (`Body A ↔ Body B ↔ Body C` with triangular/ring feedback topology and 3-way pitch ratios) building directly on the `DRYADS` engine.
 
 ---
 
 ## Future Saffisms (Placeholder)
 
 *(Add additional ideas below as they emerge, using the same structure: Concept, Proposed Controls, Overlap with Existing Engines, DSP/Hardware Feasibility, and Open Questions.)*
+
 
 
