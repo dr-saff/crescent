@@ -63,3 +63,7 @@ static inline int fx_has_pitch_freeze(uint8_t algo)
     return algo == FX_GRAIN_CLOUD || algo == FX_CLOUDY_STRETCH || algo == FX_CLOUDY_LOOP
         || algo == FX_CLOUDY_SPECTRAL || algo == FX_GRAIN_BEADS;
 }
+static inline int fx_has_freeze(uint8_t algo)
+{
+    return fx_has_pitch_freeze(algo) || algo == FX_DRYAD;
+}

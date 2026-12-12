@@ -120,6 +120,7 @@ static void patch_defaults(patch_t *p)
     p->riftia_twist = 30;
     p->rains_body = 50; /* 0=ICE, 25=METAL, 50=CRYSTAL, 75=GLASS, 100=WOOD */
     p->rains_mode = RAINS_MODE_CASCADE;
+    p->dryad_morph = 0; /* 0=WOOD, 25=SKIN, 50=METAL, 75=REED, 100=TWIN-T */
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -197,12 +198,12 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY NOISE", "PLAITY PARTICLE", "PLAITY BASS DR", "PLAITY SNARE", "PLAITY HI-HAT",
     "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
     "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3",
-    "SAMPLER", "RINGY", "RIFTIA", "RAINS", "RAINS"
+    "SAMPLER", "RINGY", "RIFTIA", "RAINS", "RAINS", "DRYAD"
 };
 /* SEL top-level instruments on PRESET (strictly alphabetical). */
-enum { OSCFAM_PLAITY, OSCFAM_RAINS, OSCFAM_RIFTIA, OSCFAM_RINGY, OSCFAM_SAMPLER, N_OSCFAM };
+enum { OSCFAM_DRYAD, OSCFAM_PLAITY, OSCFAM_RAINS, OSCFAM_RIFTIA, OSCFAM_RINGY, OSCFAM_SAMPLER, N_OSCFAM };
 static const char *const OSCFAM_NAMES[N_OSCFAM] = {
-    "PLAITY", "RAINS", "RIFTIA", "RINGY", "SAMPLER"
+    "DRYAD", "PLAITY", "RAINS", "RIFTIA", "RINGY", "SAMPLER"
 };
 static const char *const RAINS_BODY_NAMES[N_RAINS_BODY] = { "ICE", "METAL", "CRYSTAL", "GLASS", "WOOD" };
 static const char *const RAINS_MORPH_NAMES[4] = { "ICE-MET", "MET-CRY", "CRY-GLA", "GLA-WOO" };
@@ -217,8 +218,22 @@ static const char *rains_body_label(float b01)
     if (f >= 0.84f) return RAINS_BODY_NAMES[bi + 1];
     return RAINS_MORPH_NAMES[bi];
 }
+static const char *const DRYAD_WORLD_NAMES[5] = { "WOOD", "SKIN", "METAL", "REED", "TWIN-T" };
+static const char *const DRYAD_MORPH_NAMES[4] = { "WOO-SKI", "SKI-MET", "MET-REE", "REE-TWN" };
+static const char *dryad_morph_label(float m01)
+{
+    float bf = fm_clampf(m01, 0.0f, 1.0f) * 4.0f;
+    int bi = (int)bf;
+    float f;
+    if (bi >= 4) return DRYAD_WORLD_NAMES[4];
+    f = bf - (float)bi;
+    if (f <= 0.16f) return DRYAD_WORLD_NAMES[bi];
+    if (f >= 0.84f) return DRYAD_WORLD_NAMES[bi + 1];
+    return DRYAD_MORPH_NAMES[bi];
+}
 static int32_t osc_family(uint8_t algo)
 {
+    if (algo == OSC_DRYAD) return OSCFAM_DRYAD;
     if (osc_is_rains(algo)) return OSCFAM_RAINS;
     if (algo == OSC_RIFTIA) return OSCFAM_RIFTIA;
     if (algo == OSC_RINGS) return OSCFAM_RINGY;
@@ -332,12 +347,12 @@ static const uint8_t LFODEST_ORDER[N_LFODEST] = {
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY"
+    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY", "DRYAD"
 }; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Ringy restricted to one slot. */
 static const uint8_t FX_ORDER[N_FX] = {
     FX_NONE,
     FX_GRAIN_BEADS, FX_GRAIN_CLOUD, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL, FX_CLOUDY_STRETCH,
-    FX_DISTORT, FX_PINGPONG, FX_REVERB, FX_RING_MOD, FX_RINGS, FX_TAPE_DELAY
+    FX_DISTORT, FX_DRYAD, FX_PINGPONG, FX_REVERB, FX_RING_MOD, FX_RINGS, FX_TAPE_DELAY
 };
 static inline int fx_is_exclusive(uint8_t algo)
 {
@@ -361,6 +376,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"TIME", "FEEDBACK", "WEAR", "DRIVE"},       /* TAPE DELAY (KA = TONE) */
     {"FREQ", "WAVE", "SPREAD", "TONE"},          /* RING MOD */
     {"STRUCT", "BRIGHT", "DAMP", "TUNE"},        /* RINGS */
+    {"COUPLE", "DRIVE", "RATIO", "FILTER"},      /* DRYAD (KA = MORPH, OCT-/OCT+ = CYCLE) */
 };
 static const char *const DIST_CRUSH_LABELS[4] = {"RATE", "LEVEL", "BITS", "TONE"};
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
@@ -466,6 +482,7 @@ static void patch_apply_loaded(int n)
             { (uint16_t)__builtin_offsetof(patch_t, riftia_twist),  101, 30 },
             { (uint16_t)__builtin_offsetof(patch_t, rains_body),    101, 50 },
             { (uint16_t)__builtin_offsetof(patch_t, rains_mode),    N_RAINS_MODE, RAINS_MODE_CASCADE },
+            { (uint16_t)__builtin_offsetof(patch_t, dryad_morph),   101, 0 },
             { (uint16_t)__builtin_offsetof(patch_t, osc_algo),      N_OSC, OSC_PLAITS_VIRTUAL_ANALOG },
             { (uint16_t)__builtin_offsetof(patch_t, rings_model),   N_RINGS_MODEL, RINGS_MODEL_MODAL },
             { (uint16_t)__builtin_offsetof(patch_t, env_mode),      N_ENVMODE, ENVMODE_ADSR },
@@ -1222,7 +1239,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx_algo == FX_RINGS)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
-        else if (patch.fx_algo == FX_REVERB || patch.fx_algo == FX_PINGPONG || patch.fx_algo == FX_TAPE_DELAY)
+        else if (patch.fx_algo == FX_REVERB || patch.fx_algo == FX_PINGPONG ||
+                 patch.fx_algo == FX_TAPE_DELAY || patch.fx_algo == FX_DRYAD)
             patch.fx_width = v01;
         else
             patch.fx_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
@@ -1246,7 +1264,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx2_algo == FX_RINGS)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
-        else if (patch.fx2_algo == FX_REVERB || patch.fx2_algo == FX_PINGPONG || patch.fx2_algo == FX_TAPE_DELAY)
+        else if (patch.fx2_algo == FX_REVERB || patch.fx2_algo == FX_PINGPONG ||
+                 patch.fx2_algo == FX_TAPE_DELAY || patch.fx2_algo == FX_DRYAD)
             patch.fx2_width = v01;
         else
             patch.fx2_pitch = (int8_t)clampi((int32_t)val - 64, -24, 24);
@@ -1690,6 +1709,7 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"CENTR",   "SHAPE",   "TUNING",  "DETUNE"}, /* 26 RIFTIA */
     {"TONE",    "PITCH",   "SCATR",  "FLOW"},   /* 27 RAINS */
     {"TONE",    "PITCH",   "SCATR",  "FLOW"},   /* 28 (legacy PHYSICS RAIN -> RAINS) */
+    {"COUPLE",  "DRIVE",   "RATIO",  "FILTER"}, /* 29 DRYAD */
 };
 
 static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
@@ -1743,13 +1763,16 @@ static int input_sel(uint32_t k, int32_t e)
         {
             uint8_t prev = patch.osc_algo;
             int32_t fam = step_enum(osc_family(prev), d, N_OSCFAM);
-            uint8_t next = (fam == OSCFAM_RAINS) ? OSC_RAINS
+            uint8_t next = (fam == OSCFAM_DRYAD) ? OSC_DRYAD
+                         : (fam == OSCFAM_RAINS) ? OSC_RAINS
                          : (fam == OSCFAM_RIFTIA) ? OSC_RIFTIA
                          : (fam == OSCFAM_RINGY) ? OSC_RINGS
                          : (fam == OSCFAM_SAMPLER ? OSC_SAMPLER : last_plaits_algo);
             osc_handle_sampler_transition(prev, next);
             if (osc_is_rains(next) && !osc_is_rains(prev) && patch.osc_aux_mix < 0.005f)
                 patch.osc_aux_mix = 0.78f; /* default percussive chime right of noon (50%=click, 0%=tri swell) */
+            if (next == OSC_DRYAD && prev != OSC_DRYAD && patch.osc_aux_mix < 0.005f)
+                patch.osc_aux_mix = 0.25f; /* gentle default CYCLE (acoustic ping/Larsen with light sag) */
             voice_set_algo(voices, next);
             patch.osc_algo = next;
             voice_apply_osc_k(voices, &patch);
@@ -1821,6 +1844,20 @@ static int input_sel(uint32_t k, int32_t e)
         sel_preview_dirty = 1;
         return 1;
     }
+    if (k == EN_SELECT && e && patch.osc_algo == OSC_DRYAD) {
+        patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
+        voice_apply_osc_k(voices, &patch);
+        touch_param("CYCLE");
+        sel_preview_dirty = 1;
+        return 1;
+    }
+    if (k == EN_ALGO && e && patch.osc_algo == OSC_DRYAD) {
+        patch.dryad_morph = (uint8_t)clampi((int32_t)patch.dryad_morph + e * 2, 0, 100);
+        voice_apply_osc_k(voices, &patch);
+        touch_param(dryad_morph_label((float)patch.dryad_morph * 0.01f));
+        sel_preview_dirty = 1;
+        return 1;
+    }
     /* K4 = AUX mix, Plaits engines only (docs/ALPHA.md; was SELECT, moved on the user's request): Engine::Render()
      * always produces a second `aux` signal, blended in additively by plaits_voice_render. SELECT stays inert. */
     if (k == EN_K4 && e && osc_is_plaits(patch.osc_algo)) {
@@ -1839,7 +1876,8 @@ static int input_sel(uint32_t k, int32_t e)
                 step = (k == EN_K2 || k == EN_K3) ? 0.005f : 0.01f; /* fine loop-point control (0.5% on L.START/L.END) */
             patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
         }
-        if (k == EN_K4 && patch.osc_algo != OSC_RIFTIA && !osc_is_rains(patch.osc_algo)) patch.osc_aux_mix = patch.osc_k[3];
+        if (k == EN_K4 && patch.osc_algo != OSC_RIFTIA && !osc_is_rains(patch.osc_algo) && patch.osc_algo != OSC_DRYAD)
+            patch.osc_aux_mix = patch.osc_k[3];
         voice_apply_osc_k(voices, &patch);
         touch_param(sel_k_label(patch.osc_algo, patch.rings_model, (int32_t)(k - EN_K1)));
         sel_preview_dirty = 1;
@@ -2106,6 +2144,11 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
             touch_param(RINGS_MODEL_NAMES[*dist]);
             return 1;
         }
+        if (*algo == FX_DRYAD) {
+            *width = step01(*width, e, 0.02f);
+            touch_param(dryad_morph_label(*width));
+            return 1;
+        }
         if (*algo == FX_REVERB || *algo == FX_PINGPONG || *algo == FX_TAPE_DELAY) {
             *width = step01(*width, e, 0.02f);
             touch_param(*algo == FX_TAPE_DELAY ? "TONE" : "WIDTH");
@@ -2280,13 +2323,13 @@ static void input(void)
         if ((btn & oct_both) == oct_both) {
             if (!oct_chord_used) {
                 oct_chord_used = 1;
-                if (screen == SCR_FX && fx_has_pitch_freeze(patch.fx_algo)) {
+                if (screen == SCR_FX && fx_has_freeze(patch.fx_algo)) {
                     patch.fx_freeze = (uint8_t)(!patch.fx_freeze);
-                    app_say("FREEZE", patch.fx_freeze ? "ON" : "OFF");
+                    app_say(patch.fx_algo == FX_DRYAD ? "CYCLE" : "FREEZE", patch.fx_freeze ? "ON" : "OFF");
                     ui_redraw = 1;
-                } else if (screen == SCR_HOME && fx_has_pitch_freeze(patch.fx2_algo)) {
+                } else if (screen == SCR_HOME && fx_has_freeze(patch.fx2_algo)) {
                     patch.fx2_freeze = (uint8_t)(!patch.fx2_freeze);
-                    app_say("FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
+                    app_say(patch.fx2_algo == FX_DRYAD ? "FX2 CYC" : "FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
                     ui_redraw = 1;
                 }
             }
@@ -2428,8 +2471,8 @@ static void input(void)
         };
         static uint32_t arp_led_prev, arp_key_t0[NKEYS];
         uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
-        int cur_frz = (screen == SCR_FX && fx_slot_freeze(0) && fx_has_pitch_freeze(patch.fx_algo))
-                   || (screen == SCR_HOME && fx_slot_freeze(1) && fx_has_pitch_freeze(patch.fx2_algo));
+        int cur_frz = (screen == SCR_FX && fx_slot_freeze(0) && fx_has_freeze(patch.fx_algo))
+                   || (screen == SCR_HOME && fx_slot_freeze(1) && fx_has_freeze(patch.fx2_algo));
         uint32_t freeze_leds = cur_frz ? ((1u << B_OCTDN) | (1u << B_OCTUP)) : 0u;
         uint32_t oct_lit = 0u, oct_mid = 0u;
         if (!cur_frz && octave != 0) {
@@ -2751,7 +2794,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     fx_dr_dest[fx_cur] = dr_dest;
 
     if (patch.fx_algo == FX_RING_MOD || patch.fx2_algo == FX_RING_MOD ||
-        patch.fx_algo == FX_RINGS || patch.fx2_algo == FX_RINGS) {
+        patch.fx_algo == FX_RINGS || patch.fx2_algo == FX_RINGS ||
+        patch.fx_algo == FX_DRYAD || patch.fx2_algo == FX_DRYAD) {
         int vi, best_note = NOTE_NONE;
         uint32_t best_age = 0u;
         for (vi = 0; vi < POLY; vi++) {
@@ -3328,7 +3372,7 @@ static int lfodest_desc(uint8_t d, char *out)
 {
     static const char *const FX_SHORT[N_FX] = {
         "DIST", "CLOUD", "STRETCH", "LOOP", "SPECTR",
-        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY"
+        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY", "DRYAD"
     };
     static const char *const ENV_ADSR_LBL[5] = {"ADSR ATK", "ADSR DCY", "ADSR SUS", "ADSR REL", "ADSR SHAPE"};
     static const char *const ENV_GATE_LBL[5] = {"GATE RISE", "GATE FALL", "GATE HOLD", "GATE RING", "GATE AMT"};
@@ -3363,15 +3407,17 @@ static int lfodest_desc(uint8_t d, char *out)
     if (d == LFODEST_OSCKS) {
         if (osc_is_plaits(patch.osc_algo)) { str_set(out, "-"); return 0; }
         str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS ENV"
+                   : (patch.osc_algo == OSC_DRYAD ? "DRYAD CYCLE"
                    : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA CARVE"
-                   : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL")));
+                   : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))));
         return 1;
     }
     if (d == LFODEST_OSCKA) {
         if (osc_is_plaits(patch.osc_algo)) str_set(out, "PLAITY ALGO");
         else str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS BODY"
+                        : (patch.osc_algo == OSC_DRYAD ? "DRYAD MORPH"
                         : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA TWIST"
-                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL")));
+                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))));
         return 1;
     }
     if ((d >= LFODEST_FXK1 && d <= LFODEST_FXKA) ||
@@ -3383,6 +3429,7 @@ static int lfodest_desc(uint8_t d, char *out)
         const char *pfx = (fa == FX_DISTORT && dt == DIST_CRUSH) ? "CRUSH" : FX_SHORT[fa % N_FX];
         if (fa == FX_NONE) { str_set(out, "OFF"); return 0; }
         if (d == LFODEST_FX1_FRZ || d == LFODEST_FX2_FRZ) {
+            if (fa == FX_DRYAD) { str_set(out, pfx); str_append(out, " CYCLE"); return 1; }
             if (fx_has_pitch_freeze(fa)) { str_set(out, pfx); str_append(out, " FREEZE"); return 1; }
             str_set(out, "-"); return 0;
         }
@@ -3393,6 +3440,7 @@ static int lfodest_desc(uint8_t d, char *out)
             str_set(out, pfx);
             if (fa == FX_DISTORT) { str_append(out, " MODE"); return 1; }
             if (fa == FX_RINGS) { str_append(out, " MODEL"); return 1; }
+            if (fa == FX_DRYAD) { str_append(out, " MORPH"); return 1; }
             if (fa == FX_REVERB || fa == FX_PINGPONG) { str_append(out, " WIDTH"); return 1; }
             if (fa == FX_TAPE_DELAY) { str_append(out, " TONE"); return 1; }
             if (fx_has_pitch_freeze(fa)) { str_append(out, " PITCH"); return 1; }
@@ -5021,6 +5069,28 @@ static void sel_render_preview(void)
         float ea = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
         float eb = fm_clampf((float)patch.rains_body * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         voice_rains_preview(k[0], k[1], k[2], k[3], ea, eb, sel_preview, SEL_PREVIEW_N);
+    } else if (patch.osc_algo == OSC_DRYAD) {
+        voice_t *pv = 0;
+        uint32_t saved_age = 0u;
+        uint32_t f = plat_lock();
+        int vi;
+        for (vi = POLY - 1; vi >= 0 && !pv; vi--)
+            if (voices[vi].note == NOTE_NONE) pv = &voices[vi];
+        if (pv) {
+            saved_age = pv->age;
+            pv->note = NOTE_NONE - 1;
+            pv->age = 0xFFFFFFFFu;
+        }
+        plat_unlock(f);
+        if (pv) {
+            float ec = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+            float em = fm_clampf((float)patch.dryad_morph * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+            voice_dryad_preview(pv->plaits_storage.bytes, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
+            f = plat_lock();
+            pv->note = NOTE_NONE;
+            pv->age = saved_age;
+            plat_unlock(f);
+        }
     }
     sel_preview_dirty = 0;
     for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
@@ -5402,6 +5472,10 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
             "GOURD", "PELOG", "SLENDRO", "OASIS", "BOHLEN", "CHLADNI", "PRIME", "GOLDEN"
         };
         txt = RT_N[clampi((int)(v * 17.0f + 0.5f), 0, 17)];
+    } else if (algo == OSC_DRYAD && col == 2) {
+        float st = v <= 0.5f ? (-12.0f + 38.0f * v) : (7.0f + 34.0f * (v - 0.5f));
+        fmt_ratio_x(t, fm_exp2f(st * (1.0f / 12.0f)));
+        txt = t;
     } else if (algo == OSC_PLAITS_SPEECH && (col == 1 || col == 2)) {
         if (col == 2) {
             txt = speech_bank_name(speech_bank_from_h(v));
@@ -5597,6 +5671,15 @@ static void draw_sel_screen(void)
         algo_knob("BODY", base_b, rains_body_label(eb));
         if (patch.sel_viz == 0u) draw_rains_viz(ea, eb);
         else draw_sel_waveform();
+    } else if (patch.osc_algo == OSC_DRYAD) {
+        char tc[8];
+        float base_m = (float)patch.dryad_morph * 0.01f;
+        float em = fm_clampf(base_m + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+        sel_pfx_int(tc, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
+        select_knob("CYCLE", patch.osc_aux_mix, tc);
+        algo_knob("MORPH", base_m, dryad_morph_label(em));
+        draw_subtitle(dryad_morph_label(em), em != base_m ? CR_GREEN : CR_WHITE);
+        draw_sel_waveform();
     } else if (patch.sel_viz == 0u && osc_is_plaits(patch.osc_algo)) {
         draw_plaity_viz(eff_plaits);
     } else {
@@ -8315,6 +8398,31 @@ static void draw_pingpong_knobs(int slot)
     knob(3, "TONE", k3, t);
 }
 
+/* Sound-engine-only generic coupled-energy scope placeholder for FX_DRYAD (custom Dryad art added after sketch selection). */
+static void draw_fx_dryad_scope(int slot)
+{
+    const fx_slot_t *s = &fx.slot[slot];
+    int32_t cy = (CONTENT_Y0 + CONTENT_Y1) / 2;
+    int32_t x0 = 20, x1 = 220;
+    int32_t w = x1 - x0;
+    int32_t ein = clampi((int32_t)(s->env_in * 140.0f), 0, w / 2);
+    int32_t ewet = clampi((int32_t)(s->env_wet * 160.0f), 0, w / 2);
+    cv_line(x0, cy, x1, cy, C_LINE);
+    if (ein > 1) cv_rect(120 - ein, cy - 8, ein * 2, 4, C_GRAY);
+    if (ewet > 1) cv_rect(120 - ewet, cy + 4, ewet * 2, 5, CR_YELLOW);
+}
+static void draw_dryad_fx_knobs(int slot)
+{
+    char t[16];
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    float st = k2 <= 0.5f ? (-12.0f + 38.0f * k2) : (7.0f + 34.0f * (k2 - 0.5f));
+    knob_pct(0, "COUPLE", k0);
+    knob_pct(1, "DRIVE", k1);
+    fmt_ratio_x(t, fm_exp2f(st * (1.0f / 12.0f)));
+    knob(2, "RATIO", k2, t);
+    knob_pct(3, "FILTER", k3);
+}
+
 static void draw_fx_screen(int slot)
 {
     uint8_t algo = fx_slot_algo(slot);
@@ -8358,6 +8466,11 @@ static void draw_fx_screen(int slot)
         const char *mode = RINGS_MODEL_NAMES[rg];
         draw_subtitle(mode, CR_WHITE);
         algo_knob("MODEL", (float)rg / (float)(N_RINGS_MODEL - 1), mode);
+    } else if (algo == FX_DRYAD) {
+        float w = fx_slot_width(slot);
+        const char *mode = dryad_morph_label(w);
+        draw_subtitle(mode, CR_WHITE);
+        algo_knob("MORPH", w, mode);
     } else if (algo == FX_REVERB || algo == FX_PINGPONG) {
         char wt[16];
         float w = fx_slot_width(slot);
@@ -8371,9 +8484,10 @@ static void draw_fx_screen(int slot)
         if (pitch != 0) draw_subtitle(pt, CR_WHITE);
     }
     if (!popup_up) {
-        if (fx_has_pitch_freeze(algo) && frozen) {
-            outline(6, 4, 52, 16, CR_GREEN);
-            cv_text(11, 6, &FONT_XS, "FREEZE", CR_GREEN);
+        if (fx_has_freeze(algo) && frozen) {
+            const char *lbl = (algo == FX_DRYAD) ? "CYCLE" : "FREEZE";
+            outline(6, 4, (algo == FX_DRYAD) ? 46 : 52, 16, CR_GREEN);
+            cv_text(11, 6, &FONT_XS, lbl, CR_GREEN);
         } else {
             cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
         }
@@ -8388,6 +8502,7 @@ static void draw_fx_screen(int slot)
     case FX_TAPE_DELAY:      draw_fx_tape_delay(slot);      draw_tape_delay_knobs(slot);      break;
     case FX_RING_MOD:        draw_fx_ring_mod(slot);        draw_ring_mod_knobs(slot);        break;
     case FX_RINGS:           draw_fx_rings(slot);           draw_rings_knobs(slot);           break;
+    case FX_DRYAD:           draw_fx_dryad_scope(slot);     draw_dryad_fx_knobs(slot);        break;
     case FX_REVERB:          draw_fx_reverb(slot);          draw_reverb_knobs(slot);          break;
     default:                 draw_fx_distort(slot);         if (algo == FX_DISTORT) draw_dist_knobs(slot); break;
     }
@@ -9075,6 +9190,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "riftia_twist")) *got = patch.riftia_twist;
     else if (!strcmp(what, "rains_body")) *got = patch.rains_body;
     else if (!strcmp(what, "rains_mode")) *got = patch.rains_mode;
+    else if (!strcmp(what, "dryad_morph")) *got = patch.dryad_morph;
     else if (!strcmp(what, "sampler_inst")) *got = patch.sampler_inst;
     else if (!strcmp(what, "sampler_n_inst")) *got = (int)sampler_bank_n_inst(sampler_active_bank());
     else if (!strcmp(what, "sampler_bank_user")) {

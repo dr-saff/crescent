@@ -67,13 +67,13 @@ wait 800
 expect peak_db_max -0.3
 expect peak_db_min -40
 # Put FX1 on Cloudy Spectral (pos 4, +2 steps from CLOUDY GRAN pos 2 -> +3 from closed),
-# then scroll FX2 backward from PING PONG (pos 7) -> 6(DIST) -> 5(STRETCH) -> skips 4(SPEC) -> 3(LOOP) (-4 from closed)
+# then scroll FX2 backward from PING PONG (pos 8) -> 7(DRYAD) -> 6(DIST) -> 5(STRETCH) -> skips 4(SPEC) -> 3(LOOP) (-5 from closed)
 tap FX
 turn PRESET 3
 wait 30
 expect fx_algo 4
 tap HOME
-turn PRESET -4
+turn PRESET -5
 wait 30
 expect fx2_algo 3
 # OCT- + OCT+ chord on HOME freezes FX2 when FX2 supports freeze (Cloudy Loop)
@@ -101,9 +101,9 @@ tapkey 7
 wait 1200
 expect peak_db_max -0.3
 expect peak_db_min -40
-# Put FX1 on Reverb (pos 8, +4 steps from SPEC pos 4 -> +5 from closed) and FX2 on Distort (pos 6, +3 steps from LOOP pos 3 -> +4 from closed)
+# Put FX1 on Reverb (pos 9, +5 steps from SPEC pos 4 -> +6 from closed) and FX2 on Distort (pos 6, +3 steps from LOOP pos 3 -> +4 from closed)
 tap FX
-turn PRESET 5
+turn PRESET 6
 wait 30
 expect fx_algo 7
 tap HOME
