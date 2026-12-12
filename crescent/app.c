@@ -198,12 +198,12 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY NOISE", "PLAITY PARTICLE", "PLAITY BASS DR", "PLAITY SNARE", "PLAITY HI-HAT",
     "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
     "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3",
-    "SAMPLER", "RINGY", "RIFTIA", "RAINS", "RAINS", "DRYAD"
+    "SAMPLER", "RINGY", "RIFTIA", "RAINS", "RAINS", "DRYADS"
 };
 /* SEL top-level instruments on PRESET (strictly alphabetical). */
 enum { OSCFAM_DRYAD, OSCFAM_PLAITY, OSCFAM_RAINS, OSCFAM_RIFTIA, OSCFAM_RINGY, OSCFAM_SAMPLER, N_OSCFAM };
 static const char *const OSCFAM_NAMES[N_OSCFAM] = {
-    "DRYAD", "PLAITY", "RAINS", "RIFTIA", "RINGY", "SAMPLER"
+    "DRYADS", "PLAITY", "RAINS", "RIFTIA", "RINGY", "SAMPLER"
 };
 static const char *const RAINS_BODY_NAMES[N_RAINS_BODY] = { "ICE", "METAL", "CRYSTAL", "GLASS", "WOOD" };
 static const char *const RAINS_MORPH_NAMES[4] = { "ICE-MET", "MET-CRY", "CRY-GLA", "GLA-WOO" };
@@ -218,18 +218,19 @@ static const char *rains_body_label(float b01)
     if (f >= 0.84f) return RAINS_BODY_NAMES[bi + 1];
     return RAINS_MORPH_NAMES[bi];
 }
-static const char *const DRYAD_WORLD_NAMES[5] = { "WOOD", "SKIN", "METAL", "REED", "TWIN-T" };
-static const char *const DRYAD_MORPH_NAMES[4] = { "WOO-SKI", "SKI-MET", "MET-REE", "REE-TWN" };
+/* 15-stop continuous cross-material path matching DRYAD_PAIR_A/B in lib/osc_dryad.h:
+ * 5 pure pairs + all 10 cross-material pairings (Body A - Body B). */
+static const char *const DRYAD_PAIR_NAMES[15] = {
+    "WOOD", "WOO-SKI", "SKIN", "SKI-MET", "METAL",
+    "MET-REE", "REED", "REE-TWN", "TWIN-T", "WOO-TWN",
+    "WOO-MET", "TWN-MET", "TWN-SKI", "REE-SKI", "REE-WOO"
+};
 static const char *dryad_morph_label(float m01)
 {
-    float bf = fm_clampf(m01, 0.0f, 1.0f) * 4.0f;
-    int bi = (int)bf;
-    float f;
-    if (bi >= 4) return DRYAD_WORLD_NAMES[4];
-    f = bf - (float)bi;
-    if (f <= 0.16f) return DRYAD_WORLD_NAMES[bi];
-    if (f >= 0.84f) return DRYAD_WORLD_NAMES[bi + 1];
-    return DRYAD_MORPH_NAMES[bi];
+    int idx = (int)(fm_clampf(m01, 0.0f, 1.0f) * 14.0f + 0.5f);
+    if (idx < 0) idx = 0;
+    if (idx > 14) idx = 14;
+    return DRYAD_PAIR_NAMES[idx];
 }
 static int32_t osc_family(uint8_t algo)
 {
@@ -347,7 +348,7 @@ static const uint8_t LFODEST_ORDER[N_LFODEST] = {
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY", "DRYAD"
+    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY", "DRYADS"
 }; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Ringy restricted to one slot. */
 static const uint8_t FX_ORDER[N_FX] = {
     FX_NONE,
@@ -3372,7 +3373,7 @@ static int lfodest_desc(uint8_t d, char *out)
 {
     static const char *const FX_SHORT[N_FX] = {
         "DIST", "CLOUD", "STRETCH", "LOOP", "SPECTR",
-        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY", "DRYAD"
+        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY", "DRYADS"
     };
     static const char *const ENV_ADSR_LBL[5] = {"ADSR ATK", "ADSR DCY", "ADSR SUS", "ADSR REL", "ADSR SHAPE"};
     static const char *const ENV_GATE_LBL[5] = {"GATE RISE", "GATE FALL", "GATE HOLD", "GATE RING", "GATE AMT"};
@@ -3407,7 +3408,7 @@ static int lfodest_desc(uint8_t d, char *out)
     if (d == LFODEST_OSCKS) {
         if (osc_is_plaits(patch.osc_algo)) { str_set(out, "-"); return 0; }
         str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS ENV"
-                   : (patch.osc_algo == OSC_DRYAD ? "DRYAD CYCLE"
+                   : (patch.osc_algo == OSC_DRYAD ? "DRYADS CYCLE"
                    : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA CARVE"
                    : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))));
         return 1;
@@ -3415,7 +3416,7 @@ static int lfodest_desc(uint8_t d, char *out)
     if (d == LFODEST_OSCKA) {
         if (osc_is_plaits(patch.osc_algo)) str_set(out, "PLAITY ALGO");
         else str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS BODY"
-                        : (patch.osc_algo == OSC_DRYAD ? "DRYAD MORPH"
+                        : (patch.osc_algo == OSC_DRYAD ? "DRYADS MORPH"
                         : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA TWIST"
                         : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))));
         return 1;

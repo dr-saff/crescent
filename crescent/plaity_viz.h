@@ -4153,16 +4153,33 @@ static PV_NOINLINE void dy_wire_l(const dy_pose_t *p, float x0, float y0, float 
     pv_linef(sx0, sy0, sx1, sy1, col);
 }
 
-static PV_NOINLINE void dy_init_mat(dy_mat_t *m, float morph01)
+static PV_NOINLINE void dy_morph_weights(float morph01, float wA[5], float wB[5])
 {
-    float bf = fm_clampf(morph01, 0.0f, 1.0f) * 4.0f;
+    static const uint8_t pairA[15] = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 0, 0, 4, 4, 3, 3 };
+    static const uint8_t pairB[15] = { 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 2, 2, 1, 1, 0 };
+    float p = fm_clampf(morph01, 0.0f, 1.0f) * 14.0f;
+    int idx = (int)p;
+    float f;
+    int i;
+    if (idx < 0) idx = 0;
+    if (idx > 13) idx = 13;
+    f = p - (float)idx;
+    for (i = 0; i < 5; i++) { wA[i] = 0.0f; wB[i] = 0.0f; }
+    wA[pairA[idx]]     += 1.0f - f;
+    wA[pairA[idx + 1]] += f;
+    wB[pairB[idx]]     += 1.0f - f;
+    wB[pairB[idx + 1]] += f;
+}
+
+static PV_NOINLINE void dy_init_mat_w(dy_mat_t *m, const float w[5])
+{
     float cool;
     int r1, g1, b1, r2, g2, b2, r3, g3, b3;
-    m->wood  = bf < 1.0f ? (1.0f - bf) : 0.0f;
-    m->skin  = bf < 1.0f ? bf : (bf < 2.0f ? (2.0f - bf) : 0.0f);
-    m->metal = (bf >= 1.0f && bf < 2.0f) ? (bf - 1.0f) : ((bf >= 2.0f && bf < 3.0f) ? (3.0f - bf) : 0.0f);
-    m->reed  = (bf >= 2.0f && bf < 3.0f) ? (bf - 2.0f) : ((bf >= 3.0f && bf < 4.0f) ? (4.0f - bf) : 0.0f);
-    m->twint = bf > 3.0f ? (bf - 3.0f) : 0.0f;
+    m->wood  = w[0];
+    m->skin  = w[1];
+    m->metal = w[2];
+    m->reed  = w[3];
+    m->twint = w[4];
     cool = m->metal * 0.78f + m->twint * 0.45f;
 
     r1 = 255; g1 = (int)(186.0f + cool * 46.0f); b1 = (int)(12.0f + cool * 170.0f);
@@ -4695,13 +4712,19 @@ static PV_NOINLINE void dy_draw_star_burst(const dy_mat_t *m,
 static PV_NOINLINE void draw_dryad_viz(float couple, float drive, float ratio, float filt,
                                        float wave01, float morph01, float env01)
 {
-    dy_mat_t mat;
+    dy_mat_t matA, matB, matMid;
     dy_pose_t p1, p2;
+    float wA[5], wB[5], wM[5];
     float s01, r_shift, wave_phase;
     float m1x, m1y, m1z, m2x, m2y, m2z;
-    int expr;
+    int expr, i;
 
-    dy_init_mat(&mat, morph01);
+    dy_morph_weights(morph01, wA, wB);
+    for (i = 0; i < 5; i++) wM[i] = 0.5f * (wA[i] + wB[i]);
+    dy_init_mat_w(&matA, wA);
+    dy_init_mat_w(&matB, wB);
+    dy_init_mat_w(&matMid, wM);
+
     s01 = fm_clampf(couple * 0.78f + drive * 0.24f + env01 * 0.14f, 0.0f, 1.0f);
     expr = (s01 < 0.35f) ? 0 : ((s01 < 0.70f) ? 1 : 2);
     r_shift = (ratio - 0.5f) * 0.24f;
@@ -4709,17 +4732,17 @@ static PV_NOINLINE void draw_dryad_viz(float couple, float drive, float ratio, f
     wave_phase = pv_anim_t * (0.35f + 1.25f * wave01) * (0.25f + 0.75f * env01);
 
     /* 1. Back half of the 3D Circular Magic Wave (strictly BEHIND both Dryads!) */
-    dy_draw_magic_wave(&mat, wave01, filt, wave_phase, 0);
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 0);
 
-    /* 2. Approved V1C (+-66 deg intense near-profile 3/4) W1 Sapling-Fury & W2 Branchwraith busts */
+    /* 2. Approved V1C (+-66 deg intense near-profile 3/4) W1 Sapling-Fury (matA) & W2 Branchwraith (matB) */
     dy_set_pose(&p1, -1.24f, 0.04f,           -0.04f, -66.0f, 4.0f,  11.0f, 0.94f);
     dy_set_pose(&p2,  1.24f, 0.02f - r_shift,  0.04f,  66.0f, 4.0f, -11.0f, 0.94f);
-    dy_draw_dryad(&p1, &mat, 0, expr, &m1x, &m1y, &m1z);
-    dy_draw_dryad(&p2, &mat, 1, expr, &m2x, &m2y, &m2z);
+    dy_draw_dryad(&p1, &matA, 0, expr, &m1x, &m1y, &m1z);
+    dy_draw_dryad(&p2, &matB, 1, expr, &m2x, &m2y, &m2z);
 
     /* 3. Star-Corona Scream Energy Burst erupting between their roaring jaws at high intensity */
-    dy_draw_star_burst(&mat, m1x, m1y, m1z, m2x, m2y, m2z, s01, drive, pv_anim_t);
+    dy_draw_star_burst(&matMid, m1x, m1y, m1z, m2x, m2y, m2z, s01, drive, pv_anim_t);
 
     /* 4. Front half of the 3D Circular Magic Wave (sweeping IN FRONT of both lower busts!) */
-    dy_draw_magic_wave(&mat, wave01, filt, wave_phase, 1);
+    dy_draw_magic_wave(&matMid, wave01, filt, wave_phase, 1);
 }
