@@ -1268,6 +1268,7 @@ static void splash(void)                           /* the app's (APP_SPLASH), or
 static void fm1_main(void)
 {
     int32_t knob = 512 * 16;
+    int32_t batt_q8 = 0;                            /* Q8 smoothed battery ADC (no integer-division deadband) */
     uint32_t batt_t = 0;                            /* (the battery's last reading, fm1_ms) */
     uint32_t last_frame = 0;
     int took;                                       /* a SysEx frame taken this pass (not the updater's) */
@@ -1439,8 +1440,10 @@ static void fm1_main(void)
             int32_t b = fm1_adc_read(FM1_ADC_BATT);
 #endif
             batt_t = fm1_ms;
-            if (b > 0)
-                batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 16 : b;
+            if (b > 0) {
+                batt_q8 = batt_q8 ? batt_q8 + ((b << 8) - batt_q8) / 16 : (b << 8);
+                batt_raw = (batt_q8 + 128) >> 8;
+            }
         }
         fm1b_dbg.stage = 2;                         /* (breadcrumbs: where a watchdog reset found the loop) */
         ble_poll();                                 /* Bluetooth's tasks, once started */
