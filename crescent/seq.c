@@ -322,6 +322,13 @@ static SEQ_MINSIZE void chord_remove(seq_t *s, int8_t note)
     for (i = 0; i < ARP_MAX_HELD; i++) if (s->chord_notes[i] == note) { s->chord_notes[i] = NOTE_NONE; return; }
 }
 
+SEQ_MINSIZE void seq_chord_drop_note(seq_t *s, int8_t note)
+{
+    if (note == NOTE_NONE) return;
+    chord_remove(s, note);
+    if (s->chord_release_note == note) s->chord_release_note = NOTE_NONE;
+}
+
 static SEQ_MINSIZE void seq_emit_note(arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
 {
     if (a->mode != ARP_DISABLED) {

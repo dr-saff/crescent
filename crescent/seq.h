@@ -28,6 +28,7 @@ uint8_t seq_target_step(const seq_t *s);           /* STEP: active edit target (
 void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on);
 void seq_toggle_rec(seq_t *s);
 void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms);
+void seq_chord_drop_note(seq_t *s, int8_t note);
 int seq_has_notes(const seq_t *s);
 void seq_clear_pattern(seq_t *s);
 

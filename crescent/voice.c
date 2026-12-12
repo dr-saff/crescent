@@ -1084,6 +1084,24 @@ static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int pla
     }
 }
 
+/* Continuous microtonal pitch update on a sustained voice (ARP_COSTER): updates pitch_cur/pitch_target
+ * and oscillator frequency directly without retriggering envelopes, preserving unison detune in UNI2/UNI3. */
+V_MINSIZE void voice_set_pitch_live(voice_t v[POLY], int8_t note, float pitch_f)
+{
+    static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-0.07f, 0.07f, 0.0f}, {-0.11f, 0.0f, 0.11f}};
+    int i, n = (vmode != VMODE_POLY) ? mono_voices() : POLY;
+    int plaits = osc_is_plaits(cur_osc_algo);
+    for (i = 0; i < n; i++) {
+        voice_t *vv = &v[i];
+        float pf;
+        if (vv->note != note || !vv->gate_on) continue;
+        pf = pitch_f + (vmode != VMODE_POLY ? DETUNE[n - 1][i] : 0.0f);
+        vv->pitch_target = pf;
+        vv->pitch_cur = pf;
+        voice_glide_step(vv, cur_osc_algo, plaits, 1.0f, 44100.0f);
+    }
+}
+
 static V_NOINLINE V_MINSIZE void voice_filter_update(voice_t *vv, const patch_t *p, float eff_reso, float eff_keytrack,
                                                    float eff_env_amt, float flt_env, float lfo_cutoff_hz,
                                                    int is_gate, float eff_g_ring, uint8_t ftype, float sr)

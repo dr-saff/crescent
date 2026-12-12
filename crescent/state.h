@@ -25,7 +25,7 @@ enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, 
 
 enum { SEQ_KEYS, SEQ_STEP, N_SEQMODE };
 enum { HOLD_OFF, HOLD_NOTE, HOLD_CHORD, N_HOLDMODE };
-enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, N_ARPMODE };
+enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, ARP_COSTER, N_ARPMODE };
 /* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
  * (not real MIDI/MPE -- see docs/ALPHA.md for exactly what changed). ALGORITHM both picks and (re)grows one of
  * six starter topologies; K1-4 are Speed, Centre, Spread, Bend, exactly as the doc's section 2. */
@@ -205,6 +205,42 @@ typedef struct {
     uint32_t release_at_ms;    /* plat_ms() deadline for this note's own gate length */
 } rt_active_t;
 
+/* COSTER'S DREAM: 2D bacterial-colony cellular automaton (Eden dendritic growth + perimeter lysis +
+ * Brownian chemotaxis). Each cell packs: bits 0..2 = owner (0=empty, 1..4=blob_id+1),
+ * bits 3..5 = parent_dir (0..7 neighbor offset pointing child -> parent for branching veins),
+ * bits 6..7 = age (0=newborn bud, 1=young, 2=mature, 3=old core). */
+#define CS_W 48
+#define CS_H 32
+#define CS_CELLS (CS_W * CS_H)
+#define CS_MAX_BLOB_CELLS 220
+
+typedef struct {
+    int8_t note;               /* NOTE_NONE if slot is free */
+    uint8_t dying;             /* 1: user tapped active note -> shrinking to death before voice_note_off */
+    uint8_t seed_x, seed_y;    /* initial seeded grid coordinates (anchor for 0-cent pitch at seed_y) */
+    uint8_t samp_x, samp_y;    /* grid coords of most recently sampled live cell */
+    uint16_t n_cells;          /* live cell count owned by this blob */
+    uint32_t born_seq;         /* monotonic spawn order for oldest-steal */
+    float drift_ang;           /* Brownian chemotaxis heading angle (radians) */
+    float cur_x, cur_y;        /* slewed normalized position (0..1) */
+    float tgt_x, tgt_y;        /* latest sampled sub-cell normalized position (0..1) */
+    float samp_flash;          /* 0..1 visual sample pulse decay */
+    float act_acc;             /* fractional growth/shrink/roam step accumulator */
+} coster_blob_t;
+
+typedef struct {
+    uint8_t grid[CS_CELLS];    /* 1,536 B: 48x32 2D dish */
+    coster_blob_t blobs[POLY]; /* up to POLY independent non-mixing colonies */
+    float mod_x, mod_y;        /* averaged slewed bipolar (-1..+1) modulation outputs */
+    float sample_phase;        /* sampling timer phase (0..1) */
+    uint32_t rng;
+    uint32_t seq_gen;          /* monotonic blob birth counter */
+    int8_t dead_notes[POLY];   /* naturally-died notes queued for SEQ to clear latched LEDs */
+    uint8_t dead_n;
+    uint8_t init_done;
+    uint8_t last_vmode;
+} coster_work_t;
+
 typedef struct {
     uint8_t mode;              /* ARP_* (default ARP_MARBLES) */
     uint8_t direction;         /* ARPDIR_* */
@@ -227,8 +263,15 @@ typedef struct {
 
     uint8_t rt_topology;       /* RAINTREE: RT_*; also regrows the tree when ALGORITHM changes it */
     uint8_t rt_n_branches;
-    rt_branch_t rt_branches[RT_MAX_BRANCHES];
-    int16_t rt_branch_parent[RT_MAX_BRANCHES]; /* parent branch index (-1 at root), for highlight propagation */
+    /* Shared 6,080 B workspace: RAINTREE's tree branches and COSTER'S DREAM's 2D cellular grid are
+     * mutually exclusive by arp.mode, giving Coster's Dream a full 48x32 colony dish at 0 B extra SRAM. */
+    union {
+        struct {
+            rt_branch_t rt_branches[RT_MAX_BRANCHES];
+            int16_t rt_branch_parent[RT_MAX_BRANCHES]; /* parent branch index (-1 at root), for highlight propagation */
+        };
+        coster_work_t cs;
+    };
     float rt_speed, rt_centre, rt_spread, rt_bend; /* RAINTREE's K1-4, each 0..1 */
     float rt_next_event_s;     /* seconds left until the stochastic timer's next event (arp.c) */
     uint32_t rt_rng;
@@ -257,12 +300,20 @@ typedef struct {
     float dr_dejavu;           /* K2 DEJA VU */
     float dr_bias;             /* K3 BIAS: 0..1 (0.5 = 0% neutral) */
     float dr_depth;            /* K4 SPREAD (matches LFO WARBLY) */
+
+    /* COSTER'S DREAM persistent settings (survive mode switches & saved in presets) */
+    uint8_t cs_dest_x;         /* SELECT: X-axis LFODEST_* (default LFODEST_CUTOFF) */
+    uint8_t cs_dest_y;         /* ALGORITHM: Y-axis target (LFODEST_NONE = PITCH default, else LFODEST_*) */
+    float cs_rate;             /* K1 RATE: 0..1 biological tick & sample speed */
+    float cs_grow;             /* K2 GROW: 4-zone command (0..0.30 SHRINK, 0.30..0.45 STAY, 0.45..0.65 ROAM, 0.65..1 GROW) */
+    float cs_slew;             /* K3 SLEW: 0..1 pitch & modulation glide smoothing */
+    float cs_depth;            /* K4 DEPTH: 0..1 modulation depth */
 } arp_t;
 
-/* Central modulation bus: all modulators (LFO, DRONE, and future mod lanes/sequencers) target the single
+/* Central modulation bus: all modulators (LFO, DRONE / COSTER X, COSTER Y) target the single
  * shared LFODEST_* table (N_LFODEST = 43, ordered by LFODEST_ORDER). voice.c, fx.c, arp.c, seq.c, and UI
  * read mod_at() uniformly; adding another modulator only increments MOD_SOURCES. */
-#define MOD_SOURCES 2
+#define MOD_SOURCES 3
 typedef struct {
     uint8_t dest[MOD_SOURCES];
     float v[MOD_SOURCES];

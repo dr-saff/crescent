@@ -128,7 +128,7 @@ static int plock_discrete_n(uint8_t dest)
 }
 
 /* Current base patch/arp/seq value mapped into 0..PLOCK_VAL_MAX for smooth jump-free lock entry & OFF display. */
-static uint8_t plock_base_val(uint8_t dest)
+static __attribute__((noinline)) uint8_t plock_base_val(uint8_t dest)
 {
     switch (dest) {
     case LFODEST_CUTOFF:    return plock_cutoff_to_u(patch.filter_cutoff_hz);
@@ -204,6 +204,7 @@ static uint8_t plock_base_val(uint8_t dest)
         if (arp.mode == ARP_MARBLES) return plock_from01(arp.mb.gates);
         if (arp.mode == ARP_RAINTREE) return plock_from01(arp.rt_speed);
         if (arp.mode == ARP_DRONE) return plock_from01(mod_rate_k01(arp.dr_rate, arp.dr_div));
+        if (arp.mode == ARP_COSTER) return plock_from01(arp.cs_rate);
         return 0u;
     case LFODEST_ARPK2:
         if (arp.mode == ARP_ARPEGGIATE) return plock_idx_to_u((int)arp.octaves - 1, 4);
@@ -211,6 +212,7 @@ static uint8_t plock_base_val(uint8_t dest)
         if (arp.mode == ARP_MARBLES) return plock_from01(arp.mb.deja_vu);
         if (arp.mode == ARP_RAINTREE) return plock_from01(arp.rt_centre);
         if (arp.mode == ARP_DRONE) return plock_from01(arp.dr_dejavu);
+        if (arp.mode == ARP_COSTER) return plock_from01(arp.cs_grow);
         return 0u;
     case LFODEST_ARPK3:
         if (arp.mode == ARP_ARPEGGIATE) return plock_from01(arp.gate_len);
@@ -218,6 +220,7 @@ static uint8_t plock_base_val(uint8_t dest)
         if (arp.mode == ARP_MARBLES) return plock_from01(arp.mb.bias);
         if (arp.mode == ARP_RAINTREE) return plock_from01(arp.rt_spread);
         if (arp.mode == ARP_DRONE) return plock_from01(arp.dr_bias);
+        if (arp.mode == ARP_COSTER) return plock_from01(arp.cs_slew);
         return 0u;
     case LFODEST_ARPK4:
         if (arp.mode == ARP_ARPEGGIATE) return plock_idx_to_u((int)arp.direction, N_ARPDIR);
@@ -225,6 +228,7 @@ static uint8_t plock_base_val(uint8_t dest)
         if (arp.mode == ARP_MARBLES) return plock_from01(arp.mb.spread);
         if (arp.mode == ARP_RAINTREE) return plock_from01(arp.rt_bend);
         if (arp.mode == ARP_DRONE) return plock_from01(arp.dr_depth);
+        if (arp.mode == ARP_COSTER) return plock_from01(arp.cs_depth);
         return 0u;
     case LFODEST_ARPKS:
         if (arp.mode == ARP_ARPEGGIATE) return plock_idx_to_u((int)arp.pattern, N_ARPPAT);
@@ -287,7 +291,7 @@ static int plock_step_val(uint8_t dest, int cur_val, int32_t e)
 }
 
 /* Apply a single absolute P-Lock onto an effective patch_t copy. */
-static void plock_apply_dest_patch(patch_t *p, uint8_t dest, uint8_t val)
+static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t dest, uint8_t val)
 {
     float u = plock_u(val);
     switch (dest) {
@@ -421,6 +425,7 @@ typedef struct {
     uint8_t active, subdiv, octaves, direction, pattern, tm_length, tm_range, mb_len, dr_rate, dr_length;
     float gate_len, tm_prob, tm_accent, tm_legato, mb_gates, mb_djv, mb_bias, mb_spread;
     float rt_speed, rt_centre, rt_spread, rt_bend, dr_djv, dr_bias, dr_depth;
+    float cs_rate, cs_grow, cs_slew, cs_depth;
 } arp_plock_snap_t;
 
 static void plock_arp_push(arp_t *a, const seq_t *s, int enabled, arp_plock_snap_t *sn)
@@ -443,6 +448,7 @@ static void plock_arp_push(arp_t *a, const seq_t *s, int enabled, arp_plock_snap
     sn->rt_speed = a->rt_speed; sn->rt_centre = a->rt_centre; sn->rt_spread = a->rt_spread; sn->rt_bend = a->rt_bend;
     sn->dr_rate = a->dr_rate; sn->dr_length = a->dr_length;
     sn->dr_djv = a->dr_dejavu; sn->dr_bias = a->dr_bias; sn->dr_depth = a->dr_depth;
+    sn->cs_rate = a->cs_rate; sn->cs_grow = a->cs_grow; sn->cs_slew = a->cs_slew; sn->cs_depth = a->cs_depth;
     for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++) {
         uint8_t d = s->active_locks[i].dest, v = s->active_locks[i].val;
         float u = plock_u(v);
@@ -452,24 +458,28 @@ static void plock_arp_push(arp_t *a, const seq_t *s, int enabled, arp_plock_snap
             else if (a->mode == ARP_MARBLES) a->mb.gates = u;
             else if (a->mode == ARP_RAINTREE) a->rt_speed = u;
             else if (a->mode == ARP_DRONE) a->dr_rate = (uint8_t)(1 + clampi((int32_t)(u * 100.0f + 0.5f), 0, 100));
+            else if (a->mode == ARP_COSTER) a->cs_rate = u;
         } else if (d == LFODEST_ARPK2) {
             if (a->mode == ARP_ARPEGGIATE) a->octaves = (uint8_t)(1 + plock_u_to_idx(v, 4));
             else if (a->mode == ARP_TURING) a->tm_accent = u;
             else if (a->mode == ARP_MARBLES) a->mb.deja_vu = u;
             else if (a->mode == ARP_RAINTREE) a->rt_centre = u;
             else if (a->mode == ARP_DRONE) a->dr_dejavu = u;
+            else if (a->mode == ARP_COSTER) a->cs_grow = u;
         } else if (d == LFODEST_ARPK3) {
             if (a->mode == ARP_ARPEGGIATE) a->gate_len = 0.05f + 0.93f * u;
             else if (a->mode == ARP_TURING) a->tm_legato = u;
             else if (a->mode == ARP_MARBLES) a->mb.bias = u;
             else if (a->mode == ARP_RAINTREE) a->rt_spread = u;
             else if (a->mode == ARP_DRONE) a->dr_bias = u;
+            else if (a->mode == ARP_COSTER) a->cs_slew = u;
         } else if (d == LFODEST_ARPK4) {
             if (a->mode == ARP_ARPEGGIATE) a->direction = (uint8_t)plock_u_to_idx(v, N_ARPDIR);
             else if (a->mode == ARP_TURING) a->tm_range = (uint8_t)(1 + plock_u_to_idx(v, 4));
             else if (a->mode == ARP_MARBLES) a->mb.spread = u;
             else if (a->mode == ARP_RAINTREE) a->rt_bend = u;
             else if (a->mode == ARP_DRONE) a->dr_depth = u;
+            else if (a->mode == ARP_COSTER) a->cs_depth = u;
         } else if (d == LFODEST_ARPKS) {
             if (a->mode == ARP_ARPEGGIATE) a->pattern = (uint8_t)plock_u_to_idx(v, N_ARPPAT);
             else if (a->mode == ARP_TURING) a->tm_length = (uint8_t)(1 + plock_u_to_idx(v, TM_MAX_LEN));
@@ -491,6 +501,7 @@ static void plock_arp_pop(arp_t *a, const arp_plock_snap_t *sn)
     a->rt_speed = sn->rt_speed; a->rt_centre = sn->rt_centre; a->rt_spread = sn->rt_spread; a->rt_bend = sn->rt_bend;
     a->dr_rate = sn->dr_rate; a->dr_length = sn->dr_length;
     a->dr_dejavu = sn->dr_djv; a->dr_bias = sn->dr_bias; a->dr_depth = sn->dr_depth;
+    a->cs_rate = sn->cs_rate; a->cs_grow = sn->cs_grow; a->cs_slew = sn->cs_slew; a->cs_depth = sn->cs_depth;
 }
 
 static void plock_fmt_time(char *out, float sec)
@@ -518,7 +529,7 @@ static void plock_fmt_bipolar_pct(char *out, float v_m11)
 }
 
 /* Format an absolute P-Lock value in its target's real physical units (for K4 & LIST_SEQDEST). */
-static void plock_fmt_val(uint8_t dest, uint8_t val, char out[16])
+static __attribute__((noinline)) void plock_fmt_val(uint8_t dest, uint8_t val, char out[16])
 {
     float u = plock_u(val);
     out[0] = 0;

@@ -63,6 +63,8 @@ enum {
     PTAG_SEQ_MODE       = 0x2D,
     PTAG_SEQ_LEN        = 0x2E,
     PTAG_SEQ_RATE       = 0x2F,
+    PTAG_ARP_CS_DESTX   = 0x30,
+    PTAG_ARP_CS_DESTY   = 0x31,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -128,6 +130,10 @@ enum {
     PTAG_FX_WIDTH       = 0x76,
     PTAG_FX2_WIDTH      = 0x77,
     PTAG_ARP_DR_BIAS    = 0x78,
+    PTAG_ARP_CS_RATE    = 0x79,
+    PTAG_ARP_CS_GROW    = 0x7A,
+    PTAG_ARP_CS_SLEW    = 0x7B,
+    PTAG_ARP_CS_DEPTH   = 0x7C,
     /* Global-only f32 tags (0xB8..0xBF: Working Patch save_log only) */
     PTAG_TEMPO_BPM      = 0xB8,
 
@@ -312,6 +318,12 @@ static void arp_saved_defaults(arp_saved_t *s)
     s->dr_dejavu = 0.5f;
     s->dr_bias = 0.5f;
     s->dr_depth = 0.3f;
+    s->cs_dest_x = LFODEST_CUTOFF;
+    s->cs_dest_y = LFODEST_NONE;
+    s->cs_rate = 0.45f;
+    s->cs_grow = 0.72f;
+    s->cs_slew = 0.55f;
+    s->cs_depth = 0.50f;
 }
 
 /* ----------------------------------------------------------- TLV Pack & Unpack Engine --- */
@@ -375,6 +387,8 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_RAINS_MODE,    rains_mode),
     PD_P(PTAG_DRYAD_MORPH,   dryad_morph),
     PD_P(PTAG_TRYAD_MORPH,   tryad_morph),
+    PD_A(PTAG_ARP_CS_DESTX,  cs_dest_x),
+    PD_A(PTAG_ARP_CS_DESTY,  cs_dest_y),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),
@@ -438,6 +452,10 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_FX_WIDTH,      fx_width),
     PD_P(PTAG_FX2_WIDTH,     fx2_width),
     PD_A(PTAG_ARP_DR_BIAS,   dr_bias),
+    PD_A(PTAG_ARP_CS_RATE,   cs_rate),
+    PD_A(PTAG_ARP_CS_GROW,   cs_grow),
+    PD_A(PTAG_ARP_CS_SLEW,   cs_slew),
+    PD_A(PTAG_ARP_CS_DEPTH,  cs_depth),
     PD_PG(PTAG_TEMPO_BPM,    tempo_bpm),
 };
 #define PDESC_N (sizeof(PDESC_TABLE) / sizeof(PDESC_TABLE[0]))

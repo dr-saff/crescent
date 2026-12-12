@@ -25,6 +25,15 @@ uint8_t ui_scratch[3840] __attribute__((aligned(4))) PLAT_POOL;
 #define FM1B_BUILD 0u
 #endif
 
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define APP_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef APP_MINSIZE
+#define APP_MINSIZE
+#endif
+
 static __attribute__((noinline)) float app_clampf(float x, float lo, float hi)
 {
     return x < lo ? lo : (x > hi ? hi : x);
@@ -38,6 +47,7 @@ static __attribute__((noinline)) float app_clamp01(float x)
         ? app_clamp01(x) : app_clampf((x), (lo), (hi)))
 #define fm_exp2f cr_exp2f
 #define fm_log2f cr_log2f
+#include "arp.c"
 static __attribute__((noinline)) int32_t clampi(int32_t v, int32_t lo, int32_t hi);
 
 /* ------------------------------------------------------------------- patch --- */
@@ -179,7 +189,7 @@ static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
  * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
  * visualizations). */
 enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_PLAITY, LIST_SAMPLE, LIST_ENVMODE, LIST_FILTER,
-       LIST_LFOSHAPE, LIST_FX, LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST, LIST_SEQDEST };
+       LIST_LFOSHAPE, LIST_FX, LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST, LIST_SEQDEST, LIST_CSDESTX, LIST_CSDESTY };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
 static uint32_t rt_grow_t0; /* RAINTREE: plat_ms() when the tree shown started growing; 0: not yet (rt_reveal_update) */
@@ -278,9 +288,9 @@ static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "H
 static const uint8_t FILTER_ORDER[N_FILTER] = {
     FILTER_BP12, FILTER_COMB, FILTER_HP12, FILTER_LP12, FILTER_LP24, FILTER_NOTCH
 };
-static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
+static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE", "COSTER"};
 static const uint8_t ARP_ORDER[N_ARPMODE] = {
-    ARP_DISABLED, ARP_ARPEGGIATE, ARP_DRONE, ARP_MARBLES, ARP_RAINTREE, ARP_TURING
+    ARP_DISABLED, ARP_ARPEGGIATE, ARP_DRONE, ARP_MARBLES, ARP_RAINTREE, ARP_TURING, ARP_COSTER
 };
 static const uint8_t RT_ORDER[N_RT_TOPOLOGY] = {
     RT_ASYMMETRIC_BONSAI, RT_BROAD_OAK, RT_DESERT_SCRUB, RT_LIGHTNING_CORAL, RT_TALL_CONIFER, RT_WEEPING_WILLOW
@@ -651,12 +661,16 @@ typedef struct {
     uint8_t pattern;
     /* DRONE K3 BIAS (0..1, 0.5 = neutral; added after V4) */
     float dr_bias;
+    /* COSTER'S DREAM (added after V5) */
+    uint8_t cs_dest_x, cs_dest_y, cs_pad[2];
+    float cs_rate, cs_grow, cs_slew, cs_depth;
 } arp_saved_t;
 #define ARP_SAVED_V1 ((int)__builtin_offsetof(arp_saved_t, dr_div)) /* a save from before DRONE */
 #define ARP_SAVED_V2 ((int)__builtin_offsetof(arp_saved_t, tm_reg64)) /* a save from before 64-step TURING */
 #define ARP_SAVED_V3 ((int)__builtin_offsetof(arp_saved_t, mb_note_len)) /* a save from before MARBLY NOTE LEN */
 #define ARP_SAVED_V4 ((int)__builtin_offsetof(arp_saved_t, pattern)) /* a save from before ARP PATTERN */
 #define ARP_SAVED_V5 ((int)__builtin_offsetof(arp_saved_t, dr_bias)) /* a save from before DRONE BIAS */
+#define ARP_SAVED_V6 ((int)__builtin_offsetof(arp_saved_t, cs_dest_x)) /* a save from before COSTER */
 
 static void arp_pack(arp_saved_t *s)
 {
@@ -676,11 +690,13 @@ static void arp_pack(arp_saved_t *s)
     s->rt_spread = arp.rt_spread; s->rt_bend = arp.rt_bend;
     s->dr_div = arp.dr_div; s->dr_rate = arp.dr_rate; s->dr_length = arp.dr_length; s->dr_dest = arp.dr_dest;
     s->dr_dejavu = arp.dr_dejavu; s->dr_bias = arp.dr_bias; s->dr_depth = arp.dr_depth;
+    s->cs_dest_x = arp.cs_dest_x; s->cs_dest_y = arp.cs_dest_y;
+    s->cs_rate = arp.cs_rate; s->cs_grow = arp.cs_grow; s->cs_slew = arp.cs_slew; s->cs_depth = arp.cs_depth;
 }
 
 static void arp_apply_loaded(const arp_saved_t *s, int got)
 {
-    if ((got != (int)sizeof *s && got != ARP_SAVED_V5 && got != ARP_SAVED_V4 && got != ARP_SAVED_V3 && got != ARP_SAVED_V2 && got != ARP_SAVED_V1) ||
+    if ((got != (int)sizeof *s && got != ARP_SAVED_V6 && got != ARP_SAVED_V5 && got != ARP_SAVED_V4 && got != ARP_SAVED_V3 && got != ARP_SAVED_V2 && got != ARP_SAVED_V1) ||
         s->magic != ARP_SAVED_MAGIC) return; /* none: the defaults arp_init set */
     if (got >= ARP_SAVED_V2) {
         arp.dr_div = (uint8_t)(s->dr_div < N_LFODIV ? s->dr_div : LFODIV_1BAR);
@@ -688,8 +704,16 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
         arp.dr_length = (uint8_t)clampi(s->dr_length, 1, MARBLES_MAX_LEN);
         arp.dr_dest = (uint8_t)(s->dr_dest < N_LFODEST ? s->dr_dest : LFODEST_CUTOFF);
         arp.dr_dejavu = fm_clampf(s->dr_dejavu, 0.0f, 1.0f);
-        arp.dr_bias = (got == (int)sizeof *s) ? fm_clampf(s->dr_bias, 0.0f, 1.0f) : 0.5f;
+        arp.dr_bias = (got >= ARP_SAVED_V6) ? fm_clampf(s->dr_bias, 0.0f, 1.0f) : 0.5f;
         arp.dr_depth = fm_clampf(s->dr_depth, 0.0f, 1.0f);
+    }
+    if (got == (int)sizeof *s) {
+        arp.cs_dest_x = (uint8_t)(s->cs_dest_x < N_LFODEST ? s->cs_dest_x : LFODEST_CUTOFF);
+        arp.cs_dest_y = (uint8_t)(s->cs_dest_y < N_LFODEST ? s->cs_dest_y : LFODEST_NONE);
+        arp.cs_rate   = fm_clampf(s->cs_rate, 0.0f, 1.0f);
+        arp.cs_grow   = fm_clampf(s->cs_grow, 0.0f, 1.0f);
+        arp.cs_slew   = fm_clampf(s->cs_slew, 0.0f, 1.0f);
+        arp.cs_depth  = fm_clampf(s->cs_depth, 0.0f, 1.0f);
     }
     arp.direction = (uint8_t)(s->direction < N_ARPDIR ? s->direction : 0);
     arp.subdiv = (uint8_t)(s->subdiv < N_ARPSUBDIV ? s->subdiv : 2);
@@ -714,7 +738,10 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
     arp.rt_centre = fm_clampf(s->rt_centre, 0.0f, 1.0f);
     arp.rt_spread = fm_clampf(s->rt_spread, 0.0f, 1.0f);
     arp.rt_bend = fm_clampf(s->rt_bend, 0.0f, 1.0f);
-    if (s->rt_topology < N_RT_TOPOLOGY && s->rt_topology != arp.rt_topology) arp_raintree_grow(&arp, s->rt_topology);
+    if (s->rt_topology < N_RT_TOPOLOGY && s->rt_topology != arp.rt_topology) {
+        arp.rt_topology = s->rt_topology;
+        if (arp.mode == ARP_RAINTREE) arp_raintree_grow(&arp, s->rt_topology);
+    }
     seq_set_hold_mode(&seq, &arp, voices, s->hold < N_HOLDMODE ? s->hold : HOLD_NOTE, plat_ms());
     seq_sync_arp_mode(&seq, &arp, voices, (uint8_t)(s->mode < N_ARPMODE ? s->mode : ARP_DISABLED), plat_ms());
 }
@@ -1307,7 +1334,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         else if (arp.mode == ARP_DRONE) {
             arp.dr_div = (uint8_t)clampi((int32_t)val, 0, N_LFODIV - 1);
             arp.dr_rate = (uint8_t)(1 + ((int32_t)val * 100 + 63) / 127);
-        }
+        } else if (arp.mode == ARP_COSTER) arp.cs_rate = v01;
         break;
     case 104:
         if (arp.mode == ARP_ARPEGGIATE) arp.octaves = (uint8_t)clampi((int32_t)val, 1, 4);
@@ -1315,6 +1342,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         else if (arp.mode == ARP_RAINTREE) arp.rt_centre = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.deja_vu = v01;
         else if (arp.mode == ARP_DRONE) arp.dr_dejavu = v01;
+        else if (arp.mode == ARP_COSTER) arp.cs_grow = v01;
         break;
     case 105:
         if (arp.mode == ARP_ARPEGGIATE) arp.gate_len = v01;
@@ -1324,6 +1352,9 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         else if (arp.mode == ARP_DRONE) {
             arp.dr_dest = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
             voice_apply_osc_k(voices, &patch);
+        } else if (arp.mode == ARP_COSTER) {
+            arp.cs_dest_x = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            voice_apply_osc_k(voices, &patch);
         }
         break;
     case 106:
@@ -1332,6 +1363,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         else if (arp.mode == ARP_RAINTREE) arp.rt_bend = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.spread = v01;
         else if (arp.mode == ARP_DRONE) arp.dr_depth = v01;
+        else if (arp.mode == ARP_COSTER) arp.cs_depth = v01;
         break;
     case 107:
         if (arp.mode == ARP_ARPEGGIATE) arp.pattern = (uint8_t)clampi((int32_t)val, 0, N_ARPPAT - 1);
@@ -1344,6 +1376,9 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN));
         } else if (arp.mode == ARP_DRONE) {
             arp.dr_length = (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN);
+        } else if (arp.mode == ARP_COSTER) {
+            arp.cs_dest_y = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            voice_apply_osc_k(voices, &patch);
         }
         break;
     /* Sequencer (SEQ) + Global (GLO) */
@@ -1361,7 +1396,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 113: patch.fx2_freeze = (uint8_t)(val >= 64u); break;
     case 114: env_set_mode_raw((uint8_t)clampi((int32_t)val, 0, N_ENVMODE - 1)); break;
     case 115: patch.fx_route = (uint8_t)clampi((int32_t)val, 0, N_FXROUTE - 1); break;
-    case 116: if (arp.mode == ARP_DRONE) arp.dr_bias = v01; break;
+    case 116:
+        if (arp.mode == ARP_DRONE) arp.dr_bias = v01;
+        else if (arp.mode == ARP_COSTER) arp.cs_slew = v01;
+        break;
     /* Standard Panic: All Sound Off (120) and All Notes Off (123) */
     case 120:
     case 123:
@@ -1698,6 +1736,14 @@ static int input_arp(uint32_t k, int32_t e)
                 voice_apply_osc_k(voices, &patch);
                 plat_unlock(f);
             }
+        } else if (arp.mode == ARP_COSTER) {
+            int32_t d = list_step_delta("X TARGET", LIST_CSDESTX, e);
+            if (d) {
+                uint32_t f = plat_lock();
+                arp.cs_dest_x = step_ordered(LFODEST_ORDER, N_LFODEST, arp.cs_dest_x, d);
+                voice_apply_osc_k(voices, &patch);
+                plat_unlock(f);
+            }
         }
         return 0;
     }
@@ -1720,6 +1766,16 @@ static int input_arp(uint32_t k, int32_t e)
     if (k == EN_ALGO && e && arp.mode == ARP_DRONE) {
         arp.dr_length = (uint8_t)clampi(arp.dr_length + e, 1, MARBLES_MAX_LEN);
         touch_param("LENGTH");
+        return 0;
+    }
+    if (k == EN_ALGO && e && arp.mode == ARP_COSTER) {
+        int32_t d = list_step_delta("Y TARGET", LIST_CSDESTY, e);
+        if (d) {
+            uint32_t f = plat_lock();
+            arp.cs_dest_y = step_ordered(LFODEST_ORDER, N_LFODEST, arp.cs_dest_y, d);
+            voice_apply_osc_k(voices, &patch);
+            plat_unlock(f);
+        }
         return 0;
     }
     if (arp.mode == ARP_ARPEGGIATE) {
@@ -1747,6 +1803,11 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K2) { arp.dr_dejavu = step_dejavu(arp.dr_dejavu, e); touch_param("DEJA VU"); }
         else if (k == EN_K3) { arp.dr_bias = step01(arp.dr_bias, e, 0.02f); touch_param("BIAS"); }
         else if (k == EN_K4) { arp.dr_depth = step_fine_low(arp.dr_depth, e); touch_param("SPREAD"); }
+    } else if (arp.mode == ARP_COSTER) { /* SELECT X TARGET, ALGO Y TARGET (PITCH/MOD), K1 RATE, K2 GROW, K3 SLEW, K4 DEPTH */
+        if (k == EN_K1) { arp.cs_rate = step01(arp.cs_rate, e, 0.02f); touch_param("RATE"); }
+        else if (k == EN_K2) { arp.cs_grow = step01(arp.cs_grow, e, 0.02f); touch_param("GROWTH"); }
+        else if (k == EN_K3) { arp.cs_slew = step01(arp.cs_slew, e, 0.02f); touch_param("SLEW"); }
+        else if (k == EN_K4) { arp.cs_depth = step01(arp.cs_depth, e, 0.02f); touch_param("DEPTH"); }
     }
     return 0;
 }
@@ -2899,31 +2960,34 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float gain = (float)master_q12 / 4096.0f;
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
-    uint8_t lfo_dest, dr_dest;
-    int seq_active, arp_active, arp_block_mode, handed, plock_on;
+    uint8_t lfo_dest, dr_dest, cs_y_dest;
+    int seq_active, arp_active, arp_block_mode, handed, plock_on, is_coster;
     uint32_t psig;
     const patch_t *ep;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in(now_ms);
     lfo_check_trigger();
+    is_coster = (arp.mode == ARP_COSTER);
     seq_active = (seq.mode == SEQ_STEP && seq.running);
     plock_on = (seq.mode == SEQ_STEP && (seq.running || screen == SCR_SEQ) && seq.active_n > 0u);
     eff_patch = patch;
     if (plock_on) plock_apply_patch(&eff_patch, &seq);
     psig = plock_compute_sig(&seq, plock_on);
-    if (psig != plock_last_sig) {
-        plock_last_sig = psig;
-        voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
-    }
     ep = &eff_patch;
     v_cost = osc_voice_cpu_cost(ep->osc_algo);
     c2_fx = (uint32_t)fx_slot_cpu_cost(ep->fx_algo, ep->fx_mix) +
             (uint32_t)fx_slot_cpu_cost(ep->fx2_algo, ep->reverb_send);
     voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
     lfo_dest = ep->lfo_dest;
-    dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
-    lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest, dr_dest != LFODEST_NONE ? dr_out : 0.0f);
-    if (dr_dest != LFODEST_NONE) {
+    if (arp.mode == ARP_DRONE && arp.held_n > 0) dr_dest = arp.dr_dest;
+    else if (is_coster && (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_x) > 1e-4f)) dr_dest = arp.cs_dest_x;
+    else dr_dest = LFODEST_NONE;
+    cs_y_dest = (is_coster && arp.cs_dest_y != LFODEST_NONE &&
+                 (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_y) > 1e-4f))
+                ? arp.cs_dest_y : LFODEST_NONE;
+    lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest,
+                 dr_dest != LFODEST_NONE ? (is_coster ? arp.cs.mod_x : dr_out) : 0.0f);
+    if (arp.mode == ARP_DRONE && dr_dest != LFODEST_NONE) {
         arp_plock_snap_t dsn;
         float m_dr, dk;
         plock_arp_push(&arp, &seq, plock_on, &dsn);
@@ -2933,9 +2997,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         plock_arp_pop(&arp, &dsn);
     }
     arp_active = (arp.mode != ARP_DISABLED);
-    /* RAINTREE (stochastic Poisson rain) and DRONE (latched notes) tick cleanly once per block at block start,
+    /* RAINTREE, DRONE, and COSTER tick cleanly once per block at block start,
      * keeping Core 1 on the full 256-sample fast path AND letting Core 2 offload a voice in parallel. */
-    arp_block_mode = (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE);
+    arp_block_mode = (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE || is_coster);
     fx_dr_dest[fx_cur] = dr_dest;
 
     if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
@@ -2955,13 +3019,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
 
     if (!seq_active && (!arp_active || arp_block_mode)) {
-        float dr_v = 0.0f, lv = 0.0f;
+        float dr_v = 0.0f, lv = 0.0f, cs_x0 = is_coster ? arp.cs.mod_x : 0.0f;
         int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
         uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
         for (i = 0; i < n; i++) {
             lv = lfo_process(&lfo_eff);
             fx_lfo[fx_cur][i] = lv;
-            if (dr_dest != LFODEST_NONE) {
+            if (!is_coster && dr_dest != LFODEST_NONE) {
                 arp_plock_snap_t dsn;
                 plock_arp_push(&arp, &seq, plock_on, &dsn);
                 dr_v = drone_process(dr_inc, lv, lfo_dest);
@@ -2969,17 +3033,44 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 if (i == 0u) fx_dr0[fx_cur] = dr_v;
             }
         }
-        if (dr_dest == LFODEST_NONE) fx_dr0[fx_cur] = 0.0f;
-        fx_dr1[fx_cur] = dr_v;
         lfo_last = lv;
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
-        mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
+        mod_last.dest[1] = dr_dest;  mod_last.v[1] = is_coster ? cs_x0 : dr_v;
+        mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
         if (arp_block_mode) {
             arp_plock_snap_t asn;
             plock_arp_push(&arp, &seq, plock_on, &asn);
             arp_tick_block(&arp, voices, ep, now_ms, &mod_last, n);
             plock_arp_pop(&arp, &asn);
+            if (is_coster) {
+                int8_t dn;
+                while ((dn = arp_coster_pop_dead(&arp)) != NOTE_NONE)
+                    seq_chord_drop_note(&seq, dn);
+            }
             lfo_check_trigger();
+        }
+        if (is_coster) {
+            dr_dest = (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_x) > 1e-4f) ? arp.cs_dest_x : LFODEST_NONE;
+            cs_y_dest = (arp.cs_dest_y != LFODEST_NONE && (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_y) > 1e-4f))
+                        ? arp.cs_dest_y : LFODEST_NONE;
+            fx_dr_dest[fx_cur] = dr_dest;
+            dr_v = (dr_dest != LFODEST_NONE) ? arp.cs.mod_x : 0.0f;
+            fx_dr0[fx_cur] = (dr_dest != LFODEST_NONE) ? cs_x0 : 0.0f;
+            fx_dr1[fx_cur] = dr_v;
+            mod_last.dest[1] = dr_dest;   mod_last.v[1] = dr_v;
+            mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
+            if (cs_y_dest != LFODEST_NONE) {
+                uint8_t yu = plock_from01(plock_u(plock_base_val(cs_y_dest)) + arp.cs.mod_y * 0.5f);
+                plock_apply_dest_patch(&eff_patch, cs_y_dest, yu);
+                psig = (psig * 16777619u) ^ ((uint32_t)cs_y_dest << 8) ^ (uint32_t)yu;
+            }
+        } else {
+            if (dr_dest == LFODEST_NONE) fx_dr0[fx_cur] = 0.0f;
+            fx_dr1[fx_cur] = dr_v;
+        }
+        if (psig != plock_last_sig) {
+            plock_last_sig = psig;
+            voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
         }
         /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
          * core max(C1, C2) and Core 2 isn't running Cloudy Spectral's 2048-pt FFT. */
@@ -3006,7 +3097,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         tv = plat_ticks24() - t;
     } else {
         uint32_t off = 0u;
-        float dr_v = 0.0f, lv = 0.0f;
+        float dr_v = is_coster ? arp.cs.mod_x : 0.0f, lv = 0.0f;
+        if (psig != plock_last_sig) {
+            plock_last_sig = psig;
+            voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
+        }
         fx_job_patch = *ep;
         fx_job_n = n;
         cpu2_v_idx = -1;
@@ -3019,18 +3114,19 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 mod_t m;
                 lv = lfo_process(&lfo_eff);
                 fx_lfo[fx_cur][off + i] = lv;
-                if (dr_dest != LFODEST_NONE) {
+                if (!is_coster && dr_dest != LFODEST_NONE) {
                     arp_plock_snap_t dsn;
                     plock_arp_push(&arp, &seq, plock_on, &dsn);
                     dr_v = drone_process(dr_inc, lv, lfo_dest);
                     plock_arp_pop(&arp, &dsn);
-                } else {
+                } else if (!is_coster) {
                     dr_v = 0.0f;
                 }
                 if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
                 if (i == 0u) sub_dr0 = dr_v;
                 m.dest[0] = lfo_dest; m.v[0] = lv;
                 m.dest[1] = dr_dest;  m.v[1] = dr_v;
+                m.dest[2] = cs_y_dest; m.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
                 if (seq_active) {
                     seq_tick_sample(&seq, &arp, voices, ep, now_ms, &m);
                     if (seq.step_fired) {
@@ -3058,9 +3154,16 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 arp_plock_snap_t asn;
                 mb.dest[0] = lfo_dest; mb.v[0] = lv;
                 mb.dest[1] = dr_dest;  mb.v[1] = dr_v;
+                mb.dest[2] = cs_y_dest; mb.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
                 plock_arp_push(&arp, &seq, plock_on, &asn);
                 arp_tick_block(&arp, voices, &eff_patch, now_ms, &mb, sub);
                 plock_arp_pop(&arp, &asn);
+                if (is_coster) {
+                    int8_t dn;
+                    while ((dn = arp_coster_pop_dead(&arp)) != NOTE_NONE)
+                        seq_chord_drop_note(&seq, dn);
+                    dr_v = (dr_dest != LFODEST_NONE) ? arp.cs.mod_x : 0.0f;
+                }
             }
             lfo_check_trigger();
             t = plat_ticks24();
@@ -3073,6 +3176,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         lfo_last = lv;
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
         mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
+        mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
     }
 
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
@@ -3578,7 +3682,8 @@ static int lfodest_desc(uint8_t d, char *out)
         {"TURING PROB", "TURING ACC", "TURING LEG", "TURING RNG", "TURING LEN"},
         {"TREE SPEED", "TREE CTR", "TREE SPRD", "TREE BEND", "-"},
         {"MARBLY GATE", "MARBLY DEJA", "MARBLY BIAS", "MARBLY SPRD", "MARBLY LEN"},
-        {"DRONE RATE", "DRONE DEJA", "DRONE BIAS", "DRONE SPRD", "DRONE LEN"}
+        {"DRONE RATE", "DRONE DEJA", "DRONE BIAS", "DRONE SPRD", "DRONE LEN"},
+        {"COSTER RATE", "COSTER GROW", "COSTER SLEW", "COSTER DPTH", "-"}
     };
     const char *fam = OSCFAM_NAMES[osc_family(patch.osc_algo)];
     out[0] = 0;
@@ -3722,7 +3827,8 @@ static void draw_lfodest_list_ex(uint8_t current, const step_t *plock_step)
         char desc[28], vtxt[16];
         int32_t vw = 0;
         int active = lfodest_desc(id, desc);
-        const char *base = LFODEST_NAMES[id];
+        const char *base = (hot_list == LIST_CSDESTY && id == LFODEST_NONE) ? "PITCH" : LFODEST_NAMES[id];
+        if (hot_list == LIST_CSDESTY && id == LFODEST_NONE) str_set(desc, "MICROTONAL");
         if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
         if (li >= 0) {
             plock_fmt_val(id, plock_step->locks[li].val, vtxt);
@@ -3805,6 +3911,8 @@ static void draw_hot_list(void)
     case LIST_LFODEST: draw_lfodest_list(patch.lfo_dest); break;
     case LIST_DRDEST: draw_lfodest_list(arp.dr_dest); break;
     case LIST_SEQDEST: draw_lfodest_list_ex(seq.lock_dest, &seq.steps[seq_target_step(&seq)]); break;
+    case LIST_CSDESTX: draw_lfodest_list(arp.cs_dest_x); break;
+    case LIST_CSDESTY: draw_lfodest_list(arp.cs_dest_y); break;
     default: break;
     }
 }
@@ -5069,7 +5177,108 @@ static void draw_drone(void)
     if (n) cv_text(120 - text_w(&FONT_B, txt) / 2, y0 + 2, &FONT_B, txt, CR_WHITE);
 }
 
-static void draw_arp_screen(void)
+/* COSTER'S DREAM: Sketch 3 (Dendritic Bacillus Coral) pure-black wireframe Petri dish renderer.
+ * Draws reticulated internal coral veins shaded from deep dark core amber to bright amber arms,
+ * sparkling warm-white frontier spore tips, crisp 1-cell black seams where neighboring colonies rub,
+ * and mint-green sampled target reticles projecting hairline ticks onto the X and Y axes. */
+static void cs_cell_px(int x, int y, int32_t *ox, int32_t *oy)
+{
+    uint32_t h = (uint32_t)(x * 73 + y * 151) ^ ((uint32_t)(x * 37) << 4);
+    int32_t jx = (int32_t)(h & 3u) - 1;
+    int32_t jy = (int32_t)((h >> 2) & 3u) - 1;
+    if (jx > 1) jx = 0;
+    if (jy > 1) jy = 0;
+    *ox = 13 + (x * 214 + (CS_W / 2)) / CS_W + jx;
+    *oy = 155 - (y * 128 + (CS_H / 2)) / CS_H + jy;
+}
+
+static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
+{
+    static const int8_t DX[8] = {-1,  1,  0,  0, -1,  1, -1,  1};
+    static const int8_t DY[8] = { 0,  0, -1,  1, -1, -1,  1,  1};
+    const coster_work_t *cs = &arp.cs;
+    const uint16_t FRAME_COL = RGB(58, 42, 0);
+    const uint16_t VEIN_COL[4] = { CR_YELLOW, RGB(185, 134, 0), CR_YELLOW_DIM, RGB(66, 47, 0) };
+    int x, y, i, any = 0;
+
+    /* Petri dish hairline frame (X0=10..230, Y0=24..158) + calibration ticks on all 4 axes. */
+    outline(10, 24, 220, 134, FRAME_COL);
+    for (x = 0; x <= CS_W; x += 6) {
+        int32_t tx = 13 + (x * 214) / CS_W;
+        int32_t tl = (x % 12 == 0) ? 3 : 2;
+        cv_line(tx, 158 - tl, tx, 157, FRAME_COL);
+        cv_line(tx, 25, tx, 24 + tl, FRAME_COL);
+    }
+    for (y = 0; y <= CS_H; y += 4) {
+        int32_t ty = 155 - (y * 128) / CS_H;
+        int32_t tl = (y % 8 == 0) ? 3 : 2;
+        cv_line(11, ty, 10 + tl, ty, FRAME_COL);
+        cv_line(229 - tl, ty, 228, ty, FRAME_COL);
+    }
+
+    if (!cs->init_done) return;
+
+    /* Pass 1: reticulated dendritic coral veins (child -> parent_dir neighbor). */
+    for (y = 0; y < CS_H; y++) {
+        for (x = 0; x < CS_W; x++) {
+            uint8_t c = cs->grid[y * CS_W + x];
+            uint8_t own = (uint8_t)(c & 7u);
+            if (!own || own > POLY) continue;
+            {
+                const coster_blob_t *b = &cs->blobs[own - 1u];
+                uint8_t pdir = (uint8_t)((c >> 3) & 7u);
+                uint8_t age = (uint8_t)((c >> 6) & 3u);
+                int px = x + (int)DX[pdir], py = y + (int)DY[pdir];
+                int32_t sx, sy, psx, psy;
+                uint16_t col = b->dying ? (age <= 1u ? RGB(125, 72, 0) : RGB(62, 34, 0)) : VEIN_COL[age];
+                any = 1;
+                cs_cell_px(x, y, &sx, &sy);
+                if (px >= 0 && px < CS_W && py >= 0 && py < CS_H && (cs->grid[py * CS_W + px] & 7u) == own) {
+                    cs_cell_px(px, py, &psx, &psy);
+                    cv_line(sx, sy, psx, psy, col);
+                } else {
+                    cv_pset(sx, sy, col);
+                }
+                /* Pass 2 inline: sparkling warm-white frontier spore tips on newborn buds. */
+                if (age == 0u && !b->dying) {
+                    cv_pset(sx, sy, CR_WHITE);
+                    if (b->n_cells < 64u) cv_pset(sx + 1, sy, CR_YELLOW);
+                }
+            }
+        }
+    }
+
+    if (!any) {
+        const char *hint = "PLAY NOTES TO SEED";
+        cv_text(120 - text_w(&FONT_XS, hint) / 2, 87, &FONT_XS, hint, C_DIM);
+        return;
+    }
+
+    /* Pass 3: mint-green sampled target reticles & hairline axis projections. */
+    for (i = 0; i < POLY; i++) {
+        const coster_blob_t *b = &cs->blobs[i];
+        int32_t mx, my, p;
+        uint16_t rc;
+        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
+        mx = 13 + (int32_t)(b->cur_x * 214.0f);
+        my = 155 - (int32_t)(b->cur_y * 128.0f);
+        if (mx < 13) mx = 13;
+        if (mx > 226) mx = 226;
+        if (my < 27) my = 27;
+        if (my > 155) my = 155;
+        rc = b->dying ? CR_GREEN_DIM : CR_GREEN;
+        /* Dotted hairline projections to Y axis (left) and X axis (bottom). */
+        for (p = 12; p < mx - 3; p += 4) cv_pset(p, my, CR_GREEN_DIM);
+        for (p = my + 4; p < 157; p += 4) cv_pset(mx, p, CR_GREEN_DIM);
+        cv_line(10, my, 13, my, rc);
+        cv_line(mx, 155, mx, 158, rc);
+        /* Crisp hollow 5x5 target reticle + center flash pixel. */
+        outline(mx - 2, my - 2, 5, 5, rc);
+        cv_pset(mx, my, b->samp_flash > 0.35f ? CR_WHITE : rc);
+    }
+}
+
+static APP_MINSIZE void draw_arp_screen(void)
 {
     title(ARPMODE_NAMES[arp.mode]);
     if (arp.mode == ARP_ARPEGGIATE) {
@@ -5173,6 +5382,48 @@ static void draw_arp_screen(void)
         if (arp.dr_depth < 0.005f) knob(3, "SPREAD", 0.0f, "OFF");
         else knob_pct(3, "SPREAD", arp.dr_depth);
         mod_dot_1(3, LFODEST_ARPK4, arp.dr_depth);
+    } else if (arp.mode == ARP_COSTER) {
+        static const char *const ZN[4] = {"SHRK", "STAY", "ROAM", "GROW"};
+        static const float ZT[3] = {0.30f, 0.45f, 0.65f};
+        uint32_t now = plat_ms();
+        uint8_t dx = arp.cs_dest_x < N_LFODEST ? arp.cs_dest_x : LFODEST_NONE;
+        uint8_t dy = arp.cs_dest_y < N_LFODEST ? arp.cs_dest_y : LFODEST_NONE;
+        const char *yn = (dy == LFODEST_NONE) ? "PITCH" : LFODEST_NAMES[dy];
+        char rt[12];
+        float hz = 0.30f * fm_exp2f(fm_clampf(arp.cs_rate, 0.0f, 1.0f) * 5.2f);
+        int z = arp_coster_zone(arp.cs_grow), zi;
+        select_knob("X TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dx) / (float)(N_LFODEST - 1), LFODEST_NAMES[dx]);
+        algo_knob("Y TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dy) / (float)(N_LFODEST - 1), yn);
+        if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+            char hdr[36];
+            str_set(hdr, "Y:"); str_append(hdr, yn);
+            str_append(hdr, " X:"); str_append(hdr, LFODEST_NAMES[dx]);
+            cv_text(8, 8, &FONT_XS, hdr, (dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
+        }
+        draw_coster();
+        if (hz < 9.95f) {
+            int32_t d = (int32_t)(hz * 10.0f + 0.5f);
+            char f[4];
+            itoa_dec(d / 10, rt); str_append(rt, "."); itoa_dec(d % 10, f); str_append(rt, f); str_append(rt, "Hz");
+        } else {
+            itoa_dec((int32_t)(hz + 0.5f), rt); str_append(rt, "Hz");
+        }
+        knob(0, "RATE", arp.cs_rate, rt);
+        mod_dot_1(0, LFODEST_ARPK1, arp.cs_rate);
+        knob(1, "GROW", arp.cs_grow, ZN[z]);
+        for (zi = 0; zi < 3; zi++) {
+            int32_t x0, y0, x1, y1;
+            float deg = DIAL_START_DEG + DIAL_SWEEP_DEG * ZT[zi];
+            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R - 3, deg, &x0, &y0);
+            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R + 2, deg, &x1, &y1);
+            cv_line(x0, y0, x1, y1, CR_WHITE);
+        }
+        mod_dot_1(1, LFODEST_ARPK2, arp.cs_grow);
+        knob_pct(2, "SLEW", arp.cs_slew);
+        mod_dot_1(2, LFODEST_ARPK3, arp.cs_slew);
+        if (arp.cs_depth < 0.005f) knob(3, "DEPTH", 0.0f, "OFF");
+        else knob_pct(3, "DEPTH", arp.cs_depth);
+        mod_dot_1(3, LFODEST_ARPK4, arp.cs_depth);
     }
 }
 
@@ -8755,7 +9006,7 @@ static void draw_dryad_fx_knobs(int slot)
     knob_pct(3, "FILTER", k3);
 }
 
-static void draw_fx_screen(int slot)
+static APP_MINSIZE void draw_fx_screen(int slot)
 {
     uint8_t algo = fx_slot_algo(slot);
     uint8_t dist = fx_slot_dist(slot);
@@ -9255,8 +9506,10 @@ static int dest_on_screen(uint8_t d, uint8_t sc)
 
 static int screen_has_mod(uint8_t sc)
 {
-    uint8_t dr = arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE;
-    return dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc);
+    uint8_t dr = arp.mode == ARP_DRONE ? arp.dr_dest
+               : (arp.mode == ARP_COSTER ? arp.cs_dest_x : LFODEST_NONE);
+    uint8_t cy = arp.mode == ARP_COSTER ? arp.cs_dest_y : LFODEST_NONE;
+    return dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc) || dest_on_screen(cy, sc);
 }
 
 void app_frame(void)
@@ -9376,6 +9629,8 @@ void app_frame(void)
                 arp_anim = arp.rt_n_live < arp.rt_n_branches || rt_sway_active;
                 for (bi = 0; !arp_anim && bi < arp.rt_n_live && bi < arp.rt_n_branches; bi++)
                     if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
+            } else if (arp.mode == ARP_COSTER) {
+                arp_anim = (arp_coster_active_blobs(&arp) > 0);
             }
         }
         if (screen == SCR_SEQ) {
@@ -9718,7 +9973,45 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "any_voice_active")) *got = voice_any_active(voices);
     else if (!strcmp(what, "rt_excited")) {
         int i; *got = 0;
-        for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
+        if (arp.mode == ARP_RAINTREE)
+            for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
+    }
+    else if (!strcmp(what, "coster_blobs")) *got = arp_coster_active_blobs(&arp);
+    else if (!strcmp(what, "coster_cells")) *got = arp_coster_total_cells(&arp);
+    else if (!strcmp(what, "coster_zone")) *got = arp_coster_zone(arp.cs_grow);
+    else if (!strcmp(what, "coster_dying")) {
+        int i, d = 0;
+        if (arp.mode == ARP_COSTER)
+            for (i = 0; i < POLY; i++) if (arp.cs.blobs[i].note != NOTE_NONE && arp.cs.blobs[i].dying) d++;
+        *got = d;
+    }
+    else if (!strcmp(what, "coster_mixed")) {
+        /* 0 iff zero 8-connected pairs of cells belong to two different colonies (non-mixing invariant). */
+        int x, y, dx, dy, mix = 0;
+        if (arp.mode == ARP_COSTER) {
+            for (y = 0; y < CS_H && !mix; y++) {
+                for (x = 0; x < CS_W && !mix; x++) {
+                    uint8_t o = (uint8_t)(arp.cs.grid[y * CS_W + x] & 7u);
+                    if (!o) continue;
+                    for (dy = -1; dy <= 1 && !mix; dy++)
+                        for (dx = -1; dx <= 1 && !mix; dx++) {
+                            int nx = x + dx, ny = y + dy;
+                            if ((dx || dy) && nx >= 0 && nx < CS_W && ny >= 0 && ny < CS_H) {
+                                uint8_t o2 = (uint8_t)(arp.cs.grid[ny * CS_W + nx] & 7u);
+                                if (o2 && o2 != o) mix = 1;
+                            }
+                        }
+                }
+            }
+        }
+        *got = mix;
+    }
+    else if (!strcmp(what, "coster_mod_x_pmil")) *got = arp.mode == ARP_COSTER ? (int)(arp.cs.mod_x * 1000.0f) : 0;
+    else if (!strcmp(what, "coster_mod_y_pmil")) *got = arp.mode == ARP_COSTER ? (int)(arp.cs.mod_y * 1000.0f) : 0;
+    else if (!strcmp(what, "coster_v0_cents")) {
+        float diff = (voices[0].note != NOTE_NONE && voices[0].pitch_cur >= 0.0f)
+                     ? (voices[0].pitch_cur - (float)voices[0].note) * 100.0f : 0.0f;
+        *got = (int)(diff >= 0.0f ? diff + 0.5f : diff - 0.5f);
     }
     else if (!strcmp(what, "va_detune_cents")) {
         float st = plaits_va_detune_st(patch.osc_k[2]);

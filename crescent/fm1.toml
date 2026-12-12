@@ -18,7 +18,7 @@ credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / H
 
 # The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2
 # mechanism), not folded into app.c's unity build like the template does, since there are several of them.
-o2 = ["voice.c", "seq.c", "arp.c", "fx.c"]
+o2 = ["voice.c", "seq.c", "fx.c"]
 unity_opt = "z"                # compile UI/control unity build at -Oz for Flash headroom (all o2 + cxx DSP stays -O2)
 font_trim = true               # store only each glyph's lit box: identical pixels, faster text blitting, ~20 KiB Flash saved
 font_pack = true               # Huffman-pack trimmed glyph alphas (with APP_FONT_CACHE in app.h): pixel-identical, ~8 KiB Flash saved
