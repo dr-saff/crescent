@@ -10,12 +10,12 @@
  *   1.00 WOOD    : -1 oct dark muted hollow cavities + woody low-pass damping (bamboo rainstick at low TONAL)
  *
  * 6 completely orthogonal knobs:
- *   K1 TONAL : 0% = chaotic percussive PM-FM + ring-shatter + sinusoidal wavefolding (atonal rain/rainstick!)
- *              <-> 100% = pure pitched material resonance (zero white-noise snare layer!)
+ *   K1 TONE  : 0% (8 o'clock) = dark & pure pitched material resonance
+ *              <-> 100% (4 o'clock) = bright with percussive attack & per-body FM / ring-shatter / wavefold
  *   K2 PITCH : Pitch spread ONLY — 0% = strictly root note (1.0x), 100% = full 8-mode per-body tuning:
  *                ICE=Golden sqrt(phi) spiral, METAL=Chladni plate modes, CRYSTAL=Pure Tonal Just add9,
  *                GLASS=Bohlen-Pierce tritave, WOOD=Javanese Pelog
- *   K3 SCATR : Non-pitch scatter — per-drop tonality, envelope duration, micro-detune, velocity & visual width
+ *   K3 SCATR : Non-pitch scatter — per-drop tonality, envelope duration, micro-detune, velocity & tiny drop shapes
  *   K4 FLOW  : Organic stochastic drop pacing & pattern regimes (0.7..25 Hz)
  *   KS ENV   : Merged V-shaped single-knob envelope:
  *                100% (4 o'clock)   = shortest attack (~1.2 ms) + max decay (~1.56 s)
@@ -28,6 +28,7 @@
  *     reads, ZERO cache thrashing when running Unison X3 alongside raintree, ringy, and reverb!
  *   - 4 parallel micro-droplets/voice (12 simultaneous drops in Unison X3), 4 specialized register-only
  *     inner loops (1-sine tail fast-path, 2-sine tonal, 2-sine PM, 3-sine shatter + fold), cached flow LFO.
+ *   - Sample-accurate steal_fade handoff on voice steals -> ZERO step-discontinuity crackles at high FLOW!
  * Strict single-precision float only (no double literals/calls, no 64-bit mul beside load). */
 #pragma once
 #include <stdint.h>
@@ -39,18 +40,19 @@
 #define RAINS_EV_LEN    8
 
 typedef struct {
-    uint32_t p1, dp1, dp1_tgt; /* carrier 32-bit phase, step & ICE chirp target step */
+    uint32_t p1, dp1, dp1_tgt; /* carrier 32-bit phase, step & ICE/WOOD glide target step */
     uint32_t p2, dp2;          /* modulator / overtone 32-bit phase & step */
-    float chirp_a;             /* per-block ICE pitch-glide coefficient */
+    float chirp_a;             /* per-block ICE/WOOD pitch-glide coefficient */
     float env1, r1_blk;        /* carrier amplitude envelope & per-block decay multiplier */
     float env2, r2_blk;        /* modulator amplitude envelope & per-block decay multiplier */
     float fm_idx;              /* percussive/atonal phase-mod index (in Q12 cycle units!) */
-    float rm_amt;              /* zero-pitch-bend 3rd-partial inharmonic ring-shatter (50% -> 0% TONAL) */
+    float rm_amt;              /* zero-pitch-bend 3rd-partial inharmonic ring-shatter (TONE > 45%) */
     float ov_mix;              /* additive overtone balance */
     float ov_atk, ov_atk_a;    /* CRYSTAL slow high-harmonic shimmer bloom (stepped per block) */
     float atk_step, vel;       /* 2-stage linear attack step (>0 while rising to vel) -> exp decay */
     float gain;                /* droplet output gain */
     float fold_idx;            /* sinusoidal wavefold scale (0 = bypass, >960 = folding!) */
+    float last_y;              /* exact last output sample of this drop (for click-free voice-steal fade!) */
     uint8_t active;
 } rains_drop_t;
 
@@ -64,7 +66,7 @@ typedef struct {
 
 typedef struct {
     float u;       /* exact target horizontal position [0..1] */
-    float tonal;   /* exact per-drop tonality [0..1] */
+    float tonal;   /* exact per-drop purity [0..1] (1=pure, 0=shattered) */
     float rel;     /* exact per-drop visual length [0..1] */
     float lead_s;  /* exact seconds until audio impact (0.0f = immediate key-down surface hit) */
 } rains_ev_t;
@@ -76,7 +78,7 @@ typedef struct {
     float note_f;
     float last_note_f;
     float f0_cache;            /* cached Hz for note_f (avoids fm_exp2f every 0.54 ms block!) */
-    float k[4];                /* 0=TONAL, 1=PITCH, 2=SCATR, 3=FLOW */
+    float k[4];                /* 0=TONE (0=dark/pure..1=bright/attack), 1=PITCH, 2=SCATR, 3=FLOW */
     float env;                 /* SELECT: V-envelope (0%=long tri, 50%=click, 100%=crisp max decay) */
     float body;                /* KA: 0..1 continuous morph (0=ICE, 0.25=METAL, 0.50=CRYSTAL, 0.75=GLASS, 1.0=WOOD) */
     uint8_t rr_idx;            /* round-robin steal cursor */
@@ -90,7 +92,8 @@ typedef struct {
     float rate_hz;             /* cached modulated flow rate (refreshed every ~8.7 ms) */
     float u_bias;              /* cached modulated flow u_bias (refreshed every ~8.7 ms) */
     float phys_t;              /* organic gust/flurry modulation clock (seconds) */
-    float wood_lp;             /* WOOD dark warm low-pass mute filter state */
+    float wood_lp;             /* WOOD dark LPF / ICE frost HPF shared 1-pole state */
+    float steal_fade;          /* click-free 1-block handoff ramp when a drop slot is stolen at high FLOW */
     float dc_x, dc_y;          /* 1-pole DC blocker */
     volatile uint32_t ev_seq;  /* monotonic lock-free visual event cursor */
 } osc_rains_t;
@@ -190,13 +193,14 @@ static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
         s->drops[i].p1 = s->drops[i].p2 = 0u;
         s->drops[i].env1 = s->drops[i].env2 = 0.0f;
         s->drops[i].atk_step = s->drops[i].vel = 0.0f;
+        s->drops[i].last_y = 0.0f;
         s->drops[i].active = 0u;
     }
     for (i = 0; i < RAINS_Q_LEN; i++) s->q[i].active = 0u;
     s->note_f = 60.0f;
     s->last_note_f = -999.0f;
     s->f0_cache = 261.6256f;
-    s->k[0] = 0.65f; s->k[1] = 0.55f; s->k[2] = 0.55f; s->k[3] = 0.40f;
+    s->k[0] = 0.35f; s->k[1] = 0.55f; s->k[2] = 0.55f; s->k[3] = 0.40f;
     s->env = 0.78f;  /* 78% = crisp short attack + lush percussive decay (50%=click, 0%=long triangle) */
     s->body = 0.50f; /* 50% = CRYSTAL */
     s->rr_idx = 0u;
@@ -211,6 +215,7 @@ static RAINS_MINSIZE void osc_rains_init(osc_rains_t *s, uint32_t seed)
     s->u_bias = 0.5f;
     s->phys_t = 0.0f;
     s->wood_lp = 0.0f;
+    s->steal_fade = 0.0f;
     s->dc_x = s->dc_y = 0.0f;
     s->ev_seq = 0u;
 }
@@ -271,11 +276,12 @@ static inline void rains_push_ev(osc_rains_t *s, float u, float ti, float ri, fl
 static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
                                                       float r_a, float r_b, float r_c, float r_d, float u_bias)
 {
-    float tonal_base = s->k[0], pitch_spread = s->k[1], scatr = s->k[2], env = s->env;
+    /* K1 TONE inverted: 0% = dark & pure (tonal_base=1.0), 100% = bright with attack & shatter (tonal_base=0.0) */
+    float tonal_base = 1.0f - s->k[0], pitch_spread = s->k[1], scatr = s->k[2], env = s->env;
     float bf = s->body * 4.0f;
     int b0 = (int)bf;
     float bm, w[RAINS_N_BODIES];
-    /* Arch-gated tonal scatter via K3 SCATR: 0% TONAL stays 100% shattered rain; 100% stays pure tonal */
+    /* Arch-gated scatter via K3 SCATR: 0% TONE stays pure; 100% TONE stays 100% shattered/bright */
     float ti = fm_clampf(tonal_base + (r_a - 0.5f) * 5.8f * scatr * tonal_base * (1.0f - tonal_base), 0.0f, 1.0f);
     float chaos = 1.0f - ti;
     float shatter = fm_clampf((0.55f - ti) * (1.0f / 0.55f), 0.0f, 1.0f);
@@ -301,6 +307,9 @@ static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, 
         }
     }
     d = &s->drops[slot < 0 ? 0 : slot];
+    /* Capture exact last sample of stolen drop into steal_fade -> click-free 0.54 ms handoff ramp! */
+    if (d->active) s->steal_fade += d->last_y;
+    d->last_y = 0.0f;
 
     /* K2 PITCH: strictly root (mode 0 = 1.0x) at PITCH=0%, expanding across modes 0..7 as PITCH rises */
     mode_idx = (int)(pitch_u * pitch_spread * 7.99f);
@@ -416,7 +425,7 @@ static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, 
 
     {
         float click_boost = (env_len < 0.25f) ? (1.0f + (0.25f - env_len) * 1.6f) : 1.0f;
-        d->gain = (0.52f + 0.18f * w[4]) * (1.0f + 0.22f * shatter) * click_boost;
+        d->gain = (0.52f + 0.08f * w[4]) * (1.0f + 0.22f * shatter) * click_boost;
     }
     d->active = 1u;
 }
@@ -425,7 +434,7 @@ static __attribute__((noinline)) void rains_schedule_drop(osc_rains_t *s, float 
 {
     float r_a = rains_rand01(&s->rng), r_b = rains_rand01(&s->rng);
     float r_c = rains_rand01(&s->rng), r_d = rains_rand01(&s->rng);
-    float tonal_base = s->k[0], pitch_spread = s->k[1], scatr = s->k[2];
+    float tonal_base = 1.0f - s->k[0], pitch_spread = s->k[1], scatr = s->k[2];
     float env_len = fm_fabsf(s->env - 0.50f) * 2.0f;
     float ti = fm_clampf(tonal_base + (r_a - 0.5f) * 5.8f * scatr * tonal_base * (1.0f - tonal_base), 0.0f, 1.0f);
     float ri = fm_clampf(env_len * fm_clampf(1.0f + (r_b - 0.5f) * 1.15f * scatr, 0.35f, 1.65f), 0.04f, 1.0f);
@@ -545,7 +554,18 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
     }
     rains_step_flow(s, s->f0_cache, inv_sr, (float)n * inv_sr);
 
-    for (i = 0; i < n; i++) out[i] = 0.0f;
+    /* Initialize block with click-free 0.54 ms handoff ramp from any stolen drop slot (zero step pops!) */
+    if (fm_fabsf(s->steal_fade) > 1e-4f) {
+        float sf = s->steal_fade;
+        float sf_step = -sf * inv_n;
+        for (i = 0; i < n; i++) {
+            out[i] = sf;
+            sf += sf_step;
+        }
+        s->steal_fade = 0.0f;
+    } else {
+        for (i = 0; i < n; i++) out[i] = 0.0f;
+    }
 
     /* Ultra-fast pure-register synthesis across 4 active micro-droplets (0 Flash data reads!) */
     for (k = 0; k < RAINS_N_DROPS; k++) {
@@ -563,6 +583,7 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
             float fmi = d->fm_idx * e2;
             float rm = d->rm_amt;
             float fdrv = d->fold_idx;
+            float y_last = 0.0f;
 
             /* 2-stage envelope: linear rise to vel (zero attenuation on slow triangles!), then exp decay */
             if (d->atk_step > 0.0f) {
@@ -596,7 +617,8 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
                     s1 = rains_sin32_fast(p1 + ((uint32_t)(int32_t)(fmi * s2) << 20));
                     s1 *= (rm_keep + rm * rains_sin32_fast(p1 + (p2 << 1)));
                     sig = s1 + s2 * ovm;
-                    out[i] += rains_sin_fold(sig, fdrv) * amp;
+                    y_last = rains_sin_fold(sig, fdrv) * amp;
+                    out[i] += y_last;
                     amp += amp_step;
                 }
             } else if (rm > 0.01f) {
@@ -608,55 +630,61 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
                     s2 = rains_sin32_fast(p2);
                     s1 = rains_sin32_fast(p1 + ((uint32_t)(int32_t)(fmi * s2) << 20));
                     s1 *= (rm_keep + rm * rains_sin32_fast(p1 + (p2 << 1)));
-                    out[i] += (s1 + s2 * ovm) * amp;
+                    y_last = (s1 + s2 * ovm) * amp;
+                    out[i] += y_last;
                     amp += amp_step;
                 }
             } else if (fdrv > 0.0f) {
-                /* Tier 2 (TONAL 55..88% & METAL): 2-op PM + sinusoidal wavefold (no wasted ring-shatter sine!) */
+                /* Tier 2 (TONE 12..45% & METAL): 2-op PM + sinusoidal wavefold (no wasted ring-shatter sine!) */
                 for (i = 0; i < n; i++) {
                     float s2, s1;
                     p1 += dp1; p2 += dp2;
                     s2 = rains_sin32_fast(p2);
                     s1 = rains_sin32_fast(p1 + ((uint32_t)(int32_t)(fmi * s2) << 20));
-                    out[i] += rains_sin_fold(s1 + s2 * ovm, fdrv) * amp;
+                    y_last = rains_sin_fold(s1 + s2 * ovm, fdrv) * amp;
+                    out[i] += y_last;
                     amp += amp_step;
                 }
             } else if (fmi > 8.0f) {
-                /* Tier 1 (TONAL 88..99%): lean 2-op PM without wavefold */
+                /* Tier 1 (TONE 1..12%): lean 2-op PM without wavefold */
                 for (i = 0; i < n; i++) {
                     float s2, s1;
                     p1 += dp1; p2 += dp2;
                     s2 = rains_sin32_fast(p2);
                     s1 = rains_sin32(p1 + ((uint32_t)(int32_t)(fmi * s2) << 20));
-                    out[i] += (s1 + s2 * ovm) * amp;
+                    y_last = (s1 + s2 * ovm) * amp;
+                    out[i] += y_last;
                     amp += amp_step;
                 }
             } else if (ovm > 0.004f) {
-                /* Tier 0b (pure tonal with active overtone): 2 register sines */
+                /* Tier 0b (pure dark tonal with active overtone): 2 register sines */
                 for (i = 0; i < n; i++) {
                     p1 += dp1; p2 += dp2;
-                    out[i] += (rains_sin32(p1) + rains_sin32_fast(p2) * ovm) * amp;
+                    y_last = (rains_sin32(p1) + rains_sin32_fast(p2) * ovm) * amp;
+                    out[i] += y_last;
                     amp += amp_step;
                 }
             } else {
-                /* Tier 0a (pure tonal decaying tail): 1 register sine fast-path! */
+                /* Tier 0a (pure dark tonal decaying tail): 1 register sine fast-path! */
                 for (i = 0; i < n; i++) {
                     p1 += dp1;
-                    out[i] += rains_sin32(p1) * amp;
+                    y_last = rains_sin32(p1) * amp;
+                    out[i] += y_last;
                     amp += amp_step;
                 }
             }
 
             d->p1 = p1; d->p2 = p2;
             d->env1 = e1_1;
+            d->last_y = y_last;
             if (d->atk_step <= 0.0f) {
                 d->env2 = e2 * d->r2_blk;
-                if (e1_1 < 0.006f) d->active = 0u;
+                if (e1_1 < 0.006f) { d->active = 0u; d->last_y = 0.0f; }
             }
         }
     }
 
-    /* Hoisted post-mix material sculpting (0 Flash reads, zero per-sample material branches!) */
+    /* Hoisted post-mix material sculpting + C1-continuous smooth soft-limiter (0 Flash reads, zero clip corners!) */
     {
         float dcx = s->dc_x, dcy = s->dc_y, wlp = s->wood_lp;
         if (w_met > 0.08f) {
@@ -669,28 +697,28 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
                 x += (fx - x) * m_mix;
                 y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
-                if (y > 0.92f) y = 0.92f + 0.08f * (y - 0.92f) / (1.0f + (y - 0.92f));
-                else if (y < -0.92f) y = -0.92f + 0.08f * (y + 0.92f) / (1.0f - (y + 0.92f));
+                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
+                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
                 out[i] = y;
             }
             wlp = dcx;
         } else if (w_woo > 0.05f) {
-            /* Warm woody body LPF: dark & muted at high TONAL, opens gently at low TONAL for crisp bamboo rainstick */
-            float wlp_a = 1.0f - (0.80f - 0.24f * (1.0f - s->k[0])) * w_woo;
+            /* Warm woody body LPF: dark & muted at TONE=0%, opens gently at TONE=100% for crisp bamboo rainstick */
+            float wlp_a = 1.0f - (0.80f - 0.24f * s->k[0]) * w_woo;
             for (i = 0; i < n; i++) {
-                float x = out[i] * 0.86f;
+                float x = out[i] * 0.84f;
                 float y;
                 wlp += wlp_a * (x - wlp);
                 x = wlp;
                 y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
-                if (y > 0.92f) y = 0.92f + 0.08f * (y - 0.92f) / (1.0f + (y - 0.92f));
-                else if (y < -0.92f) y = -0.92f + 0.08f * (y + 0.92f) / (1.0f - (y + 0.92f));
+                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
+                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
                 out[i] = y;
             }
-        } else if (w_ice > 0.08f && s->k[0] < 0.72f) {
-            /* Airy frosty high-pass brilliance on ICE at low TONAL: crisp freezing sleet & ice crackle! */
-            float hp_mix = w_ice * (0.72f - s->k[0]) * 0.95f;
+        } else if (w_ice > 0.08f && s->k[0] > 0.28f) {
+            /* Airy frosty high-pass brilliance on ICE at high TONE: crisp freezing sleet & ice crackle! */
+            float hp_mix = w_ice * (s->k[0] - 0.28f) * 0.95f;
             for (i = 0; i < n; i++) {
                 float x = out[i] * 0.92f;
                 float y;
@@ -698,8 +726,8 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
                 x -= wlp * hp_mix;
                 y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
-                if (y > 0.92f) y = 0.92f + 0.08f * (y - 0.92f) / (1.0f + (y - 0.92f));
-                else if (y < -0.92f) y = -0.92f + 0.08f * (y + 0.92f) / (1.0f - (y + 0.92f));
+                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
+                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
                 out[i] = y;
             }
         } else {
@@ -707,8 +735,8 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
                 float x = out[i] * 0.86f;
                 float y = x - dcx + 0.995f * dcy;
                 dcx = x; dcy = y;
-                if (y > 0.92f) y = 0.92f + 0.08f * (y - 0.92f) / (1.0f + (y - 0.92f));
-                else if (y < -0.92f) y = -0.92f + 0.08f * (y + 0.92f) / (1.0f - (y + 0.92f));
+                if (y > 0.72f) { float e = y - 0.72f; y = 0.72f + 0.28f * e / (0.28f + e); }
+                else if (y < -0.72f) { float e = -0.72f - y; y = -0.72f - 0.28f * e / (0.28f + e); }
                 out[i] = y;
             }
             wlp = dcx;

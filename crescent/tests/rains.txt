@@ -1,5 +1,5 @@
 # OSC_RAINS (27): unified 5-material continuous morphing oscillator (ICE -> METAL -> CRYSTAL -> GLASS -> WOOD)
-# Tests: selection via SEL PRESET (PLAITY -> RAINS), all 6 orthogonal knobs (K1 TONAL FM/wavefold <-> pure tone,
+# Tests: selection via SEL PRESET (PLAITY -> RAINS), all 6 orthogonal knobs (K1 TONE 0%=dark/pure <-> 100%=bright/attack,
 # K2 PITCH per-body pitch spread, K3 SCATR non-pitch scatter, K4 FLOW organic stochastic density,
 # KS ENV V-envelope 0%=long triangle / 50%=click / 100%=crisp max decay, KA BODY 0..100%),
 # all 5 bodies + all 4 continuous morph midpoints, audio headroom, and SAVE+reboot persistence.
@@ -32,7 +32,7 @@ expect osc_aux_mix_pct 78
 # 1. ICE (0%) with LOW KS ENV (14% -> left of noon: drifting snowflakes + lush symmetric triangle swell!)
 turn ALGO -25
 turn SELECT -32
-turn K1 10
+turn K1 -10
 turn K2 15
 turn K3 15
 turn K4 10
@@ -129,10 +129,10 @@ shot rains_08_glass_wood.png
 key 12 up
 wait 200
 
-# 9. WOOD (100%): 3D fairy-ring woodland + K1=0% FM/wavefold rainstick + KS ENV=50% minimal click!
+# 9. WOOD (100%): 3D fairy-ring woodland + K1=100% bright bamboo rainstick + KS ENV=50% minimal click!
 turn ALGO 6
 turn SELECT -16
-turn K1 -50
+turn K1 50
 turn K2 -25
 turn K4 20
 wait 1100

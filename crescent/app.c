@@ -1688,8 +1688,8 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"START",   "L.START", "L.END",   "XFADE"},  /* 24 SAMPLER */
     {"STRUCT",  "BRIGHT",  "DAMP",    "POS"},    /* 25 RINGY */
     {"CENTR",   "SHAPE",   "TUNING",  "DETUNE"}, /* 26 RIFTIA */
-    {"TONAL",   "PITCH",   "SCATR",  "FLOW"},   /* 27 RAINS */
-    {"TONAL",   "PITCH",   "SCATR",  "FLOW"},   /* 28 (legacy PHYSICS RAIN -> RAINS) */
+    {"TONE",    "PITCH",   "SCATR",  "FLOW"},   /* 27 RAINS */
+    {"TONE",    "PITCH",   "SCATR",  "FLOW"},   /* 28 (legacy PHYSICS RAIN -> RAINS) */
 };
 
 static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
