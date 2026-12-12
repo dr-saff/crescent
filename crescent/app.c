@@ -1688,8 +1688,8 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"START",   "L.START", "L.END",   "XFADE"},  /* 24 SAMPLER */
     {"STRUCT",  "BRIGHT",  "DAMP",    "POS"},    /* 25 RINGY */
     {"CENTR",   "SHAPE",   "TUNING",  "DETUNE"}, /* 26 RIFTIA */
-    {"TONAL",   "DECAY",   "SPREAD",  "FLOW"},   /* 27 RAINS */
-    {"TONAL",   "DECAY",   "SPREAD",  "FLOW"},   /* 28 (legacy PHYSICS RAIN -> RAINS) */
+    {"TONAL",   "PITCH",   "SCATR",  "FLOW"},   /* 27 RAINS */
+    {"TONAL",   "PITCH",   "SCATR",  "FLOW"},   /* 28 (legacy PHYSICS RAIN -> RAINS) */
 };
 
 static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
@@ -1748,6 +1748,8 @@ static int input_sel(uint32_t k, int32_t e)
                          : (fam == OSCFAM_RINGY) ? OSC_RINGS
                          : (fam == OSCFAM_SAMPLER ? OSC_SAMPLER : last_plaits_algo);
             osc_handle_sampler_transition(prev, next);
+            if (osc_is_rains(next) && !osc_is_rains(prev) && patch.osc_aux_mix < 0.005f)
+                patch.osc_aux_mix = 0.78f; /* default percussive chime right of noon (50%=click, 0%=tri swell) */
             voice_set_algo(voices, next);
             patch.osc_algo = next;
             voice_apply_osc_k(voices, &patch);
@@ -1808,7 +1810,7 @@ static int input_sel(uint32_t k, int32_t e)
     if (k == EN_SELECT && e && osc_is_rains(patch.osc_algo)) {
         patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
         voice_apply_osc_k(voices, &patch);
-        touch_param("ATTACK");
+        touch_param("ENV");
         sel_preview_dirty = 1;
         return 1;
     }
@@ -3360,7 +3362,7 @@ static int lfodest_desc(uint8_t d, char *out)
     }
     if (d == LFODEST_OSCKS) {
         if (osc_is_plaits(patch.osc_algo)) { str_set(out, "-"); return 0; }
-        str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS ATTACK"
+        str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS ENV"
                    : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA CARVE"
                    : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL")));
         return 1;
@@ -5591,7 +5593,7 @@ static void draw_sel_screen(void)
         float base_b = (float)patch.rains_body * 0.01f;
         float eb = fm_clampf(base_b + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         sel_pfx_int(ta, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
-        select_knob("ATTACK", patch.osc_aux_mix, ta);
+        select_knob("ENV", patch.osc_aux_mix, ta);
         algo_knob("BODY", base_b, rains_body_label(eb));
         if (patch.sel_viz == 0u) draw_rains_viz(ea, eb);
         else draw_sel_waveform();

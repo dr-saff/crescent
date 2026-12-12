@@ -468,6 +468,8 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
                     rings_voice_note_on(vv->plaits_storage.bytes, vv->pitch_cur, vv->vel);
                 else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
                     osc_riftia_note_on((osc_riftia_t *)(void *)vv->plaits_storage.bytes, vv->pitch_cur);
+                else if (osc_is_rains(cur_osc_algo) && storage_kind == STOR_RAINS)
+                    osc_rains_trigger((osc_rains_t *)(void *)vv->plaits_storage.bytes, vv->pitch_cur);
                 else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
                     plaits_voice_note_on(vv->plaits_storage.bytes, vv->pitch_cur);
                 else if (cur_osc_algo == OSC_SAMPLER)
@@ -482,6 +484,8 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
                     rings_voice_set_note(vv->plaits_storage.bytes, note_f);
                 else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
                     osc_riftia_set_note((osc_riftia_t *)(void *)vv->plaits_storage.bytes, note_f);
+                else if (osc_is_rains(cur_osc_algo) && storage_kind == STOR_RAINS)
+                    osc_rains_set_note((osc_rains_t *)(void *)vv->plaits_storage.bytes, note_f);
                 else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
                     plaits_voice_set_note(vv->plaits_storage.bytes, note_f);
             }

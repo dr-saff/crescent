@@ -1,7 +1,8 @@
 # OSC_RAINS (27): unified 5-material continuous morphing oscillator (ICE -> METAL -> CRYSTAL -> GLASS -> WOOD)
 # Tests: selection via SEL PRESET (PLAITY -> RAINS), all 6 orthogonal knobs (K1 TONAL FM/wavefold <-> pure tone,
-# K2 DECAY, K3 SPREAD, K4 FLOW organic stochastic density, KS ATTACK 0%=short crisp <-> 100%=long clickless swell,
-# KA BODY 0..100%), all 5 bodies + all 4 continuous morph midpoints, audio headroom, and SAVE+reboot persistence.
+# K2 PITCH per-body pitch spread, K3 SCATR non-pitch scatter, K4 FLOW organic stochastic density,
+# KS ENV V-envelope 0%=long triangle / 50%=click / 100%=crisp max decay, KA BODY 0..100%),
+# all 5 bodies + all 4 continuous morph midpoints, audio headroom, and SAVE+reboot persistence.
 wait 2200
 
 # Disable default MARBLY arp and key hold, open filter & lengthen ADSR sustain so RAINS rings cleanly
@@ -26,16 +27,18 @@ turn PRESET 2
 wait 1100
 expect osc_algo 27
 expect rains_body 50
+expect osc_aux_mix_pct 78
 
-# 1. ICE (0%) with LONG KS ATTACK (80% -> inverted knob: drifting snowflakes + clickless swell)
+# 1. ICE (0%) with LOW KS ENV (14% -> left of noon: drifting snowflakes + lush symmetric triangle swell!)
 turn ALGO -25
-turn SELECT 40
+turn SELECT -32
 turn K1 10
 turn K2 15
 turn K3 15
 turn K4 10
 wait 1100
 expect rains_body 0
+expect osc_aux_mix_pct 14
 peakreset
 key 12 down
 wait 650
@@ -45,11 +48,12 @@ wait 250
 expect peak_db_max -0.3
 expect peak_db_min -42
 
-# 2. ICE -> METAL mid-morph (12%): floating ice plates levitating & extruding bismuth steps
+# 2. ICE -> METAL mid-morph (12%) with PERCUSSIVE KS ENV (82% -> right of noon: crisp strikes + lush tail!)
 turn ALGO 6
-turn SELECT -40
+turn SELECT 34
 wait 1100
 expect rains_body 12
+expect osc_aux_mix_pct 82
 key 12 down
 wait 500
 shot rains_02_ice_metal.png
@@ -125,13 +129,15 @@ shot rains_08_glass_wood.png
 key 12 up
 wait 200
 
-# 9. WOOD (100%): tree-trunk & bough mushroom clusters + woodland floor + K1=0% FM/wavefold atonal rain!
+# 9. WOOD (100%): 3D fairy-ring woodland + K1=0% FM/wavefold rainstick + KS ENV=50% minimal click!
 turn ALGO 6
+turn SELECT -16
 turn K1 -50
 turn K2 -25
 turn K4 20
 wait 1100
 expect rains_body 100
+expect osc_aux_mix_pct 50
 peakreset
 key 12 down
 wait 650
