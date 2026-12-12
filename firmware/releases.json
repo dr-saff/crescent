@@ -1,0 +1,99 @@
+[
+  {
+    "version": "1.1.0",
+    "hash": "4AC0FB43",
+    "product": "FM-1_37010100",
+    "pkg": "../firmware/crescent-1.1.0.fwsc",
+    "res": null,
+    "latest": true
+  },
+  {
+    "version": "latest (unstable)",
+    "hash": "1FD43761",
+    "product": "FM-1_3700",
+    "pkg": "../firmware/crescent-latest-unstable.fwsc",
+    "res": "../firmware/crescent-latest-unstable-res.bin",
+    "latest": false,
+    "unstable": true
+  },
+  {
+    "version": "1.0.0",
+    "hash": "05C955FC",
+    "product": "FM-1_37010000",
+    "pkg": "../firmware/crescent-1.0.0.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.9.0",
+    "hash": "9FB90F7D",
+    "product": "FM-1_37000900",
+    "pkg": "../firmware/crescent-0.9.0.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.8.2",
+    "hash": "03B28F74",
+    "product": "FM-1_37000802",
+    "pkg": "../firmware/crescent-0.8.2.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.8.1",
+    "hash": "8EC8CC77",
+    "product": "FM-1_90000801",
+    "pkg": "../firmware/crescent-0.8.1.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.8.0",
+    "hash": "9A15D8DD",
+    "product": "FM-1_90000800",
+    "pkg": "../firmware/crescent-0.8.0.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.7.3",
+    "hash": "27B03D24",
+    "product": "FM-1_90000703",
+    "pkg": "../firmware/crescent-0.7.3.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.7.2",
+    "hash": "A31FED19",
+    "product": "FM-1_90000702",
+    "pkg": "../firmware/crescent-0.7.2.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.7.1",
+    "hash": "35710235",
+    "product": "FM-1_90000701",
+    "pkg": "../firmware/crescent-0.7.1.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.7",
+    "hash": "C48063D8",
+    "product": "FM-1_90000700",
+    "pkg": "../firmware/crescent-0.7.fwsc",
+    "res": null,
+    "latest": false
+  },
+  {
+    "version": "0.1.0",
+    "hash": "0A0A714C",
+    "product": "FM-1_90000100",
+    "pkg": "../firmware/crescent-0.1.0.fwsc",
+    "res": null,
+    "latest": false
+  }
+]
