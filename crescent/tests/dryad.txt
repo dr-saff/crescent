@@ -1,0 +1,122 @@
+# DRYAD (OSC_DRYAD = 29 + FX_DRYAD = 12): coupled physical-modeling resonators with strong mutual feedback,
+# asymmetric analog saturation, in-loop tilt filter, 5-world continuous MORPH (WOOD->SKIN->METAL->REED->TWIN-T),
+# and continuous Larsen <-> 2-pole CdS vactrol-sag CYCLE spectrum.
+wait 2100
+
+# Disable default MARBLY arp and key hold, open ADSR sustain & filter cutoff so resonator tails ring fully
+tap ARP
+turn PRESET -4
+wait 30
+tap SEQ
+turn K4 -1
+wait 30
+tap ENV
+wait 30
+turn K3 40
+turn K4 15
+wait 30
+tap EDIT
+wait 30
+turn K1 40
+wait 30
+
+# --- 1. OSC_DRYAD (29) on SEL ---
+# From default PLAITY (fam 1), turn PRESET -2 (peek + 1 step back) -> DRYAD (fam 0 = algo 29)
+tap SEL
+wait 30
+turn PRESET -2
+wait 1100
+expect osc_algo 29
+expect dryad_morph 0
+
+# Sweep MORPH across WOOD (0%) -> METAL (50%) -> TWIN-T (100%) and verify finite non-clipping audio
+peakreset
+key 12 down
+wait 500
+key 12 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 200
+
+# Morph to METAL (50%) + high COUPLE (90%) + DRIVE (60%) + vactrol CYCLE (90%)
+turn ALGO 25
+expect dryad_morph 50
+turn K1 25
+turn K2 15
+turn SELECT 35
+wait 30
+peakreset
+key 12 down
+wait 900
+key 12 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 200
+
+# Morph to TWIN-T (100%)
+turn ALGO 25
+expect dryad_morph 100
+peakreset
+key 7 down
+wait 600
+key 7 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 200
+
+# Confirm SAVE + reboot preserves OSC_DRYAD (29) and dryad_morph = 100
+press SAVE
+wait 20
+release SAVE
+wait 50
+reboot
+wait 2100
+expect osc_algo 29
+expect dryad_morph 100
+
+# --- 2. FX_DRYAD (12) on FX1 ---
+# Switch SEL back to PLAITY (fam 0 -> +2 -> fam 1) so FX_DRYAD processes an external synth voice
+tap SEL
+wait 30
+turn PRESET 2
+wait 1100
+expect osc_algo 7
+
+# Select DRYAD on FX1 (from default CLOUDY GRAN pos 2 -> pos 7 = +5 steps -> +6 from closed)
+tap FX
+wait 30
+turn PRESET 6
+wait 1100
+expect fx_algo 12
+expect fx_freeze 0
+
+# Sweep KA MORPH on FX_DRYAD (default fx_width 50% -> +10 clicks = 70%), raise MIX & COUPLE
+turn ALGO 10
+turn SELECT 20
+turn K1 30
+turn K2 20
+wait 30
+peakreset
+key 12 down
+wait 500
+key 12 up
+expect peak_db_max -0.3
+expect peak_db_min -40
+wait 150
+
+# OCT- + OCT+ chord toggles CYCLE (fx_freeze) on FX_DRYAD
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 30
+expect fx_freeze 1
+peakreset
+key 12 down
+wait 700
+key 12 up
+expect peak_db_max -0.3
+expect peak_db_min -40
