@@ -89,6 +89,44 @@ key 7 up
 key 11 up
 wait 100
 
+# Heavy oscillator (Modal) + heavy Core-2 FX (Ringy) dynamically caps at 2 voices, and restores to 3 when FX mix=0.
+midi B0 57 0B
+midi B0 58 64
+wait 60
+key 0 down
+key 4 down
+key 7 down
+wait 80
+expect active_gate_voices 2
+key 0 up
+key 4 up
+key 7 up
+midi B0 58 00
+wait 60
+key 0 down
+key 4 down
+key 7 down
+wait 80
+expect active_gate_voices 3
+key 0 up
+key 4 up
+key 7 up
+wait 60
+
+# Particle caps at 2 voices on its own.
+midi C0 0B
+wait 80
+key 0 down
+key 4 down
+key 7 down
+wait 80
+expect active_gate_voices 2
+key 0 up
+key 4 up
+key 7 up
+midi C0 07
+wait 80
+
 # ENV ALGORITHM (KA) Portamento: default OFF (0%), dial up to 80%, confirm smooth MONO glide between keys 0 and 12.
 tap GLO
 turn SELECT 1

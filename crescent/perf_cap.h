@@ -273,7 +273,10 @@ static int perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32
         cap_put_u32(rep + 8u, cap_dropped);
         cap_put_u32(rep + 12u, (uint32_t)FM1B_BUILD);
         rep[16] = (uint8_t)(perf_cmax > 255u ? 255u : perf_cmax);
-        sx_reply(cmd, seq_n, rep, 17u);
+        rep[17] = perf_c1_max;
+        rep[18] = perf_c2_max;
+        cap_put_u16(rep + 19u, (uint16_t)(plat_xruns() & 0xFFFFu));
+        sx_reply(cmd, seq_n, rep, 21u);
         return 1;
     }
 

@@ -156,6 +156,7 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
 enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_LEGATO, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VISUALS, GLO_VOICES, N_GLOITEM };
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
 static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
+static uint8_t  perf_c1_max, perf_c2_max; /* peak Core 1 (voices) and Core 2 (FX/offload) % since last reset */
 
 static char msg[2][40];
 static uint32_t msg_until;
@@ -349,7 +350,7 @@ static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
 }
 static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "LEGATO", "MIDI CH", "PANIC", "PERF", "TEMPO", "VISUALS", "VOICES"};
 static const char *const FXROUTE_NAMES[N_FXROUTE] = {"SERIES", "PARALLEL", "FX2 WET"};
-static const char *const VMODE_NAMES[N_VMODE] = {"POLY x4", "MONO", "UNISON x2", "UNISON x3"};
+static const char *const VMODE_NAMES[N_VMODE] = {"POLY 2-4", "MONO", "UNISON x2", "UNISON x3"};
 
 void app_say(const char *a, const char *b);
 static void app_say_dur(const char *a, const char *b, uint32_t dur_ms);
@@ -2098,7 +2099,7 @@ static int input_glo(uint32_t k, int32_t e)
     case GLO_LEGATO: patch.env_legato = (uint8_t)step_enum(patch.env_legato, e, 2); voice_set_legato(patch.env_legato); touch_param("LEGATO"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
     case GLO_VISUALS: patch.sel_viz = (uint8_t)step_enum(patch.sel_viz, e, 2); sel_preview_dirty = 1; touch_param("VISUALS"); return 1;
-    case GLO_PERF: perf_cmax = 0u; return 0; /* reset peak audio CPU readout */
+    case GLO_PERF: perf_cmax = 0u; perf_c1_max = 0u; perf_c2_max = 0u; return 0; /* reset peak audio CPU readout */
     case GLO_PANIC: {
         uint32_t f = plat_lock();
         seq_chord_release(&seq, &arp, voices, plat_ms());
@@ -2663,10 +2664,47 @@ static void fx_job(uint32_t which)
 static int16_t edit_cap[EDIT_FFT_N] PLAT_POOL;
 static volatile uint16_t edit_cap_pos;
 
+/* Measured per-voice Core 1 and stereo FX Core 2 CPU % budgets from real FM-1 hardware profiling. */
+static uint8_t osc_voice_cpu_cost(uint8_t algo)
+{
+    switch (algo) {
+    case OSC_PLAITS_PARTICLE:       return 47u;
+    case OSC_RINGS:                 return 43u;
+    case OSC_PLAITS_ADDITIVE:       return 40u;
+    case OSC_PLAITS_MODAL:
+    case OSC_PLAITS_STRING_MACHINE:
+    case OSC_PLAITS_STRING:
+    case OSC_PLAITS_BASS_DRUM:
+    case OSC_PLAITS_SNARE_DRUM:     return 35u;
+    case OSC_PLAITS_SIX_OP_1:
+    case OSC_PLAITS_SIX_OP_2:
+    case OSC_PLAITS_SIX_OP_3:       return 20u;
+    case OSC_SAMPLER:               return 14u;
+    default:                        return 24u;
+    }
+}
+
+static uint8_t fx_slot_cpu_cost(uint8_t algo, float mix)
+{
+    if (algo == FX_NONE || mix <= 0.001f) return 0u;
+    switch (algo) {
+    case FX_CLOUDY_SPECTRAL: return 65u;
+    case FX_RINGS:           return 55u;
+    case FX_REVERB:
+    case FX_GRAIN_CLOUD:
+    case FX_CLOUDY_STRETCH:
+    case FX_CLOUDY_LOOP:
+    case FX_GRAIN_BEADS:
+    case FX_TAPE_DELAY:      return 22u;
+    default:                 return 14u;
+    }
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i, tv = 0, t, prev = fx_cur ^ 1u;
     uint32_t now_ms = plat_ms();
+    uint32_t v_cost, c2_fx;
     float gain = (float)master_q12 / 4096.0f;
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
@@ -2674,6 +2712,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     int seq_active, arp_active, arp_block_mode, handed;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in(now_ms);
+    v_cost = osc_voice_cpu_cost(patch.osc_algo);
+    c2_fx = (uint32_t)fx_slot_cpu_cost(patch.fx_algo, patch.fx_mix) +
+            (uint32_t)fx_slot_cpu_cost(patch.fx2_algo, patch.reverb_send);
+    voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
     lfo_check_trigger();
     lfo_dest = patch.lfo_dest;
     dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
@@ -2706,8 +2748,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 
     if (!seq_active && (!arp_active || arp_block_mode)) {
         float dr_v = 0.0f, lv = 0.0f;
-        int vi, n_act = 0, hi_act = -1, any_busy = 0;
-        int c2_can_voice = (patch.fx_algo != FX_CLOUDY_SPECTRAL && patch.fx2_algo != FX_CLOUDY_SPECTRAL);
+        int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
+        uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
         for (i = 0; i < n; i++) {
             lv = lfo_process(&lfo_eff);
             fx_lfo[fx_cur][i] = lv;
@@ -2725,13 +2767,19 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             arp_tick_block(&arp, voices, &patch, now_ms, &mod_last, n);
             lfo_check_trigger();
         }
-        /* Offload the highest active voice (voices[hi_act]) to Core 2 whenever >= 2 voices are active
-         * (covers 2-voice, 3-voice capped engines like Modal/Ringy/Six-Op, and 4-voice poly), unless
-         * Core 2 is already heavily loaded by Cloudy Spectral 2048-pt FFT. */
+        /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
+         * core max(C1, C2) and Core 2 isn't running Cloudy Spectral's 2048-pt FFT. */
         for (vi = 0; vi < POLY; vi++) {
             if (voices[vi].engine_busy) any_busy = 1;
             else if (voices[vi].note >= 0) { n_act++; hi_act = vi; }
         }
+        c1_loc = (uint32_t)n_act * v_cost;
+        c1_off = (uint32_t)(n_act > 0 ? n_act - 1 : 0) * v_cost;
+        c2_off = c2_fx + v_cost;
+        max_loc = c1_loc > c2_fx ? c1_loc : c2_fx;
+        max_off = c1_off > c2_off ? c1_off : c2_off;
+        c2_can_voice = (patch.fx_algo != FX_CLOUDY_SPECTRAL && patch.fx2_algo != FX_CLOUDY_SPECTRAL &&
+                        max_off < max_loc);
         fx_job_patch = patch;
         fx_job_n = n;
         cpu2_cur = fx_cur;
@@ -8714,8 +8762,13 @@ static int screen_has_mod(uint8_t sc)
 void app_frame(void)
 {
     uint32_t now, cpu_now = plat_cpu_pct();
+    uint32_t c1_now = prof_voice_q8 >> 8, c2_now = prof_fx_q8 >> 8;
     int param_popup_expired, splash_done, screen_animating = 0;
     if (cpu_now > perf_cmax) perf_cmax = cpu_now;
+    if (c1_now > 255u) c1_now = 255u;
+    if (c2_now > 255u) c2_now = 255u;
+    if ((uint8_t)c1_now > perf_c1_max) perf_c1_max = (uint8_t)c1_now;
+    if ((uint8_t)c2_now > perf_c2_max) perf_c2_max = (uint8_t)c2_now;
     midi_apply_pending();
     rt_reveal_update(); /* RAINTREE's growth animation runs on whatever the screen */
     now = plat_ms();

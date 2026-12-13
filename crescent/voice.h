@@ -90,9 +90,11 @@ void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no r
 /* 1: at least one voice is sounding (for the HOME screen / tests). */
 int voice_any_active(const voice_t v[POLY]);
 
-/* Max active polyphony for an oscillator engine: 4 for light/medium engines, 3 for the heaviest physical-
- * modelling and dual-circuit drum engines (String, Modal, BassDrum, SnareDrum) to protect Core 1 headroom. */
+/* Max active polyphony for an oscillator engine: 4 for light/medium engines, 3 for heavy physical-modelling /
+ * additive / dual-circuit drum engines, and 2 for Particle, to protect Core 1 headroom. */
 int voice_max_poly(int osc_algo);
+/* Dynamic polyphony cap lowered to 2 when a heavy oscillator pairs with a heavy Core-2 FX chain (restored to POLY otherwise). */
+void voice_set_fx_poly_cap(voice_t v[POLY], uint8_t cap);
 
 /* One sample, mixed across every active voice, roughly -1..1 before the master/FX stage.
  * lfo_value: the shared LFO's current output, its depth already in (-depth..depth); p->lfo_dest says where it goes. */

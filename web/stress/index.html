@@ -281,6 +281,8 @@ td.num, th.num { text-align: right; }
             <th>#</th>
             <th>Scenario</th>
             <th class="num">CPU%</th>
+            <th class="num">C1/C2</th>
+            <th class="num">Late</th>
             <th class="num">T5 Late</th>
             <th class="num">Gap us</th>
             <th class="num">RMS</th>
@@ -505,7 +507,7 @@ function analyzeChannel(arr, sr) {
   const win = 256;
   const nBlk = Math.floor(n / win);
   const clickEvents = [], dropoutEvents = [];
-  let crackles = 0, activeSeen = false, zeroRun = 0, zeroStart = 0;
+  let crackles = 0, activeSeen = false, zeroRun = 0, zeroStart = 0, maxStepJump = 0;
   for (let bi = 0; bi < nBlk; bi++) {
     const base = bi * win;
     let bsq = 0, sumD = 0, maxD = 0;
@@ -518,6 +520,7 @@ function analyzeChannel(arr, sr) {
         if (d > maxD) maxD = d;
       }
     }
+    if (maxD > maxStepJump) maxStepJump = maxD;
     const brms = Math.sqrt(bsq / win);
     if (brms > 0.01) activeSeen = true;
     const avgD = sumD / (win - 1) + 1e-5;
@@ -560,6 +563,7 @@ function analyzeChannel(arr, sr) {
     dropouts: dropoutEvents.length,
     clicks: clickEvents.length,
     crackles,
+    max_step_jump: Math.round(10000 * maxStepJump) / 10000,
     rms_env_db: rmsEnv,
     dropout_events: dropoutEvents.slice(0, 10),
     click_events_ms: clickEvents.filter((x) => x !== null).slice(0, 10),
@@ -577,6 +581,7 @@ function analyzeStereo(leftChunks, rightChunks, sr) {
   const dropouts = Math.max(ml.dropouts, mr.dropouts);
   const clicks = Math.max(ml.clicks, mr.clicks);
   const crackles = Math.max(ml.crackles, mr.crackles);
+  const max_step_jump = Math.max(ml.max_step_jump, mr.max_step_jump);
   const dc_offset = Math.abs(ml.dc_offset) >= Math.abs(mr.dc_offset) ? ml.dc_offset : mr.dc_offset;
 
   const warnings = [];
@@ -593,7 +598,7 @@ function analyzeStereo(leftChunks, rightChunks, sr) {
     duration_s: Math.round(100 * l.length / sr) / 100,
     channels: 2, samplerate: sr,
     rms_db, rms_l_db: ml.rms_db, rms_r_db: mr.rms_db, peak_db,
-    clip_samples, near_clip_pct, dropouts, clicks, crackles, dc_offset,
+    clip_samples, near_clip_pct, dropouts, clicks, crackles, max_step_jump, dc_offset,
     rms_env_db: ml.rms_env_db, warnings,
   };
   if (ml.dropout_events.length || mr.dropout_events.length) out.dropout_events = (ml.dropout_events.length ? ml.dropout_events : mr.dropout_events).slice(0, 10);
@@ -800,7 +805,13 @@ class WebCrescentDriver {
     const rep = await this.queryCrescentSx(0x0B);
     if (rep && rep.length >= 17) {
       this.buildHex = u32le(rep, 12).toString(16).toUpperCase().padStart(8, "0");
-      return { build: this.buildHex, peak_cpu_pct: rep[16] };
+      const out = { build: this.buildHex, peak_cpu_pct: rep[16] };
+      if (rep.length >= 21) {
+        out.c1_cpu_pct = rep[17];
+        out.c2_cpu_pct = rep[18];
+        out.xruns = rep[19] | (rep[20] << 8);
+      }
+      return out;
     }
     return {};
   }
@@ -1259,6 +1270,7 @@ function updateMeter(pk) {
 
 function rowWarnings(r) {
   const w = [...((r.audio && r.audio.warnings) || [])];
+  if ((r.audio_late || 0) > 0) w.unshift(`AUDIO-LATE(${r.audio_late})`);
   if (r.peak_cpu_pct != null && r.peak_cpu_pct >= 95) w.unshift(`HIGH-CPU(${r.peak_cpu_pct}%)`);
   else if (r.peak_cpu_pct != null && r.peak_cpu_pct >= 85) w.unshift(`cpu(${r.peak_cpu_pct}%)`);
   if ((r.t5_late || 0) > 0) w.push(`t5_late(${r.t5_late})`);
@@ -1274,10 +1286,12 @@ function renderTable() {
     tr.id = "row-" + sc.name;
     const warns = r ? rowWarnings(r) : [];
     if (r) {
-      if ((r.peak_cpu_pct || 0) >= 95 || (r.audio && (r.audio.dropouts > 0 || r.audio.clicks > 3 || r.audio.crackles > 12))) tr.className = "bad";
+      if ((r.peak_cpu_pct || 0) >= 95 || (r.audio_late || 0) > 0 || (r.audio && (r.audio.dropouts > 0 || r.audio.clicks > 3 || r.audio.crackles > 12))) tr.className = "bad";
       else if (warns.length) tr.className = "warn-row";
     }
     const cpu = r && r.peak_cpu_pct != null ? `${r.peak_cpu_pct}%` : "--";
+    const c12 = (r && r.c1_cpu_pct != null && r.c2_cpu_pct != null) ? `${r.c1_cpu_pct}/${r.c2_cpu_pct}` : "--";
+    const late = r && r.audio_late != null ? String(r.audio_late) : "--";
     const t5 = r && r.t5_late != null ? String(r.t5_late) : "--";
     const gap = r && r.t5_gap_max_us != null ? String(r.t5_gap_max_us) : "--";
     const aud = r && r.audio;
@@ -1289,7 +1303,7 @@ function renderTable() {
     let statusHtml = '<span style="color:var(--dim);">pending</span>';
     if (r) {
       statusHtml = warns.length
-        ? warns.map((w) => `<span class="badge ${/HIGH-CPU|dropout|click|crackle|clip|silent|t5_late/i.test(w) ? "bad" : "warn"}">${w}</span>`).join("")
+        ? warns.map((w) => `<span class="badge ${/HIGH-CPU|AUDIO-LATE|dropout|click|crackle|clip|silent|t5_late/i.test(w) ? "bad" : "warn"}">${w}</span>`).join("")
         : '<span class="badge ok">OK</span>';
     }
     const playDis = (r && r.wav) ? "" : "disabled";
@@ -1298,6 +1312,8 @@ function renderTable() {
       <td>${idx + 1}</td>
       <td><span class="scen-name">${sc.name}</span><span class="scen-scr">${sc.screen}</span></td>
       <td class="num" style="font-weight:600;color:${r && r.peak_cpu_pct >= 95 ? "var(--red)" : r && r.peak_cpu_pct >= 85 ? "var(--yellow)" : "var(--text)"}">${cpu}</td>
+      <td class="num">${c12}</td>
+      <td class="num" style="color:${r && (r.audio_late || 0) > 0 ? "var(--red)" : "var(--text)"}">${late}</td>
       <td class="num">${t5}</td>
       <td class="num">${gap}</td>
       <td class="num">${rms}</td>
@@ -1377,13 +1393,14 @@ function buildSummaryText(rep) {
     `USB audio:   ${rep.audio_device}`,
     `New crashes: ${rep.new_crashes == null ? "unknown" : rep.new_crashes}`,
     "",
-    `${"SCENARIO".padEnd(46)} ${"CPU%".padStart(5)} ${"T5LT".padStart(4)} ${"GAPus".padStart(6)} ${"RMS".padStart(6)} ${"PEAK".padStart(6)} ${"DROP".padStart(4)} ${"CLK".padStart(4)} ${"CRK".padStart(4)}  WARNINGS`,
-    "-".repeat(114),
+    `${"SCENARIO".padEnd(46)} ${"CPU%".padStart(5)} ${"C1%".padStart(4)} ${"C2%".padStart(4)} ${"LATE".padStart(4)} ${"T5LT".padStart(4)} ${"GAPus".padStart(6)} ${"RMS".padStart(6)} ${"PEAK".padStart(6)} ${"DROP".padStart(4)} ${"CLK".padStart(4)} ${"CRK".padStart(4)}  WARNINGS`,
+    "-".repeat(129),
   ];
   const entries = [...results.entries()].sort((a, b) => {
     const ra = a[1], rb = b[1];
-    const ba = rowWarnings(ra).length ? 1 : 0, bb = rowWarnings(rb).length ? 1 : 0;
-    if (ba !== bb) return bb - ba;
+    const sa = wavRelevanceScore(a[0], ra), sb = wavRelevanceScore(b[0], rb);
+    if ((sa > 0) !== (sb > 0)) return sb > 0 ? 1 : -1;
+    if (sa !== sb) return sb - sa;
     const ca = ra.peak_cpu_pct ?? -1, cb = rb.peak_cpu_pct ?? -1;
     if (ca !== cb) return cb - ca;
     return a[0].localeCompare(b[0]);
@@ -1391,13 +1408,16 @@ function buildSummaryText(rep) {
   for (const [name, r] of entries) {
     const aud = r.audio || {};
     const cpu = r.peak_cpu_pct != null ? `${r.peak_cpu_pct}%` : "--";
+    const c1 = r.c1_cpu_pct != null ? `${r.c1_cpu_pct}%` : "--";
+    const c2 = r.c2_cpu_pct != null ? `${r.c2_cpu_pct}%` : "--";
+    const late = r.audio_late != null ? String(r.audio_late) : "--";
     const t5 = String(r.t5_late ?? 0);
     const gap = String(r.t5_gap_max_us ?? 0);
     const rms = aud.rms_db != null ? aud.rms_db.toFixed(1) : "--";
     const pk = aud.peak_db != null ? aud.peak_db.toFixed(1) : "--";
     const dr = String(aud.dropouts ?? 0), ck = String(aud.clicks ?? 0), cr = String(aud.crackles ?? 0);
     const w = rowWarnings(r);
-    lines.push(`${name.padEnd(46)} ${cpu.padStart(5)} ${t5.padStart(4)} ${gap.padStart(6)} ${rms.padStart(6)} ${pk.padStart(6)} ${dr.padStart(4)} ${ck.padStart(4)} ${cr.padStart(4)}  ${w.join(", ") || "OK"}`);
+    lines.push(`${name.padEnd(46)} ${cpu.padStart(5)} ${c1.padStart(4)} ${c2.padStart(4)} ${late.padStart(4)} ${t5.padStart(4)} ${gap.padStart(6)} ${rms.padStart(6)} ${pk.padStart(6)} ${dr.padStart(4)} ${ck.padStart(4)} ${cr.padStart(4)}  ${w.join(", ") || "OK"}`);
   }
   return lines.join("\n") + "\n";
 }
@@ -1408,6 +1428,7 @@ const TRANS_TIMBRE = new Set(["osc_10_noise", "osc_15_speech", "osc_16_va_vcf", 
 function wavRelevanceScore(name, r) {
   const aud = r.audio || {};
   const cpu = r.peak_cpu_pct || 0;
+  const late = r.audio_late || 0;
   const t5l = r.t5_late || 0;
   const drops = aud.dropouts || 0;
   const clicks = aud.clicks || 0;
@@ -1417,9 +1438,10 @@ function wavRelevanceScore(name, r) {
   const warns = aud.warnings || [];
   let score = 0;
   if (cpu >= 100) score += 100 + (cpu - 100) * 3;
+  if (late > 0) score += 120 + late * 15;
   if (t5l > 0) score += 80 + t5l * 10;
-  if (drops > 0 && (cpu >= 95 || !PERC_DECAY.has(name))) score += 90 + drops * 25;
-  if ((clicks > 3 || crackles > 12) && (cpu >= 95 || !TRANS_TIMBRE.has(name))) score += Math.min(120, clicks * 1.5 + crackles * 0.8);
+  if (drops > 0 && (cpu >= 95 || late > 0 || !PERC_DECAY.has(name))) score += 90 + drops * 25;
+  if ((clicks > 3 || crackles > 12) && (cpu >= 95 || late > 0 || !TRANS_TIMBRE.has(name))) score += Math.min(120, clicks * 1.5 + crackles * 0.8);
   if (clips > 64) score += 60;
   if (hotSat >= 15) score += 35 + hotSat * 0.5;
   if (warns.some((w) => /^(near-silent|dc\(|lr-imbalance)/.test(w))) score += 70;
@@ -1582,6 +1604,8 @@ async function runScenarios(subset) {
       await sc.setup(drv);
       if (drv.aborted) break;
       await drv.resetPeakCpu(sc.screen);
+      const prePerf = await drv.readPerfTelemetry();
+      const xrunsBefore = prePerf.xruns != null ? prePerf.xruns : null;
       await drv.readLgTiming(); // zero per-scenario TIMER5 gap/late/lock
 
       let wav = null, audio = null;
@@ -1595,6 +1619,9 @@ async function runScenarios(subset) {
         await sc.play(drv);
       }
       const perf = await drv.readPerfTelemetry();
+      if (xrunsBefore != null && perf.xruns != null) {
+        perf.audio_late = (perf.xruns - xrunsBefore) & 0xFFFF;
+      }
       const lg = await drv.readLgTiming();
       await drv.panic();
 

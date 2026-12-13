@@ -301,6 +301,7 @@ def _analyze_channel(samples_f, sr):
         diffs = np.abs(np.diff(blocks, axis=1))
         avg_d = np.mean(diffs, axis=1) + 1e-5
         max_d = np.max(diffs, axis=1)
+        max_step_jump = round(float(np.max(max_d)), 4) if len(max_d) else 0.0
 
         # Hard clicks (xrun buffer tears / big step discontinuities)
         click_mask = (blk_rms > 0.015) & (max_d > 0.38) & (max_d > avg_d * 10.5)
@@ -365,6 +366,7 @@ def _analyze_channel(samples_f, sr):
         near_clip_pct = round(100.0 * near_clip / n, 2)
         dropout_events, click_events, crackle_blocks = [], [], 0
         zero_run, zero_start, active_seen = 0, 0, False
+        max_step_jump = 0.0
         win = 256
         for i in range(0, n - win, win):
             blk = samples_f[i:i + win]
@@ -374,6 +376,8 @@ def _analyze_channel(samples_f, sr):
             diffs = [abs(blk[j] - blk[j - 1]) for j in range(1, win)]
             avg_d = sum(diffs) / len(diffs) + 1e-5
             max_d = max(diffs)
+            if max_d > max_step_jump:
+                max_step_jump = round(max_d, 4)
             if brms > 0.015 and max_d > 0.38 and max_d > avg_d * 10.5:
                 click_events.append(round(1000.0 * i / sr, 1))
             elif brms > 0.015 and max_d > 0.18 and max_d > avg_d * 9.0:
@@ -408,6 +412,7 @@ def _analyze_channel(samples_f, sr):
         "dropouts": len(dropout_events),
         "clicks": len(click_events),
         "crackles": crackle_blocks,
+        "max_step_jump": max_step_jump,
         "rms_env_db": rms_env_db,
         "dropout_events": dropout_events[:10],
         "click_events_ms": click_events[:10],
@@ -446,6 +451,7 @@ def analyze_wav(wav_path):
     dropouts = max(ml["dropouts"], mr["dropouts"])
     clicks = max(ml["clicks"], mr["clicks"])
     crackles = max(ml["crackles"], mr["crackles"])
+    max_step_jump = max(ml["max_step_jump"], mr["max_step_jump"])
     dc_offset = ml["dc_offset"] if abs(ml["dc_offset"]) >= abs(mr["dc_offset"]) else mr["dc_offset"]
 
     warnings = []
@@ -479,6 +485,7 @@ def analyze_wav(wav_path):
         "dropouts": dropouts,
         "clicks": clicks,
         "crackles": crackles,
+        "max_step_jump": max_step_jump,
         "dc_offset": dc_offset,
         "rms_env_db": ml["rms_env_db"],
         "warnings": warnings,
@@ -592,12 +599,17 @@ class CrescentDriver:
         return None
 
     def read_perf_telemetry(self):
-        """Read FM1B_BUILD and live peak Audio CPU % (`perf_cmax`) via CAP_STOP (0x0B)."""
+        """Read FM1B_BUILD, peak Audio CPU %, per-core C1/C2 peaks, and audio xruns via CAP_STOP (0x0B)."""
         rep = self.query_crescent_sysex(0x0B)
         if rep and len(rep) >= 17:
             build = struct.unpack_from("<I", rep, 12)[0]
             self.build_hex = f"{build:08X}"
-            return {"build": self.build_hex, "peak_cpu_pct": int(rep[16])}
+            out = {"build": self.build_hex, "peak_cpu_pct": int(rep[16])}
+            if len(rep) >= 21:
+                out["c1_cpu_pct"] = int(rep[17])
+                out["c2_cpu_pct"] = int(rep[18])
+                out["xruns"] = int(struct.unpack_from("<H", rep, 19)[0])
+            return out
         return {}
 
     def init_perf_monitor(self):
@@ -1283,6 +1295,7 @@ def wav_relevance_score(name, entry):
     """Return a positive diagnostic priority score if this scenario's WAV is worth listening to, else 0."""
     aud = entry.get("audio") or {}
     cpu = entry.get("peak_cpu_pct") or 0
+    late = entry.get("audio_late") or 0
     t5l = entry.get("t5_late") or 0
     drops = aud.get("dropouts") or 0
     clicks = aud.get("clicks") or 0
@@ -1294,11 +1307,13 @@ def wav_relevance_score(name, entry):
     score = 0.0
     if cpu >= 100:
         score += 100.0 + (cpu - 100) * 3.0
+    if late > 0:
+        score += 120.0 + late * 15.0
     if t5l > 0:
         score += 80.0 + t5l * 10.0
-    if drops > 0 and (cpu >= 95 or name not in _PERCUSSIVE_DECAY_SCENARIOS):
+    if drops > 0 and (cpu >= 95 or late > 0 or name not in _PERCUSSIVE_DECAY_SCENARIOS):
         score += 90.0 + drops * 25.0
-    if (clicks > 3 or crackles > 12) and (cpu >= 95 or name not in _TRANSIENT_TIMBRE_SCENARIOS):
+    if (clicks > 3 or crackles > 12) and (cpu >= 95 or late > 0 or name not in _TRANSIENT_TIMBRE_SCENARIOS):
         score += min(120.0, clicks * 1.5 + crackles * 0.8)
     if clips > 64:
         score += 60.0
@@ -1323,8 +1338,8 @@ def write_summary_and_bundle(out_dir, report_data, zip_all=False, max_zip_mb=18.
     if report_data.get("latest_debug_stat"):
         lines.append(f"Debug stat:  {report_data['latest_debug_stat']}")
     lines.append("")
-    lines.append(f"{'SCENARIO':46s} {'CPU%':>5s} {'T5LT':>4s} {'GAPus':>6s} {'RMS':>6s} {'PEAK':>6s} {'DROP':>4s} {'CLK':>4s} {'CRK':>4s}  WARNINGS")
-    lines.append("-" * 114)
+    lines.append(f"{'SCENARIO':46s} {'CPU%':>5s} {'C1%':>4s} {'C2%':>4s} {'LATE':>4s} {'T5LT':>4s} {'GAPus':>6s} {'RMS':>6s} {'PEAK':>6s} {'DROP':>4s} {'CLK':>4s} {'CRK':>4s}  WARNINGS")
+    lines.append("-" * 129)
 
     def sort_key(kv):
         nm, d = kv
@@ -1339,6 +1354,12 @@ def write_summary_and_bundle(out_dir, report_data, zip_all=False, max_zip_mb=18.
         aud = d.get("audio") or {}
         cpu = d.get("peak_cpu_pct")
         cpu_s = f"{cpu:4d}%" if cpu is not None else "   --"
+        c1 = d.get("c1_cpu_pct")
+        c2 = d.get("c2_cpu_pct")
+        c1_s = f"{c1:3d}%" if c1 is not None else "  --"
+        c2_s = f"{c2:3d}%" if c2 is not None else "  --"
+        late = d.get("audio_late")
+        late_s = f"{late:4d}" if late is not None else "  --"
         t5l = d.get("t5_late", 0)
         gap = d.get("t5_gap_max_us", 0)
         rms = f"{aud['rms_db']:5.1f}" if "rms_db" in aud else "   --"
@@ -1347,13 +1368,15 @@ def write_summary_and_bundle(out_dir, report_data, zip_all=False, max_zip_mb=18.
         ck = aud.get("clicks", 0)
         cr = aud.get("crackles", 0)
         warns = list(aud.get("warnings") or [])
+        if late:
+            warns.insert(0, f"AUDIO-LATE({late})")
         if cpu is not None and cpu >= 95:
             warns.insert(0, f"HIGH-CPU({cpu}%)")
         elif cpu is not None and cpu >= 85:
             warns.insert(0, f"cpu({cpu}%)")
         if t5l > 0:
             warns.append(f"t5_late({t5l})")
-        lines.append(f"{name:46s} {cpu_s:>5s} {t5l:4d} {gap:6d} {rms:>6s} {pk:>6s} {dr:4d} {ck:4d} {cr:4d}  {', '.join(warns) or 'OK'}")
+        lines.append(f"{name:46s} {cpu_s:>5s} {c1_s:>4s} {c2_s:>4s} {late_s:>4s} {t5l:4d} {gap:6d} {rms:>6s} {pk:>6s} {dr:4d} {ck:4d} {cr:4d}  {', '.join(warns) or 'OK'}")
         wp = os.path.join(out_dir, f"{name}.wav")
         if os.path.isfile(wp):
             all_wavs.append((name, wp))
@@ -1480,11 +1503,15 @@ def main():
             print(f"[{idx:02d}/{len(scenarios):02d}] {name:46s} ", end="", flush=True)
             setup_fn(drv)
             drv.reset_peak_cpu(active_scr)
+            pre_perf = drv.read_perf_telemetry()
+            xruns_before = pre_perf.get("xruns")
             drv.read_log()  # zero per-scenario TIMER5 gap/late/lock high-water marks
             if recorder:
                 wav_path = os.path.join(args.out_dir, f"{name}.wav")
                 recorder.record_during(wav_path, lambda: play_fn(drv))
                 perf = drv.read_perf_telemetry()
+                if xruns_before is not None and perf.get("xruns") is not None:
+                    perf["audio_late"] = (perf["xruns"] - xruns_before) & 0xFFFF
                 lg_timing = parse_lg_timing(drv.read_log())
                 drv.panic()
                 m = analyze_wav(wav_path)
@@ -1492,25 +1519,37 @@ def main():
                 entry = {"screen": active_scr, **perf, **lg_timing, "audio": m}
                 scen_report[name] = entry
                 cpu = perf.get("peak_cpu_pct")
+                c1, c2 = perf.get("c1_cpu_pct"), perf.get("c2_cpu_pct")
+                late = perf.get("audio_late")
                 cpu_s = f"CPU={cpu:3d}%" if cpu is not None else "CPU= --"
+                cc_s = f"({c1:2d}/{c2:2d})" if (c1 is not None and c2 is not None) else ""
+                late_s = f" late={late}" if late is not None else ""
                 warns = list(m.get("warnings") or [])
+                if late:
+                    warns.insert(0, f"AUDIO-LATE({late})")
                 if cpu is not None and cpu >= 95:
                     warns.insert(0, f"HIGH-CPU({cpu}%)")
                 if lg_timing.get("t5_late", 0) > 0:
                     warns.append(f"t5_late({lg_timing['t5_late']})")
                 tag = f"WARN: {', '.join(warns)}" if warns else "OK"
-                print(f"{cpu_s} RMS={m.get('rms_db', 0):5.1f}dB pk={m.get('peak_db', 0):5.1f}dB "
+                print(f"{cpu_s}{cc_s}{late_s} RMS={m.get('rms_db', 0):5.1f}dB pk={m.get('peak_db', 0):5.1f}dB "
                       f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)} crk={m.get('crackles', 0)}  {tag}")
             else:
                 play_fn(drv)
                 perf = drv.read_perf_telemetry()
+                if xruns_before is not None and perf.get("xruns") is not None:
+                    perf["audio_late"] = (perf["xruns"] - xruns_before) & 0xFFFF
                 lg_timing = parse_lg_timing(drv.read_log())
                 drv.panic()
                 entry = {"screen": active_scr, **perf, **lg_timing}
                 scen_report[name] = entry
                 cpu = perf.get("peak_cpu_pct")
+                c1, c2 = perf.get("c1_cpu_pct"), perf.get("c2_cpu_pct")
+                late = perf.get("audio_late")
                 cpu_s = f"CPU={cpu:3d}%" if cpu is not None else "CPU= --"
-                print(f"{cpu_s} t5_late={lg_timing.get('t5_late', 0)} gap={lg_timing.get('t5_gap_max_us', 0)}us")
+                cc_s = f"({c1:2d}/{c2:2d})" if (c1 is not None and c2 is not None) else ""
+                late_s = f" late={late}" if late is not None else ""
+                print(f"{cpu_s}{cc_s}{late_s} t5_late={lg_timing.get('t5_late', 0)} gap={lg_timing.get('t5_gap_max_us', 0)}us")
 
         drv.reset_baseline_patch()
         drv.tap_btn("GLO")

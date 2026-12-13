@@ -43,9 +43,16 @@ uint32_t voice_note_events;
 uint32_t voice_phrase_starts;
 static uint8_t env_legato = 0;
 static uint8_t cur_poly_cap = POLY;
+static uint8_t fx_poly_cap = POLY;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
 static volatile uint8_t storage_is_rings = 0;
+
+static inline int voice_eff_poly_cap(void)
+{
+    int c = cur_poly_cap < fx_poly_cap ? (int)cur_poly_cap : (int)fx_poly_cap;
+    return c < 1 ? 1 : (c > POLY ? POLY : c);
+}
 
 const uint8_t PLAITS_ORDER[N_PLAITS_ALGOS] = {
     OSC_PLAITS_ADDITIVE, OSC_PLAITS_BASS_DRUM, OSC_PLAITS_CHIPTUNE, OSC_PLAITS_CHORD,
@@ -67,12 +74,33 @@ V_MINSIZE int32_t plaits_order_pos(uint8_t algo)
 
 V_MINSIZE int voice_max_poly(int osc_algo)
 {
+    if (osc_algo == OSC_PLAITS_PARTICLE)
+        return 2;
     if (osc_algo == OSC_PLAITS_STRING || osc_algo == OSC_PLAITS_MODAL ||
+        osc_algo == OSC_PLAITS_ADDITIVE || osc_algo == OSC_PLAITS_STRING_MACHINE ||
         osc_algo == OSC_PLAITS_BASS_DRUM || osc_algo == OSC_PLAITS_SNARE_DRUM ||
         osc_algo == OSC_RINGS ||
         (osc_algo >= OSC_PLAITS_SIX_OP_1 && osc_algo <= OSC_PLAITS_SIX_OP_3))
         return 3;
     return POLY;
+}
+
+V_MINSIZE void voice_set_fx_poly_cap(voice_t v[POLY], uint8_t cap)
+{
+    int i, eff;
+    if (cap < 1u) cap = 1u;
+    if (cap > (uint8_t)POLY) cap = (uint8_t)POLY;
+    if (cap == fx_poly_cap) return;
+    fx_poly_cap = cap;
+    eff = voice_eff_poly_cap();
+    for (i = eff; i < POLY; i++) {
+        if (v[i].gate_on) {
+            v[i].gate_on = 0;
+            if (!v[i].engine_busy && osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+                plaits_voice_note_off(v[i].plaits_storage.bytes);
+            envelope_adsr_gate_off(&v[i].env);
+        }
+    }
 }
 
 static float porta_amt = 0.0f;
@@ -93,6 +121,7 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
 {
     int i;
     cur_poly_cap = POLY;
+    fx_poly_cap = POLY;
     cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     cur_rings_model = RINGS_MODEL_MODAL;
     storage_is_rings = 0;
@@ -188,7 +217,7 @@ V_MINSIZE void voice_set_algo(voice_t v[POLY], int algo)
     __asm__ volatile("" ::: "memory");
 
     cur_poly_cap = (uint8_t)voice_max_poly(algo);
-    for (i = cur_poly_cap; i < POLY; i++) {
+    for (i = voice_eff_poly_cap(); i < POLY; i++) {
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
         v[i].gate_stage = 0;
@@ -336,8 +365,9 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
 {
     static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-7.0f, 7.0f, 0.0f}, {-11.0f, 0.0f, 11.0f}};
     static const float GAIN[3] = {1.0f, 0.71f, 0.58f};
-    int n = mono_voices(), j;
+    int n = mono_voices(), cap = voice_eff_poly_cap(), j;
     int glide = (porta_amt > 0.001f && last_played_note >= 0.0f);
+    if (n > cap) n = cap;
     for (j = 0; j < n; j++) {
         voice_t *vv = &v[j];
         float det = DETUNE[n - 1][j] * 0.01f;
@@ -405,7 +435,7 @@ V_MINSIZE int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint
  * oscillators' actual frequency sees the offset. */
 V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
 {
-    int i, free_i = -1, oldest_i = 0, lim = cur_poly_cap <= POLY ? (int)cur_poly_cap : POLY;
+    int i, free_i = -1, oldest_i = 0, lim = voice_eff_poly_cap();
     uint32_t oldest_age = 0xFFFFFFFFu;
     float note_f = (float)note + cents * 0.01f;
     int was_active, any_held = 0;
