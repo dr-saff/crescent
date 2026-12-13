@@ -469,8 +469,13 @@ V_MINSIZE void voice_apply_osc_k(voice_t v[POLY], const patch_t *p)
 V_MINSIZE void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate)
 {
     int i;
-    for (i = 0; i < POLY; i++) {
-        envelope_adsr_set(&v[i].env, p->env_a, p->env_d, p->env_s, p->env_r, sample_rate);
+    envelope_adsr_set(&v[0].env, p->env_a, p->env_d, p->env_s, p->env_r, sample_rate);
+    for (i = 1; i < POLY; i++) {
+        v[i].env.attack_inc = v[0].env.attack_inc;
+        v[i].env.decay_inc = v[0].env.decay_inc;
+        v[i].env.release_inc = v[0].env.release_inc;
+        v[i].env.sustain_level = v[0].env.sustain_level;
+        v[i].env.sh_rem = 0;
     }
 }
 
@@ -1106,7 +1111,7 @@ V_MINSIZE void voice_set_pitch_live(voice_t v[POLY], int8_t note, float pitch_f)
         if (vv->note != note || !vv->gate_on) continue;
         pf = pitch_f + (vmode != VMODE_POLY ? DETUNE[n - 1][i] : 0.0f);
         vv->pitch_target = pf;
-        if (fm_fabsf(vv->pitch_cur - pf) > 1e-4f) {
+        if (fm_fabsf(vv->pitch_cur - pf) > 0.004f) {
             vv->pitch_cur = pf;
             voice_glide_step(vv, cur_osc_algo, plaits, 1.0f, 44100.0f);
         }

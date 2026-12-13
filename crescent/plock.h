@@ -457,7 +457,7 @@ static uint32_t plock_compute_voice_sig(const seq_t *s, int enabled, uint8_t *ou
         for (; w; w &= w - 1u) {
             uint8_t d = (uint8_t)__builtin_ctz(w);
             mask |= plock_dest_voice_bit(d);
-            h ^= ((uint32_t)d << 16) | (uint32_t)s->tape.param_smooth[d];
+            h ^= ((uint32_t)d << 16) | (uint32_t)(s->tape.param_smooth[d] >> 7);
             h *= 16777619u;
         }
         if (out_mask) *out_mask = mask;

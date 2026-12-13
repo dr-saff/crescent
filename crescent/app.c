@@ -3228,7 +3228,7 @@ static void coster_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
         plock_apply_dest_patch_u(ep, d, u);
         yb = plock_dest_voice_bit(d);
         if (yb) {
-            uint32_t q = (uint32_t)(u * 4095.0f + 0.5f);
+            uint32_t q = (uint32_t)(u * 255.0f + 0.5f);
             *vmask |= yb;
             *psig = (*psig * 16777619u) ^ ((uint32_t)d << 12) ^ q;
             if (!*psig) *psig = 1u;
@@ -3304,14 +3304,14 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         float dr_v = 0.0f, lv = 0.0f;
         int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
         uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
+        arp_plock_snap_t asn;
+        int has_arp_plock = (!is_coster && (dr_dest != LFODEST_NONE || arp_block_mode));
+        if (has_arp_plock) plock_arp_push(&arp, &seq, plock_on, &asn);
         for (i = 0; i < n; i++) {
             lv = lfo_process(&lfo_eff);
             fx_lfo[fx_cur][i] = lv;
             if (!is_coster && dr_dest != LFODEST_NONE) {
-                arp_plock_snap_t dsn;
-                plock_arp_push(&arp, &seq, plock_on, &dsn);
                 dr_v = drone_process(dr_inc, lv, lfo_dest);
-                plock_arp_pop(&arp, &dsn);
                 if (i == 0u) fx_dr0[fx_cur] = dr_v;
             }
         }
@@ -3320,12 +3320,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         mod_last.dest[1] = dr_dest;      mod_last.v[1] = dr_v;
         mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
         if (arp_block_mode) {
-            arp_plock_snap_t asn;
-            plock_arp_push(&arp, &seq, plock_on, &asn);
             arp_tick_block(&arp, voices, ep, now_ms, &mod_last, n);
-            plock_arp_pop(&arp, &asn);
             lfo_check_trigger();
         }
+        if (has_arp_plock) plock_arp_pop(&arp, &asn);
         if (is_coster) {
             seq_coster_tick(&seq, voices, ep, now_ms, &mod_last, n);
             lfo_check_trigger();
@@ -3366,6 +3364,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     } else {
         uint32_t off = 0u;
         float dr_v = 0.0f, lv = 0.0f;
+        arp_plock_snap_t asn;
         if (psig != plock_last_sig) {
             plock_last_sig = psig;
             voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
@@ -3374,6 +3373,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         fx_job_n = n;
         cpu2_v_idx = -1;
         handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
+        plock_arp_push(&arp, &seq, plock_on, &asn);
         while (off < n) {
             uint32_t sub = n - off;
             float sub_dr0 = dr_v;
@@ -3382,14 +3382,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 mod_t m;
                 lv = lfo_process(&lfo_eff);
                 fx_lfo[fx_cur][off + i] = lv;
-                if (dr_dest != LFODEST_NONE) {
-                    arp_plock_snap_t dsn;
-                    plock_arp_push(&arp, &seq, plock_on, &dsn);
+                if (dr_dest != LFODEST_NONE)
                     dr_v = drone_process(dr_inc, lv, lfo_dest);
-                    plock_arp_pop(&arp, &dsn);
-                } else {
+                else
                     dr_v = 0.0f;
-                }
                 if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
                 if (i == 0u) sub_dr0 = dr_v;
                 m.dest[0] = lfo_dest; m.v[0] = lv;
@@ -3399,6 +3395,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                     seq_tick_sample(&seq, &arp, voices, ep, now_ms, &m);
                     if (seq.step_fired) {
                         seq.step_fired = 0u;
+                        plock_arp_pop(&arp, &asn);
                         plock_on = (seq.active_n > 0u);
                         eff_patch = patch;
                         if (plock_on) plock_apply_patch(&eff_patch, &seq);
@@ -3408,24 +3405,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                             voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
                         }
                         lfo_eval_eff(&lfo_eff, &eff_patch, lfo_dest, lv, dr_dest, dr_v);
+                        plock_arp_push(&arp, &seq, plock_on, &asn);
                     }
                 }
-                if (arp_active && !arp_block_mode) {
-                    arp_plock_snap_t asn;
-                    plock_arp_push(&arp, &seq, plock_on, &asn);
+                if (arp_active && !arp_block_mode)
                     arp_tick_sample(&arp, voices, &eff_patch, now_ms, &m);
-                    plock_arp_pop(&arp, &asn);
-                }
             }
             if (arp_block_mode) {
                 mod_t mb;
-                arp_plock_snap_t asn;
                 mb.dest[0] = lfo_dest; mb.v[0] = lv;
                 mb.dest[1] = dr_dest;  mb.v[1] = dr_v;
                 mb.dest[2] = LFODEST_NONE; mb.v[2] = 0.0f;
-                plock_arp_push(&arp, &seq, plock_on, &asn);
                 arp_tick_block(&arp, voices, &eff_patch, now_ms, &mb, sub);
-                plock_arp_pop(&arp, &asn);
             }
             lfo_check_trigger();
             t = plat_ticks24();
@@ -3434,6 +3425,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             tv += plat_ticks24() - t;
             off += sub;
         }
+        plock_arp_pop(&arp, &asn);
         fx_dr1[fx_cur] = dr_v;
         lfo_last = lv;
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
@@ -5582,18 +5574,17 @@ static void draw_drone(void)
 }
 
 /* COSTER'S DREAM: Sketch 3 (Dendritic Bacillus Coral) pure-black wireframe Petri dish renderer.
- * Draws reticulated internal coral veins shaded from deep dark core amber to bright amber arms,
- * sparkling warm-white frontier spore tips, crisp 1-cell black seams where neighboring colonies rub,
- * and mint-green sampled target reticles projecting hairline ticks onto the X and Y axes. */
-static void cs_cell_px(int x, int y, int32_t *ox, int32_t *oy)
+ * Precomputes grid->pixel LUTs once per frame (0 integer divides in inner loops) and scans only
+ * the union bounding box of living colonies. */
+static inline void cs_jitter_px(int x, int y, const int16_t *gx, const int16_t *gy, int32_t *ox, int32_t *oy)
 {
     uint32_t h = (uint32_t)(x * 73 + y * 151) ^ ((uint32_t)(x * 37) << 4);
     int32_t jx = (int32_t)(h & 3u) - 1;
     int32_t jy = (int32_t)((h >> 2) & 3u) - 1;
     if (jx > 1) jx = 0;
     if (jy > 1) jy = 0;
-    *ox = 13 + (x * 214 + (CS_W / 2)) / CS_W + jx;
-    *oy = 155 - (y * 128 + (CS_H / 2)) / CS_H + jy;
+    *ox = (int32_t)gx[x] + jx;
+    *oy = (int32_t)gy[y] + jy;
 }
 
 static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
@@ -5609,14 +5600,47 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
     };
     const coster_work_t *cs = &seq.cs;
     int sel = seq_coster_selected_blob(&seq);
+    int16_t gx[CS_W + 2], gy[CS_H + 2]; /* index k+1 stores coord for cell k (-1..CS_W) */
+    int ux0 = CS_W, ux1 = -1, uy0 = CS_H, uy1 = -1;
     int x, y, i, any = 0;
 
     if (seq.store_kind != 2u || !cs->init_done) return;
 
-    /* Pass 1: reticulated dendritic coral veins shaded in each blob's own hue. */
-    for (y = 0; y < CS_H; y++) {
-        for (x = 0; x < CS_W; x++) {
-            uint8_t c = cs->grid[y * CS_W + x];
+    for (i = 0; i < POLY; i++) {
+        const coster_blob_t *b = &cs->blobs[i];
+        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
+        any = 1;
+        if ((int)b->min_x < ux0) ux0 = (int)b->min_x;
+        if ((int)b->max_x > ux1) ux1 = (int)b->max_x;
+        if ((int)b->min_y < uy0) uy0 = (int)b->min_y;
+        if ((int)b->max_y > uy1) uy1 = (int)b->max_y;
+    }
+
+    if (!any) {
+        const char *hint = "PLAY NOTES TO SEED";
+        cv_text(120 - text_w(&FONT_XS, hint) / 2, 87, &FONT_XS, hint, C_DIM);
+        return;
+    }
+    if (ux0 < 0) ux0 = 0;
+    if (ux1 >= CS_W) ux1 = CS_W - 1;
+    if (uy0 < 0) uy0 = 0;
+    if (uy1 >= CS_H) uy1 = CS_H - 1;
+
+    /* Precompute grid-to-pixel coords once using fixed-point step (ZERO divides in Pass 1 & Pass 2!) */
+    {
+        int32_t acc = (13 << 16) + ((214 << 15) / CS_W) - ((214 << 16) / CS_W);
+        int32_t step = (214 << 16) / CS_W;
+        for (x = 0; x <= CS_W + 1; x++) { gx[x] = (int16_t)(acc >> 16); acc += step; }
+        acc = (155 << 16) - ((128 << 15) / CS_H) + ((128 << 16) / CS_H);
+        step = (128 << 16) / CS_H;
+        for (y = 0; y <= CS_H + 1; y++) { gy[y] = (int16_t)(acc >> 16); acc -= step; }
+    }
+
+    /* Pass 1: reticulated dendritic coral veins shaded in each blob's own hue (union bbox only). */
+    for (y = uy0; y <= uy1; y++) {
+        int row = y * CS_W;
+        for (x = ux0; x <= ux1; x++) {
+            uint8_t c = cs->grid[row + x];
             uint8_t own = (uint8_t)(c & 7u);
             if (!own || own > POLY) continue;
             {
@@ -5628,10 +5652,9 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
                 int32_t sx, sy, psx, psy;
                 uint16_t col = is_sel ? (age == 0u ? pal[0] : (age == 1u ? pal[1] : pal[2]))
                                       : (age <= 1u ? pal[2] : pal[3]);
-                any = 1;
-                cs_cell_px(x, y, &sx, &sy);
+                cs_jitter_px(x, y, gx + 1, gy + 1, &sx, &sy);
                 if (px >= 0 && px < CS_W && py >= 0 && py < CS_H && (cs->grid[py * CS_W + px] & 7u) == own) {
-                    cs_cell_px(px, py, &psx, &psy);
+                    cs_jitter_px(px, py, gx + 1, gy + 1, &psx, &psy);
                     cv_line(sx, sy, psx, psy, col);
                 } else {
                     cv_pset(sx, sy, col);
@@ -5641,13 +5664,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         }
     }
 
-    if (!any) {
-        const char *hint = "PLAY NOTES TO SEED";
-        cv_text(120 - text_w(&FONT_XS, hint) / 2, 87, &FONT_XS, hint, C_DIM);
-        return;
-    }
-
-    /* Pass 2: solid organic Marching-Squares membrane border (tight per-blob bounding-box scan). */
+    /* Pass 2: solid organic Marching-Squares membrane border (tight per-blob bounding-box scan, 0 divides). */
     for (i = 0; i < POLY; i++) {
         const coster_blob_t *b = &cs->blobs[i];
         uint8_t own = (uint8_t)(i + 1);
@@ -5659,21 +5676,21 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         by0 = (int)b->min_y - 1; if (by0 < -1) by0 = -1;
         by1 = (int)b->max_y;     if (by1 >= CS_H) by1 = CS_H - 1;
         for (y = by0; y <= by1; y++) {
-            int32_t cy0 = 155 - (y * 128 + (CS_H / 2)) / CS_H;
-            int32_t cy1 = 155 - ((y + 1) * 128 + (CS_H / 2)) / CS_H;
-            int32_t my = (cy0 + cy1) / 2;
+            int32_t cy0 = (int32_t)gy[y + 1];
+            int32_t cy1 = (int32_t)gy[y + 2];
+            int32_t my = (cy0 + cy1) >> 1;
+            int r0 = y * CS_W, r1 = (y + 1) * CS_W;
             for (x = bx0; x <= bx1; x++) {
-                uint8_t bl = (x >= 0 && y >= 0 && (cs->grid[y * CS_W + x] & 7u) == own) ? 1u : 0u;
-                uint8_t br = (x + 1 < CS_W && y >= 0 && (cs->grid[y * CS_W + (x + 1)] & 7u) == own) ? 2u : 0u;
-                uint8_t tr = (x + 1 < CS_W && y + 1 < CS_H && (cs->grid[(y + 1) * CS_W + (x + 1)] & 7u) == own) ? 4u : 0u;
-                uint8_t tl = (x >= 0 && y + 1 < CS_H && (cs->grid[(y + 1) * CS_W + x] & 7u) == own) ? 8u : 0u;
+                uint8_t bl = (x >= 0 && y >= 0 && (cs->grid[r0 + x] & 7u) == own) ? 1u : 0u;
+                uint8_t br = (x + 1 < CS_W && y >= 0 && (cs->grid[r0 + x + 1] & 7u) == own) ? 2u : 0u;
+                uint8_t tr = (x + 1 < CS_W && y + 1 < CS_H && (cs->grid[r1 + x + 1] & 7u) == own) ? 4u : 0u;
+                uint8_t tl = (x >= 0 && y + 1 < CS_H && (cs->grid[r1 + x] & 7u) == own) ? 8u : 0u;
                 uint8_t m = (uint8_t)(bl | br | tr | tl);
                 if (m == 0u || m == 15u) continue;
                 {
-                    int32_t cx0 = 13 + (x * 214 + (CS_W / 2)) / CS_W;
-                    int32_t cx1 = 13 + ((x + 1) * 214 + (CS_W / 2)) / CS_W;
-                    int32_t mx = (cx0 + cx1) / 2;
-                    /* Edge midpoint coords: 0=T, 1=R, 2=B, 3=L */
+                    int32_t cx0 = (int32_t)gx[x + 1];
+                    int32_t cx1 = (int32_t)gx[x + 2];
+                    int32_t mx = (cx0 + cx1) >> 1;
                     int32_t ex[4] = { mx, cx1, mx, cx0 };
                     int32_t ey[4] = { cy1, my, cy0, my };
                     const uint8_t *s = MS_SEG[m];
@@ -5926,7 +5943,7 @@ static void sel_render_preview(void)
             pv->age = 0xFFFFFFFFu;
         }
         plat_unlock(f);
-        if (busy) return;
+        if (busy) { sel_preview_dirty = 0; sel_prev_at = plat_ms(); return; }
         sel_prev_algo = eff_algo;
 
         /* Reuse the engine already initialized in pv when unchanged; switch cleanly when OSC KA modulates it. */
