@@ -58,8 +58,8 @@ void tape_count_events(const seq_t *s, int *out_notes, int *out_params);
 int  seq_coster_zone(float grow01); /* 0=SHRINK, 1=STAY, 2=ROAM, 3=GROW */
 int  seq_coster_active_blobs(const seq_t *s);
 int  seq_coster_total_cells(const seq_t *s);
-int  seq_coster_find_blob(const seq_t *s, int8_t note); /* slot 0..POLY-1 of living non-dying blob, or -1 */
-void seq_coster_sync_param(seq_t *s, int k_idx, float val); /* Option A: apply global K1-4 (0..3) to all living blobs */
+int  seq_coster_find_blob(const seq_t *s, int8_t note); /* slot 0..POLY-1 of living blob, or -1 */
+int  seq_coster_selected_blob(const seq_t *s); /* currently selected living slot 0..POLY-1, or -1 */
 void seq_coster_release_all(seq_t *s, voice_t v[POLY]);
 void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
 

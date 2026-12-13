@@ -230,7 +230,6 @@ SEQ_MINSIZE void seq_clear_pattern(seq_t *s)
 }
 
 static void coster_init_work(seq_t *s);
-static void coster_mark_dying(seq_t *s, int8_t note);
 
 SEQ_MINSIZE void seq_init(seq_t *s)
 {
@@ -1003,14 +1002,15 @@ static SEQ_MINSIZE void tape_live_note(seq_t *s, arp_t *a, voice_t v[POLY], int8
 
 static SEQ_MINSIZE void coster_key_event(seq_t *s, int8_t note, int on)
 {
+    int existing;
     if (!on || note == NOTE_NONE) return;
-    if (chord_has(s, note)) {
-        /* Tapping a living note marks its colony dying (organic shrink-to-death, not instant cut). */
-        chord_remove(s, note);
-        coster_mark_dying(s, note);
-    } else {
-        chord_add(s, note);
+    existing = seq_coster_find_blob(s, note);
+    if (existing >= 0) {
+        s->cs.sel_slot = (int8_t)existing;
+        return;
     }
+    if (!chord_has(s, note) && chord_count(s) < POLY)
+        chord_add(s, note);
 }
 
 SEQ_MINSIZE void seq_midi_note(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
@@ -1418,28 +1418,38 @@ SEQ_MINSIZE int seq_coster_total_cells(const seq_t *s)
     return sum;
 }
 
+static SEQ_MINSIZE void cs_fix_sel(coster_work_t *cs)
+{
+    int i;
+    if (cs->sel_slot >= 0 && cs->sel_slot < POLY &&
+        cs->blobs[cs->sel_slot].note != NOTE_NONE && cs->blobs[cs->sel_slot].n_cells > 0u)
+        return;
+    for (i = 0; i < POLY; i++)
+        if (cs->blobs[i].note != NOTE_NONE && cs->blobs[i].n_cells > 0u) { cs->sel_slot = (int8_t)i; return; }
+    cs->sel_slot = -1;
+}
+
 SEQ_MINSIZE int seq_coster_find_blob(const seq_t *s, int8_t note)
 {
     int i;
     if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done || note == NOTE_NONE) return -1;
     for (i = 0; i < POLY; i++)
-        if (s->cs.blobs[i].note == note && !s->cs.blobs[i].dying && s->cs.blobs[i].n_cells > 0u)
+        if (s->cs.blobs[i].note == note && s->cs.blobs[i].n_cells > 0u)
             return i;
     return -1;
 }
 
-SEQ_MINSIZE void seq_coster_sync_param(seq_t *s, int k_idx, float val)
+SEQ_MINSIZE int seq_coster_selected_blob(const seq_t *s)
 {
     int i;
-    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return;
-    for (i = 0; i < POLY; i++) {
-        coster_blob_t *b = &s->cs.blobs[i];
-        if (b->note == NOTE_NONE) continue;
-        if (k_idx == 0) b->rate = val;
-        else if (k_idx == 1) b->grow = val;
-        else if (k_idx == 2) b->slew = val;
-        else if (k_idx == 3) b->depth = val;
-    }
+    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return -1;
+    i = (int)s->cs.sel_slot;
+    if (i >= 0 && i < POLY && s->cs.blobs[i].note != NOTE_NONE && s->cs.blobs[i].n_cells > 0u)
+        return i;
+    for (i = 0; i < POLY; i++)
+        if (s->cs.blobs[i].note != NOTE_NONE && s->cs.blobs[i].n_cells > 0u)
+            return i;
+    return -1;
 }
 
 static SEQ_MINSIZE void coster_init_work(seq_t *s)
@@ -1450,7 +1460,8 @@ static SEQ_MINSIZE void coster_init_work(seq_t *s)
     for (i = 0; i < CS_CELLS; i++) cs->grid[i] = 0u;
     for (i = 0; i < POLY; i++) {
         cs->blobs[i].note = NOTE_NONE;
-        cs->blobs[i].dying = 0u;
+        cs->blobs[i].dest_x = s->cs_dest_x;
+        cs->blobs[i].dest_y = s->cs_dest_y;
         cs->blobs[i].n_cells = 0u;
         cs->blobs[i].min_x = CS_W - 1; cs->blobs[i].max_x = 0u;
         cs->blobs[i].min_y = CS_H - 1; cs->blobs[i].max_y = 0u;
@@ -1460,10 +1471,8 @@ static SEQ_MINSIZE void coster_init_work(seq_t *s)
         cs->blobs[i].metab = 1.0f;
         cs->blobs[i].burst_rem = 0u;
     }
-    cs->mod_x = 0.0f;
-    cs->mod_y = 0.0f;
     cs->rng = s->rng ? (s->rng ^ 0xC057E21Du) : 0xC057E21Du;
-    cs->seq_gen = 1u;
+    cs->sel_slot = -1;
     cs->init_done = 1u;
     cs->last_vmode = 0xFFu;
     cs->tick_rr = 0u;
@@ -1496,10 +1505,10 @@ static SEQ_MINSIZE void cs_kill_slot_now(seq_t *s, voice_t v[POLY], int slot)
         chord_remove(s, n);
         b->note = NOTE_NONE;
     }
-    b->dying = 0u;
     b->samp_flash = 0.0f;
     b->act_acc = 0.0f;
     cs_clear_blob_cells(&s->cs, slot);
+    cs_fix_sel(&s->cs);
 }
 
 SEQ_MINSIZE void seq_coster_release_all(seq_t *s, voice_t v[POLY])
@@ -1508,17 +1517,7 @@ SEQ_MINSIZE void seq_coster_release_all(seq_t *s, voice_t v[POLY])
     for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
     if (s->store_kind != 2u || !s->cs.init_done) return;
     for (i = 0; i < POLY; i++) cs_kill_slot_now(s, v, i);
-    s->cs.mod_x = 0.0f;
-    s->cs.mod_y = 0.0f;
-}
-
-static SEQ_MINSIZE void coster_mark_dying(seq_t *s, int8_t note)
-{
-    int i;
-    if (s->store_kind != 2u || !s->cs.init_done) return;
-    for (i = 0; i < POLY; i++)
-        if (s->cs.blobs[i].note == note && s->cs.blobs[i].n_cells > 0u)
-            s->cs.blobs[i].dying = 1u;
+    s->cs.sel_slot = -1;
 }
 
 /* Inline 8-neighbor inspection: returns count of neighbors owned by `bid`,
@@ -1679,8 +1678,9 @@ static SEQ_MINSIZE int cs_shrink_one(seq_t *s, voice_t v[POLY], int slot, int bi
     if (b->n_cells == 0u) {
         int8_t dead = b->note;
         if (dead != NOTE_NONE) { voice_note_off(v, dead); chord_remove(s, dead); }
-        b->note = NOTE_NONE; b->dying = 0u; b->samp_flash = 0.0f; b->act_acc = 0.0f;
+        b->note = NOTE_NONE; b->samp_flash = 0.0f; b->act_acc = 0.0f;
         b->min_x = CS_W - 1; b->max_x = 0u; b->min_y = CS_H - 1; b->max_y = 0u;
+        cs_fix_sel(cs);
         return 1;
     }
     return 0;
@@ -1754,10 +1754,11 @@ static SEQ_MINSIZE void cs_seed_blob(seq_t *s, voice_t v[POLY], int slot, int8_t
     }
     if (sx < 0) { sx = CS_W / 2; sy = CS_H / 2; }
 
-    b->note = note; b->dying = 0u;
+    b->note = note;
+    b->dest_x = s->cs_dest_x;
+    b->dest_y = s->cs_dest_y;
     b->seed_x = b->samp_x = b->min_x = b->max_x = (uint8_t)sx;
     b->seed_y = b->samp_y = b->min_y = b->max_y = (uint8_t)sy;
-    b->born_seq = ++cs->seq_gen;
     b->drift_ang = cs_rand01(&cs->rng) * 6.2831853f;
     b->cur_x = b->tgt_x = ((float)sx + 0.5f) * (1.0f / (float)CS_W);
     b->cur_y = b->tgt_y = ((float)sy + 0.5f) * (1.0f / (float)CS_H);
@@ -1786,6 +1787,7 @@ static SEQ_MINSIZE void cs_seed_blob(seq_t *s, voice_t v[POLY], int slot, int8_t
             }
         }
     }
+    cs->sel_slot = (int8_t)slot;
     voice_note_on(v, note, 1.0f, now_ms);
 }
 
@@ -1818,9 +1820,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
     int max_blobs = (p->voice_mode == VMODE_POLY) ? POLY : 1;
     float dt = (float)n_samples * (1.0f / 44100.0f);
     float m_rate = mod ? mod_at(mod, LFODEST_SEQ_RATE) : 0.0f;
-    float sum_mx = 0.0f, sum_my = 0.0f, sum_slew = 0.0f;
-    int i, j, k = 0, n_act = 0, mut_budget = 1, start_slot;
-    int8_t want[POLY];
+    int i, j, mut_budget = 1, start_slot;
 
     if (s->mode != SEQ_COSTER) return;
     if (s->store_kind != 2u || !cs->init_done) coster_init_work(s);
@@ -1833,34 +1833,18 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
         cs->last_vmode = p->voice_mode;
     }
 
-    for (i = ARP_MAX_HELD - 1; i >= 0 && k < max_blobs; i--)
-        if (s->chord_notes[i] != NOTE_NONE) want[k++] = s->chord_notes[i];
-
+    /* Seed newly pressed notes into free slots only; once max_blobs are active, extra notes fail cleanly. */
     for (i = 0; i < ARP_MAX_HELD; i++) {
         int8_t hn = s->chord_notes[i];
+        int found = -1, free_s = -1;
         if (hn == NOTE_NONE) continue;
-        for (j = 0; j < k; j++) if (want[j] == hn) break;
-        if (j == k) {
-            s->chord_notes[i] = NOTE_NONE;
-            for (j = 0; j < POLY; j++)
-                if (cs->blobs[j].note == hn) cs_kill_slot_now(s, v, j);
+        for (j = 0; j < max_blobs; j++) {
+            if (cs->blobs[j].note == hn && cs->blobs[j].n_cells > 0u) { found = j; break; }
+            if ((cs->blobs[j].note == NOTE_NONE || cs->blobs[j].n_cells == 0u) && free_s < 0) free_s = j;
         }
-    }
-
-    for (j = 0; j < k; j++) {
-        int found = -1, free_s = -1, dying_s = -1, oldest_s = 0;
-        uint32_t oldest_seq = 0xFFFFFFFFu;
-        uint16_t min_dying = 0xFFFFu;
-        for (i = 0; i < max_blobs; i++) {
-            if (cs->blobs[i].note == want[j]) { found = i; break; }
-            if (cs->blobs[i].note == NOTE_NONE && free_s < 0) free_s = i;
-            if (cs->blobs[i].dying && cs->blobs[i].n_cells < min_dying) { min_dying = cs->blobs[i].n_cells; dying_s = i; }
-            if (cs->blobs[i].born_seq < oldest_seq) { oldest_seq = cs->blobs[i].born_seq; oldest_s = i; }
-        }
-        if (found >= 0) { cs->blobs[found].dying = 0u; continue; }
-        i = (free_s >= 0) ? free_s : (dying_s >= 0 ? dying_s : oldest_s);
-        if (cs->blobs[i].note != NOTE_NONE) cs_kill_slot_now(s, v, i);
-        cs_seed_blob(s, v, i, want[j], now_ms);
+        if (found >= 0) continue;
+        if (free_s >= 0) cs_seed_blob(s, v, free_s, hn, now_ms);
+        else s->chord_notes[i] = NOTE_NONE; /* all slots full: reject new note until an old blob shrinks to death */
     }
 
     start_slot = (int)(cs->tick_rr & 3u);
@@ -1869,25 +1853,22 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
     for (j = 0; j < POLY; j++) {
         int slot = (start_slot + j) & 3;
         coster_blob_t *b = &cs->blobs[slot];
-        float er, eg, es, ed, bio_base, rate, slew_a;
-        int zone, act;
+        float er, eg, es, bio_base, rate, slew_a;
+        int zone;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         if (b->samp_flash > 0.0f) { b->samp_flash -= dt * 3.5f; if (b->samp_flash < 0.0f) b->samp_flash = 0.0f; }
 
         er = fm_clampf(b->rate + m_rate, 0.0f, 1.0f);
         eg = fm_clampf(b->grow, 0.0f, 1.0f);
         es = fm_clampf(b->slew, 0.0f, 1.0f);
-        ed = fm_clampf(b->depth, 0.0f, 1.0f);
         zone = seq_coster_zone(eg);
         bio_base = 1.6f * fm_exp2f(er * 4.2f);
 
-        act = b->dying ? 0 : zone;
-        if (act == 1) {
+        if (zone == 1) {
             b->act_acc = 0.0f;
         } else {
-            if (b->dying) rate = 24.0f + 1.25f * (float)b->n_cells;
-            else if (act == 0) rate = bio_base * (0.15f + 4.5f * (0.30f - eg));
-            else if (act == 2) rate = bio_base * (0.20f + 5.75f * (eg - 0.45f));
+            if (zone == 0) rate = bio_base * (0.15f + 4.5f * (0.30f - eg));
+            else if (zone == 2) rate = bio_base * (0.20f + 5.75f * (eg - 0.45f));
             else rate = bio_base * (0.15f + 4.14f * (eg - 0.65f));
             /* Organic jitter on cell-division cadence so buds sprout in natural irregular spurts. */
             b->act_acc += rate * (0.65f + 0.70f * cs_rand01(&cs->rng)) * dt;
@@ -1895,9 +1876,9 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
             if (b->act_acc >= 1.0f && mut_budget > 0) {
                 b->act_acc -= 1.0f;
                 mut_budget--;
-                if (act == 0) {
+                if (zone == 0) {
                     cs_shrink_one(s, v, slot, 0, 0.0f, 0.0f);
-                } else if (act == 2) {
+                } else if (zone == 2) {
                     int ai;
                     float dx, dy;
                     b->drift_ang += (cs_rand01(&cs->rng) - 0.5f) * 1.15f;
@@ -1928,24 +1909,11 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
         }
         b->cur_x += (b->tgt_x - b->cur_x) * slew_a;
         b->cur_y += (b->tgt_y - b->cur_y) * slew_a;
-        if (s->cs_dest_y == LFODEST_NONE) {
+        if (b->dest_y == LFODEST_NONE) {
             float dy_cells = b->cur_y * (float)CS_H - ((float)b->seed_y + 0.5f);
             voice_set_pitch_live(v, b->note, fm_clampf((float)b->note + dy_cells * 1.5f, 12.0f, 115.0f));
         }
-        sum_mx += (b->cur_x * 2.0f - 1.0f) * ed;
-        sum_my += (b->cur_y * 2.0f - 1.0f) * ed;
-        sum_slew += slew_a;
-        n_act++;
     }
-    if (n_act > 0) {
-        float inv = 1.0f / (float)n_act;
-        float ms = sum_slew * inv;
-        cs->mod_x += (sum_mx * inv - cs->mod_x) * ms;
-        cs->mod_y += (sum_my * inv - cs->mod_y) * ms;
-    } else {
-        float ds = dt / (0.08f + dt);
-        cs->mod_x *= (1.0f - ds);
-        cs->mod_y *= (1.0f - ds);
-    }
+    cs_fix_sel(cs);
 }
 

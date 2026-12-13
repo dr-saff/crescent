@@ -153,6 +153,10 @@ static uint32_t lfo_last_phrase;  /* voice_phrase_starts snapshot for legato-res
 static uint8_t lfo_oneshot_done;  /* ASR/TRIANGLE/SQUARE in NOTE/NOTE LEG mode: 1 once one-shot cycle finished */
 static float lfo_last, lfo_mark; /* test hooks: the last output (app_render), and one kept by "lfo_mark" */
 static mod_t mod_last; /* the last sample's modulation, both sources (the knobs' green dots) */
+#define CS_MOD_MAX 8
+static uint8_t cs_mod_dest[CS_MOD_MAX];
+static float cs_mod_v[CS_MOD_MAX];
+static uint8_t cs_mod_n;
 static float lfo_step_phase; /* WARBLY/STEPS: 0..1 of one LFO_DIV step */
 static uint8_t lfo_st_pos, lfo_st_cursor; /* STEPS: the step playing, the one K3 points at */
 static float lfo_step_target, lfo_step_out; /* the stepped value (-1..1, before depth), and it slewed ~3 ms */
@@ -1120,60 +1124,10 @@ static void note_off(int8_t note, uint32_t now_ms)
 /* ------------------------------------------------------------------- input --- */
 static int8_t octave = 0;
 static uint8_t oct_chord_used = 0; /* 1 after OCT- + OCT+ chord toggled Freeze, suppresses octave step on release */
-static uint32_t cs_edit_mask = 0u; /* physical keys currently holding a living Coster blob for K1-K4 editing */
-static uint32_t cs_edit_used = 0u; /* keys in cs_edit_mask that had K1-K4 turned while held (suppress tap-to-kill) */
-
-static uint8_t coster_held_blob_mask(uint32_t keys)
-{
-    uint8_t m = 0u;
-    uint32_t k;
-    if (screen != SCR_SEQ || seq.mode != SEQ_COSTER || !keys) return 0u;
-    for (k = 0; k < NKEYS; k++) {
-        if (keys & (1u << k)) {
-            int8_t note = (int8_t)(53 + (int32_t)k + 12 * octave);
-            int s = seq_coster_find_blob(&seq, note);
-            if (s >= 0) m |= (uint8_t)(1u << s);
-        }
-    }
-    return m;
-}
-
-static int coster_first_held_blob(uint32_t keys)
-{
-    uint8_t m = coster_held_blob_mask(keys);
-    int i;
-    for (i = 0; i < POLY; i++) if (m & (1u << i)) return i;
-    return -1;
-}
 
 static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
 {
     int8_t note = (int8_t)(53 + (int32_t)k + 12 * octave); /* key 0 = F3, as the panel's PLAT_WHITE/BLACK_KEYS */
-    uint32_t bit = 1u << k;
-    if (screen == SCR_SEQ && seq.mode == SEQ_COSTER) {
-        if (on && seq_coster_find_blob(&seq, note) >= 0) {
-            /* Holding a living blob's key focuses it for per-blob K1-K4 editing; releasing without turning
-             * K1-K4 falls through to a plain tap that kills the blob via organic shrinking. */
-            cs_edit_mask |= bit;
-            cs_edit_used &= ~bit;
-            return;
-        }
-        if (!on && (cs_edit_mask & bit)) {
-            int used = (cs_edit_used & bit) != 0u;
-            cs_edit_mask &= ~bit;
-            cs_edit_used &= ~bit;
-            if (!used) {
-                uint32_t f = plat_lock();
-                seq_key_event(&seq, &arp, voices, note, 1, cur_keys | bit, 0, now_ms);
-                seq_key_event(&seq, &arp, voices, note, 0, cur_keys, 0, now_ms);
-                plat_unlock(f);
-            }
-            return;
-        }
-    } else if (!on) {
-        cs_edit_mask &= ~bit;
-        cs_edit_used &= ~bit;
-    }
     {
         uint32_t f = plat_lock();
         seq_key_event(&seq, &arp, voices, note, on, cur_keys, screen == SCR_SEQ, now_ms);
@@ -1394,7 +1348,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     /* Arpeggiator / Generative / Drone (ARP) */
     case 102: seq_sync_arp_mode(&seq, &arp, voices, (uint8_t)clampi((int32_t)val, 0, N_ARPMODE - 1), now_ms); break;
     case 103:
-        if (seq.mode == SEQ_COSTER) { seq.cs_rate = v01; seq_coster_sync_param(&seq, 0, v01); }
+        if (seq.mode == SEQ_COSTER) {
+            int sel = seq_coster_selected_blob(&seq);
+            if (sel >= 0) seq.cs.blobs[sel].rate = v01; else seq.cs_rate = v01;
+        }
         else if (arp.mode == ARP_ARPEGGIATE) arp.subdiv = (uint8_t)clampi((int32_t)val, 0, N_ARPSUBDIV - 1);
         else if (arp.mode == ARP_TURING) tm_set_probability(&arp.tm, v01);
         else if (arp.mode == ARP_RAINTREE) arp.rt_speed = v01;
@@ -1405,7 +1362,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         }
         break;
     case 104:
-        if (seq.mode == SEQ_COSTER) { seq.cs_grow = v01; seq_coster_sync_param(&seq, 1, v01); }
+        if (seq.mode == SEQ_COSTER) {
+            int sel = seq_coster_selected_blob(&seq);
+            if (sel >= 0) seq.cs.blobs[sel].grow = v01; else seq.cs_grow = v01;
+        }
         else if (arp.mode == ARP_ARPEGGIATE) arp.octaves = (uint8_t)clampi((int32_t)val, 1, 4);
         else if (arp.mode == ARP_TURING) arp.tm_accent = v01;
         else if (arp.mode == ARP_RAINTREE) arp.rt_centre = v01;
@@ -1414,7 +1374,9 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         break;
     case 105:
         if (seq.mode == SEQ_COSTER) {
-            seq.cs_dest_x = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            int sel = seq_coster_selected_blob(&seq);
+            uint8_t nd = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            if (sel >= 0) seq.cs.blobs[sel].dest_x = nd; else seq.cs_dest_x = nd;
             voice_apply_osc_k(voices, &patch);
         } else if (arp.mode == ARP_ARPEGGIATE) arp.gate_len = v01;
         else if (arp.mode == ARP_TURING) arp.tm_legato = v01;
@@ -1426,7 +1388,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         }
         break;
     case 106:
-        if (seq.mode == SEQ_COSTER) { seq.cs_depth = v01; seq_coster_sync_param(&seq, 3, v01); }
+        if (seq.mode == SEQ_COSTER) {
+            int sel = seq_coster_selected_blob(&seq);
+            if (sel >= 0) seq.cs.blobs[sel].depth = v01; else seq.cs_depth = v01;
+        }
         else if (arp.mode == ARP_ARPEGGIATE) arp.direction = (uint8_t)clampi((int32_t)val, 0, N_ARPDIR - 1);
         else if (arp.mode == ARP_TURING) arp.tm_range = (uint8_t)clampi((int32_t)val, 1, 4);
         else if (arp.mode == ARP_RAINTREE) arp.rt_bend = v01;
@@ -1435,7 +1400,9 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         break;
     case 107:
         if (seq.mode == SEQ_COSTER) {
-            seq.cs_dest_y = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            int sel = seq_coster_selected_blob(&seq);
+            uint8_t nd = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            if (sel >= 0) seq.cs.blobs[sel].dest_y = nd; else seq.cs_dest_y = nd;
             voice_apply_osc_k(voices, &patch);
         } else if (arp.mode == ARP_ARPEGGIATE) arp.pattern = (uint8_t)clampi((int32_t)val, 0, N_ARPPAT - 1);
         else if (arp.mode == ARP_TURING) {
@@ -1473,7 +1440,10 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 114: env_set_mode_raw((uint8_t)clampi((int32_t)val, 0, N_ENVMODE - 1)); break;
     case 115: patch.fx_route = (uint8_t)clampi((int32_t)val, 0, N_FXROUTE - 1); break;
     case 116:
-        if (seq.mode == SEQ_COSTER) { seq.cs_slew = v01; seq_coster_sync_param(&seq, 2, v01); }
+        if (seq.mode == SEQ_COSTER) {
+            int sel = seq_coster_selected_blob(&seq);
+            if (sel >= 0) seq.cs.blobs[sel].slew = v01; else seq.cs_slew = v01;
+        }
         else if (arp.mode == ARP_DRONE) arp.dr_bias = v01;
         break;
     /* Standard Panic: All Sound Off (120) and All Notes Off (123) */
@@ -1612,64 +1582,52 @@ static int input_seq(uint32_t k, int32_t e)
                     seq_chord_release(&seq, &arp, voices, plat_ms());
                     arp_panic(&arp, voices);
                 }
-                cs_edit_mask = 0u;
-                cs_edit_used = 0u;
                 seq_set_mode(&seq, next);
             }
             plat_unlock(f);
             return 1;
         }
     } else if (seq.mode == SEQ_COSTER) {
+        int sel = seq_coster_selected_blob(&seq);
         if (k == EN_SELECT) {
             int32_t d = list_step_delta("X TARGET", LIST_CSDESTX, e);
             if (d) {
                 uint32_t f = plat_lock();
-                seq.cs_dest_x = step_ordered(LFODEST_ORDER, N_LFODEST, seq.cs_dest_x, d);
+                uint8_t *dst = (sel >= 0) ? &seq.cs.blobs[sel].dest_x : &seq.cs_dest_x;
+                *dst = step_ordered(LFODEST_ORDER, N_LFODEST, *dst, d);
                 voice_apply_osc_k(voices, &patch);
                 plat_unlock(f);
-                return 1;
+                return sel < 0;
             }
         } else if (k == EN_ALGO) {
             int32_t d = list_step_delta("Y TARGET", LIST_CSDESTY, e);
             if (d) {
                 uint32_t f = plat_lock();
-                seq.cs_dest_y = step_ordered(LFODEST_ORDER, N_LFODEST, seq.cs_dest_y, d);
+                uint8_t *dst = (sel >= 0) ? &seq.cs.blobs[sel].dest_y : &seq.cs_dest_y;
+                *dst = step_ordered(LFODEST_ORDER, N_LFODEST, *dst, d);
                 voice_apply_osc_k(voices, &patch);
                 plat_unlock(f);
-                return 1;
+                return sel < 0;
             }
         } else if (k == EN_K1 || k == EN_K2 || k == EN_K3 || k == EN_K4) {
-            static const char *const G_LBL[4] = {"RATE", "GROWTH", "SLEW", "DEPTH"};
-            static const char *const B_LBL[4] = {"BLOB RATE", "BLOB GROW", "BLOB SLEW", "BLOB DEPTH"};
+            static const char *const LBL[4] = {"RATE", "GROWTH", "SLEW", "DEPTH"};
             int ki = (k == EN_K1) ? 0 : (k == EN_K2 ? 1 : (k == EN_K3 ? 2 : 3));
-            uint32_t hk = plat_keys();
-            uint8_t bm = coster_held_blob_mask(hk);
-            if (bm != 0u) {
-                int i;
-                uint32_t f = plat_lock();
-                cs_edit_used |= (hk & cs_edit_mask);
-                for (i = 0; i < POLY; i++) {
-                    if (!(bm & (1u << i))) continue;
-                    coster_blob_t *b = &seq.cs.blobs[i];
-                    if (ki == 0) b->rate = step01(b->rate, e, 0.02f);
-                    else if (ki == 1) b->grow = step01(b->grow, e, 0.02f);
-                    else if (ki == 2) b->slew = step01(b->slew, e, 0.02f);
-                    else b->depth = step01(b->depth, e, 0.02f);
-                }
-                plat_unlock(f);
-                touch_param(B_LBL[ki]);
+            uint32_t f = plat_lock();
+            if (sel >= 0) {
+                coster_blob_t *b = &seq.cs.blobs[sel];
+                if (ki == 0) b->rate = step01(b->rate, e, 0.02f);
+                else if (ki == 1) b->grow = step01(b->grow, e, 0.02f);
+                else if (ki == 2) b->slew = step01(b->slew, e, 0.02f);
+                else b->depth = step01(b->depth, e, 0.02f);
             } else {
-                float nv;
-                uint32_t f = plat_lock();
-                if (ki == 0) nv = seq.cs_rate = step01(seq.cs_rate, e, 0.02f);
-                else if (ki == 1) nv = seq.cs_grow = step01(seq.cs_grow, e, 0.02f);
-                else if (ki == 2) nv = seq.cs_slew = step01(seq.cs_slew, e, 0.02f);
-                else nv = seq.cs_depth = step01(seq.cs_depth, e, 0.02f);
-                seq_coster_sync_param(&seq, ki, nv);
-                plat_unlock(f);
-                touch_param(G_LBL[ki]);
-                return 1;
+                if (ki == 0) seq.cs_rate = step01(seq.cs_rate, e, 0.02f);
+                else if (ki == 1) seq.cs_grow = step01(seq.cs_grow, e, 0.02f);
+                else if (ki == 2) seq.cs_slew = step01(seq.cs_slew, e, 0.02f);
+                else seq.cs_depth = step01(seq.cs_depth, e, 0.02f);
             }
+            plat_unlock(f);
+            touch_param(LBL[ki]);
+            return sel < 0;
         }
     } else if (seq.mode == SEQ_TAPE) {
         if (k == EN_SELECT || k == EN_K1) {
@@ -2792,8 +2750,6 @@ static void input(void)
             else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP/TAPE */
             preset_renaming = 0u;
             preset_confirm = 0u;
-            cs_edit_mask = 0u;
-            cs_edit_used = 0u;
             touch_is_list = 0;
             last_param_at = 0;
         }
@@ -2925,6 +2881,14 @@ static void input(void)
         }
         arp_led_prev = arp_keys;
         key_leds = (base_keys & ~arp_mid) | arp_lit;
+        if (screen == SCR_SEQ && seq.mode == SEQ_COSTER) {
+            int sel = seq_coster_selected_blob(&seq);
+            if (sel >= 0) {
+                int32_t sk = (int32_t)seq.cs.blobs[sel].note - 53 - 12 * octave;
+                if (sk >= 0 && sk < NKEYS && ((now / 220u) & 1u))
+                    key_leds &= ~(1u << sk);
+            }
+        }
         plat_lights(lit_btn, key_leds, dim_btn, 0u, 2);
         plat_lights_mid(oct_mid, arp_mid);
 #ifdef PLAT_HOST
@@ -3217,6 +3181,48 @@ static uint8_t fx_slot_cpu_cost(uint8_t algo, float mix)
     }
 }
 
+/* Collect and apply all living Coster's Dream blobs' independent X/Y modulation targets onto eff_patch.
+ * Supports up to 8 simultaneous targets (averaging any duplicates) with smooth continuous float resolution. */
+static void coster_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
+{
+    uint8_t md[CS_MOD_MAX], mc[CS_MOD_MAX];
+    float mv[CS_MOD_MAX];
+    int n = 0, i, ax, k;
+    if (seq.mode != SEQ_COSTER || seq.store_kind != 2u || !seq.cs.init_done) {
+        cs_mod_n = 0u;
+        return;
+    }
+    for (i = 0; i < POLY; i++) {
+        const coster_blob_t *b = &seq.cs.blobs[i];
+        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
+        for (ax = 0; ax < 2; ax++) {
+            uint8_t d = ax == 0 ? b->dest_x : b->dest_y;
+            float val;
+            if (d == LFODEST_NONE || d >= N_LFODEST) continue;
+            val = ((ax == 0 ? b->cur_x : b->cur_y) * 2.0f - 1.0f) * b->depth;
+            for (k = 0; k < n; k++) if (md[k] == d) break;
+            if (k < n) { mv[k] += val; mc[k]++; }
+            else if (n < CS_MOD_MAX) { md[n] = d; mv[n] = val; mc[n] = 1u; n++; }
+        }
+    }
+    cs_mod_n = (uint8_t)n;
+    for (k = 0; k < n; k++) {
+        uint8_t d = md[k], yb;
+        float v = (mc[k] > 1u) ? (mv[k] / (float)mc[k]) : mv[k];
+        float u = fm_clampf(plock_u(plock_base_val(d)) + v * 0.5f, 0.0f, 1.0f);
+        cs_mod_dest[k] = d;
+        cs_mod_v[k] = v;
+        plock_apply_dest_patch_u(ep, d, u);
+        yb = plock_dest_voice_bit(d);
+        if (yb) {
+            uint32_t q = (uint32_t)(u * 4095.0f + 0.5f);
+            *vmask |= yb;
+            *psig = (*psig * 16777619u) ^ ((uint32_t)d << 12) ^ q;
+            if (!*psig) *psig = 1u;
+        }
+    }
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t i, tv = 0, t, prev = fx_cur ^ 1u;
@@ -3225,7 +3231,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float gain = (float)master_q12 / 4096.0f;
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
-    uint8_t lfo_dest, dr_dest, cs_y_dest, vmask = 0u;
+    uint8_t lfo_dest, dr_dest, vmask = 0u;
     int seq_active, arp_active, arp_block_mode, handed, plock_on, is_coster;
     uint32_t psig;
     const patch_t *ep;
@@ -3233,6 +3239,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     midi_in(now_ms);
     lfo_check_trigger();
     is_coster = (seq.mode == SEQ_COSTER);
+    if (!is_coster) cs_mod_n = 0u;
     if (seq.mode == SEQ_TAPE && seq.running)
         tape_tick_block(&seq, &arp, voices, &patch, now_ms, n);
     seq_active = (seq.mode == SEQ_STEP && seq.running);
@@ -3247,17 +3254,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             (uint32_t)fx_slot_cpu_cost(ep->fx2_algo, ep->reverb_send);
     voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
     lfo_dest = ep->lfo_dest;
-    if (is_coster) {
-        int cs_live = seq_coster_active_blobs(&seq) > 0;
-        dr_dest = (cs_live || fm_fabsf(seq.cs.mod_x) > 1e-4f) ? seq.cs_dest_x : LFODEST_NONE;
-        cs_y_dest = (seq.cs_dest_y != LFODEST_NONE && (cs_live || fm_fabsf(seq.cs.mod_y) > 1e-4f))
-                    ? seq.cs_dest_y : LFODEST_NONE;
-    } else {
-        dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
-        cs_y_dest = LFODEST_NONE;
-    }
-    lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest,
-                 dr_dest != LFODEST_NONE ? (is_coster ? seq.cs.mod_x : dr_out) : 0.0f);
+    dr_dest = (!is_coster && arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
+    lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest, dr_dest != LFODEST_NONE ? dr_out : 0.0f);
     if (!is_coster && arp.mode == ARP_DRONE && dr_dest != LFODEST_NONE) {
         arp_plock_snap_t dsn;
         float m_dr, dk;
@@ -3290,7 +3288,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
 
     if (!seq_active && (!arp_active || arp_block_mode)) {
-        float dr_v = 0.0f, lv = 0.0f, cs_x0 = is_coster ? seq.cs.mod_x : 0.0f;
+        float dr_v = 0.0f, lv = 0.0f;
         int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
         uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
         for (i = 0; i < n; i++) {
@@ -3305,9 +3303,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             }
         }
         lfo_last = lv;
-        mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
-        mod_last.dest[1] = dr_dest;  mod_last.v[1] = is_coster ? cs_x0 : dr_v;
-        mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? seq.cs.mod_y : 0.0f;
+        mod_last.dest[0] = lfo_dest;     mod_last.v[0] = lv;
+        mod_last.dest[1] = dr_dest;      mod_last.v[1] = dr_v;
+        mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
         if (arp_block_mode) {
             arp_plock_snap_t asn;
             plock_arp_push(&arp, &seq, plock_on, &asn);
@@ -3316,29 +3314,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             lfo_check_trigger();
         }
         if (is_coster) {
-            int cs_live;
             seq_coster_tick(&seq, voices, ep, now_ms, &mod_last, n);
             lfo_check_trigger();
-            cs_live = seq_coster_active_blobs(&seq) > 0;
-            dr_dest = (cs_live || fm_fabsf(seq.cs.mod_x) > 1e-4f) ? seq.cs_dest_x : LFODEST_NONE;
-            cs_y_dest = (seq.cs_dest_y != LFODEST_NONE && (cs_live || fm_fabsf(seq.cs.mod_y) > 1e-4f))
-                        ? seq.cs_dest_y : LFODEST_NONE;
-            fx_dr_dest[fx_cur] = dr_dest;
-            dr_v = (dr_dest != LFODEST_NONE) ? seq.cs.mod_x : 0.0f;
-            fx_dr0[fx_cur] = (dr_dest != LFODEST_NONE) ? cs_x0 : 0.0f;
-            fx_dr1[fx_cur] = dr_v;
-            mod_last.dest[1] = dr_dest;   mod_last.v[1] = dr_v;
-            mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? seq.cs.mod_y : 0.0f;
-            if (cs_y_dest != LFODEST_NONE) {
-                uint8_t yu = plock_from01(plock_u(plock_base_val(cs_y_dest)) + seq.cs.mod_y * 0.5f);
-                uint8_t yb = plock_dest_voice_bit(cs_y_dest);
-                plock_apply_dest_patch(&eff_patch, cs_y_dest, yu);
-                if (yb) {
-                    vmask |= yb;
-                    psig = (psig * 16777619u) ^ ((uint32_t)cs_y_dest << 8) ^ (uint32_t)yu;
-                    if (!psig) psig = 1u;
-                }
-            }
+            coster_apply_mods(&eff_patch, &psig, &vmask);
+            fx_dr0[fx_cur] = 0.0f;
+            fx_dr1[fx_cur] = 0.0f;
         } else {
             if (dr_dest == LFODEST_NONE) fx_dr0[fx_cur] = 0.0f;
             fx_dr1[fx_cur] = dr_v;
@@ -3633,15 +3613,24 @@ static __attribute__((noinline)) void mod_dot_at(int32_t cx, int32_t cy, int32_t
             if (dx * dx + dy * dy <= 5) cv_pset(x + dx, y + dy, CR_GREEN);
 }
 static __attribute__((noinline)) void mod_dot(int32_t col, float value01) { mod_dot_at(knob_col_cx(col), KNOB_CY, KNOB_R, value01); }
-/* the LFO adds lfo_last (its depth in) to the knob in that slot; 1: it modulates that destination now */
+/* the LFO / DRONE / COSTER adds its modulation to the knob in that slot; 1: modulated now */
 static __attribute__((noinline)) int lfo_mods(uint8_t dest)
 {
-    int i;
+    int i, cn = (int)cs_mod_n;
     for (i = 0; i < MOD_SOURCES; i++)
         if (mod_last.dest[i] == dest && fm_fabsf(mod_last.v[i]) > 1e-4f) return 1;
+    for (i = 0; i < cn && i < CS_MOD_MAX; i++)
+        if (cs_mod_dest[i] == dest && fm_fabsf(cs_mod_v[i]) > 1e-4f) return 1;
     return 0;
 }
-static __attribute__((noinline)) float mod_now(uint8_t dest) { return mod_at(&mod_last, dest); } /* both sources' sum there */
+static __attribute__((noinline)) float mod_now(uint8_t dest)
+{
+    float s = mod_at(&mod_last, dest);
+    int i, cn = (int)cs_mod_n;
+    for (i = 0; i < cn && i < CS_MOD_MAX; i++)
+        if (cs_mod_dest[i] == dest) s += cs_mod_v[i];
+    return s;
+}
 static __attribute__((noinline)) void mod_dot_s(int32_t col, uint8_t dest, float base, float scale)
 {
     if (lfo_mods(dest)) mod_dot(col, base + mod_now(dest) * scale);
@@ -4180,8 +4169,8 @@ static void draw_hot_list(void)
     case LIST_LFODEST: draw_lfodest_list(patch.lfo_dest); break;
     case LIST_DRDEST: draw_lfodest_list(arp.dr_dest); break;
     case LIST_SEQDEST: draw_lfodest_list_ex(seq.lock_dest, &seq.steps[seq_target_step(&seq)]); break;
-    case LIST_CSDESTX: draw_lfodest_list(seq.cs_dest_x); break;
-    case LIST_CSDESTY: draw_lfodest_list(seq.cs_dest_y); break;
+    case LIST_CSDESTX: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_x : seq.cs_dest_x); break; }
+    case LIST_CSDESTY: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_y : seq.cs_dest_y); break; }
     default: break;
     }
 }
@@ -4331,16 +4320,17 @@ static void draw_seq_screen(void)
     }
     if (seq.mode == SEQ_COSTER) {
         static const char *const ZN[4] = {"SHRK", "STAY", "ROAM", "GROW"};
-        static const char *const NN[12] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
         static const float ZT[3] = {0.30f, 0.45f, 0.65f};
-        uint8_t dx = seq.cs_dest_x < N_LFODEST ? seq.cs_dest_x : LFODEST_NONE;
-        uint8_t dy = seq.cs_dest_y < N_LFODEST ? seq.cs_dest_y : LFODEST_NONE;
+        int sel = seq_coster_selected_blob(&seq);
+        uint8_t raw_dx = (sel >= 0) ? seq.cs.blobs[sel].dest_x : seq.cs_dest_x;
+        uint8_t raw_dy = (sel >= 0) ? seq.cs.blobs[sel].dest_y : seq.cs_dest_y;
+        uint8_t dx = raw_dx < N_LFODEST ? raw_dx : LFODEST_NONE;
+        uint8_t dy = raw_dy < N_LFODEST ? raw_dy : LFODEST_NONE;
         const char *yn = (dy == LFODEST_NONE) ? "PITCH" : LFODEST_NAMES[dy];
-        int hb = coster_first_held_blob(ui_keys);
-        float vr = (hb >= 0) ? seq.cs.blobs[hb].rate  : seq.cs_rate;
-        float vg = (hb >= 0) ? seq.cs.blobs[hb].grow  : seq.cs_grow;
-        float vs = (hb >= 0) ? seq.cs.blobs[hb].slew  : seq.cs_slew;
-        float vd = (hb >= 0) ? seq.cs.blobs[hb].depth : seq.cs_depth;
+        float vr = (sel >= 0) ? seq.cs.blobs[sel].rate  : seq.cs_rate;
+        float vg = (sel >= 0) ? seq.cs.blobs[sel].grow  : seq.cs_grow;
+        float vs = (sel >= 0) ? seq.cs.blobs[sel].slew  : seq.cs_slew;
+        float vd = (sel >= 0) ? seq.cs.blobs[sel].depth : seq.cs_depth;
         char rt[12], st[12], dt[12];
         float hz = 0.30f * fm_exp2f(fm_clampf(vr, 0.0f, 1.0f) * 5.2f);
         int z = seq_coster_zone(vg), zi;
@@ -4348,23 +4338,15 @@ static void draw_seq_screen(void)
         algo_knob("Y TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dy) / (float)(N_LFODEST - 1), yn);
         if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
             char hdr[36];
-            if (hb >= 0) {
-                int8_t nt = seq.cs.blobs[hb].note;
-                char oc[4];
-                str_set(hdr, "BLOB ");
-                str_append(hdr, NN[nt % 12]);
-                itoa_dec((nt / 12) - 1, oc);
-                str_append(hdr, oc);
-                cv_rect(8, 10, 5, 5, CS_PAL[hb][0]);
-                cv_text(16, 8, &FONT_XS, hdr, CR_WHITE);
-            } else {
-                const felucca_font_t *hf;
-                int32_t avail = 232 - text_w(&FONT_B, SEQMODE_NAMES[SEQ_COSTER]) - 14;
-                str_set(hdr, "Y:"); str_append(hdr, yn);
-                str_append(hdr, " X:"); str_append(hdr, LFODEST_NAMES[dx]);
-                hf = text_w(&FONT_XS, hdr) > avail ? &FONT_T : &FONT_XS;
-                cv_text(8, hf == &FONT_T ? 10 : 8, hf, hdr, (dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
-            }
+            const felucca_font_t *hf;
+            int32_t tx = sel >= 0 ? 16 : 8;
+            int32_t avail = 232 - text_w(&FONT_B, SEQMODE_NAMES[SEQ_COSTER]) - tx - 6;
+            uint16_t hc = sel >= 0 ? CS_PAL[sel][0] : ((dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
+            str_set(hdr, "Y:"); str_append(hdr, yn);
+            str_append(hdr, " X:"); str_append(hdr, LFODEST_NAMES[dx]);
+            hf = text_w(&FONT_XS, hdr) > avail ? &FONT_T : &FONT_XS;
+            if (sel >= 0) cv_rect(8, 10, 5, 5, hc);
+            cv_text(tx, hf == &FONT_T ? 10 : 8, hf, hdr, hc);
         }
         draw_coster();
         if (hz < 9.95f) {
@@ -4374,9 +4356,9 @@ static void draw_seq_screen(void)
         } else {
             itoa_dec((int32_t)(hz + 0.5f), rt); str_append(rt, "Hz");
         }
-        if (hb >= 0) {
+        if (sel >= 0) {
             static const char *const KL[4] = {"RATE", "GROW", "SLEW", "DEPTH"};
-            uint16_t hc = CS_PAL[hb][0];
+            uint16_t hc = CS_PAL[sel][0];
             float kv[4] = { vr, vg, vs, vd };
             const char *kt[4];
             int ki;
@@ -5584,7 +5566,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         {3,1,255,255},     {2,1,255,255}, {3,2,255,255}, {255,255,255,255}
     };
     const coster_work_t *cs = &seq.cs;
-    uint8_t held_mask = coster_held_blob_mask(ui_keys);
+    int sel = seq_coster_selected_blob(&seq);
     int x, y, i, any = 0;
 
     if (seq.store_kind != 2u || !cs->init_done) return;
@@ -5596,18 +5578,14 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
             uint8_t own = (uint8_t)(c & 7u);
             if (!own || own > POLY) continue;
             {
-                const coster_blob_t *b = &cs->blobs[own - 1u];
                 const uint16_t *pal = CS_PAL[own - 1u];
-                int is_held = (held_mask & (1u << (own - 1u))) != 0u;
-                int dim_other = (held_mask != 0u) && !is_held;
+                int is_sel = ((int)(own - 1u) == sel);
                 uint8_t pdir = (uint8_t)((c >> 3) & 7u);
                 uint8_t age = (uint8_t)((c >> 6) & 3u);
                 int px = x + (int)DX[pdir], py = y + (int)DY[pdir];
                 int32_t sx, sy, psx, psy;
-                uint16_t col = dim_other ? pal[3]
-                             : (b->dying ? (age <= 1u ? pal[2] : pal[3])
-                             : (is_held  ? (age == 0u ? pal[0] : (age == 1u ? pal[1] : pal[2]))
-                                         : (age == 0u ? pal[1] : (age == 1u ? pal[2] : pal[3]))));
+                uint16_t col = is_sel ? (age == 0u ? pal[0] : (age == 1u ? pal[1] : pal[2]))
+                                      : (age <= 1u ? pal[2] : pal[3]);
                 any = 1;
                 cs_cell_px(x, y, &sx, &sy);
                 if (px >= 0 && px < CS_W && py >= 0 && py < CS_H && (cs->grid[py * CS_W + px] & 7u) == own) {
@@ -5616,7 +5594,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
                 } else {
                     cv_pset(sx, sy, col);
                 }
-                if (age == 0u && !b->dying && !dim_other) cv_pset(sx, sy, CR_WHITE);
+                if (age == 0u && is_sel) cv_pset(sx, sy, CR_WHITE);
             }
         }
     }
@@ -5631,9 +5609,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
     for (i = 0; i < POLY; i++) {
         const coster_blob_t *b = &cs->blobs[i];
         uint8_t own = (uint8_t)(i + 1);
-        int is_held = (held_mask & (1u << i)) != 0u;
-        int dim_other = (held_mask != 0u) && !is_held;
-        uint16_t bcol = (b->dying || dim_other) ? CS_PAL[i][2] : CS_PAL[i][0];
+        uint16_t bcol = (i == sel) ? CS_PAL[i][0] : CS_PAL[i][1];
         int bx0, bx1, by0, by1;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         bx0 = (int)b->min_x - 1; if (bx0 < -1) bx0 = -1;
@@ -5674,8 +5650,6 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
     for (i = 0; i < POLY; i++) {
         const coster_blob_t *b = &cs->blobs[i];
         int32_t mx, my;
-        int is_held = (held_mask & (1u << i)) != 0u;
-        int dim_other = (held_mask != 0u) && !is_held;
         uint16_t rc;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         mx = 13 + (int32_t)(b->cur_x * 214.0f);
@@ -5684,9 +5658,9 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         if (mx > 226) mx = 226;
         if (my < 27) my = 27;
         if (my > 155) my = 155;
-        rc = (b->dying || dim_other) ? CS_PAL[i][2] : CS_PAL[i][0];
+        rc = (i == sel) ? CS_PAL[i][0] : CS_PAL[i][1];
         outline(mx - 2, my - 2, 5, 5, rc);
-        cv_pset(mx, my, b->samp_flash > 0.35f ? CR_WHITE : rc);
+        cv_pset(mx, my, (b->samp_flash > 0.35f || i == sel) ? CR_WHITE : rc);
     }
 }
 
@@ -9985,10 +9959,12 @@ static int dest_on_screen(uint8_t d, uint8_t sc)
 
 static int screen_has_mod(uint8_t sc)
 {
-    uint8_t dr = seq.mode == SEQ_COSTER ? seq.cs_dest_x
-               : (arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE);
-    uint8_t cy = seq.mode == SEQ_COSTER ? seq.cs_dest_y : LFODEST_NONE;
-    return dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc) || dest_on_screen(cy, sc);
+    int i, cn = (int)cs_mod_n;
+    uint8_t dr = (seq.mode != SEQ_COSTER && arp.mode == ARP_DRONE) ? arp.dr_dest : LFODEST_NONE;
+    if (dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc)) return 1;
+    for (i = 0; i < cn && i < CS_MOD_MAX; i++)
+        if (dest_on_screen(cs_mod_dest[i], sc)) return 1;
+    return 0;
 }
 
 void app_frame(void)
@@ -10535,20 +10511,19 @@ int app_expect(const char *what, int *got)
             for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
     }
     else if (!strcmp(what, "coster_blobs")) *got = seq_coster_active_blobs(&seq);
-    else if (!strcmp(what, "coster_dest_x")) *got = (int)seq.cs_dest_x;
-    else if (!strcmp(what, "coster_dest_y")) *got = (int)seq.cs_dest_y;
+    else if (!strcmp(what, "coster_sel")) *got = seq_coster_selected_blob(&seq);
+    else if (!strcmp(what, "coster_mod_n")) *got = (int)cs_mod_n;
+    else if (!strcmp(what, "coster_dest_x")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_x : seq.cs_dest_x); }
+    else if (!strcmp(what, "coster_dest_y")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_y : seq.cs_dest_y); }
+    else if (!strcmp(what, "coster_b0_dest_x")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)seq.cs.blobs[0].dest_x : -1;
+    else if (!strcmp(what, "coster_b1_dest_x")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)seq.cs.blobs[1].dest_x : -1;
+    else if (!strcmp(what, "coster_b0_note")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u) ? (int)seq.cs.blobs[0].note : -1;
     else if (!strcmp(what, "coster_cells")) *got = seq_coster_total_cells(&seq);
-    else if (!strcmp(what, "coster_zone")) *got = seq_coster_zone(seq.cs_grow);
+    else if (!strcmp(what, "coster_zone")) { int s = seq_coster_selected_blob(&seq); *got = seq_coster_zone(s >= 0 ? seq.cs.blobs[s].grow : seq.cs_grow); }
     else if (!strcmp(what, "coster_b0_zone")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? seq_coster_zone(seq.cs.blobs[0].grow) : -1;
     else if (!strcmp(what, "coster_b1_zone")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? seq_coster_zone(seq.cs.blobs[1].grow) : -1;
     else if (!strcmp(what, "coster_b0_rate_pct")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)(seq.cs.blobs[0].rate * 100.0f + 0.5f) : -1;
     else if (!strcmp(what, "coster_b1_rate_pct")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)(seq.cs.blobs[1].rate * 100.0f + 0.5f) : -1;
-    else if (!strcmp(what, "coster_dying")) {
-        int i, d = 0;
-        if (seq.mode == SEQ_COSTER && seq.store_kind == 2u)
-            for (i = 0; i < POLY; i++) if (seq.cs.blobs[i].note != NOTE_NONE && seq.cs.blobs[i].dying) d++;
-        *got = d;
-    }
     else if (!strcmp(what, "coster_mixed")) {
         /* 0 iff zero 8-connected pairs of cells belong to two different colonies (non-mixing invariant). */
         int x, y, dx, dy, mix = 0;
@@ -10570,8 +10545,6 @@ int app_expect(const char *what, int *got)
         }
         *got = mix;
     }
-    else if (!strcmp(what, "coster_mod_x_pmil")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u) ? (int)(seq.cs.mod_x * 1000.0f) : 0;
-    else if (!strcmp(what, "coster_mod_y_pmil")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u) ? (int)(seq.cs.mod_y * 1000.0f) : 0;
     else if (!strcmp(what, "coster_v0_cents")) {
         float diff = (voices[0].note != NOTE_NONE && voices[0].pitch_cur >= 0.0f)
                      ? (voices[0].pitch_cur - (float)voices[0].note) * 100.0f : 0.0f;

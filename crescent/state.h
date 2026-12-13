@@ -207,20 +207,20 @@ typedef char tape_fits_steps_union_[(sizeof(tape_state_t) <= sizeof(step_t) * NS
 
 typedef struct {
     int8_t note;               /* NOTE_NONE if slot is free */
-    uint8_t dying;             /* 1: user tapped active note -> shrinking to death before voice_note_off */
+    uint8_t dest_x;            /* SELECT: this blob's X-axis LFODEST_* (default LFODEST_OSCK1) */
+    uint8_t dest_y;            /* ALGORITHM: this blob's Y-axis target (LFODEST_NONE = PITCH, else LFODEST_*) */
     uint8_t seed_x, seed_y;    /* initial seeded grid coordinates (anchor for 0-cent pitch at seed_y) */
     uint8_t samp_x, samp_y;    /* grid coords of most recently sampled live cell */
     uint8_t min_x, max_x;      /* tight X bounding box of owned cells for O(blob) CA/UI scans */
     uint8_t min_y, max_y;      /* tight Y bounding box of owned cells for O(blob) CA/UI scans */
     uint8_t burst_rem;         /* remaining quick samples in a bacterial tumble burst (0..2) */
     uint16_t n_cells;          /* live cell count owned by this blob */
-    uint32_t born_seq;         /* monotonic spawn order for oldest-steal */
     float drift_ang;           /* Brownian chemotaxis heading angle (radians) */
     float cur_x, cur_y;        /* slewed normalized position (0..1) */
     float tgt_x, tgt_y;        /* latest sampled sub-cell normalized position (0..1) */
     float samp_flash;          /* 0..1 visual sample pulse decay */
     float act_acc;             /* fractional growth/shrink/roam step accumulator */
-    /* Per-blob K1-K4 (seeded from global seq.cs_*; hold blob key + turn K1-K4 to individualize) */
+    /* Per-blob K1-K4 (seeded from seq.cs_* defaults; editing knobs affects only the selected blob) */
     float rate, grow, slew, depth;
     /* Per-blob organic Cox/Poisson run-and-tumble timing */
     float sample_wait_s;       /* seconds left until this blob's next spatial sample */
@@ -230,9 +230,8 @@ typedef struct {
 typedef struct {
     uint8_t grid[CS_CELLS];    /* 1,232 B: 44x28 2D Petri dish */
     coster_blob_t blobs[POLY]; /* up to POLY independent non-mixing colonies */
-    float mod_x, mod_y;        /* averaged slewed bipolar (-1..+1) modulation outputs */
     uint32_t rng;
-    uint32_t seq_gen;          /* monotonic blob birth counter */
+    int8_t sel_slot;           /* currently selected living blob slot (0..POLY-1), or -1 if none */
     uint8_t init_done;
     uint8_t last_vmode;
     uint8_t tick_rr;           /* round-robin blob cursor for bounded per-block CA mutation budget */

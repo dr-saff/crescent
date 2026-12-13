@@ -1,12 +1,11 @@
 # COSTER'S DREAM: 2D bacterial-colony cellular automaton sequencer (SEQ -> COSTER'S DREAM).
-# Tests: default X=OSC K1 & Y=PITCH, 4-note poly multi-blob growth even on default Modal patch,
-# non-mixing territorial seam invariant, 4-zone GROW knob (SHRINK / STAY / ROAM / GROW),
-# Hold-Key per-blob K1-K4 editing + Option A global sync, non-instant organic shrink-to-death
-# on plain tap & SHRINK zone, Mono single-blob cap, continuous microtonal pitch, and dual-mod XY.
+# Tests: default X=OSC K1 & Y=PITCH, 4-note poly cap with 5th-note rejection (no stealing),
+# press-key-to-select (never kills), independent per-blob X/Y mod targets & K1-K4 editing,
+# multi-target simultaneous modulation, non-mixing territorial seam invariant, shrink-only death
+# freeing a slot for a new note, and Mono 1-blob cap with 2nd-note rejection.
 wait 2200
 
 # Switch to SEQ -> COSTER'S DREAM (SEQ_ORDER: COSTER'S DREAM=0, KEYS=1, PARCH=2, STEP=3)
-# SEQ starts on KEYS (pos 1): first turn wakes list, -1 steps to COSTER'S DREAM (pos 0, seq_mode 3).
 tap SEQ
 turn PRESET -2
 wait 1600
@@ -14,9 +13,10 @@ expect seq_mode 3
 expect coster_dest_x 2
 expect coster_dest_y 0
 expect coster_blobs 0
+expect coster_sel -1
 expect coster_zone 3
 
-# --- 1. Poly mode: seed 4 notes (all 4 blobs + all 4 sounding voices even on default Modal!) ---
+# --- 1. Seed 4 notes (all 4 blobs + 4 sounding voices even on default Modal); newest is selected ---
 tapkey 0
 wait 50
 tapkey 4
@@ -27,86 +27,69 @@ tapkey 11
 wait 100
 expect coster_blobs 4
 expect active_gate_voices 4
-expect any_voice_active 1
+expect coster_sel 3
+expect coster_b0_note 53
 
-# Speed up RATE (K1) and GROW (K2) globally (Option A syncs all living blobs)
-turn K1 20
-turn K2 12
-wait 2600
+# --- 2. 5th note fails cleanly (never steals or kills an existing blob) ---
+tapkey 12
+wait 120
 expect coster_blobs 4
-expect coster_cells >60
-expect coster_mixed 0
+expect coster_b0_note 53
+expect coster_sel 3
 
-# --- 2. Hold-Key + Turn K1/K2 edits ONLY the held blob and does NOT kill it on release ---
-# Hold key 0 (Blob 0), turn K2 down into STAY (zone 1) and K1 down (-15 clicks), then release
-key 0 down
-wait 50
-turn K2 -29
-turn K1 -15
-wait 50
-key 0 up
+# --- 3. Pressing an existing blob's key selects it and NEVER kills it ---
+tapkey 0
 wait 80
-# Blob 0 is in STAY (1) and still ALIVE (not dying!), while Blob 1 stays in GROW (3)!
+expect coster_sel 0
 expect coster_blobs 4
-expect coster_dying 0
+
+# --- 4. Editing X target (SELECT) & K1/K2 affects ONLY selected blob (Blob 0) ---
+# Blob 0 X target: OSC K1 (2) -> +2 clicks wakes list & steps to OSC K2 (3), while Blob 1 stays OSC K1 (2)!
+turn SELECT 2
+wait 1600
+expect coster_b0_dest_x 3
+expect coster_b1_dest_x 2
+expect coster_mod_n 2
+# Turn K1/K2 on Blob 0 ONLY -> Blob 0 enters STAY (1) & faster RATE, Blob 1 stays GROW (3) & default RATE
+turn K2 -18
+turn K1 20
+wait 100
 expect coster_b0_zone 1
 expect coster_b1_zone 3
-expect coster_b0_rate_pct <65
-expect coster_b1_rate_pct >75
+expect coster_b0_rate_pct >75
+expect coster_b1_rate_pct <55
 
-# --- 3. Option A global turn (no key held) syncs ALL living blobs back together ---
-# Global K2 is still ~0.96 -> -29 clicks puts global + all blobs in STAY (zone 1)
-turn K2 -29
-wait 100
-expect coster_zone 1
-expect coster_b0_zone 1
-expect coster_b1_zone 1
-wait 500
-expect coster_blobs 4
-expect coster_mixed 0
-
-# --- 4. ROAM zone (0.45..0.65): Brownian chemotaxis preserves non-mixing invariant ---
-# +8 clicks -> ~0.54 (ROAM zone 2)
-turn K2 8
-wait 100
-expect coster_zone 2
-wait 1000
-expect coster_blobs 4
-expect coster_mixed 0
-
-# --- 5. Plain tap on a living blob kills it via organic SHRINKING (not instant!) ---
-turn K2 -8
+# --- 5. Select Blob 1 by pressing its key (key 4), grow & verify non-mixing invariant ---
+tapkey 4
 wait 60
-expect coster_zone 1
-tapkey 0
-wait 40
-# Immediately after tap: blob is dying (shrinking), NOT vanished yet!
-expect coster_dying 1
+expect coster_sel 1
+turn K1 20
+turn K2 12
+wait 2000
 expect coster_blobs 4
-# Wait for organic shrink to finish -> blob dies cleanly and note is disabled
-wait 3500
-expect coster_dying 0
-expect coster_blobs 3
+expect coster_cells >40
+expect coster_mixed 0
 
-# --- 6. SHRINK zone (0.00..0.30): blobs shrink naturally to 0 cells and voices disable ---
-turn K2 -25
-wait 100
-expect coster_zone 0
-wait 8000
-expect coster_blobs 0
-expect coster_cells 0
-expect any_voice_active 0
-
-# --- 7. Re-seed after death: tapping a previously died note spawns a fresh blob ---
-turn K2 40
-wait 50
-expect coster_zone 3
+# --- 6. Shrink ONLY Blob 0 to death -> auto-selects living blob & frees slot 0 for a new note ---
 tapkey 0
-wait 300
-expect coster_blobs 1
-expect any_voice_active 1
+wait 60
+expect coster_sel 0
+turn K2 -12
+wait 10
+expect coster_b0_zone 0
+expect coster_b1_zone 3
+turn K2 -13
+wait 3000
+expect coster_blobs 3
+expect coster_sel >0
+# Now pressing key 12 (previously rejected 5th note!) succeeds in freed slot 0!
+tapkey 12
+wait 100
+expect coster_blobs 4
+expect coster_sel 0
+expect coster_b0_note 65
 
-# --- 8. Mono mode: strictly 1 blob even when playing a second note ---
+# --- 7. Mono mode: strictly 1 blob; 2nd note fails until blob 0 is shrunk to death ---
 tap GLO
 turn PRESET 2
 wait 30
@@ -116,13 +99,17 @@ wait 60
 tap SEQ
 wait 60
 tapkey 7
-wait 200
-tapkey 12
-wait 200
+wait 120
 expect coster_blobs 1
+expect coster_sel 0
+expect coster_b0_note 60
+tapkey 12
+wait 120
+expect coster_blobs 1
+expect coster_b0_note 60
 
-# --- 9. Dual-Mod XY: pick a non-PITCH Y target via ALGO ---
+# --- 8. Dual-Mod XY on selected blob: pick a non-PITCH Y target via ALGO ---
 turn ALGO 2
 wait 1600
-wait 500
+expect coster_dest_y >0
 expect coster_blobs 1
