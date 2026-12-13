@@ -1,35 +1,40 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 the Crescent project
-"""Automated hardware stress-test, MIDI sweep, and audio capture/regression tool for Crescent on FM-1.
+"""Automated hardware performance/stress test, MIDI sweep, and USB audio capture tool for Crescent on FM-1.
 
-Drives a connected M-VAVE FM-1 over USB MIDI using Crescent's full MIDI CC API (crescent/docs/MIDI.md),
-exercises all 25 oscillator engines (with 4-note polyphonic chords and 3-voice capped heavy engines),
-all 7 Master FX modes, Global Cloudy Reverb, and simultaneous heavy LFO + Drone modulation.
+Drives a connected M-VAVE FM-1 over USB MIDI using Crescent's full MIDI CC API (crescent/docs/MIDI.md) and
+remote SysEx protocol (tools/fm1_remote.py + Crescent CAP telemetry), exercises all 30 oscillator engines
+(24 Plaity, Sampler, Ringy, Riftia, Rains, Dryads, Tryads), all 14 active Master FX modes (including Tape
+Delay, Ring Mod, Ringy, Dryads, Tryads, and SAP), and worst-case CPU combinations across dual FX, LFO,
+Drone, Raintree, Marbly, Turing, Coster's Dream, and live 30 FPS visualizers.
 
-Optionally records the FM-1's audio output (via USB audio if enabled or an external line-in interface)
-to per-scenario WAV files, analyzes them for silence, hard clipping, DC offset, and sudden buffer
-discontinuities/glitches (xrun signatures), compares RMS/spectral metrics against a baseline folder,
-and queries the FM-1's crash history and debug stats via SysEx (tools/fm1_remote.py protocol).
+Records every scenario's stereo 44.1 kHz audio directly over the FM-1's USB audio input ("CRESCENT FM-1",
+enabled via usb_audio_in = true) to per-scenario WAV files, analyzes BOTH L and R channels for silence,
+clipping, saturation, DC offset, buffer dropouts (xruns), hard clicks, and fine crackles, reads per-scenario
+peak Audio CPU % (`perf_cmax` via SysEx) and TIMER5 gap/late/lock high-water marks (`LG`), checks flash crash
+history (`LH`) and debug stats (`LS`), writes report.json + summary.txt, and packages a ready-to-share
+stress_bundle.zip (report + summary + flagged/high-CPU WAVs, or all WAVs with --zip-all).
 
 Requirements:
-  pip install mido python-rtmidi
-  Optional for recording/analysis: pip install sounddevice numpy (or system `arecord` on Linux)
+  pip install mido python-rtmidi sounddevice numpy
+  (Or run ./tools/run_stress.sh which bootstraps .venv automatically.)
 
 Examples:
-  # Run full MIDI stress suite against a connected FM-1 (no audio recording)
-  python3 tools/fm1_stress_test.py
+  # Run the default worst-case performance suite with USB audio capture & bundle zip (~75 s)
+  ./tools/run_stress.sh
 
-  # Quick smoke sweep of worst-case heavy loads (~25 s)
-  python3 tools/fm1_stress_test.py --suite heavy
+  # Run every oscillator, FX, modulator, and heavy combo
+  ./tools/run_stress.sh --suite all
 
-  # Record every test scenario to WAV and analyze for glitches/dropouts
-  python3 tools/fm1_stress_test.py --suite heavy --out-dir stress_run_0.7.1 --audio-device "FM-1"
+  # Bundle EVERY scenario's WAV into stress_bundle.zip (not just flagged/high-CPU ones)
+  ./tools/run_stress.sh --zip-all
 
-  # Compare a new recording run against a previous reference run
-  python3 tools/fm1_stress_test.py --analyze-only stress_run_0.7.1 --baseline-dir stress_run_0.7.0
+  # Compare against a prior run
+  ./tools/run_stress.sh --baseline-dir stress_runs/<previous>
 """
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -39,6 +44,7 @@ import subprocess
 import sys
 import time
 import wave
+import zipfile
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -47,39 +53,91 @@ if SCRIPT_DIR not in sys.path:
 import fm1ports
 import fm1_remote
 
-OSC_NAMES = [
-    "virt_an", "wavshp", "fm", "grain", "wavtbl",
-    "string", "swarm", "modal", "additive", "chord",
-    "noise", "particle", "bass_drum", "snare_drum", "hi_hat",
-    "speech", "va_vcf", "phase_dist", "wave_terrain", "string_machine",
-    "chiptune", "six_op_1", "six_op_2", "six_op_3", "sampler",
+# All 30 selectable oscillators (index == OSC_* enum in crescent/state.h; enum 28 is legacy OSC_PHYSICS_RAIN alias)
+OSC_LIST = [
+    (0, "virt_an"), (1, "wavshp"), (2, "fm"), (3, "grain"), (4, "wavtbl"),
+    (5, "string"), (6, "swarm"), (7, "modal"), (8, "additive"), (9, "chord"),
+    (10, "noise"), (11, "particle"), (12, "bass_drum"), (13, "snare_drum"), (14, "hi_hat"),
+    (15, "speech"), (16, "va_vcf"), (17, "phase_dist"), (18, "wave_terrain"), (19, "string_machine"),
+    (20, "chiptune"), (21, "six_op_1"), (22, "six_op_2"), (23, "six_op_3"), (24, "sampler"),
+    (25, "ringy"), (26, "riftia"), (27, "rains"), (29, "dryads"), (30, "tryads"),
 ]
 
-FX_NAMES = [
-    "distort", "cloudy_granular", "cloudy_stretch", "cloudy_loop",
-    "cloudy_spectral", "beady", "ping_pong", "reverb",
+# All 14 active FX engines (index == FX_* enum in crescent/state.h; enum 8 is FX_NONE bypass)
+FX_LIST = [
+    (0, "distort"), (1, "cloudy_granular"), (2, "cloudy_stretch"), (3, "cloudy_loop"),
+    (4, "cloudy_spectral"), (5, "beady"), (6, "ping_pong"), (7, "reverb"),
+    (9, "tape_delay"), (10, "ring_mod"), (11, "ringy"), (12, "dryads"),
+    (13, "tryads"), (14, "sap"),
 ]
 
-# Crescent MIDI CC numbers (crescent/docs/MIDI.md)
+# Crescent MIDI CC numbers (crescent/docs/MIDI.md & crescent/app.c midi_cc())
 CC_LFO_DEPTH = 1
+CC_PORTA = 5
 CC_OSC_ALGO = 20
 CC_OSC_K1, CC_OSC_K2, CC_OSC_K3, CC_OSC_K4 = 21, 22, 23, 24
-CC_SAMPLER_INST = 25
+CC_SAMPLER_INST = 25          # OSC_SAMPLER instrument / OSC_RINGS model (0=MODAL, 1=SYMPATH, 2=STRING, 3=FM)
 CC_HOLD = 64
+CC_LEGATO = 68
 CC_ENV_S, CC_FLT_RESO, CC_ENV_R, CC_ENV_A, CC_FLT_CUTOFF, CC_ENV_D = 70, 71, 72, 73, 74, 75
 CC_FLT_DRIVE, CC_FLT_ENV, CC_FLT_KEY, CC_FLT_TYPE, CC_ENV_SHAPE = 76, 77, 78, 79, 80
-CC_LFO_SHAPE, CC_LFO_DEST, CC_LFO_K1, CC_LFO_K2, CC_LFO_K3 = 81, 82, 83, 84, 85
+CC_LFO_SHAPE, CC_LFO_DEST, CC_LFO_K1, CC_LFO_K2, CC_LFO_K3, CC_LFO_EXTRA = 81, 82, 83, 84, 85, 86
 CC_FX_ALGO, CC_FX_MIX, CC_FX_K1, CC_FX_K2, CC_REV_MIX, CC_FX_K3, CC_FX_K4 = 87, 88, 89, 90, 91, 92, 93
 CC_FX_ALGO_PARAM, CC_FX_FREEZE = 94, 95
 CC_REV_DECAY, CC_REV_LO, CC_REV_HI, CC_REV_WIDTH = 96, 97, 98, 99
 CC_FX2_ALGO, CC_FX2_ALGO_PARAM, CC_FX2_FREEZE = 100, 101, 113
 CC_ARP_MODE, CC_ARP_K1, CC_ARP_K2, CC_ARP_K3, CC_ARP_K4, CC_ARP_SEL = 102, 103, 104, 105, 106, 107
 CC_SEQ_MODE, CC_SEQ_LEN, CC_SEQ_RATE, CC_TEMPO, CC_VOICE_MODE = 108, 109, 110, 111, 112
+CC_ENV_MODE, CC_FX_ROUTE, CC_DRONE_BIAS = 114, 115, 116
 CC_ALL_SOUND_OFF, CC_ALL_NOTES_OFF = 120, 123
+
+# LFODEST_* enum values (crescent/state.h)
+LFODEST_NONE = 0
+LFODEST_CUTOFF = 1
+LFODEST_OSCK1, LFODEST_OSCK2, LFODEST_OSCK3, LFODEST_OSCK4 = 2, 3, 4, 5
+LFODEST_FXK1, LFODEST_FXK2, LFODEST_FXK3, LFODEST_FXK4 = 8, 9, 10, 11
+LFODEST_FLT_RESO = 14
+LFODEST_REV_DCY = 24
+
+# Crescent SysEx header (crescent/preset.h & crescent/perf_cap.h)
+CR_SX = [0x7D, 0x43, 0x52]
+GLO_PERF_INDEX = 6  # GLO_ABOUT..GLO_PERF..GLO_VOICES
+
+
+def sx_unpack7(src):
+    out = bytearray()
+    i, n = 0, len(src)
+    while i < n:
+        hi = src[i]
+        i += 1
+        chunk = min(7, n - i)
+        for k in range(chunk):
+            b = src[i + k] & 0x7F
+            if hi & (1 << k):
+                b |= 0x80
+            out.append(b)
+        i += chunk
+    return bytes(out)
+
+
+def parse_lg_timing(log_lines):
+    """Parse `gap HHHHHHHH late HHHHHHHH tick HHHHHHHH` and `lock HHHHHHHH from HHHHHHHH` from LG output."""
+    out = {}
+    for ln in log_lines:
+        m = re.match(r"gap\s+([0-9A-Fa-f]+)\s+late\s+([0-9A-Fa-f]+)\s+tick\s+([0-9A-Fa-f]+)", ln)
+        if m:
+            out["t5_gap_max_us"] = int(m.group(1), 16)
+            out["t5_late"] = int(m.group(2), 16)
+            out["t5_tick_max_us"] = int(m.group(3), 16)
+        m2 = re.match(r"lock\s+([0-9A-Fa-f]+)\s+from\s+([0-9A-Fa-f]+)", ln)
+        if m2:
+            out["lock_max_us"] = int(m2.group(1), 16)
+            out["lock_from"] = f"0x{int(m2.group(2), 16):08X}"
+    return out
 
 
 class AudioRecorder:
-    """Optional WAV recorder using sounddevice (preferred) or Linux arecord fallback."""
+    """Stereo 44.1 kHz WAV recorder using sounddevice (preferred) or Linux arecord fallback."""
 
     def __init__(self, device=None, samplerate=44100, channels=2):
         self.device = device
@@ -87,6 +145,7 @@ class AudioRecorder:
         self.channels = channels
         self.sd = None
         self.np = None
+        self.stream_warnings = 0
         try:
             import sounddevice as sd
             import numpy as np
@@ -103,13 +162,8 @@ class AudioRecorder:
                  for i, d in self.input_devices()]
         return "\n".join(lines) if lines else "  (none)"
 
-    def resolve(self):
-        """Pick and validate the input device before the run starts.
-
-        Accepts an index or a case-insensitive name substring. Without a device, looks for an FM-1/Crescent
-        input (USB audio) and returns None if there is none, rather than silently recording the default mic.
-        Raises SystemExit with the list of input devices when the requested device can't record.
-        """
+    def resolve(self, required=True):
+        """Pick and validate the FM-1 USB audio input device before the run starts."""
         if self.sd is None:
             if sys.platform.startswith("linux"):
                 return self.device or "default"
@@ -118,10 +172,17 @@ class AudioRecorder:
         dev = self.device
         if dev is None:
             for i, d in self.input_devices():
-                if re.search(r"fm-?1|crescent", d["name"], re.I):
+                if re.search(r"crescent|fm-?1", d["name"], re.I):
                     dev = i
                     break
             else:
+                if required:
+                    raise SystemExit(
+                        "No Crescent / FM-1 USB audio input found.\n"
+                        f"Available audio input devices:\n{self.describe_inputs()}\n"
+                        "Check that the FM-1 is connected over USB (Crescent exposes 'CRESCENT FM-1' 44.1 kHz stereo),\n"
+                        "pass --audio-device <index|substring> to pick another input, or pass --no-audio to skip capture."
+                    )
                 return None
         elif str(dev).isdigit():
             dev = int(dev)
@@ -134,10 +195,8 @@ class AudioRecorder:
             dev = matches[0]
         info = devs[dev]
         if info["max_input_channels"] < 1:
-            raise SystemExit(f"Audio device {dev} ('{info['name']}') has no inputs. Input devices:\n"
-                             f"{self.describe_inputs()}\n"
-                             "Note: Crescent builds with usb_audio_in/out = false (crescent/fm1.toml), so the FM-1 "
-                             "itself shows no USB audio device; record its line out through an interface instead.")
+            raise SystemExit(f"Audio device {dev} ('{info['name']}') has no input channels. Input devices:\n"
+                             f"{self.describe_inputs()}")
         self.channels = min(self.channels, info["max_input_channels"])
         try:
             self.sd.check_input_settings(device=dev, channels=self.channels, dtype="int16",
@@ -150,18 +209,21 @@ class AudioRecorder:
     def __enter__(self):
         self._frames = None
         self._stream = None
+        self.stream_warnings = 0
         if self.sd is not None:
             def cb(indata, _frames, _time_info, status):
                 if status:
-                    print(f"  [audio] {status}", file=sys.stderr)
+                    self.stream_warnings += 1
+                    print(f"  [usb-audio] {status}", file=sys.stderr)
                 buf = self._frames
                 if buf is not None:
                     buf.append(indata.copy())
 
             self._stream = self.sd.InputStream(device=self.device, samplerate=self.samplerate,
-                                               channels=self.channels, dtype="int16", callback=cb)
+                                               channels=self.channels, dtype="int16",
+                                               blocksize=1024, callback=cb)
             self._stream.start()
-            time.sleep(0.15)  # let USB audio stream settle and speaker mute latch before scenario 1
+            time.sleep(0.20)  # let USB audio stream settle and speaker mute latch before scenario 1
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -185,11 +247,13 @@ class AudioRecorder:
 
                 def cb(indata, _frames, _time_info, status):
                     if status:
-                        print(f"  [audio] {status}", file=sys.stderr)
+                        self.stream_warnings += 1
+                        print(f"  [usb-audio] {status}", file=sys.stderr)
                     frames.append(indata.copy())
 
                 with self.sd.InputStream(device=self.device, samplerate=self.samplerate,
-                                         channels=self.channels, dtype="int16", callback=cb):
+                                         channels=self.channels, dtype="int16",
+                                         blocksize=1024, callback=cb):
                     fn()
             data = self.np.concatenate(frames, axis=0) if frames else self.np.zeros((0, self.channels), dtype="int16")
             with wave.open(wav_path, "wb") as wf:
@@ -199,7 +263,6 @@ class AudioRecorder:
                 wf.writeframes(data.tobytes())
             return True
 
-        # Fallback: Linux arecord subprocess
         cmd = ["arecord", "-q", "-f", "S16_LE", "-r", str(self.samplerate), "-c", str(self.channels)]
         if self.device:
             cmd += ["-D", str(self.device)]
@@ -216,13 +279,143 @@ class AudioRecorder:
         return os.path.exists(wav_path)
 
 
-def analyze_wav(wav_path):
-    """Analyze a 16-bit PCM WAV file for RMS, peak, clipping, silence, and glitch discontinuities.
+def _analyze_channel(samples_f, sr):
+    """Analyze one normalized float channel (-1..+1) for RMS, peak, saturation, dropouts, clicks, and crackles."""
+    n = len(samples_f)
+    if n < 256:
+        return None
+    try:
+        import numpy as np
+        arr = samples_f if isinstance(samples_f, np.ndarray) else np.asarray(samples_f, dtype=np.float32)
+        abs_a = np.abs(arr)
+        rms = float(np.sqrt(np.mean(arr * arr)))
+        peak = float(np.max(abs_a))
+        dc = float(np.mean(arr))
+        clip_samples = int(np.sum(abs_a >= (32760.0 / 32768.0)))
+        near_clip_pct = round(100.0 * float(np.mean(abs_a >= (29500.0 / 32768.0))), 2)
 
-    A discontinuity glitch (audio buffer dropout / xrun) shows up as an abrupt jump in sample-to-sample
-    difference that vastly exceeds the local 64-sample RMS derivative, or a flat zero-sample dropout >= 32
-    samples surrounded by active audio.
-    """
+        win = 256
+        n_blk = n // win
+        blocks = arr[:n_blk * win].reshape(n_blk, win)
+        blk_rms = np.sqrt(np.mean(blocks * blocks, axis=1))
+        diffs = np.abs(np.diff(blocks, axis=1))
+        avg_d = np.mean(diffs, axis=1) + 1e-5
+        max_d = np.max(diffs, axis=1)
+
+        # Hard clicks (xrun buffer tears / big step discontinuities)
+        click_mask = (blk_rms > 0.015) & (max_d > 0.38) & (max_d > avg_d * 10.5)
+        click_idx = np.nonzero(click_mask)[0]
+        click_events = [round(1000.0 * int(i) * win / sr, 1) for i in click_idx]
+
+        # Finer crackles (high-crest impulses in active audio that aren't necessarily full-scale)
+        crackle_mask = (blk_rms > 0.015) & (max_d > 0.18) & (max_d > avg_d * 9.0) & (~click_mask)
+        crackle_blocks = int(np.sum(crackle_mask))
+
+        # Mid-audio near-zero dropouts (>= 48 samples <= 2 LSB after 50 ms once audio is active)
+        near_zero = abs_a <= (2.5 / 32768.0)
+        dropout_events = []
+        active_seen = False
+        zero_run = 0
+        zero_start = 0
+        nz_list = near_zero.tolist()
+        for bi in range(n_blk):
+            brms = float(blk_rms[bi])
+            if brms > 0.01:
+                active_seen = True
+            base = bi * win
+            for j in range(win):
+                if nz_list[base + j]:
+                    if zero_run == 0:
+                        zero_start = base + j
+                    zero_run += 1
+                else:
+                    if active_seen and zero_run >= 48 and zero_start > sr // 20 and brms > 0.008:
+                        dropout_events.append({
+                            "at_ms": round(1000.0 * zero_start / sr, 1),
+                            "len_ms": round(1000.0 * zero_run / sr, 1),
+                        })
+                    zero_run = 0
+
+        n_slices = 8
+        sl_len = max(1, n // n_slices)
+        rms_env_db = []
+        for k in range(n_slices):
+            seg = arr[k * sl_len:(k + 1) * sl_len]
+            if len(seg):
+                sv = float(np.sqrt(np.mean(seg * seg)))
+                rms_env_db.append(round(20.0 * math.log10(max(sv, 1e-7)), 1))
+    except ImportError:
+        sq_sum = 0.0
+        peak = 0.0
+        dc_sum = 0.0
+        clip_samples = 0
+        near_clip = 0
+        for fs in samples_f:
+            a = abs(fs)
+            if a > peak:
+                peak = a
+            if a >= (32760.0 / 32768.0):
+                clip_samples += 1
+            if a >= (29500.0 / 32768.0):
+                near_clip += 1
+            sq_sum += fs * fs
+            dc_sum += fs
+        rms = math.sqrt(sq_sum / n)
+        dc = dc_sum / n
+        near_clip_pct = round(100.0 * near_clip / n, 2)
+        dropout_events, click_events, crackle_blocks = [], [], 0
+        zero_run, zero_start, active_seen = 0, 0, False
+        win = 256
+        for i in range(0, n - win, win):
+            blk = samples_f[i:i + win]
+            brms = math.sqrt(sum(x * x for x in blk) / win)
+            if brms > 0.01:
+                active_seen = True
+            diffs = [abs(blk[j] - blk[j - 1]) for j in range(1, win)]
+            avg_d = sum(diffs) / len(diffs) + 1e-5
+            max_d = max(diffs)
+            if brms > 0.015 and max_d > 0.38 and max_d > avg_d * 10.5:
+                click_events.append(round(1000.0 * i / sr, 1))
+            elif brms > 0.015 and max_d > 0.18 and max_d > avg_d * 9.0:
+                crackle_blocks += 1
+            for j, x in enumerate(blk):
+                if abs(x) <= (2.5 / 32768.0):
+                    if zero_run == 0:
+                        zero_start = i + j
+                    zero_run += 1
+                else:
+                    if active_seen and zero_run >= 48 and zero_start > sr // 20 and brms > 0.008:
+                        dropout_events.append({
+                            "at_ms": round(1000.0 * zero_start / sr, 1),
+                            "len_ms": round(1000.0 * zero_run / sr, 1),
+                        })
+                    zero_run = 0
+        n_slices = 8
+        sl_len = max(1, n // n_slices)
+        rms_env_db = []
+        for k in range(n_slices):
+            seg = samples_f[k * sl_len:(k + 1) * sl_len]
+            if seg:
+                sv = math.sqrt(sum(x * x for x in seg) / len(seg))
+                rms_env_db.append(round(20.0 * math.log10(max(sv, 1e-7)), 1))
+
+    return {
+        "rms_db": round(20.0 * math.log10(max(rms, 1e-7)), 2),
+        "peak_db": round(20.0 * math.log10(max(peak, 1e-7)), 2),
+        "dc_offset": round(dc, 4),
+        "clip_samples": clip_samples,
+        "near_clip_pct": near_clip_pct,
+        "dropouts": len(dropout_events),
+        "clicks": len(click_events),
+        "crackles": crackle_blocks,
+        "rms_env_db": rms_env_db,
+        "dropout_events": dropout_events[:10],
+        "click_events_ms": click_events[:10],
+    }
+
+
+def analyze_wav(wav_path):
+    """Analyze a 16-bit PCM WAV (mono or stereo) across both L and R channels."""
     with wave.open(wav_path, "rb") as wf:
         ch = wf.getnchannels()
         sw = wf.getsampwidth()
@@ -232,123 +425,91 @@ def analyze_wav(wav_path):
     if sw != 2 or nframes < 256:
         return {"error": f"unsupported or too short WAV ({sw}B, {nframes} frames)"}
 
-    total = nframes * ch
-    samples = struct.unpack(f"<{total}h", raw)
-    # Mix/inspect left channel (index 0::ch) and right channel if stereo
-    left = samples[0::ch]
-    n = len(left)
-    scale = 1.0 / 32768.0
+    try:
+        import numpy as np
+        data = np.frombuffer(raw, dtype="<i2").reshape(nframes, ch).astype(np.float32) * (1.0 / 32768.0)
+        left = data[:, 0]
+        right = data[:, 1] if ch >= 2 else None
+    except ImportError:
+        samples = struct.unpack(f"<{nframes * ch}h", raw)
+        scale = 1.0 / 32768.0
+        left = [s * scale for s in samples[0::ch]]
+        right = [s * scale for s in samples[1::ch]] if ch >= 2 else None
 
-    sq_sum = 0.0
-    peak = 0
-    clip_samples = 0
-    dc_sum = 0.0
-    for s in left:
-        a = abs(s)
-        if a > peak:
-            peak = a
-        if a >= 32760:
-            clip_samples += 1
-        fs = s * scale
-        sq_sum += fs * fs
-        dc_sum += fs
+    ml = _analyze_channel(left, sr)
+    mr = _analyze_channel(right, sr) if right is not None else ml
 
-    rms = math.sqrt(sq_sum / n)
-    rms_db = 20.0 * math.log10(max(rms, 1e-7))
-    peak_db = 20.0 * math.log10(max(peak * scale, 1e-7))
-    dc_offset = dc_sum / n
-
-    # Detect true mid-audio zero-dropouts (>= 64 near-zero samples after 50 ms while audio is actively
-    # playing above -45 dB, ignoring leading pre-note silence and natural percussive decay to silence)
-    dropout_events = []
-    click_events = []
-    zero_run = 0
-    zero_start = 0
-    active_seen = False
-    win = 256
-    for i in range(0, n - win, win):
-        blk = left[i:i + win]
-        blk_rms = math.sqrt(sum((x * scale) ** 2 for x in blk) / win)
-        if blk_rms > 0.01:
-            active_seen = True
-        diffs = [abs(blk[j] - blk[j - 1]) * scale for j in range(1, win)]
-        avg_d = sum(diffs) / len(diffs) + 1e-5
-        max_d = max(diffs)
-        if blk_rms > 0.015 and max_d > 0.45 and max_d > avg_d * 14.0:
-            click_events.append(round(1000.0 * i / sr, 1))
-        for j, x in enumerate(blk):
-            if abs(x) <= 2:
-                if zero_run == 0:
-                    zero_start = i + j
-                zero_run += 1
-            else:
-                if active_seen and zero_run >= 64 and zero_start > sr // 20 and blk_rms > 0.008:
-                    dropout_events.append({
-                        "at_ms": round(1000.0 * zero_start / sr, 1),
-                        "len_ms": round(1000.0 * zero_run / sr, 1),
-                    })
-                zero_run = 0
-
-    # 8-slice RMS envelope (dB) across the clip for JSON-only diagnostics
-    n_slices = 8
-    sl_len = max(1, n // n_slices)
-    rms_env_db = []
-    for k in range(n_slices):
-        seg = left[k * sl_len:(k + 1) * sl_len]
-        if seg:
-            sr_val = math.sqrt(sum((x * scale) ** 2 for x in seg) / len(seg))
-            rms_env_db.append(round(20.0 * math.log10(max(sr_val, 1e-7)), 1))
-
-    dropouts = len(dropout_events)
-    clicks = len(click_events)
+    rms_db = round(max(ml["rms_db"], mr["rms_db"]), 2)
+    peak_db = round(max(ml["peak_db"], mr["peak_db"]), 2)
+    clip_samples = ml["clip_samples"] + (mr["clip_samples"] if right is not None else 0)
+    near_clip_pct = max(ml["near_clip_pct"], mr["near_clip_pct"])
+    dropouts = max(ml["dropouts"], mr["dropouts"])
+    clicks = max(ml["clicks"], mr["clicks"])
+    crackles = max(ml["crackles"], mr["crackles"])
+    dc_offset = ml["dc_offset"] if abs(ml["dc_offset"]) >= abs(mr["dc_offset"]) else mr["dc_offset"]
 
     warnings = []
     if rms_db < -55.0:
         warnings.append("near-silent")
-    if clip_samples > max(64, n // 200):
+    if right is not None and rms_db > -40.0 and abs(ml["rms_db"] - mr["rms_db"]) > 18.0:
+        warnings.append(f"lr-imbalance({ml['rms_db']:.0f}/{mr['rms_db']:.0f}dB)")
+    if clip_samples > max(64, nframes // 200):
         warnings.append(f"clipping({clip_samples})")
+    elif near_clip_pct > 5.0:
+        warnings.append(f"hot-sat({near_clip_pct:.1f}%)")
     if dropouts > 0:
         warnings.append(f"dropouts({dropouts})")
     if clicks > 3:
         warnings.append(f"clicks({clicks})")
+    if crackles > 12:
+        warnings.append(f"crackles({crackles})")
     if abs(dc_offset) > 0.05:
         warnings.append(f"dc({dc_offset:+.3f})")
 
     out = {
-        "duration_s": round(n / sr, 2),
-        "rms_db": round(rms_db, 2),
-        "peak_db": round(peak_db, 2),
+        "duration_s": round(nframes / sr, 2),
+        "channels": ch,
+        "samplerate": sr,
+        "rms_db": rms_db,
+        "rms_l_db": ml["rms_db"],
+        "rms_r_db": mr["rms_db"],
+        "peak_db": peak_db,
         "clip_samples": clip_samples,
+        "near_clip_pct": near_clip_pct,
         "dropouts": dropouts,
         "clicks": clicks,
-        "dc_offset": round(dc_offset, 4),
-        "rms_env_db": rms_env_db,
+        "crackles": crackles,
+        "dc_offset": dc_offset,
+        "rms_env_db": ml["rms_env_db"],
         "warnings": warnings,
     }
-    if dropout_events:
-        out["dropout_events"] = dropout_events[:10]
-    if click_events:
-        out["click_events_ms"] = click_events[:10]
+    if ml["dropout_events"] or mr["dropout_events"]:
+        out["dropout_events"] = (ml["dropout_events"] or mr["dropout_events"])[:10]
+    if ml["click_events_ms"] or mr["click_events_ms"]:
+        out["click_events_ms"] = (ml["click_events_ms"] or mr["click_events_ms"])[:10]
     return out
 
 
 def compare_reports(cur, base):
-    """Compare two scenario metric dicts and report notable regressions."""
+    """Compare two scenario metric dicts and report notable audio/CPU regressions."""
     diffs = []
     for name, m in cur.items():
         if name not in base or "error" in m or "error" in base[name]:
             continue
         b = base[name]
-        d_rms = m["rms_db"] - b["rms_db"]
-        d_drop = m["dropouts"] - b["dropouts"]
-        d_clk = m["clicks"] - b["clicks"]
         flags = []
-        if abs(d_rms) > 3.0:
-            flags.append(f"RMS {d_rms:+.1f} dB")
-        if d_drop > 0:
-            flags.append(f"+{d_drop} dropouts")
-        if d_clk > 2:
-            flags.append(f"+{d_clk} clicks")
+        if "rms_db" in m and "rms_db" in b and abs(m["rms_db"] - b["rms_db"]) > 3.0:
+            flags.append(f"RMS {m['rms_db'] - b['rms_db']:+.1f} dB")
+        if m.get("dropouts", 0) > b.get("dropouts", 0):
+            flags.append(f"+{m['dropouts'] - b['dropouts']} dropouts")
+        if m.get("clicks", 0) - b.get("clicks", 0) > 2:
+            flags.append(f"+{m['clicks'] - b['clicks']} clicks")
+        if m.get("crackles", 0) - b.get("crackles", 0) > 6:
+            flags.append(f"+{m['crackles'] - b['crackles']} crackles")
+        if m.get("peak_cpu_pct") is not None and b.get("peak_cpu_pct") is not None:
+            d_cpu = m["peak_cpu_pct"] - b["peak_cpu_pct"]
+            if d_cpu >= 5:
+                flags.append(f"CPU {d_cpu:+d}% ({b['peak_cpu_pct']}->{m['peak_cpu_pct']}%)")
         if flags:
             diffs.append((name, ", ".join(flags)))
     return diffs
@@ -360,6 +521,10 @@ class CrescentDriver:
         self.mido = mido
         self.inp, self.out, self.name = fm1ports.connect(port, mido=mido)
         self.ch = channel
+        self._sx_seq = 1
+        self._btn = 0
+        self.build_hex = None
+        self.perf_reset_ready = False
 
     def cc(self, num, val):
         self.out.send(self.mido.Message("control_change", channel=self.ch,
@@ -377,7 +542,94 @@ class CrescentDriver:
 
     def panic(self):
         self.cc(CC_ALL_SOUND_OFF, 0)
-        time.sleep(0.05)
+        time.sleep(0.06)
+
+    def tap_btn(self, name):
+        bit = 1 << fm1_remote.BTN.index(name.upper())
+        self._btn |= bit
+        self.out.send(self.mido.Message("sysex", data=fm1_remote.LC + [1, self._btn & 0x7F, (self._btn >> 7) & 0x7F]))
+        time.sleep(0.06)
+        self._btn &= ~bit
+        self.out.send(self.mido.Message("sysex", data=fm1_remote.LC + [1, self._btn & 0x7F, (self._btn >> 7) & 0x7F]))
+        time.sleep(0.03)
+
+    def turn_enc(self, name, clicks):
+        idx = fm1_remote.ENC.index(name.upper())
+        n = int(clicks)
+        while n:
+            step = max(-63, min(63, n))
+            self.out.send(self.mido.Message("sysex", data=fm1_remote.LC + [3, idx, 64 + step]))
+            n -= step
+        time.sleep(0.04)
+
+    def query_crescent_sysex(self, cmd, body=b"", secs=0.8):
+        seq = self._sx_seq & 0x7F
+        self._sx_seq = (self._sx_seq + 1) & 0x7F
+        # Drain pending messages first
+        for _ in self.inp.iter_pending():
+            pass
+        # Pack body if non-empty
+        packed = []
+        i = 0
+        while i < len(body):
+            chunk = body[i:i + 7]
+            hi = 0
+            for k, b in enumerate(chunk):
+                if b & 0x80:
+                    hi |= 1 << k
+            packed.append(hi)
+            packed.extend(b & 0x7F for b in chunk)
+            i += 7
+        self.out.send(self.mido.Message("sysex", data=CR_SX + [cmd & 0x7F, seq] + packed))
+        want_cmd = (cmd | 0x40) & 0x7F
+        t0 = time.time()
+        while time.time() - t0 < secs:
+            for m in self.inp.iter_pending():
+                if (m.type == "sysex" and len(m.data) >= 5 and
+                        list(m.data[:3]) == CR_SX and m.data[3] == want_cmd and m.data[4] == seq):
+                    return sx_unpack7(bytes(m.data[5:]))
+            time.sleep(0.005)
+        return None
+
+    def read_perf_telemetry(self):
+        """Read FM1B_BUILD and live peak Audio CPU % (`perf_cmax`) via CAP_STOP (0x0B)."""
+        rep = self.query_crescent_sysex(0x0B)
+        if rep and len(rep) >= 17:
+            build = struct.unpack_from("<I", rep, 12)[0]
+            self.build_hex = f"{build:08X}"
+            return {"build": self.build_hex, "peak_cpu_pct": int(rep[16])}
+        return {}
+
+    def init_perf_monitor(self):
+        """Navigate GLO cursor to GLO_PERF once so reset_peak_cpu() works cleanly before every scenario."""
+        rep = self.query_crescent_sysex(0x0A)  # CAP_START -> reads exact screen & glo_item
+        self.query_crescent_sysex(0x0B)        # CAP_STOP immediately so live capture doesn't stream
+        if not rep or len(rep) < 8:
+            return False
+        build = struct.unpack_from("<I", rep, 1)[0]
+        self.build_hex = f"{build:08X}"
+        glo_item = int(rep[7])
+        self.tap_btn("GLO")
+        delta = GLO_PERF_INDEX - glo_item
+        if delta != 0:
+            self.turn_enc("PRESET", delta)
+        # Verify we landed on GLO_PERF (6)
+        rep2 = self.query_crescent_sysex(0x0A)
+        self.query_crescent_sysex(0x0B)
+        if rep2 and len(rep2) >= 8 and int(rep2[7]) == GLO_PERF_INDEX:
+            self.perf_reset_ready = True
+            return True
+        return False
+
+    def reset_peak_cpu(self, active_screen="GLO"):
+        """Reset `perf_cmax` via GLO->PERF SELECT turn, then switch to active_screen for realistic UI load."""
+        if self.perf_reset_ready:
+            self.tap_btn("GLO")
+            self.turn_enc("SELECT", 1)  # GLO_PERF: perf_cmax = 0
+            if active_screen and active_screen.upper() != "GLO":
+                self.tap_btn(active_screen)
+        elif active_screen:
+            self.tap_btn(active_screen)
 
     def reset_baseline_patch(self):
         """Put Crescent into a known clean starting state via MIDI CC."""
@@ -387,38 +639,52 @@ class CrescentDriver:
         self.cc(CC_VOICE_MODE, 0)     # POLY x4
         self.cc(CC_TEMPO, 40)         # 120 BPM
         self.cc(CC_HOLD, 0)
+        self.cc(CC_LEGATO, 0)
+        self.cc(CC_PORTA, 0)
+        self.cc(CC_ENV_MODE, 0)       # ADSR
+        self.cc(CC_FX_ROUTE, 0)       # SERIES
         self.cc(CC_FLT_TYPE, 0)       # LP 12
         self.cc(CC_FLT_CUTOFF, 127)   # 18 kHz open
         self.cc(CC_FLT_RESO, 0)
         self.cc(CC_FLT_DRIVE, 0)
-        self.cc(CC_FLT_ENV, 0)
+        self.cc(CC_FLT_ENV, 64)       # bipolar center = 0% (NOT 0 = -100%!)
         self.cc(CC_FLT_KEY, 0)
         self.cc(CC_ENV_A, 10)         # short attack
         self.cc(CC_ENV_D, 70)
         self.cc(CC_ENV_S, 100)        # high sustain for stress tests
         self.cc(CC_ENV_R, 50)
         self.cc(CC_ENV_SHAPE, 64)     # linear
+        self.cc(CC_LFO_SHAPE, 0)      # Triangle
         self.cc(CC_LFO_DEST, 0)       # LFO OFF
         self.cc(CC_LFO_DEPTH, 0)
-        self.cc(CC_FX_ALGO, 1)        # Cloudy Granular
-        self.cc(CC_FX_MIX, 0)         # dry
+        self.cc(CC_FX_ALGO, 8)        # FX1 NONE (bypass)
+        self.cc(CC_FX_MIX, 0)
         self.cc(CC_FX_FREEZE, 0)
-        self.cc(CC_FX2_ALGO, 7)       # Reverb (default FX2)
+        self.cc(CC_FX2_ALGO, 8)       # FX2 NONE (bypass)
         self.cc(CC_FX2_FREEZE, 0)
-        self.cc(CC_REV_MIX, 0)        # FX2 bypassed
+        self.cc(CC_REV_MIX, 0)
         self.cc(CC_OSC_K1, 64)
         self.cc(CC_OSC_K2, 64)
         self.cc(CC_OSC_K3, 48)
-        self.cc(CC_OSC_K4, 32)
+        self.cc(CC_OSC_K4, 48)
         time.sleep(0.06)
 
-    def play_chord_sweep(self, notes, duration_s, mod_cc_list=()):
-        """Hold a chord while sweeping CCs continuously to stress both DSP cores."""
+    def play_chord_sweep(self, notes, duration_s, mod_cc_list=(), restrike_s=0.0):
+        """Hold a chord (optionally re-striking percussive/modal engines) while sweeping CCs."""
         for n in notes:
             self.note_on(n, 105)
         steps = max(1, int(duration_s * 20))
         t0 = time.time()
+        last_strike = t0
         for i in range(steps):
+            now = time.time()
+            if restrike_s > 0.0 and (now - last_strike) >= restrike_s:
+                for n in notes:
+                    self.note_off(n)
+                time.sleep(0.02)
+                for n in notes:
+                    self.note_on(n, 105)
+                last_strike = time.time()
             phase = i / max(1, steps - 1)
             tri = 1.0 - abs(2.0 * phase - 1.0)
             for idx, cc_num in enumerate(mod_cc_list):
@@ -433,6 +699,8 @@ class CrescentDriver:
         time.sleep(0.18)
 
     def query_sysex(self, head, secs=1.2, until=None):
+        for _ in self.inp.iter_pending():
+            pass
         self.out.send(self.mido.Message("sysex", data=head))
         got, t = [], time.time()
         while time.time() - t < secs:
@@ -441,7 +709,7 @@ class CrescentDriver:
                     got.append(bytes(m.data[3:]))
                     if until and until(got[-1]):
                         return got
-            time.sleep(0.01)
+            time.sleep(0.008)
         return got
 
     def read_crashes_and_stats(self):
@@ -452,173 +720,637 @@ class CrescentDriver:
         return (crashes, c_end), (stats, s_end)
 
     def read_log(self):
-        frames = self.query_sysex(fm1_remote.LG, 0.8)
-        return [b.decode("latin1").strip() for b in frames if b]
+        frames = self.query_sysex(fm1_remote.LG, 0.8, until=lambda b: b == b"end")
+        return [b.decode("latin1").strip() for b in frames if b and b != b"end"]
+
+
+def _set_fx1(drv, algo, mix=95, k=(64, 76, 88, 72), algo_param=None, freeze=0):
+    drv.cc(CC_FX_ALGO, algo)
+    drv.cc(CC_FX_MIX, mix)
+    drv.cc(CC_FX_K1, k[0])
+    drv.cc(CC_FX_K2, k[1])
+    drv.cc(CC_FX_K3, k[2])
+    drv.cc(CC_FX_K4, k[3])
+    if algo_param is not None:
+        drv.cc(CC_FX_ALGO_PARAM, algo_param)
+    drv.cc(CC_FX_FREEZE, 127 if freeze else 0)
+
+
+def _set_fx2(drv, algo, mix=85, k=(96, 56, 64, 100), algo_param=None, freeze=0):
+    drv.cc(CC_FX2_ALGO, algo)
+    drv.cc(CC_REV_MIX, mix)
+    drv.cc(CC_REV_DECAY, k[0])
+    drv.cc(CC_REV_LO, k[1])
+    drv.cc(CC_REV_HI, k[2])
+    drv.cc(CC_REV_WIDTH, k[3])
+    if algo_param is not None:
+        drv.cc(CC_FX2_ALGO_PARAM, algo_param)
+    drv.cc(CC_FX2_FREEZE, 127 if freeze else 0)
+
+
+def _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=95, k2=0, k3=64, depth=85):
+    drv.cc(CC_LFO_SHAPE, shape)
+    drv.cc(CC_LFO_DEST, dest)
+    drv.cc(CC_LFO_K1, k1)
+    drv.cc(CC_LFO_K2, k2)
+    drv.cc(CC_LFO_K3, k3)
+    drv.cc(CC_LFO_DEPTH, depth)
+
+
+def _set_drone(drv, dest=LFODEST_OSCK1, div=0, dejavu=40, bias=64, depth=85, length=16):
+    drv.cc(CC_ARP_MODE, 5)          # ARP_DRONE
+    drv.cc(CC_ARP_K3, dest)         # DRONE DEST
+    drv.cc(CC_ARP_K1, div)          # 16th note rate
+    drv.cc(CC_ARP_K2, dejavu)
+    drv.cc(CC_DRONE_BIAS, bias)
+    drv.cc(CC_ARP_K4, depth)
+    drv.cc(CC_ARP_SEL, length)
 
 
 def build_scenarios(suite):
-    """Return a list of (name, setup(drv), play(drv)) test scenarios.
+    """Return a list of (name, active_screen, setup(drv), play(drv)) test scenarios.
 
-    setup(drv) runs before WAV recording starts and drv.panic() runs after recording stops, so deliberate
-    patch-reset silence never creates false dropout detections inside the recorded audio.
+    active_screen is shown during playback so real 30 FPS LCD visualizers + SPI DMA run concurrently
+    with audio rendering (matching real-world hardware load).
     """
     chord4 = [60, 64, 67, 71]
+    chord4_low = [48, 55, 60, 64]
     scenarios = []
 
     if suite in ("all", "osc"):
-        for idx, oname in enumerate(OSC_NAMES):
-            def make_osc(i=idx):
+        for idx, oname in OSC_LIST:
+            def make_osc(i=idx, nm=oname):
                 def setup(drv):
                     drv.reset_baseline_patch()
                     drv.pc(i)
-                    time.sleep(0.08)  # let main thread complete deferred engine switch
+                    time.sleep(0.08)
+                    if i == 25:  # Ringy -> Sympath (heaviest)
+                        drv.cc(CC_SAMPLER_INST, 1)
+                        time.sleep(0.06)
+                    elif i == 27:  # Rains -> high FLOW
+                        drv.cc(CC_OSC_K4, 115)
+                    elif i in (29, 30):  # Dryads / Tryads -> hot coupled feedback
+                        drv.cc(CC_OSC_K1, 88)
+                        drv.cc(CC_OSC_K2, 92)
+                        drv.cc(CC_OSC_K3, 72)
+                        drv.cc(CC_OSC_K4, 70)
 
                 def play(drv):
-                    drv.play_chord_sweep(chord4, 1.4, (CC_OSC_K1, CC_OSC_K2, CC_OSC_K3, CC_OSC_K4))
+                    restrike = 0.55 if i in (7, 12, 13, 14, 25) else 0.0
+                    drv.play_chord_sweep(chord4, 1.6, (CC_OSC_K1, CC_OSC_K2, CC_OSC_K3, CC_OSC_K4),
+                                         restrike_s=restrike)
                 return setup, play
             s, p = make_osc()
-            scenarios.append((f"osc_{idx:02d}_{oname}", s, p))
+            scenarios.append((f"osc_{idx:02d}_{oname}", "SEL", s, p))
 
     if suite in ("all", "fx"):
-        for idx, fname in enumerate(FX_NAMES):
+        for idx, fname in FX_LIST:
             def make_fx(i=idx):
                 def setup(drv):
                     drv.reset_baseline_patch()
-                    drv.pc(6)             # Plaity Swarm (rich harmonic source)
+                    drv.pc(6)  # Plaity Swarm (rich harmonic source)
                     time.sleep(0.08)
-                    drv.cc(CC_FX_ALGO, i)
-                    drv.cc(CC_FX_MIX, 90)
-                    drv.cc(CC_FX_K1, 64)
-                    drv.cc(CC_FX_K2, 72)
-                    drv.cc(CC_FX_K3, 80)
-                    drv.cc(CC_FX_K4, 64)
-                    drv.cc(CC_REV_MIX, 50)
-                    drv.cc(CC_REV_DECAY, 85)
+                    ap = 1 if i == 11 else (4 if i == 14 else (4 if i == 0 else (1 if i == 10 else 76)))
+                    _set_fx1(drv, i, mix=95, k=(72, 78, 86, 70), algo_param=ap)
+                    _set_fx2(drv, 7, mix=50, k=(85, 50, 56, 96))  # Reverb tail
                     time.sleep(0.05)
 
                 def play(drv):
                     drv.play_chord_sweep(chord4, 2.2, (CC_FX_K1, CC_FX_K2, CC_FX_K3, CC_FX_K4))
                 return setup, play
             s, p = make_fx()
-            scenarios.append((f"fx_{idx:02d}_{fname}", s, p))
+            scenarios.append((f"fx_{idx:02d}_{fname}", "FX", s, p))
 
-    if suite in ("all", "heavy"):
-        # Worst-case stress scenarios targeting Core 1 (voices + filters + LFO) & Core 2 (Spectral/Granular + Reverb)
-        heavy_cases = [
-            ("heavy_sixop1_lp24_spectral_rev", 21, 1, 4, 100, 90),  # 4v Six-Op 1 + LP24 + Cloudy Spectral + Reverb
-            ("heavy_swarm_comb_granular_rev", 6, 5, 1, 100, 90),    # 4v Swarm + Comb + Cloudy Granular + Reverb
-            ("heavy_chord_lp24_stretch_rev", 9, 1, 2, 100, 90),     # 4v Chord + LP24 + Cloudy Stretch + Reverb
-            ("heavy_string_3vcap_beady_rev", 5, 1, 5, 100, 90),     # 3v-capped String + LP24 + Beady + Reverb
-            ("heavy_modal_3vcap_spectral_rev", 7, 1, 4, 100, 90),   # 3v-capped Modal + LP24 + Spectral + Reverb
-            ("heavy_bassdrum_3vcap_loop_rev", 12, 0, 3, 90, 80),    # 3v-capped Bass Drum + Cloudy Loop + Reverb
-            ("heavy_snare_3vcap_pingpong_rev", 13, 0, 6, 90, 80),   # 3v-capped Snare + Ping Pong + Reverb
-            ("heavy_sampler_4v_spectral_rev", 24, 1, 4, 90, 90),    # 4v Sampler + LP24 + Spectral + Reverb
-        ]
-        for cname, osc_i, flt_i, fx_i, fx_mix, rev_mix in heavy_cases:
-            def make_heavy(oi=osc_i, fi=flt_i, fxi=fx_i, fmx=fx_mix, rmx=rev_mix):
-                def setup(drv):
-                    drv.reset_baseline_patch()
-                    drv.pc(oi)
-                    time.sleep(0.08)
-                    drv.cc(CC_FLT_TYPE, fi)
-                    drv.cc(CC_FLT_CUTOFF, 88)
-                    drv.cc(CC_FLT_RESO, 70)
-                    drv.cc(CC_FLT_DRIVE, 60)
-                    drv.cc(CC_FLT_ENV, 75)
-                    drv.cc(CC_FLT_KEY, 64)
-                    # Active LFO modulating Filter Cutoff
-                    drv.cc(CC_LFO_SHAPE, 0)        # Triangle
-                    drv.cc(CC_LFO_DEST, 1)         # Cutoff
-                    drv.cc(CC_LFO_K1, 95)          # fast rate
-                    drv.cc(CC_LFO_DEPTH, 90)
-                    drv.cc(CC_FX_ALGO, fxi)
-                    drv.cc(CC_FX_MIX, fmx)
-                    drv.cc(CC_FX_K1, 64)
-                    drv.cc(CC_FX_K2, 80)
-                    drv.cc(CC_FX_K3, 96)
-                    drv.cc(CC_FX_K4, 80)
-                    drv.cc(CC_FX_ALGO_PARAM, 76)   # +12 st pitch shift
-                    drv.cc(CC_REV_MIX, rmx)
-                    drv.cc(CC_REV_DECAY, 100)
-                    drv.cc(CC_REV_WIDTH, 110)
-                    time.sleep(0.05)
-
-                def play(drv):
-                    drv.play_chord_sweep(chord4, 2.5, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1, CC_REV_DECAY))
-                return setup, play
-            s, p = make_heavy()
-            scenarios.append((cname, s, p))
-
-        def setup_raintree(drv):
+    if suite in ("all", "heavy", "mod"):
+        # 1. Exact user repro: Raintree + Plaity Modal + Ringy Sympath FX + Reverb
+        def s01(drv):
             drv.reset_baseline_patch()
-            drv.pc(21)              # Six-Op 1
+            drv.pc(7)  # Plaity Modal (3v cap)
             time.sleep(0.08)
+            drv.cc(CC_FLT_TYPE, 1)  # LP24
+            drv.cc(CC_FLT_CUTOFF, 92)
+            drv.cc(CC_FLT_RESO, 68)
+            drv.cc(CC_FLT_DRIVE, 55)
+            drv.cc(CC_FLT_ENV, 96)
+            _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=90, depth=80)
             drv.cc(CC_ARP_MODE, 3)  # Raintree
-            drv.cc(CC_ARP_SEL, 4)   # Lightning Coral (deferred regrow)
+            drv.cc(CC_ARP_SEL, 4)   # Lightning Coral
             time.sleep(0.10)
-            drv.cc(CC_ARP_K1, 115)  # Fast speed
+            drv.cc(CC_ARP_K1, 118)
             drv.cc(CC_ARP_K2, 64)
-            drv.cc(CC_ARP_K3, 100)
-            drv.cc(CC_ARP_K4, 80)
-            drv.cc(CC_FX_ALGO, 1)   # Cloudy Granular
-            drv.cc(CC_FX_MIX, 80)
-            drv.cc(CC_REV_MIX, 80)
+            drv.cc(CC_ARP_K3, 105)
+            drv.cc(CC_ARP_K4, 75)
+            _set_fx1(drv, 11, mix=95, k=(76, 80, 88, 70), algo_param=1)  # Ringy Sympath
+            _set_fx2(drv, 7, mix=85, k=(100, 52, 60, 108))               # Reverb
             time.sleep(0.05)
 
-        def play_raintree(drv):
+        def p01(drv):
             for n in chord4:
-                drv.note_on(n, 100)
+                drv.note_on(n, 105)
+            time.sleep(3.2)
+            for n in chord4:
+                drv.note_off(n)
+            time.sleep(0.20)
+        scenarios.append(("heavy_01_modal_raintree_ringy_sympath_rev", "ARP", s01, p01))
+
+        # 2. Six-Op 1 + LP24 + LFO + Drone + Cloudy Spectral + Reverb
+        def s02(drv):
+            drv.reset_baseline_patch()
+            drv.pc(21)  # Six-Op 1
+            time.sleep(0.08)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 88)
+            drv.cc(CC_FLT_RESO, 72)
+            drv.cc(CC_FLT_DRIVE, 60)
+            drv.cc(CC_FLT_ENV, 100)
+            drv.cc(CC_FLT_KEY, 64)
+            _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=95, depth=90)
+            _set_drone(drv, dest=LFODEST_OSCK1, div=0, depth=85)
+            _set_fx1(drv, 4, mix=100, k=(64, 80, 96, 80), algo_param=76)  # Cloudy Spectral +12st
+            _set_fx2(drv, 7, mix=90, k=(102, 56, 62, 112))
+            time.sleep(0.05)
+        scenarios.append(("heavy_02_sixop1_lp24_lfo_drone_spectral_rev", "SEL", s02,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1, CC_REV_DECAY))))
+
+        # 3. Swarm (4v) + Comb (-reso) + Vactrol Gate + LFO + Drone + Cloudy Granular + Reverb
+        def s03(drv):
+            drv.reset_baseline_patch()
+            drv.pc(6)  # Swarm
+            time.sleep(0.08)
+            drv.cc(CC_ENV_MODE, 1)   # GATE (vactrol)
+            drv.cc(CC_ENV_A, 12)     # rise
+            drv.cc(CC_ENV_D, 85)     # fall
+            drv.cc(CC_ENV_S, 60)     # hold
+            drv.cc(CC_ENV_R, 100)    # ring
+            drv.cc(CC_FLT_TYPE, 5)   # COMB
+            drv.cc(CC_FLT_CUTOFF, 80)
+            drv.cc(CC_FLT_RESO, 12)  # strong negative comb reso
+            drv.cc(CC_FLT_DRIVE, 65)
+            drv.cc(CC_FLT_ENV, 105)
+            _set_lfo(drv, shape=3, dest=LFODEST_CUTOFF, k1=0, k2=40, depth=85)  # Warbly LFO
+            _set_drone(drv, dest=LFODEST_FLT_RESO, div=0, depth=75)
+            _set_fx1(drv, 1, mix=100, k=(64, 84, 96, 82), algo_param=76)  # Cloudy Granular
+            _set_fx2(drv, 7, mix=90, k=(100, 52, 60, 110))
+            time.sleep(0.05)
+        scenarios.append(("heavy_03_swarm_comb_gate_granular_rev", "EDIT", s03,
+                          lambda d: d.play_chord_sweep(chord4, 2.6, (CC_OSC_K2, CC_FLT_CUTOFF, CC_FX_K1, CC_FX_K3),
+                                                       restrike_s=0.65)))
+
+        # 4. Chord (4v) + LP24 + Cloudy Stretch + SAP (BURL)
+        def s04(drv):
+            drv.reset_baseline_patch()
+            drv.pc(9)  # Chord
+            time.sleep(0.08)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 90)
+            drv.cc(CC_FLT_RESO, 65)
+            drv.cc(CC_FLT_DRIVE, 50)
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK2, k1=88, depth=85)
+            _set_fx1(drv, 2, mix=100, k=(64, 82, 92, 78), algo_param=76)  # Cloudy Stretch
+            _set_fx2(drv, 14, mix=90, k=(84, 92, 86, 78), algo_param=4)   # SAP BURL
+            time.sleep(0.05)
+        scenarios.append(("heavy_04_chord_lp24_stretch_sap_burl", "FX", s04,
+                          lambda d: d.play_chord_sweep(chord4, 2.6, (CC_OSC_K1, CC_FX_K1, CC_REV_DECAY, CC_REV_WIDTH))))
+
+        # 5. String (3v) + LP24 + Beady + Tape Delay
+        def s05(drv):
+            drv.reset_baseline_patch()
+            drv.pc(5)  # Plaity String
+            time.sleep(0.08)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 94)
+            drv.cc(CC_FLT_RESO, 60)
+            drv.cc(CC_FLT_DRIVE, 50)
+            _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=85, depth=80)
+            _set_fx1(drv, 5, mix=95, k=(56, 78, 92, 82), algo_param=76)  # Beady
+            _set_fx2(drv, 9, mix=85, k=(64, 95, 88, 72), algo_param=90)  # Tape Delay
+            time.sleep(0.05)
+        scenarios.append(("heavy_05_string_3v_beady_tapedelay", "HOME", s05,
+                          lambda d: d.play_chord_sweep(chord4, 2.6, (CC_OSC_K1, CC_FX_K2, CC_REV_DECAY), restrike_s=0.6)))
+
+        # 6. Sampler (4v) + LP24 + Cloudy Spectral + Reverb
+        def s06(drv):
+            drv.reset_baseline_patch()
+            drv.pc(24)  # Sampler
+            time.sleep(0.08)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 90)
+            drv.cc(CC_FLT_RESO, 65)
+            drv.cc(CC_FLT_DRIVE, 55)
+            _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=92, depth=85)
+            _set_fx1(drv, 4, mix=95, k=(64, 82, 96, 80), algo_param=76)  # Cloudy Spectral
+            _set_fx2(drv, 7, mix=90, k=(100, 54, 62, 110))
+            time.sleep(0.05)
+        scenarios.append(("heavy_06_sampler_4v_spectral_rev", "SEL", s06,
+                          lambda d: d.play_chord_sweep(chord4, 2.6, (CC_FLT_CUTOFF, CC_FX_K1, CC_FX_K2))))
+
+        # 7. Ringy Sympath OSC (3v) + LP24 + Cloudy Spectral + Reverb
+        def s07(drv):
+            drv.reset_baseline_patch()
+            drv.pc(25)  # OSC_RINGS
+            time.sleep(0.08)
+            drv.cc(CC_SAMPLER_INST, 1)  # SYMPATH
+            time.sleep(0.06)
+            drv.cc(CC_OSC_K1, 74)
+            drv.cc(CC_OSC_K2, 82)
+            drv.cc(CC_OSC_K3, 24)  # low damp = long ring
+            drv.cc(CC_OSC_K4, 64)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 96)
+            drv.cc(CC_FLT_RESO, 60)
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK1, k1=84, depth=75)
+            _set_fx1(drv, 4, mix=95, k=(64, 80, 94, 78), algo_param=76)  # Cloudy Spectral
+            _set_fx2(drv, 7, mix=88, k=(100, 52, 60, 110))
+            time.sleep(0.05)
+        scenarios.append(("heavy_07_ringy_sympath_osc_spectral_rev", "SEL", s07,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_OSC_K2, CC_FX_K1), restrike_s=0.65)))
+
+        # 8. Ringy String OSC (3v) + Ringy Sympath FX + Reverb + Drone
+        def s08(drv):
+            drv.reset_baseline_patch()
+            drv.pc(25)
+            time.sleep(0.08)
+            drv.cc(CC_SAMPLER_INST, 2)  # STRING
+            time.sleep(0.06)
+            drv.cc(CC_OSC_K1, 70)
+            drv.cc(CC_OSC_K2, 80)
+            drv.cc(CC_OSC_K3, 25)
+            _set_drone(drv, dest=LFODEST_FXK1, div=0, depth=80)
+            _set_fx1(drv, 11, mix=95, k=(76, 82, 88, 72), algo_param=1)  # FX_RINGS SYMPATH
+            _set_fx2(drv, 7, mix=85, k=(98, 52, 60, 108))
+            time.sleep(0.05)
+        scenarios.append(("heavy_08_ringy_string_osc_ringy_fx_rev", "FX", s08,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K2, CC_FX_K2, CC_FX_K3), restrike_s=0.6)))
+
+        # 9. Rains (FLOW 100%, 4v chord) + SEL 3D viz + SAP (BURL) + Reverb
+        def s09(drv):
+            drv.reset_baseline_patch()
+            drv.pc(27)  # OSC_RAINS
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 88)   # TONE bright
+            drv.cc(CC_OSC_K2, 84)   # PITCH spread
+            drv.cc(CC_OSC_K3, 90)   # SCATR
+            drv.cc(CC_OSC_K4, 127)  # FLOW 100% (max drop rate!)
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK1, k1=80, depth=75)
+            _set_fx1(drv, 14, mix=90, k=(82, 92, 84, 76), algo_param=4)  # SAP BURL
+            _set_fx2(drv, 7, mix=85, k=(96, 52, 60, 106))
+            time.sleep(0.05)
+        scenarios.append(("heavy_09_rains_maxflow_sap_burl_rev", "SEL", s09,
+                          lambda d: d.play_chord_sweep(chord4, 3.0, (CC_OSC_K1, CC_OSC_K2, CC_FX_K1))))
+
+        # 10. Rains (FLOW 100%) + Raintree (fast) + FX Dryads + Reverb
+        def s10(drv):
+            drv.reset_baseline_patch()
+            drv.pc(27)  # OSC_RAINS
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 78)
+            drv.cc(CC_OSC_K2, 76)
+            drv.cc(CC_OSC_K3, 85)
+            drv.cc(CC_OSC_K4, 124)  # FLOW ~98%
+            drv.cc(CC_ARP_MODE, 3)  # Raintree
+            drv.cc(CC_ARP_SEL, 4)
+            time.sleep(0.10)
+            drv.cc(CC_ARP_K1, 118)
+            drv.cc(CC_ARP_K3, 100)
+            _set_fx1(drv, 12, mix=88, k=(82, 88, 72, 70), algo_param=64)  # FX_DRYAD
+            _set_fx2(drv, 7, mix=85, k=(96, 52, 60, 106))
+            time.sleep(0.05)
+
+        def p10(drv):
+            for n in chord4:
+                drv.note_on(n, 105)
+            time.sleep(3.2)
+            for n in chord4:
+                drv.note_off(n)
+            time.sleep(0.20)
+        scenarios.append(("heavy_10_rains_maxflow_raintree_dryads_rev", "SEL", s10, p10))
+
+        # 11. Riftia (4v) + LFO + Drone + Cloudy Spectral + Reverb
+        def s11(drv):
+            drv.reset_baseline_patch()
+            drv.pc(26)  # OSC_RIFTIA
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 72)
+            drv.cc(CC_OSC_K2, 88)
+            drv.cc(CC_OSC_K3, 76)
+            drv.cc(CC_OSC_K4, 96)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 92)
+            drv.cc(CC_FLT_RESO, 68)
+            drv.cc(CC_FLT_DRIVE, 60)
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK3, k1=90, depth=80)
+            _set_drone(drv, dest=LFODEST_CUTOFF, div=0, depth=75)
+            _set_fx1(drv, 4, mix=95, k=(64, 80, 96, 80), algo_param=76)  # Cloudy Spectral
+            _set_fx2(drv, 7, mix=88, k=(100, 54, 62, 110))
+            time.sleep(0.05)
+        scenarios.append(("heavy_11_riftia_4v_lfo_drone_spectral_rev", "SEL", s11,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_OSC_K2, CC_OSC_K4, CC_FLT_CUTOFF))))
+
+        # 12. Riftia (4v) + Parallel FX (Ringy Sympath + SAP SLICE)
+        def s12(drv):
+            drv.reset_baseline_patch()
+            drv.pc(26)
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 68)
+            drv.cc(CC_OSC_K2, 92)
+            drv.cc(CC_OSC_K4, 88)
+            drv.cc(CC_FX_ROUTE, 1)  # PARALLEL
+            _set_fx1(drv, 11, mix=95, k=(76, 82, 88, 72), algo_param=1)  # Ringy Sympath
+            _set_fx2(drv, 14, mix=95, k=(86, 94, 82, 74), algo_param=3)  # SAP SLICE
+            time.sleep(0.05)
+        scenarios.append(("heavy_12_riftia_4v_parallel_ringy_sap_slice", "FX", s12,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K2, CC_FX_K1, CC_REV_DECAY))))
+
+        # 13. Dryads OSC (3v, hot coupled feedback) + SEL 3D viz + Dryads FX + Reverb
+        def s13(drv):
+            drv.reset_baseline_patch()
+            drv.pc(29)  # OSC_DRYAD
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 96)   # COUPLE high
+            drv.cc(CC_OSC_K2, 102)  # DRIVE high
+            drv.cc(CC_OSC_K3, 74)   # RATIO
+            drv.cc(CC_OSC_K4, 72)   # FILTER
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK1, k1=86, depth=60)
+            _set_fx1(drv, 12, mix=90, k=(86, 94, 74, 72), algo_param=80)  # FX_DRYAD
+            _set_fx2(drv, 7, mix=85, k=(98, 52, 60, 108))
+            time.sleep(0.05)
+        scenarios.append(("heavy_13_dryads_osc_dryads_fx_rev", "SEL", s13,
+                          lambda d: d.play_chord_sweep(chord4_low, 3.0, (CC_OSC_K1, CC_OSC_K2, CC_FX_K1, CC_FX_K2))))
+
+        # 14. Tryads OSC (3v, hot 3-resonator coupling) + SEL 3D viz + Tryads FX + Reverb
+        def s14(drv):
+            drv.reset_baseline_patch()
+            drv.pc(30)  # OSC_TRYAD
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 96)   # COUPLE
+            drv.cc(CC_OSC_K2, 102)  # DRIVE
+            drv.cc(CC_OSC_K3, 76)   # RATIO
+            drv.cc(CC_OSC_K4, 72)   # FILTER
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK2, k1=88, depth=65)
+            _set_fx1(drv, 13, mix=90, k=(86, 94, 76, 72), algo_param=96)  # FX_TRYAD
+            _set_fx2(drv, 7, mix=85, k=(98, 52, 60, 108))
+            time.sleep(0.05)
+        scenarios.append(("heavy_14_tryads_osc_tryads_fx_rev", "SEL", s14,
+                          lambda d: d.play_chord_sweep(chord4_low, 3.0, (CC_OSC_K1, CC_OSC_K2, CC_FX_K1, CC_FX_K2))))
+
+        # 15. Tryads OSC (3v) + LFO + Drone + Cloudy Spectral + Reverb
+        def s15(drv):
+            drv.reset_baseline_patch()
+            drv.pc(30)
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 92)
+            drv.cc(CC_OSC_K2, 96)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 92)
+            drv.cc(CC_FLT_RESO, 68)
+            drv.cc(CC_FLT_DRIVE, 55)
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK1, k1=90, depth=70)
+            _set_drone(drv, dest=LFODEST_CUTOFF, div=0, depth=75)
+            _set_fx1(drv, 4, mix=95, k=(64, 80, 96, 80), algo_param=76)  # Cloudy Spectral
+            _set_fx2(drv, 7, mix=88, k=(100, 52, 60, 110))
+            time.sleep(0.05)
+        scenarios.append(("heavy_15_tryads_osc_lfo_drone_spectral_rev", "SEL", s15,
+                          lambda d: d.play_chord_sweep(chord4_low, 2.8, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1))))
+
+        # 16. Coster's Dream (4 poly colonies growing fast, dual XY mod!) + SEQ CA viz + Six-Op 1 + Spectral + Reverb
+        def s16(drv):
+            drv.reset_baseline_patch()
+            drv.pc(21)  # Six-Op 1
+            time.sleep(0.08)
+            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTER
+            drv.cc(CC_ARP_K1, 118)      # RATE fast
+            drv.cc(CC_ARP_K2, 118)      # GROW high (active dendritic expansion!)
+            drv.cc(CC_ARP_K3, LFODEST_OSCK1)  # X TGT
+            drv.cc(CC_ARP_SEL, LFODEST_CUTOFF)  # Y TGT
+            drv.cc(CC_ARP_K4, 100)      # DEPTH
+            drv.cc(CC_DRONE_BIAS, 24)   # SLEW quick
+            _set_lfo(drv, shape=0, dest=LFODEST_OSCK2, k1=90, depth=80)
+            _set_fx1(drv, 4, mix=95, k=(64, 80, 96, 80), algo_param=76)  # Cloudy Spectral
+            _set_fx2(drv, 7, mix=88, k=(100, 52, 60, 110))
+            time.sleep(0.06)
+
+        def p16(drv):
+            for n in chord4:
+                drv.note_on(n, 105)
+                time.sleep(0.12)
             time.sleep(3.0)
-        scenarios.append(("heavy_raintree_sixop_granular_rev", setup_raintree, play_raintree))
+            for n in chord4:
+                drv.note_off(n)
+            time.sleep(0.18)
+        scenarios.append(("heavy_16_coster_4poly_sixop1_spectral_rev", "SEQ", s16, p16))
 
-        dual_fx_cases = [
-            ("heavy_dual_fx_granular_pingpong", 21, 1, 1, 90, 6, 85),  # 4v Six-Op 1 + Cloudy Granular -> Ping Pong
-            ("heavy_dual_fx_distort_spectral", 6, 5, 0, 95, 4, 95),    # 4v Swarm + Comb + Distort -> Cloudy Spectral
-        ]
-        for cname, osc_i, flt_i, fx1_i, fx1_mix, fx2_i, fx2_mix in dual_fx_cases:
-            def make_dual(oi=osc_i, fi=flt_i, f1=fx1_i, m1=fx1_mix, f2=fx2_i, m2=fx2_mix):
-                def setup(drv):
-                    drv.reset_baseline_patch()
-                    drv.pc(oi)
-                    time.sleep(0.08)
-                    drv.cc(CC_FLT_TYPE, fi)
-                    drv.cc(CC_FLT_CUTOFF, 92)
-                    drv.cc(CC_FLT_RESO, 65)
-                    drv.cc(CC_FLT_DRIVE, 55)
-                    drv.cc(CC_FX_ALGO, f1)
-                    drv.cc(CC_FX_MIX, m1)
-                    drv.cc(CC_FX_K1, 64)
-                    drv.cc(CC_FX_K2, 76)
-                    drv.cc(CC_FX_K3, 92)
-                    drv.cc(CC_FX_K4, 72)
-                    drv.cc(CC_FX2_ALGO, f2)
-                    drv.cc(CC_REV_MIX, m2)
-                    drv.cc(CC_REV_DECAY, 70)
-                    drv.cc(CC_REV_LO, 80)
-                    drv.cc(CC_REV_HI, 84)
-                    drv.cc(CC_REV_WIDTH, 96)
-                    drv.cc(CC_FX2_ALGO_PARAM, 76 if f2 != 0 else 2)
-                    time.sleep(0.05)
+        # 17. Coster's Dream (4 poly colonies!) + Tryads OSC + SAP (BURL) + Reverb
+        def s17(drv):
+            drv.reset_baseline_patch()
+            drv.pc(30)  # Tryads
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 90)
+            drv.cc(CC_OSC_K2, 95)
+            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTER
+            drv.cc(CC_ARP_K1, 116)
+            drv.cc(CC_ARP_K2, 115)
+            drv.cc(CC_ARP_K3, LFODEST_OSCK1)
+            drv.cc(CC_ARP_SEL, LFODEST_OSCK2)
+            drv.cc(CC_ARP_K4, 95)
+            drv.cc(CC_DRONE_BIAS, 20)
+            _set_fx1(drv, 14, mix=92, k=(86, 94, 86, 78), algo_param=4)  # SAP BURL
+            _set_fx2(drv, 7, mix=88, k=(98, 52, 60, 108))
+            time.sleep(0.06)
+        scenarios.append(("heavy_17_coster_4poly_tryads_sap_burl_rev", "SEQ", s17, p16))
 
-                def play(drv):
-                    drv.play_chord_sweep(chord4, 2.5, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1, CC_REV_DECAY))
-                return setup, play
-            s, p = make_dual()
-            scenarios.append((cname, s, p))
+        # 18. Coster's Dream (4 poly colonies!) + Rains (FLOW 95%) + Ringy Sympath FX + Reverb
+        def s18(drv):
+            drv.reset_baseline_patch()
+            drv.pc(27)  # Rains
+            time.sleep(0.08)
+            drv.cc(CC_OSC_K1, 82)
+            drv.cc(CC_OSC_K2, 78)
+            drv.cc(CC_OSC_K3, 85)
+            drv.cc(CC_OSC_K4, 120)      # FLOW ~95%
+            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTER
+            drv.cc(CC_ARP_K1, 114)
+            drv.cc(CC_ARP_K2, 116)
+            drv.cc(CC_ARP_K3, LFODEST_OSCK1)
+            drv.cc(CC_ARP_SEL, LFODEST_FXK1)
+            drv.cc(CC_ARP_K4, 96)
+            _set_fx1(drv, 11, mix=92, k=(76, 82, 88, 72), algo_param=1)  # Ringy Sympath
+            _set_fx2(drv, 7, mix=88, k=(98, 52, 60, 108))
+            time.sleep(0.06)
+        scenarios.append(("heavy_18_coster_4poly_rains_ringy_sympath_rev", "SEQ", s18, p16))
+
+        # 19. Marbly (64 steps, fast) + Warbly LFO + Swarm + Cloudy Spectral + Reverb
+        def s19(drv):
+            drv.reset_baseline_patch()
+            drv.pc(6)  # Swarm
+            time.sleep(0.08)
+            drv.cc(CC_TEMPO, 70)        # 180 BPM
+            drv.cc(CC_ARP_MODE, 4)      # Marbly
+            drv.cc(CC_ARP_K1, 115)      # high gate density
+            drv.cc(CC_ARP_K2, 48)
+            drv.cc(CC_ARP_K3, 64)
+            drv.cc(CC_ARP_K4, 100)
+            drv.cc(CC_ARP_SEL, 64)      # 64 steps
+            _set_lfo(drv, shape=3, dest=LFODEST_CUTOFF, k1=0, k2=40, depth=85)
+            _set_fx1(drv, 4, mix=95, k=(64, 82, 96, 80), algo_param=76)
+            _set_fx2(drv, 7, mix=88, k=(100, 52, 60, 110))
+            time.sleep(0.05)
+        scenarios.append(("heavy_19_marbly64_lfo_swarm_spectral_rev", "ARP", s19, p01))
+
+        # 20. Turing (64 steps, fast, accent+legato) + Riftia + FX Tryads + Tape Delay
+        def s20(drv):
+            drv.reset_baseline_patch()
+            drv.pc(26)  # Riftia
+            time.sleep(0.08)
+            drv.cc(CC_TEMPO, 75)        # 190 BPM
+            drv.cc(CC_ARP_MODE, 2)      # Turing
+            drv.cc(CC_ARP_K1, 64)       # active bit flips
+            drv.cc(CC_ARP_K2, 96)       # accent
+            drv.cc(CC_ARP_K3, 80)       # legato
+            drv.cc(CC_ARP_K4, 4)        # 4 octaves
+            drv.cc(CC_ARP_SEL, 64)      # 64 steps
+            _set_fx1(drv, 13, mix=90, k=(84, 92, 76, 72), algo_param=64)  # FX_TRYAD
+            _set_fx2(drv, 9, mix=85, k=(62, 95, 88, 72), algo_param=85)   # Tape Delay
+            time.sleep(0.05)
+        scenarios.append(("heavy_20_turing64_riftia_tryads_fx_tapedelay", "ARP", s20, p01))
+
+        # 21. Dual modulators (Drone + LFO) + Plaity Modal + SAP (CONE) + Reverb
+        def s21(drv):
+            drv.reset_baseline_patch()
+            drv.pc(7)  # Modal
+            time.sleep(0.08)
+            drv.cc(CC_FLT_TYPE, 1)
+            drv.cc(CC_FLT_CUTOFF, 90)
+            drv.cc(CC_FLT_RESO, 68)
+            drv.cc(CC_FLT_DRIVE, 55)
+            _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=105, depth=90)
+            _set_drone(drv, dest=LFODEST_OSCK2, div=0, depth=90, length=64)
+            _set_fx1(drv, 14, mix=95, k=(88, 94, 86, 76), algo_param=2)  # SAP CONE
+            _set_fx2(drv, 7, mix=88, k=(100, 52, 60, 110))
+            time.sleep(0.05)
+        scenarios.append(("heavy_21_drone_lfo_modal_sap_cone_rev", "LFO", s21,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_FX_K1, CC_FX_K2), restrike_s=0.6)))
+
+        # 22. Dual heavy FX (Parallel): Tryads (CYCLE) + Cloudy Spectral (FREEZE)
+        def s22(drv):
+            drv.reset_baseline_patch()
+            drv.pc(6)  # Swarm 4v
+            time.sleep(0.08)
+            drv.cc(CC_FX_ROUTE, 1)  # PARALLEL
+            _set_fx1(drv, 13, mix=95, k=(90, 96, 78, 72), algo_param=88, freeze=1)  # FX_TRYAD CYCLE
+            _set_fx2(drv, 4, mix=95, k=(64, 82, 96, 80), algo_param=76, freeze=0)   # Cloudy Spectral
+            time.sleep(0.05)
+        scenarios.append(("heavy_22_dualfx_parallel_tryads_spectral", "FX", s22,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_FX_K1, CC_REV_DECAY))))
+
+        # 23. Dual heavy FX (Series): Ringy Modal + Cloudy Granular (+12st)
+        def s23(drv):
+            drv.reset_baseline_patch()
+            drv.pc(22)  # Six-Op 2
+            time.sleep(0.08)
+            _set_fx1(drv, 11, mix=92, k=(76, 84, 88, 74), algo_param=0)  # FX_RINGS MODAL
+            _set_fx2(drv, 1, mix=95, k=(64, 84, 96, 82), algo_param=76)  # Cloudy Granular +12st
+            time.sleep(0.05)
+        scenarios.append(("heavy_23_dualfx_sixop2_ringy_granular", "HOME", s23,
+                          lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_FX_K1, CC_REV_DECAY))))
+
+        # 24. Dual heavy FX: Additive (4v) + Comb + Vactrol Gate + SAP (WOUND) + Distort (SHRED)
+        def s24(drv):
+            drv.reset_baseline_patch()
+            drv.pc(8)  # Additive 4v
+            time.sleep(0.08)
+            drv.cc(CC_ENV_MODE, 1)
+            drv.cc(CC_ENV_R, 96)
+            drv.cc(CC_FLT_TYPE, 5)  # Comb
+            drv.cc(CC_FLT_CUTOFF, 84)
+            drv.cc(CC_FLT_RESO, 110)
+            drv.cc(CC_FLT_DRIVE, 75)
+            _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=100, depth=85)
+            _set_fx1(drv, 14, mix=95, k=(86, 94, 88, 78), algo_param=1)  # SAP WOUND
+            _set_fx2(drv, 0, mix=90, k=(100, 72, 64, 74), algo_param=4)  # DISTORT SHRED
+            time.sleep(0.05)
+        scenarios.append(("heavy_24_dualfx_additive_comb_gate_sap_shred", "FX", s24,
+                          lambda d: d.play_chord_sweep(chord4, 2.6, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1), restrike_s=0.6)))
 
     return scenarios
 
 
+def write_summary_and_bundle(out_dir, report_data, zip_all=False):
+    """Write human-readable summary.txt and create a shareable stress_bundle.zip."""
+    scenarios = report_data.get("scenarios", {})
+    lines = [
+        f"Crescent FM-1 Hardware Performance & Audio Stress Report",
+        f"Build:       {report_data.get('build') or 'unknown'}",
+        f"Suite:       {report_data.get('suite')}",
+        f"MIDI port:   {report_data.get('port')}",
+        f"USB audio:   {report_data.get('audio_device') or 'disabled'}",
+        f"New crashes: {report_data.get('new_crashes', 0)}",
+    ]
+    if report_data.get("latest_debug_stat"):
+        lines.append(f"Debug stat:  {report_data['latest_debug_stat']}")
+    lines.append("")
+    lines.append(f"{'SCENARIO':46s} {'CPU%':>5s} {'T5LT':>4s} {'GAPus':>6s} {'RMS':>6s} {'PEAK':>6s} {'DROP':>4s} {'CLK':>4s} {'CRK':>4s}  WARNINGS")
+    lines.append("-" * 114)
+
+    def sort_key(kv):
+        _, d = kv
+        aud = d.get("audio") or {}
+        cpu = d.get("peak_cpu_pct") if d.get("peak_cpu_pct") is not None else -1
+        bad = (1 if (aud.get("warnings") or cpu >= 90 or d.get("t5_late", 0) > 0) else 0)
+        return (-bad, -cpu, -aud.get("dropouts", 0), -aud.get("clicks", 0), -aud.get("crackles", 0), kv[0])
+
+    flagged_wavs = []
+    all_wavs = []
+    for name, d in sorted(scenarios.items(), key=sort_key):
+        aud = d.get("audio") or {}
+        cpu = d.get("peak_cpu_pct")
+        cpu_s = f"{cpu:4d}%" if cpu is not None else "   --"
+        t5l = d.get("t5_late", 0)
+        gap = d.get("t5_gap_max_us", 0)
+        rms = f"{aud['rms_db']:5.1f}" if "rms_db" in aud else "   --"
+        pk = f"{aud['peak_db']:5.1f}" if "peak_db" in aud else "   --"
+        dr = aud.get("dropouts", 0)
+        ck = aud.get("clicks", 0)
+        cr = aud.get("crackles", 0)
+        warns = list(aud.get("warnings") or [])
+        if cpu is not None and cpu >= 95:
+            warns.insert(0, f"HIGH-CPU({cpu}%)")
+        elif cpu is not None and cpu >= 85:
+            warns.insert(0, f"cpu({cpu}%)")
+        if t5l > 0:
+            warns.append(f"t5_late({t5l})")
+        lines.append(f"{name:46s} {cpu_s:>5s} {t5l:4d} {gap:6d} {rms:>6s} {pk:>6s} {dr:4d} {ck:4d} {cr:4d}  {', '.join(warns) or 'OK'}")
+        wp = os.path.join(out_dir, f"{name}.wav")
+        if os.path.isfile(wp):
+            all_wavs.append((name, wp))
+            if warns or (cpu is not None and cpu >= 85):
+                flagged_wavs.append((name, wp))
+
+    summary_path = os.path.join(out_dir, "summary.txt")
+    with open(summary_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+    bundle_path = os.path.join(out_dir, "stress_bundle.zip")
+    wavs_to_zip = all_wavs if zip_all else flagged_wavs
+    with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.write(os.path.join(out_dir, "report.json"), "report.json")
+        zf.write(summary_path, "summary.txt")
+        for nm, wp in wavs_to_zip:
+            zf.write(wp, f"wavs/{nm}.wav")
+    return summary_path, bundle_path, len(wavs_to_zip), len(all_wavs)
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Automated Crescent FM-1 MIDI stress test & audio regression runner.")
+    ap = argparse.ArgumentParser(description="Automated Crescent FM-1 hardware performance & USB audio stress runner.")
     ap.add_argument("--port", help="FM-1 MIDI port substring (auto-detected if omitted)")
     ap.add_argument("--channel", type=int, default=1, help="MIDI channel 1..16 (default 1)")
-    ap.add_argument("--suite", choices=["heavy", "osc", "fx", "all"], default="heavy",
+    ap.add_argument("--suite", choices=["heavy", "osc", "fx", "mod", "all"], default="heavy",
                     help="Test suite to run (default: heavy)")
-    ap.add_argument("--out-dir", help="Directory to record per-scenario WAVs and JSON report")
-    ap.add_argument("--audio-device", help="Audio input device name/index for recording (requires --out-dir)")
+    ap.add_argument("--out-dir", help="Directory to save per-scenario WAVs, report.json, summary.txt, and stress_bundle.zip")
+    ap.add_argument("--audio-device", help="Audio input device name/index (auto-detects CRESCENT/FM-1 USB audio by default)")
+    ap.add_argument("--no-audio", action="store_true", help="Skip USB audio recording (MIDI + CPU/crash telemetry only)")
+    ap.add_argument("--zip-all", action="store_true", help="Include ALL scenario WAVs in stress_bundle.zip (default: flagged/high-CPU WAVs only)")
     ap.add_argument("--baseline-dir", help="Previous run directory containing report.json to compare against")
-    ap.add_argument("--analyze-only", metavar="DIR", help="Skip hardware run; analyze existing WAVs in DIR")
+    ap.add_argument("--analyze-only", metavar="DIR", help="Skip hardware run; re-analyze existing WAVs in DIR")
     args = ap.parse_args()
 
     if args.analyze_only:
@@ -629,11 +1361,12 @@ def main():
                 m = analyze_wav(os.path.join(args.analyze_only, fn))
                 report[name] = m
                 warn = f"  WARN: {', '.join(m['warnings'])}" if m.get("warnings") else ""
-                print(f"{name:38s} RMS {m.get('rms_db', 0):6.1f} dB  Peak {m.get('peak_db', 0):6.1f} dB  "
-                      f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)}{warn}")
+                print(f"{name:44s} RMS {m.get('rms_db', 0):6.1f} dB  Peak {m.get('peak_db', 0):6.1f} dB  "
+                      f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)} crk={m.get('crackles', 0)}{warn}")
         if args.baseline_dir:
             base = json.load(open(os.path.join(args.baseline_dir, "report.json")))
-            diffs = compare_reports(report, base.get("audio", base))
+            base_map = base.get("scenarios", base.get("audio", base))
+            diffs = compare_reports(report, base_map)
             print("\nBaseline comparison:" if diffs else "\nBaseline comparison: no regressions detected.")
             for name, msg in diffs:
                 print(f"  DIFF {name}: {msg}")
@@ -641,72 +1374,111 @@ def main():
 
     if args.audio_device and not args.out_dir:
         ap.error("--audio-device needs --out-dir")
+
     recorder = None
-    if args.out_dir:
+    audio_desc = None
+    if args.out_dir and not args.no_audio:
         recorder = AudioRecorder(args.audio_device)
-        desc = recorder.resolve()  # validate before any MIDI is sent
-        if desc:
-            print(f"Recording from audio input {desc}")
-        else:
-            recorder = None
-            print("No FM-1 audio input found: MIDI stress + crash check only. "
-                  "Pass --audio-device to record from a line-in interface.")
+        audio_desc = recorder.resolve(required=True)
+        print(f"Recording USB audio from {audio_desc}")
+    if args.out_dir:
         os.makedirs(args.out_dir, exist_ok=True)
 
     drv = CrescentDriver(args.port, channel=max(0, min(15, args.channel - 1)))
     print(f"Connected to FM-1 MIDI: {drv.name} (ch {drv.ch + 1})")
 
-    (crashes_before, _), _ = drv.read_crashes_and_stats()
+    if drv.init_perf_monitor():
+        print(f"Firmware build: {drv.build_hex} (per-scenario peak Audio CPU % telemetry active)")
+    else:
+        t = drv.read_perf_telemetry()
+        if t.get("build"):
+            print(f"Firmware build: {t['build']} (note: GLO->PERF auto-reset unavailable; reading cumulative peak CPU)")
+
+    (crashes_before, _), (stats_before, _) = drv.read_crashes_and_stats()
     drv.read_log()  # clear pre-run gap/late/lock high-water marks
     scenarios = build_scenarios(args.suite)
-    print(f"Running {len(scenarios)} scenario(s) in suite '{args.suite}'...")
+    print(f"Running {len(scenarios)} scenario(s) in suite '{args.suite}'...\n")
 
+    scen_report = {}
     audio_report = {}
-    import contextlib
     with (recorder if recorder is not None else contextlib.nullcontext()):
-        for idx, (name, setup_fn, play_fn) in enumerate(scenarios, 1):
-            print(f"[{idx:02d}/{len(scenarios):02d}] {name} ...", end="", flush=True)
+        for idx, (name, active_scr, setup_fn, play_fn) in enumerate(scenarios, 1):
+            print(f"[{idx:02d}/{len(scenarios):02d}] {name:46s} ", end="", flush=True)
             setup_fn(drv)
+            drv.reset_peak_cpu(active_scr)
+            drv.read_log()  # zero per-scenario TIMER5 gap/late/lock high-water marks
             if recorder:
                 wav_path = os.path.join(args.out_dir, f"{name}.wav")
                 recorder.record_during(wav_path, lambda: play_fn(drv))
+                perf = drv.read_perf_telemetry()
+                lg_timing = parse_lg_timing(drv.read_log())
                 drv.panic()
                 m = analyze_wav(wav_path)
                 audio_report[name] = m
-                warn = f"  WARN: {', '.join(m['warnings'])}" if m.get("warnings") else " OK"
-                print(f" RMS {m.get('rms_db', 0):5.1f} dB  dc={m.get('dc_offset', 0):+.3f} "
-                      f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)}{warn}")
+                entry = {"screen": active_scr, **perf, **lg_timing, "audio": m}
+                scen_report[name] = entry
+                cpu = perf.get("peak_cpu_pct")
+                cpu_s = f"CPU={cpu:3d}%" if cpu is not None else "CPU= --"
+                warns = list(m.get("warnings") or [])
+                if cpu is not None and cpu >= 95:
+                    warns.insert(0, f"HIGH-CPU({cpu}%)")
+                if lg_timing.get("t5_late", 0) > 0:
+                    warns.append(f"t5_late({lg_timing['t5_late']})")
+                tag = f"WARN: {', '.join(warns)}" if warns else "OK"
+                print(f"{cpu_s} RMS={m.get('rms_db', 0):5.1f}dB pk={m.get('peak_db', 0):5.1f}dB "
+                      f"drop={m.get('dropouts', 0)} clk={m.get('clicks', 0)} crk={m.get('crackles', 0)}  {tag}")
             else:
                 play_fn(drv)
+                perf = drv.read_perf_telemetry()
+                lg_timing = parse_lg_timing(drv.read_log())
                 drv.panic()
-                print(" done")
+                entry = {"screen": active_scr, **perf, **lg_timing}
+                scen_report[name] = entry
+                cpu = perf.get("peak_cpu_pct")
+                cpu_s = f"CPU={cpu:3d}%" if cpu is not None else "CPU= --"
+                print(f"{cpu_s} t5_late={lg_timing.get('t5_late', 0)} gap={lg_timing.get('t5_gap_max_us', 0)}us")
 
         drv.reset_baseline_patch()
-    log_lines = drv.read_log()
+        drv.tap_btn("GLO")
+
     (crashes_after, c_end), (stats_after, s_end) = drv.read_crashes_and_stats()
     new_crashes = len(crashes_after) - len(crashes_before)
+    latest_stat_str = fm1_remote.format_stats(stats_after[-1]) if stats_after else None
+
     print(f"\nCrash check: {len(crashes_after)} total in flash ({new_crashes} new during run; end={c_end}).")
-    timing_lines = [ln for ln in log_lines if ln.startswith(("gap ", "lock "))]
-    for ln in timing_lines:
-        print(f"Device timing: {ln}")
-    if stats_after:
-        print(f"Latest debug stat: {fm1_remote.format_stats(stats_after[-1])}")
+    if latest_stat_str:
+        print(f"Latest debug stat: {latest_stat_str}")
+    if recorder and recorder.stream_warnings:
+        print(f"USB audio stream warnings from host OS: {recorder.stream_warnings}")
 
     if args.out_dir:
+        report_data = {
+            "build": drv.build_hex,
+            "suite": args.suite,
+            "port": drv.name,
+            "audio_device": audio_desc,
+            "host_audio_warnings": recorder.stream_warnings if recorder else 0,
+            "new_crashes": new_crashes,
+            "latest_debug_stat": latest_stat_str,
+            "scenarios": scen_report,
+            "audio": audio_report,
+        }
         out_json = os.path.join(args.out_dir, "report.json")
-        with open(out_json, "w") as f:
-            json.dump({
-                "suite": args.suite,
-                "port": drv.name,
-                "new_crashes": new_crashes,
-                "device_timing": timing_lines,
-                "audio": audio_report,
-            }, f, indent=2)
-        print(f"Saved report to {out_json}")
+        with open(out_json, "w", encoding="utf-8") as f:
+            json.dump(report_data, f, indent=2)
+        summary_path, bundle_path, n_zip, n_all = write_summary_and_bundle(
+            args.out_dir, report_data, zip_all=args.zip_all
+        )
+        print(f"\nSaved report:  {out_json}")
+        print(f"Saved summary: {summary_path}")
+        print(f"Shareable zip: {bundle_path} ({n_zip}/{n_all} WAVs bundled; use --zip-all for every WAV)")
 
-    if args.baseline_dir and audio_report:
+    if args.baseline_dir and scen_report:
         base = json.load(open(os.path.join(args.baseline_dir, "report.json")))
-        diffs = compare_reports(audio_report, base.get("audio", base))
+        base_map = base.get("scenarios", base.get("audio", base))
+        flat_cur = {k: {**(v.get("audio") or {}), "peak_cpu_pct": v.get("peak_cpu_pct")} for k, v in scen_report.items()}
+        flat_base = {k: {**(v.get("audio") or v), "peak_cpu_pct": v.get("peak_cpu_pct")} for k, v in base_map.items()}
+        diffs = compare_reports(flat_cur, flat_base)
         print("\nBaseline comparison:" if diffs else "\nBaseline comparison: no regressions detected.")
         for name, msg in diffs:
             print(f"  DIFF {name}: {msg}")

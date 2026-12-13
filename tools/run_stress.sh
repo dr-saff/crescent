@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# One-command Crescent FM-1 hardware stress test + USB audio capture + crash check.
-# Uses a local .venv in the repo root (bootstrapping it automatically on first run).
+# One-command Crescent FM-1 hardware performance test + stereo USB audio capture + crash check.
+# Bootstraps a local Python .venv automatically on first run.
 #
 # Usage:
-#   ./tools/run_stress.sh                       # heavy suite -> stress_runs/<timestamp>
-#   ./tools/run_stress.sh --suite all           # all 25 osc + 7 fx + heavy combos
+#   ./tools/run_stress.sh                       # 24 worst-case heavy combos + USB audio -> stress_runs/<timestamp>
+#   ./tools/run_stress.sh --zip-all             # bundle EVERY scenario WAV into stress_bundle.zip (for sharing)
+#   ./tools/run_stress.sh --suite all           # all 30 osc + 14 fx + 24 heavy combos
+#   ./tools/run_stress.sh --suite mod           # heavy combos & modulators only
 #   ./tools/run_stress.sh --baseline-dir DIR    # compare against a prior stress_runs/<...>
+#   ./tools/run_stress.sh --no-audio            # skip USB audio recording (MIDI + CPU/crash telemetry only)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,6 +31,7 @@ fi
 
 HAS_SUITE=0
 HAS_OUT=0
+OUT_DIR=""
 for arg in "$@"; do
     case "$arg" in
         --suite|--suite=*) HAS_SUITE=1 ;;
@@ -44,9 +48,17 @@ if [ "$HAS_OUT" -eq 0 ]; then
     EXTRA+=(--out-dir "$OUT_DIR")
 fi
 
-echo "Running Crescent FM-1 stress test..."
+echo "Running Crescent FM-1 performance & USB audio stress test..."
 "$PY" tools/fm1_stress_test.py "${EXTRA[@]}" "$@"
 
 echo ""
 echo "Checking FM-1 flash crash log..."
 "$PY" tools/fm1_remote.py crashes
+
+if [ -n "$OUT_DIR" ] && [ -f "$OUT_DIR/summary.txt" ]; then
+    echo ""
+    echo "================ SUMMARY ================"
+    cat "$OUT_DIR/summary.txt"
+    echo "========================================="
+    echo "Send me: $OUT_DIR/stress_bundle.zip (or $OUT_DIR/report.json + any .wav files)"
+fi
