@@ -354,6 +354,11 @@ def main(app, pkg, version, out, prev_dir=None, prev_site=None):
         if presets_src.is_dir():
             shutil.copytree(presets_src, out / "presets")
 
+    # Hardware performance & USB audio stress suite (works on both stable & dev builds, mobile & desktop Chrome)
+    stress_src = SRC / "web" / "stress"
+    if stress_src.is_dir():
+        shutil.copytree(stress_src, out / "stress")
+
     # Inject Stable <-> Latest dev build switcher into both emu/ and emu-dev/ (idempotent across preserved stable copies)
     stable_lbl = f"Stable (v{numbered[0]['version']})" if numbered else "Stable"
     has_dev_emu = (out / "emu-dev" / "index.html").is_file()
@@ -412,10 +417,11 @@ def main(app, pkg, version, out, prev_dir=None, prev_site=None):
     _patch_emu_html(out / "emu" / "index.html", False)
     _patch_emu_html(out / "emu-dev" / "index.html", True)
 
-    # Cookie-free GoatCounter analytics across landing, manual, emulators, sample manager, and preset manager (installers already include it)
+    # Cookie-free GoatCounter analytics across landing, manual, emulators, sample manager, preset manager, and stress suite
     gc_tag = '<script data-goatcounter="https://dr-saff.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>\n</body>'
     for hp in (out / "index.html", out / "manual" / "index.html", out / "emu" / "index.html",
-               out / "emu-dev" / "index.html", out / "sampler" / "index.html", out / "presets" / "index.html"):
+               out / "emu-dev" / "index.html", out / "sampler" / "index.html", out / "presets" / "index.html",
+               out / "stress" / "index.html"):
         if hp.exists():
             txt = hp.read_text(encoding="utf-8")
             if "goatcounter" not in txt and "</body>" in txt:
