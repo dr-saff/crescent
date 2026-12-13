@@ -1638,24 +1638,30 @@ static int input_seq(uint32_t k, int32_t e)
             touch_param("LENGTH");
             return 1;
         } else if (k == EN_K2) {
+            int on = (e > 0) ? 1 : 0;
             uint32_t f = plat_lock();
-            tape_erase_notes(&seq, &arp, voices);
+            tape_set_erase_notes(&seq, &arp, voices, on);
             plat_unlock(f);
             if (!seq.running) app_say("NOTES", "CLEARED");
+            else app_say("ERASE N", on ? "ON" : "OFF");
             touch_param("ERASE N");
             return 1;
         } else if (k == EN_K3) {
+            int on = (e > 0) ? 1 : 0;
             uint32_t f = plat_lock();
-            tape_erase_params(&seq);
+            tape_set_erase_params(&seq, on);
             plat_unlock(f);
             if (!seq.running) app_say("PARAMS", "CLEARED");
+            else app_say("ERASE P", on ? "ON" : "OFF");
             touch_param("ERASE P");
             return 1;
         } else if (k == EN_K4) {
+            int on = (e > 0) ? 1 : 0;
             uint32_t f = plat_lock();
-            tape_erase_all(&seq, &arp, voices);
+            tape_set_erase_all(&seq, &arp, voices, on);
             plat_unlock(f);
             if (!seq.running) app_say("PARCH", "CLEARED");
+            else app_say("ERASE ALL", on ? "ON" : "OFF");
             touch_param("CLEAR");
             return 1;
         }
@@ -3640,6 +3646,30 @@ static __attribute__((noinline)) void mod_dot_1(int32_t col, uint8_t dest, float
     mod_dot_s(col, dest, base, 1.0f);
 }
 
+/* Live PARCH automation view for UI screens: draw() points ui_p at a race-free stack snapshot of
+ * patch + smooth recorded PARCH params (0 B extra SRAM), so every screen's knobs & animations move live! */
+static const patch_t *ui_p;
+static inline int tape_ui_active(void)
+{
+    return seq.mode == SEQ_TAPE && seq.running && tape_has_active_params(&seq);
+}
+static __attribute__((noinline)) const patch_t *ui_patch(void)
+{
+    return ui_p ? ui_p : (tape_ui_active() ? &eff_patch : &patch);
+}
+static inline int tape_ui_has(uint8_t dest)
+{
+    return tape_ui_active() && dest > 0u && dest < N_LFODEST &&
+           (seq.tape.param_mask[dest >> 5] & (1u << (dest & 31u))) != 0u &&
+           seq.tape.param_val[dest] <= PLOCK_VAL_MAX;
+}
+static __attribute__((noinline)) float tape_ui_u(uint8_t dest, float base)
+{
+    if (tape_ui_has(dest))
+        return (float)seq.tape.param_smooth[dest] * (1.0f / ((float)PLOCK_VAL_MAX * 256.0f));
+    return base;
+}
+
 static __attribute__((noinline)) void knob(int32_t col, const char *label, float value01, const char *valtext)
 {
     knob_at(knob_col_cx(col), KNOB_CY, KNOB_R, label, value01, valtext);
@@ -4394,22 +4424,27 @@ static void draw_seq_screen(void)
         char lt[12], nt[8], pt[8];
         uint8_t l16 = seq.store_kind == 1u ? seq.tape.len_16 : 16u;
         float lf = (float)(l16 - TAPE_MIN_LEN) / (float)(TAPE_MAX_LEN - TAPE_MIN_LEN);
+        int en = seq.tape.erase_n_on != 0u;
+        int ep = seq.tape.erase_p_on != 0u;
         tape_count_events(&seq, &nn, &np);
         itoa_dec((int32_t)l16, lt);
         str_append(lt, "/16");
-        if (seq.tape.erase_n_ticks > 0u) str_set(nt, "HEAD");
-        else { itoa_dec(nn, nt); str_append(nt, "N"); }
-        if (seq.tape.erase_p_ticks > 0u) str_set(pt, "HEAD");
-        else { itoa_dec(np, pt); str_append(pt, "P"); }
+        if (seq.running) {
+            str_set(nt, en ? "ON" : "OFF");
+            str_set(pt, ep ? "ON" : "OFF");
+        } else {
+            itoa_dec(nn, nt); str_append(nt, "N");
+            itoa_dec(np, pt); str_append(pt, "P");
+        }
 
         if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_RED);
         draw_seq_tape_viz(&seq);
         select_num("LENGTH", lf, (int32_t)TAPE_MIN_LEN, (int32_t)TAPE_MAX_LEN, "/16");
         knob(0, "LENGTH", lf, lt);
-        knob(1, "ERASE N", seq.tape.erase_n_ticks > 0u ? 1.0f : (nn > 0 ? 0.5f : 0.0f), nt);
-        knob(2, "ERASE P", seq.tape.erase_p_ticks > 0u ? 1.0f : (np > 0 ? 0.5f : 0.0f), pt);
-        knob(3, "CLEAR", (seq.tape.erase_n_ticks > 0u && seq.tape.erase_p_ticks > 0u) ? 1.0f : 0.0f,
-             seq.running ? "HEAD" : "ALL");
+        knob(1, "ERASE N", seq.running ? (en ? 1.0f : 0.0f) : (nn > 0 ? 0.5f : 0.0f), nt);
+        knob(2, "ERASE P", seq.running ? (ep ? 1.0f : 0.0f) : (np > 0 ? 0.5f : 0.0f), pt);
+        knob(3, "CLEAR", (en && ep) ? 1.0f : 0.0f,
+             seq.running ? ((en && ep) ? "ON" : "OFF") : "ALL");
         return;
     }
     cur = seq_target_step(&seq);
@@ -5666,47 +5701,62 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
 
 static APP_MINSIZE void draw_arp_screen(void)
 {
+    int tp_on = tape_ui_active();
     title(ARPMODE_NAMES[arp.mode]);
     if (arp.mode == ARP_ARPEGGIATE) {
-        int32_t eff_pat = (int32_t)arp.pattern;
+        uint8_t subdiv = tape_ui_has(LFODEST_ARPK1) ? (uint8_t)plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPK1, 0.0f)), N_ARPSUBDIV) : arp.subdiv;
+        uint8_t octs   = tape_ui_has(LFODEST_ARPK2) ? (uint8_t)(1 + plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPK2, 0.0f)), 4)) : arp.octaves;
+        float   gl     = tape_ui_has(LFODEST_ARPK3) ? (0.05f + 0.93f * tape_ui_u(LFODEST_ARPK3, 0.0f)) : arp.gate_len;
+        uint8_t dir    = tape_ui_has(LFODEST_ARPK4) ? (uint8_t)plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPK4, 0.0f)), N_ARPDIR) : arp.direction;
+        uint8_t pat    = tape_ui_has(LFODEST_ARPKS) ? (uint8_t)plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPKS, 0.0f)), N_ARPPAT) : arp.pattern;
+        int32_t eff_pat = (int32_t)pat;
         int pat_mod = 0;
         if (lfo_mods(LFODEST_ARPKS)) {
             float m = mod_now(LFODEST_ARPKS) * 6.0f;
             eff_pat = clampi(eff_pat + (int32_t)(m + (m >= 0.0f ? 0.5f : -0.5f)), 0, N_ARPPAT - 1);
-            pat_mod = (eff_pat != (int32_t)arp.pattern);
+            pat_mod = (eff_pat != (int32_t)pat);
         }
-        select_knob("PATTERN", (float)arp.pattern / (float)(N_ARPPAT - 1), ARP_PAT_NAMES[arp.pattern % N_ARPPAT]);
+        select_knob("PATTERN", (float)pat / (float)(N_ARPPAT - 1), ARP_PAT_NAMES[pat % N_ARPPAT]);
         draw_subtitle(ARP_PAT_NAMES[eff_pat], pat_mod ? CR_GREEN : CR_WHITE);
         draw_arp_score();
-        knob(0, "SUBDIV", (float)arp.subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[arp.subdiv]);
-        mod_dot_s(0, LFODEST_ARPK1, (float)arp.subdiv / (float)(N_ARPSUBDIV - 1), 2.0f / (float)(N_ARPSUBDIV - 1));
-        knob_num(1, "OCTAVES", (float)(arp.octaves - 1) / 3.0f, 1, 4, "");
-        mod_dot_s(1, LFODEST_ARPK2, (float)(arp.octaves - 1) / 3.0f, 2.0f / 3.0f);
-        knob_pct(2, "GATE", arp.gate_len);
-        mod_dot_1(2, LFODEST_ARPK3, arp.gate_len);
-        knob(3, "DIR", (float)arp.direction / (float)(N_ARPDIR - 1), ARPDIR_NAMES[arp.direction]);
-        mod_dot_s(3, LFODEST_ARPK4, (float)arp.direction / (float)(N_ARPDIR - 1), 2.0f / (float)(N_ARPDIR - 1));
+        knob(0, "SUBDIV", (float)subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[subdiv]);
+        mod_dot_s(0, LFODEST_ARPK1, (float)subdiv / (float)(N_ARPSUBDIV - 1), 2.0f / (float)(N_ARPSUBDIV - 1));
+        knob_num(1, "OCTAVES", (float)(octs - 1) / 3.0f, 1, 4, "");
+        mod_dot_s(1, LFODEST_ARPK2, (float)(octs - 1) / 3.0f, 2.0f / 3.0f);
+        knob_pct(2, "GATE", gl);
+        mod_dot_1(2, LFODEST_ARPK3, gl);
+        knob(3, "DIR", (float)dir / (float)(N_ARPDIR - 1), ARPDIR_NAMES[dir]);
+        mod_dot_s(3, LFODEST_ARPK4, (float)dir / (float)(N_ARPDIR - 1), 2.0f / (float)(N_ARPDIR - 1));
     } else if (arp.mode == ARP_TURING) {
-        select_num("LENGTH", (float)(arp.tm_length - 1) / (float)(TM_MAX_LEN - 1), 1, TM_MAX_LEN, "");
+        uint8_t tlen = tape_ui_has(LFODEST_ARPKS) ? (uint8_t)(1 + plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPKS, 0.0f)), TM_MAX_LEN)) : arp.tm_length;
+        float tprob = tape_ui_u(LFODEST_ARPK1, arp.tm.probability);
+        float tacc  = tape_ui_u(LFODEST_ARPK2, arp.tm_accent);
+        float tleg  = tape_ui_u(LFODEST_ARPK3, arp.tm_legato);
+        uint8_t trng = tape_ui_has(LFODEST_ARPK4) ? (uint8_t)(1 + plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPK4, 0.0f)), 4)) : arp.tm_range;
+        select_num("LENGTH", (float)(tlen - 1) / (float)(TM_MAX_LEN - 1), 1, TM_MAX_LEN, "");
         draw_turing_grid();
         {
             static const char *const RANGE_TXT[4] = {"1 OCT", "2 OCT", "3 OCT", "4 OCT"};
-            knob_tm_prob(0, arp.tm.probability);
-            if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, tm_prob_to_knob01(fm_clampf(arp.tm.probability + mod_now(LFODEST_ARPK1), 0.0f, 1.0f)));
-            if (arp.tm_accent < 0.005f) knob(1, "ACCENT", 0.0f, "OFF");
-            else knob_pct(1, "ACCENT", arp.tm_accent);
-            mod_dot_1(1, LFODEST_ARPK2, arp.tm_accent);
-            if (arp.tm_legato < 0.005f) knob(2, "LEGATO", 0.0f, "OFF");
-            else if (arp.tm_legato >= 0.995f) knob(2, "LEGATO", 1.0f, "ALL");
-            else knob_pct(2, "LEGATO", arp.tm_legato);
-            mod_dot_1(2, LFODEST_ARPK3, arp.tm_legato);
-            knob(3, "RANGE", (float)(arp.tm_range - 1) / 3.0f, RANGE_TXT[(arp.tm_range - 1) & 3]);
-            mod_dot_s(3, LFODEST_ARPK4, (float)(arp.tm_range - 1) / 3.0f, 2.0f / 3.0f);
+            knob_tm_prob(0, tprob);
+            if (lfo_mods(LFODEST_ARPK1)) mod_dot(0, tm_prob_to_knob01(fm_clampf(tprob + mod_now(LFODEST_ARPK1), 0.0f, 1.0f)));
+            if (tacc < 0.005f) knob(1, "ACCENT", 0.0f, "OFF");
+            else knob_pct(1, "ACCENT", tacc);
+            mod_dot_1(1, LFODEST_ARPK2, tacc);
+            if (tleg < 0.005f) knob(2, "LEGATO", 0.0f, "OFF");
+            else if (tleg >= 0.995f) knob(2, "LEGATO", 1.0f, "ALL");
+            else knob_pct(2, "LEGATO", tleg);
+            mod_dot_1(2, LFODEST_ARPK3, tleg);
+            knob(3, "RANGE", (float)(trng - 1) / 3.0f, RANGE_TXT[(trng - 1) & 3]);
+            mod_dot_s(3, LFODEST_ARPK4, (float)(trng - 1) / 3.0f, 2.0f / 3.0f);
         }
     } else if (arp.mode == ARP_RAINTREE) {
         char st[12], bt[12];
-        float hz = 0.25f * fm_exp2f(fm_clampf(arp.rt_speed, 0.0f, 1.0f) * 6.9f);
-        int32_t bend_c = (int32_t)(fm_clampf(arp.rt_bend, 0.0f, 1.0f) * 200.0f + 0.5f);
+        float rspd = tape_ui_u(LFODEST_ARPK1, arp.rt_speed);
+        float rctr = tape_ui_u(LFODEST_ARPK2, arp.rt_centre);
+        float rspr = tape_ui_u(LFODEST_ARPK3, arp.rt_spread);
+        float rbnd = tape_ui_u(LFODEST_ARPK4, arp.rt_bend);
+        float hz = 0.25f * fm_exp2f(fm_clampf(rspd, 0.0f, 1.0f) * 6.9f);
+        int32_t bend_c = (int32_t)(fm_clampf(rbnd, 0.0f, 1.0f) * 200.0f + 0.5f);
         draw_raintree(); /* first: the knobs and labels sit over the tree */
         algo_knob("TREE", (float)order_pos(RT_ORDER, N_RT_TOPOLOGY, arp.rt_topology) / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         if (hz < 0.995f) {
@@ -5721,54 +5771,64 @@ static APP_MINSIZE void draw_arp_screen(void)
         } else {
             itoa_dec((int32_t)(hz + 0.5f), st); str_append(st, "Hz");
         }
-        knob(0, "SPEED", arp.rt_speed, st);
-        mod_dot_1(0, LFODEST_ARPK1, arp.rt_speed);
-        knob_st_bipolar(1, "CENTRE", arp.rt_centre);
-        mod_dot_1(1, LFODEST_ARPK2, arp.rt_centre);
-        knob_st_spread(2, "SPREAD", arp.rt_spread);
-        mod_dot_1(2, LFODEST_ARPK3, arp.rt_spread);
+        knob(0, "SPEED", rspd, st);
+        mod_dot_1(0, LFODEST_ARPK1, rspd);
+        knob_st_bipolar(1, "CENTRE", rctr);
+        mod_dot_1(1, LFODEST_ARPK2, rctr);
+        knob_st_spread(2, "SPREAD", rspr);
+        mod_dot_1(2, LFODEST_ARPK3, rspr);
         if (bend_c <= 0) str_set(bt, "OFF");
         else { char n[8]; str_set(bt, "+-"); itoa_dec(bend_c, n); str_append(bt, n); str_append(bt, "c"); }
-        knob(3, "BEND", arp.rt_bend, bt);
-        mod_dot_1(3, LFODEST_ARPK4, arp.rt_bend);
+        knob(3, "BEND", rbnd, bt);
+        mod_dot_1(3, LFODEST_ARPK4, rbnd);
     } else if (arp.mode == ARP_MARBLES) {
         char nt[8], gt[12];
-        float g = fm_clampf(arp.mb.gates, 0.0f, 1.0f);
+        uint8_t mlen = tape_ui_has(LFODEST_ARPKS) ? (uint8_t)(1 + plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPKS, 0.0f)), MARBLES_MAX_LEN)) : arp.mb.length;
+        float g   = fm_clampf(tape_ui_u(LFODEST_ARPK1, arp.mb.gates), 0.0f, 1.0f);
+        float dv  = tape_ui_u(LFODEST_ARPK2, arp.mb.deja_vu);
+        float bia = tape_ui_u(LFODEST_ARPK3, arp.mb.bias);
+        float spr = tape_ui_u(LFODEST_ARPK4, arp.mb.spread);
         const char *tier = g < 0.12f ? " 1/2" : (g < 0.30f ? " 1/4" : (g < 0.46f ? " 1/8"
                          : (g < 0.64f ? " x2" : (g < 0.76f ? " x3" : " x4"))));
-        select_num("LENGTH", (float)(arp.mb.length - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
+        select_num("LENGTH", (float)(mlen - 1) / (float)(MARBLES_MAX_LEN - 1), 1, MARBLES_MAX_LEN, "");
         if (arp.mb.note_len) itoa_dec(arp.mb.note_len, nt);
         else str_set(nt, "SYNC");
         algo_knob("NOTES", (float)arp.mb.note_len / (float)MARBLES_MAX_LEN, nt);
         draw_marbles();
         itoa_dec((int32_t)(g * 100.0f + 0.5f), gt); str_append(gt, "%"); str_append(gt, tier);
         knob(0, "GATES", g, gt);
-        mod_dot_1(0, LFODEST_ARPK1, arp.mb.gates);
-        knob_deja_vu(1, arp.mb.deja_vu);
-        mod_dot_1(1, LFODEST_ARPK2, arp.mb.deja_vu);
-        knob_st_bipolar(2, "BIAS", arp.mb.bias);
-        mod_dot_1(2, LFODEST_ARPK3, arp.mb.bias);
-        knob_st_spread(3, "SPREAD", arp.mb.spread);
-        mod_dot_1(3, LFODEST_ARPK4, arp.mb.spread);
+        mod_dot_1(0, LFODEST_ARPK1, g);
+        knob_deja_vu(1, dv);
+        mod_dot_1(1, LFODEST_ARPK2, dv);
+        knob_st_bipolar(2, "BIAS", bia);
+        mod_dot_1(2, LFODEST_ARPK3, bia);
+        knob_st_spread(3, "SPREAD", spr);
+        mod_dot_1(3, LFODEST_ARPK4, spr);
     } else if (arp.mode == ARP_DRONE) {
         char lt[8];
+        uint8_t dlen = tape_ui_has(LFODEST_ARPKS) ? (uint8_t)(1 + plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPKS, 0.0f)), MARBLES_MAX_LEN)) : arp.dr_length;
+        uint8_t drt  = tape_ui_has(LFODEST_ARPK1) ? (uint8_t)(1 + clampi((int32_t)(tape_ui_u(LFODEST_ARPK1, 0.0f) * 100.0f + 0.5f), 0, 100)) : arp.dr_rate;
+        float ddv = tape_ui_u(LFODEST_ARPK2, arp.dr_dejavu);
+        float dbi = tape_ui_u(LFODEST_ARPK3, arp.dr_bias);
+        float ddp = tape_ui_u(LFODEST_ARPK4, arp.dr_depth);
         draw_mod_dest_hdr(arp.dr_dest);
-        itoa_dec(arp.dr_length, lt);
-        algo_knob("LENGTH", (float)(arp.dr_length - 1) / (float)(MARBLES_MAX_LEN - 1), lt);
+        itoa_dec(dlen, lt);
+        algo_knob("LENGTH", (float)(dlen - 1) / (float)(MARBLES_MAX_LEN - 1), lt);
         draw_drone();
         {
-            float dk = mod_rate_k01(arp.dr_rate, arp.dr_div);
+            float dk = mod_rate_k01(drt, arp.dr_div);
             knob_mod_hybrid_rate(0, dk);
             mod_dot_s(0, LFODEST_ARPK1, dk, 0.5f);
         }
-        knob_deja_vu(1, arp.dr_dejavu);
-        mod_dot_1(1, LFODEST_ARPK2, arp.dr_dejavu);
-        knob_bipolar_pct(2, "BIAS", arp.dr_bias * 2.0f - 1.0f);
-        mod_dot_s(2, LFODEST_ARPK3, arp.dr_bias, 0.5f);
-        if (arp.dr_depth < 0.005f) knob(3, "SPREAD", 0.0f, "OFF");
-        else knob_pct(3, "SPREAD", arp.dr_depth);
-        mod_dot_1(3, LFODEST_ARPK4, arp.dr_depth);
+        knob_deja_vu(1, ddv);
+        mod_dot_1(1, LFODEST_ARPK2, ddv);
+        knob_bipolar_pct(2, "BIAS", dbi * 2.0f - 1.0f);
+        mod_dot_s(2, LFODEST_ARPK3, dbi, 0.5f);
+        if (ddp < 0.005f) knob(3, "SPREAD", 0.0f, "OFF");
+        else knob_pct(3, "SPREAD", ddp);
+        mod_dot_1(3, LFODEST_ARPK4, ddp);
     }
+    (void)tp_on;
 }
 
 /* The literal waveform of whichever oscillator/Plaits engine SEL has selected: rendered, not stylized, through
@@ -5800,29 +5860,33 @@ static uint32_t sel_prev_at;     /* and when (ms) */
 static uint8_t sel_prev_algo = 0xFFu;
 static uint8_t sel_eff_plaits_algo(void)
 {
-    if (!osc_is_plaits(patch.osc_algo)) return patch.osc_algo;
-    return lfo_mods(LFODEST_OSCKA) ? plaits_mod_algo(patch.osc_algo, mod_now(LFODEST_OSCKA)) : patch.osc_algo;
+    const patch_t *dp = ui_patch();
+    if (!osc_is_plaits(dp->osc_algo)) return dp->osc_algo;
+    return lfo_mods(LFODEST_OSCKA) ? plaits_mod_algo(dp->osc_algo, mod_now(LFODEST_OSCKA)) : dp->osc_algo;
 }
 static uint8_t sel_eff_rings_model(void)
 {
-    uint8_t base = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
-    if (patch.osc_algo != OSC_RINGS || (!lfo_mods(LFODEST_OSCKA) && !lfo_mods(LFODEST_OSCKS))) return base;
+    const patch_t *dp = ui_patch();
+    uint8_t base = dp->rings_model < N_RINGS_MODEL ? dp->rings_model : RINGS_MODEL_MODAL;
+    if (dp->osc_algo != OSC_RINGS || (!lfo_mods(LFODEST_OSCKA) && !lfo_mods(LFODEST_OSCKS))) return base;
     return (uint8_t)osc_mod_index((int)base, mod_now(LFODEST_OSCKA) + mod_now(LFODEST_OSCKS), N_RINGS_MODEL);
 }
 static void sel_osc_k_now(float k[4])
 {
+    const patch_t *dp = ui_patch();
     int i;
-    for (i = 0; i < 3; i++) k[i] = fm_clampf(patch.osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)), 0.0f, 1.0f);
-    k[3] = fm_clampf((osc_is_plaits(patch.osc_algo) ? patch.osc_aux_mix : patch.osc_k[3]) + mod_now(LFODEST_OSCK4),
+    for (i = 0; i < 3; i++) k[i] = fm_clampf(dp->osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)), 0.0f, 1.0f);
+    k[3] = fm_clampf((osc_is_plaits(dp->osc_algo) ? dp->osc_aux_mix : dp->osc_k[3]) + mod_now(LFODEST_OSCK4),
                      0.0f, 1.0f);
 }
 /* modulated: redrawn when the knobs have moved (fast now that engine teardown & long warmup are gone) */
 static void sel_preview_follow_mod(uint32_t now)
 {
+    const patch_t *dp = ui_patch();
     float k[4];
     int i;
-    uint8_t eff_a = osc_is_plaits(patch.osc_algo) ? sel_eff_plaits_algo()
-                  : (patch.osc_algo == OSC_RINGS ? sel_eff_rings_model() : patch.osc_algo);
+    uint8_t eff_a = osc_is_plaits(dp->osc_algo) ? sel_eff_plaits_algo()
+                  : (dp->osc_algo == OSC_RINGS ? sel_eff_rings_model() : dp->osc_algo);
     if (sel_preview_dirty || now - sel_prev_at < (sel_noisy(eff_a) ? 60u : 25u)) return;
     if (eff_a != sel_prev_algo) { sel_preview_dirty = 1; return; }
     sel_osc_k_now(k);
@@ -5956,15 +6020,18 @@ static void sel_render_preview(void)
         pv->age = saved_age;
         plat_unlock(f);
     } else if (patch.osc_algo == OSC_SAMPLER) {
-        voice_sampler_preview(sampler_active_bank(), patch.sampler_inst,
+        const patch_t *dp = ui_patch();
+        voice_sampler_preview(sampler_active_bank(), dp->sampler_inst,
                               k[0], k[1], k[2], k[3], sel_preview, SEL_PREVIEW_N);
     } else if (patch.osc_algo == OSC_RIFTIA) {
-        float eb = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float et = fm_clampf((float)patch.riftia_twist * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+        const patch_t *dp = ui_patch();
+        float eb = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float et = fm_clampf((float)dp->riftia_twist * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         voice_riftia_preview(k[0], k[1], k[2], k[3], eb, et, sel_preview, SEL_PREVIEW_N);
     } else if (osc_is_rains(patch.osc_algo)) {
-        float ea = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float eb = fm_clampf((float)patch.rains_body * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+        const patch_t *dp = ui_patch();
+        float ea = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float eb = fm_clampf((float)dp->rains_body * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         voice_rains_preview(k[0], k[1], k[2], k[3], ea, eb, sel_preview, SEL_PREVIEW_N);
     } else if (patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD) {
         voice_t *pv = 0;
@@ -5980,9 +6047,10 @@ static void sel_render_preview(void)
         }
         plat_unlock(f);
         if (pv) {
+            const patch_t *dp = ui_patch();
             int is_try = (patch.osc_algo == OSC_TRYAD);
-            float ec = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-            float em = fm_clampf((float)(is_try ? patch.tryad_morph : patch.dryad_morph) * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+            float ec = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+            float em = fm_clampf((float)(is_try ? dp->tryad_morph : dp->dryad_morph) * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
             if (is_try)
                 voice_tryad_preview(pv->plaits_storage.bytes, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
             else
@@ -6046,11 +6114,12 @@ static int8_t sampler_ov_mn[SAMPLER_OV_COLS], sampler_ov_mx[SAMPLER_OV_COLS];
  * and crossfade overlap (dim green). */
 static void draw_sel_sampler(void)
 {
+    const patch_t *dp = ui_patch();
     const int32_t x0 = 8, x1 = 232, w = x1 - x0;
     const int32_t y0 = CONTENT_Y0 + 6, y1 = CONTENT_Y1 - 6, cy = (y0 + y1) / 2;
     const float half_h = (float)(y1 - y0) * 0.46f;
     const uint8_t *bank = sampler_active_bank();
-    const sampler_zone_t *z = sampler_bank_find_zone(bank, patch.sampler_inst, 60);
+    const sampler_zone_t *z = sampler_bank_find_zone(bank, dp->sampler_inst, 60);
     uint32_t sf, ls, le, n, i;
     float xf;
     int32_t x_sf, x_ls, x_le, x_xf;
@@ -6082,7 +6151,7 @@ static void draw_sel_sampler(void)
         sampler_ov_zone = z;
     }
 
-    voice_sampler_resolve(bank, z, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2], patch.osc_k[3],
+    voice_sampler_resolve(bank, z, dp->osc_k[0], dp->osc_k[1], dp->osc_k[2], dp->osc_k[3],
                           (z->flags & SAMPLER_FLAG_ZC_SNAP) ? 1 : 0, &sf, &ls, &le, &xf);
     x_sf = x0 + (int32_t)((float)sf / (float)n * (float)w);
     x_ls = x0 + (int32_t)((float)ls / (float)n * (float)w);
@@ -6353,8 +6422,9 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
     t[0] = 0;
 
     if (algo == OSC_SAMPLER) {
+        const patch_t *dp = ui_patch();
         const uint8_t *bank = sampler_active_bank();
-        const sampler_inst_t *inst = sampler_bank_inst(bank, patch.sampler_inst);
+        const sampler_inst_t *inst = sampler_bank_inst(bank, dp->sampler_inst);
         const sampler_zone_t *z = (inst && inst->zone_count)
                                 ? sampler_bank_zone(bank, inst->zone_first + inst->zone_count / 2u) : 0;
         if (col == 3 && v < 0.005f) txt = "OFF";
@@ -6384,7 +6454,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         if (col == 2) {
             txt = speech_bank_name(speech_bank_from_h(v));
         } else {
-            int sb = speech_bank_from_h(patch.osc_k[2]);
+            int sb = speech_bank_from_h(ui_patch()->osc_k[2]);
             int wi = 0, nw = 0;
             speech_word_info(sb, v, 0, &wi, &nw);
             if (nw > 0) {
@@ -6483,29 +6553,30 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
 
 static void draw_sel_screen(void)
 {
+    const patch_t *dp = ui_patch();
     int32_t i;
     uint8_t eff_plaits = sel_eff_plaits_algo();
-    uint8_t eff_rm = patch.rings_model < N_RINGS_MODEL ? patch.rings_model : RINGS_MODEL_MODAL;
-    int algo_shifted = osc_is_plaits(patch.osc_algo) && eff_plaits != patch.osc_algo;
-    if (patch.osc_algo == OSC_SAMPLER) {
+    uint8_t eff_rm = dp->rings_model < N_RINGS_MODEL ? dp->rings_model : RINGS_MODEL_MODAL;
+    int algo_shifted = osc_is_plaits(dp->osc_algo) && eff_plaits != patch.osc_algo;
+    if (dp->osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
         uint32_t n_inst = sampler_bank_n_inst(bank);
-        uint8_t eff_inst = patch.sampler_inst;
+        uint8_t eff_inst = dp->sampler_inst;
         if (n_inst > 1u && (lfo_mods(LFODEST_OSCKA) || lfo_mods(LFODEST_OSCKS)))
-            eff_inst = (uint8_t)osc_mod_index((int)patch.sampler_inst,
+            eff_inst = (uint8_t)osc_mod_index((int)dp->sampler_inst,
                                               mod_now(LFODEST_OSCKA) + mod_now(LFODEST_OSCKS), (int)n_inst);
         {
             uint8_t ord[32];
             int n_ord = sampler_menu_order(bank, ord);
             const sampler_inst_t *inst = sampler_bank_inst(bank, eff_inst);
-            float frac = n_ord > 1 ? (float)order_pos(ord, n_ord, patch.sampler_inst) / (float)(n_ord - 1) : 0.0f;
+            float frac = n_ord > 1 ? (float)order_pos(ord, n_ord, dp->sampler_inst) / (float)(n_ord - 1) : 0.0f;
             select_knob("SAMPLE", frac, inst ? inst->name : "NONE");
             algo_knob("SAMPLE", frac, inst ? inst->name : "NONE");
             draw_sel_sampler();
             if (eff_inst != patch.sampler_inst && inst)
                 draw_subtitle(inst->name, CR_GREEN);
         }
-    } else if (patch.osc_algo == OSC_RINGS) {
+    } else if (dp->osc_algo == OSC_RINGS) {
         uint8_t base_rm = eff_rm;
         uint8_t rm = sel_eff_rings_model();
         const char *mname = RINGS_MODEL_NAMES[rm];
@@ -6513,7 +6584,7 @@ static void draw_sel_screen(void)
         eff_rm = rm;
         select_knob("MODEL", frac, mname);
         algo_knob("MODEL", frac, mname);
-        if (patch.sel_viz == 0u) {
+        if (dp->sel_viz == 0u) {
             static uint32_t rings_last_atk, rings_last_ms;
             static float rings_hit;
             uint32_t now_r = plat_ms();
@@ -6532,7 +6603,7 @@ static void draw_sel_screen(void)
             sel_prev_at = now_r;
             for (i = 0; i < POLY; i++) {
                 if (voices[i].note != NOTE_NONE) {
-                    float e = (patch.env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
+                    float e = (dp->env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
                     if (e > env) env = e;
                 }
             }
@@ -6553,40 +6624,40 @@ static void draw_sel_screen(void)
         } else {
             draw_sel_waveform();
         }
-        draw_subtitle(mname, rm != base_rm ? CR_GREEN : CR_WHITE);
-    } else if (patch.osc_algo == OSC_RIFTIA) {
+        draw_subtitle(mname, rm != patch.rings_model ? CR_GREEN : CR_WHITE);
+    } else if (dp->osc_algo == OSC_RIFTIA) {
         char tb[8], tt[8];
-        float eb = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float base_t = (float)patch.riftia_twist * 0.01f;
+        float eb = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float base_t = (float)dp->riftia_twist * 0.01f;
         float et = fm_clampf(base_t + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        sel_pfx_int(tb, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
-        sel_pfx_int(tt, 0, (int32_t)patch.riftia_twist, "%");
-        select_knob("CARVE", patch.osc_aux_mix, tb);
+        sel_pfx_int(tb, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
+        sel_pfx_int(tt, 0, (int32_t)dp->riftia_twist, "%");
+        select_knob("CARVE", dp->osc_aux_mix, tb);
         algo_knob("TWIST", base_t, tt);
-        if (patch.sel_viz == 0u) draw_riftia_viz(eb, et);
+        if (dp->sel_viz == 0u) draw_riftia_viz(eb, et);
         else draw_sel_waveform();
-    } else if (osc_is_rains(patch.osc_algo)) {
+    } else if (osc_is_rains(dp->osc_algo)) {
         char ta[8];
-        float ea = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float base_b = (float)patch.rains_body * 0.01f;
+        float ea = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float base_b = (float)dp->rains_body * 0.01f;
         float eb = fm_clampf(base_b + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        sel_pfx_int(ta, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
-        select_knob("ENV", patch.osc_aux_mix, ta);
+        sel_pfx_int(ta, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
+        select_knob("ENV", dp->osc_aux_mix, ta);
         algo_knob("BODY", base_b, rains_body_label(eb));
-        if (patch.sel_viz == 0u) draw_rains_viz(ea, eb);
+        if (dp->sel_viz == 0u) draw_rains_viz(ea, eb);
         else draw_sel_waveform();
-    } else if (patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD) {
-        int is_try = (patch.osc_algo == OSC_TRYAD);
+    } else if (dp->osc_algo == OSC_DRYAD || dp->osc_algo == OSC_TRYAD) {
+        int is_try = (dp->osc_algo == OSC_TRYAD);
         char tc[8];
         float k[4];
-        float ec = fm_clampf(patch.osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float base_m = (float)(is_try ? patch.tryad_morph : patch.dryad_morph) * 0.01f;
+        float ec = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float base_m = (float)(is_try ? dp->tryad_morph : dp->dryad_morph) * 0.01f;
         float em = fm_clampf(base_m + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         const char *mlbl = is_try ? tryad_morph_label(em) : dryad_morph_label(em);
-        sel_pfx_int(tc, 0, (int32_t)(patch.osc_aux_mix * 100.0f + 0.5f), "%");
-        select_knob("CYCLE", patch.osc_aux_mix, tc);
+        sel_pfx_int(tc, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
+        select_knob("CYCLE", dp->osc_aux_mix, tc);
         algo_knob("MORPH", base_m, mlbl);
-        if (patch.sel_viz == 0u) {
+        if (dp->sel_viz == 0u) {
             (void)pv_begin_frame(k, 1, 0);
             if (is_try)
                 draw_tryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
@@ -6595,8 +6666,8 @@ static void draw_sel_screen(void)
         } else {
             draw_sel_waveform();
         }
-        draw_subtitle(mlbl, em != base_m ? CR_GREEN : CR_WHITE);
-    } else if (patch.sel_viz == 0u && osc_is_plaits(patch.osc_algo)) {
+        draw_subtitle(mlbl, em != ((float)(is_try ? patch.tryad_morph : patch.dryad_morph) * 0.01f) ? CR_GREEN : CR_WHITE);
+    } else if (dp->sel_viz == 0u && osc_is_plaits(dp->osc_algo)) {
         draw_plaity_viz(eff_plaits);
     } else {
         draw_sel_waveform();
@@ -6606,36 +6677,36 @@ static void draw_sel_screen(void)
         const felucca_font_t *f = text_w(&FONT_B, nm) > 224 ? &FONT_S : &FONT_B;
         cv_text(232 - text_w(f, nm), 6, f, nm, CR_GREEN);
     } else {
-        title(OSC_NAMES[patch.osc_algo]);
+        title(OSC_NAMES[dp->osc_algo]);
     }
     /* SIX-OP 1/2/3: display the real 10-char DX7 patch name under the title & active constellation at top-left */
-    if (eff_plaits >= OSC_PLAITS_SIX_OP_1 && eff_plaits <= OSC_PLAITS_SIX_OP_3 && osc_is_plaits(patch.osc_algo)) {
+    if (eff_plaits >= OSC_PLAITS_SIX_OP_1 && eff_plaits <= OSC_PLAITS_SIX_OP_3 && osc_is_plaits(dp->osc_algo)) {
         char dx[12];
         int bank = eff_plaits - OSC_PLAITS_SIX_OP_1;
-        float eff_h = fm_clampf(patch.osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
+        float eff_h = fm_clampf(dp->osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
         uint32_t now_ms = plat_ms();
         plaits_sixop_patch_name(bank, eff_h, dx);
         draw_subtitle(dx, CR_WHITE);
-        if (patch.sel_viz == 0u && !ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms))
+        if (dp->sel_viz == 0u && !ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms))
             cv_text(8, 6, &FONT_XS, pv_sixop_const_name(bank, eff_h), C_DIM);
-    } else if (eff_plaits == OSC_PLAITS_SPEECH && osc_is_plaits(patch.osc_algo)) {
+    } else if (eff_plaits == OSC_PLAITS_SPEECH && osc_is_plaits(dp->osc_algo)) {
         char sw[16];
-        float eff_m = fm_clampf(patch.osc_k[1] + mod_now(LFODEST_OSCK2), 0.0f, 1.0f);
-        float eff_h = fm_clampf(patch.osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
+        float eff_m = fm_clampf(dp->osc_k[1] + mod_now(LFODEST_OSCK2), 0.0f, 1.0f);
+        float eff_h = fm_clampf(dp->osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
         speech_word_info(speech_bank_from_h(eff_h), eff_m, sw, 0, 0);
         draw_subtitle(sw, CR_WHITE);
     }
-    for (i = 0; i < (osc_is_plaits(patch.osc_algo) ? 3 : 4); i++)
-        if (SEL_K_LABELS[patch.osc_algo][i][0]) {
-            draw_sel_knob(patch.osc_algo, eff_rm, i, patch.osc_k[i]);
-            if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, patch.osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)));
+    for (i = 0; i < (osc_is_plaits(dp->osc_algo) ? 3 : 4); i++)
+        if (SEL_K_LABELS[dp->osc_algo][i][0]) {
+            draw_sel_knob(dp->osc_algo, eff_rm, i, dp->osc_k[i]);
+            if (lfo_mods((uint8_t)(LFODEST_OSCK1 + i))) mod_dot(i, dp->osc_k[i] + mod_now((uint8_t)(LFODEST_OSCK1 + i)));
         }
     /* Plaits: K4 is its named engine-specific secondary/aux blend (osc_aux_mix; LFO OSC K4 too, voice.c) */
-    if (osc_is_plaits(patch.osc_algo)) {
-        const char *al = SEL_K_LABELS[patch.osc_algo][3];
-        if (patch.osc_aux_mix < 0.005f) knob(3, al, 0.0f, "OFF");
-        else knob_pct(3, al, patch.osc_aux_mix);
-        if (lfo_mods(LFODEST_OSCK4)) mod_dot(3, patch.osc_aux_mix + mod_now(LFODEST_OSCK4));
+    if (osc_is_plaits(dp->osc_algo)) {
+        const char *al = SEL_K_LABELS[dp->osc_algo][3];
+        if (dp->osc_aux_mix < 0.005f) knob(3, al, 0.0f, "OFF");
+        else knob_pct(3, al, dp->osc_aux_mix);
+        if (lfo_mods(LFODEST_OSCK4)) mod_dot(3, dp->osc_aux_mix + mod_now(LFODEST_OSCK4));
     }
 }
 
@@ -6668,13 +6739,14 @@ static void draw_env_segment(int32_t x0, int32_t y0, int32_t x1, int32_t y1, flo
 
 static void draw_env_shape(void)
 {
+    const patch_t *dp = ui_patch();
     const int32_t x0 = 8, y0 = CONTENT_Y0, y1 = CONTENT_Y1;
     const float w_sustain = 40.0f;
-    float ea = fm_clampf(patch.env_a + mod_now(LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
-    float ed = fm_clampf(patch.env_d + mod_now(LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
-    float es = fm_clampf(patch.env_s + mod_now(LFODEST_ENV_SUS), 0.0f, 1.0f);
-    float er = fm_clampf(patch.env_r + mod_now(LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
-    float eshp = fm_clampf(patch.env_shape + mod_now(LFODEST_ENV_SHP), 0.0f, 1.0f);
+    float ea = fm_clampf(dp->env_a + mod_now(LFODEST_ENV_ATK) * 2.0f, 0.001f, 4.0f);
+    float ed = fm_clampf(dp->env_d + mod_now(LFODEST_ENV_DCY) * 2.0f, 0.001f, 4.0f);
+    float es = fm_clampf(dp->env_s + mod_now(LFODEST_ENV_SUS), 0.0f, 1.0f);
+    float er = fm_clampf(dp->env_r + mod_now(LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
+    float eshp = fm_clampf(dp->env_shape + mod_now(LFODEST_ENV_SHP), 0.0f, 1.0f);
     /* Perceptual log scaling (1 ms .. 4000 ms, 11.97 octaves): minimal attack is almost vertical (2 px) even on EXP */
     float an = fm_clampf((fm_log2f(ea) - fm_log2f(0.001f)) * (1.0f / 11.965784f), 0.0f, 1.0f);
     float dn = fm_clampf((fm_log2f(ed) - fm_log2f(0.001f)) * (1.0f / 11.965784f), 0.0f, 1.0f);
@@ -6712,12 +6784,13 @@ static uint8_t gate_vis_active;
  * (closing toward rest for positive AMT, ducking for negative AMT) + live strike dots & active filter tag. */
 static void draw_gate_shape(void)
 {
+    const patch_t *dp = ui_patch();
     const int32_t x0 = 8, x1 = 232, y0 = CONTENT_Y0, y1 = CONTENT_Y1, h = y1 - y0;
-    float rise = fm_clampf(patch.gate_rise + mod_now(LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
-    float fall = fm_clampf(patch.gate_fall + mod_now(LFODEST_ENV_DCY) * 2.0f, 0.015f, 4.0f);
-    float hold = fm_clampf(patch.gate_hold + mod_now(LFODEST_ENV_SUS), 0.0f, 1.0f);
-    float ring = fm_clampf(patch.gate_ring + mod_now(LFODEST_ENV_REL), 0.0f, 1.0f);
-    float amt = fm_clampf(patch.filter_env_amt + mod_now(LFODEST_FLT_ENV) + mod_now(LFODEST_ENV_SHP), -1.0f, 1.0f);
+    float rise = fm_clampf(dp->gate_rise + mod_now(LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
+    float fall = fm_clampf(dp->gate_fall + mod_now(LFODEST_ENV_DCY) * 2.0f, 0.015f, 4.0f);
+    float hold = fm_clampf(dp->gate_hold + mod_now(LFODEST_ENV_SUS), 0.0f, 1.0f);
+    float ring = fm_clampf(dp->gate_ring + mod_now(LFODEST_ENV_REL), 0.0f, 1.0f);
+    float amt = fm_clampf(dp->filter_env_amt + mod_now(LFODEST_FLT_ENV) + mod_now(LFODEST_ENV_SHP), -1.0f, 1.0f);
     float rise_n = fm_clampf((fm_log2f(rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
     float fall_n = fm_clampf((fm_log2f(fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
     int32_t w_rise = 6 + (int32_t)(rise_n * 46.0f + 0.5f);
@@ -6781,8 +6854,8 @@ static void draw_gate_shape(void)
     /* Subtle active filter + synced AMT legend top-right of plot (always clear of SELECT/ALGO popup) */
     {
         char tag[24];
-        int32_t pct = (int32_t)(patch.filter_env_amt * 100.0f + (patch.filter_env_amt < 0.0f ? -0.5f : 0.5f));
-        str_set(tag, FILTER_NAMES[patch.filter_type]);
+        int32_t pct = (int32_t)(dp->filter_env_amt * 100.0f + (dp->filter_env_amt < 0.0f ? -0.5f : 0.5f));
+        str_set(tag, FILTER_NAMES[dp->filter_type]);
         if (pct == 0) {
             str_append(tag, " VCA");
         } else {
@@ -6817,13 +6890,14 @@ static void draw_gate_shape(void)
 
 static void draw_env_screen(void)
 {
+    const patch_t *dp = ui_patch();
     char t[16];
-    const char *mode_name = ENVMODE_NAMES[patch.env_mode < N_ENVMODE ? patch.env_mode : ENVMODE_ADSR];
+    const char *mode_name = ENVMODE_NAMES[dp->env_mode < N_ENVMODE ? dp->env_mode : ENVMODE_ADSR];
     title(mode_name);
-    if (patch.portamento <= 0.001f) {
+    if (dp->portamento <= 0.001f) {
         str_set(t, "OFF");
     } else {
-        fmt_time(t, voice_porta_time_s(patch.portamento));
+        fmt_time(t, voice_porta_time_s(dp->portamento));
         if (!(msg_until && plat_ms() < msg_until)) {
             char hdr[20];
             int32_t tw = text_w(&FONT_B, mode_name);
@@ -6832,41 +6906,41 @@ static void draw_env_screen(void)
             cv_text(232 - tw - 10 - text_w(&FONT_XS, hdr), 9, &FONT_XS, hdr, CR_WHITE);
         }
     }
-    algo_knob("PORTA", patch.portamento, t);
+    algo_knob("PORTA", dp->portamento, t);
 
-    if (patch.env_mode == ENVMODE_GATE) {
-        float rn = fm_clampf((fm_log2f(patch.gate_rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
-        float fn = fm_clampf((fm_log2f(patch.gate_fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
-        select_bipolar_pct("AMT", patch.filter_env_amt);
+    if (dp->env_mode == ENVMODE_GATE) {
+        float rn = fm_clampf((fm_log2f(dp->gate_rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
+        float fn = fm_clampf((fm_log2f(dp->gate_fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
+        select_bipolar_pct("AMT", dp->filter_env_amt);
         draw_gate_shape();
-        fmt_time(t, patch.gate_rise);
+        fmt_time(t, dp->gate_rise);
         knob(0, "RISE", rn, t);
         mod_dot_s(0, LFODEST_ENV_ATK, rn, 0.5f);
-        fmt_time(t, patch.gate_fall);
+        fmt_time(t, dp->gate_fall);
         knob(1, "FALL", fn, t);
         mod_dot_s(1, LFODEST_ENV_DCY, fn, 0.5f);
-        knob_pct(2, "HOLD", patch.gate_hold);
-        mod_dot_1(2, LFODEST_ENV_SUS, patch.gate_hold);
-        knob_pct(3, "RING", patch.gate_ring);
-        mod_dot_1(3, LFODEST_ENV_REL, patch.gate_ring);
+        knob_pct(2, "HOLD", dp->gate_hold);
+        mod_dot_1(2, LFODEST_ENV_SUS, dp->gate_hold);
+        knob_pct(3, "RING", dp->gate_ring);
+        mod_dot_1(3, LFODEST_ENV_REL, dp->gate_ring);
         return;
     }
 
     gate_vis_active = 0;
-    env_shape_text(patch.env_shape, t);
-    select_knob("SHAPE", patch.env_shape, t);
+    env_shape_text(dp->env_shape, t);
+    select_knob("SHAPE", dp->env_shape, t);
     draw_env_shape();
-    fmt_time(t, patch.env_a);
-    knob(0, "ATK", patch.env_a / 4.0f, t);
-    mod_dot_s(0, LFODEST_ENV_ATK, patch.env_a / 4.0f, 0.5f);
-    fmt_time(t, patch.env_d);
-    knob(1, "DCY", patch.env_d / 4.0f, t);
-    mod_dot_s(1, LFODEST_ENV_DCY, patch.env_d / 4.0f, 0.5f);
-    knob_pct(2, "SUS", patch.env_s);
-    mod_dot_1(2, LFODEST_ENV_SUS, patch.env_s);
-    fmt_time(t, patch.env_r);
-    knob(3, "REL", patch.env_r / 4.0f, t);
-    mod_dot_s(3, LFODEST_ENV_REL, patch.env_r / 4.0f, 0.5f);
+    fmt_time(t, dp->env_a);
+    knob(0, "ATK", dp->env_a / 4.0f, t);
+    mod_dot_s(0, LFODEST_ENV_ATK, dp->env_a / 4.0f, 0.5f);
+    fmt_time(t, dp->env_d);
+    knob(1, "DCY", dp->env_d / 4.0f, t);
+    mod_dot_s(1, LFODEST_ENV_DCY, dp->env_d / 4.0f, 0.5f);
+    knob_pct(2, "SUS", dp->env_s);
+    mod_dot_1(2, LFODEST_ENV_SUS, dp->env_s);
+    fmt_time(t, dp->env_r);
+    knob(3, "REL", dp->env_r / 4.0f, t);
+    mod_dot_s(3, LFODEST_ENV_REL, dp->env_r / 4.0f, 0.5f);
 }
 
 /* Exact closed-form frequency response |H(jw)| for all 6 filter types in lib/filter_multi.h over 96 log-spaced
@@ -6882,8 +6956,9 @@ static float edit_resp_cutoff = -1.0f, edit_resp_reso = -2.0f;
 
 static void edit_render_response(float cutoff_hz, float reso)
 {
+    const patch_t *dp = ui_patch();
     int i;
-    float reso_lo = filter_has_bipolar_reso(patch.filter_type) ? -1.0f : 0.0f;
+    float reso_lo = filter_has_bipolar_reso(dp->filter_type) ? -1.0f : 0.0f;
     reso = fm_clampf(reso, reso_lo, 1.0f);
     if (!edit_resp_init) {
         float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
@@ -6894,10 +6969,10 @@ static void edit_render_response(float cutoff_hz, float reso)
         }
         edit_resp_init = 1;
     }
-    if (patch.filter_type == FILTER_COMB) {
+    if (dp->filter_type == FILTER_COMB) {
         for (i = 0; i < EDIT_RESP_N; i++)
             edit_resp[i] = filter_multi_comb_mag(cutoff_hz, reso, edit_resp_freq[i], 44100.0f);
-    } else if (patch.filter_type == FILTER_LP24) {
+    } else if (dp->filter_type == FILTER_LP24) {
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
         float lad_k = reso * 4.75f;
         float lad_k_plot = lad_k < 3.94f ? lad_k : 3.94f; /* cap linear plot just under self-osc pole */
@@ -6921,7 +6996,7 @@ static void edit_render_response(float cutoff_hz, float reso)
         float k = k_raw > 0.025f ? k_raw : 0.025f; /* clamp linear plot cleanly at self-oscillation */
         float in_g = abs_r > 0.60f ? (1.0f - 0.35f * (abs_r - 0.60f) * (1.0f / 0.40f)) : 1.0f;
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
-        uint8_t ft = patch.filter_type;
+        uint8_t ft = dp->filter_type;
         float notch_c = -1.0f;
         if (ft == FILTER_NOTCH && reso < 0.0f) {
             float ramp = abs_r < 0.15f ? (abs_r * (1.0f / 0.15f)) : 1.0f;
@@ -6944,7 +7019,7 @@ static void edit_render_response(float cutoff_hz, float reso)
             edit_resp[i] = den > 1e-4f ? (num / den) : 10.0f;
         }
     }
-    edit_resp_type = patch.filter_type;
+    edit_resp_type = dp->filter_type;
     edit_resp_cutoff = cutoff_hz;
     edit_resp_reso = reso;
 }
@@ -6962,15 +7037,16 @@ static uint16_t edit_reso_color(float t)
 
 static void draw_edit_response(float cutoff_hz)
 {
+    const patch_t *dp = ui_patch();
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
-    float reso_lo = filter_has_bipolar_reso(patch.filter_type) ? -1.0f : 0.0f;
-    float reso = fm_clampf(patch.filter_reso + mod_now(LFODEST_FLT_RESO), reso_lo, 1.0f);
+    float reso_lo = filter_has_bipolar_reso(dp->filter_type) ? -1.0f : 0.0f;
+    float reso = fm_clampf(dp->filter_reso + mod_now(LFODEST_FLT_RESO), reso_lo, 1.0f);
     float abs_reso = fm_fabsf(reso);
     float hot = fm_clampf((abs_reso - 0.62f) / 0.34f, 0.0f, 1.0f); /* electric hue ramps in above ~62% |RES| */
     float prev_mag = 0.0f;
     int32_t i, px = x0, py = y1;
-    if (edit_resp_type != patch.filter_type || fm_fabsf(edit_resp_cutoff - cutoff_hz) > 0.5f ||
+    if (edit_resp_type != dp->filter_type || fm_fabsf(edit_resp_cutoff - cutoff_hz) > 0.5f ||
         fm_fabsf(edit_resp_reso - reso) > 0.002f) edit_render_response(cutoff_hz, reso);
     for (i = 0; i < EDIT_RESP_N; i++) {
         int32_t x = x0 + (i * (x1 - x0)) / (EDIT_RESP_N - 1);
@@ -6996,8 +7072,7 @@ static void draw_edit_response(float cutoff_hz)
  * KEY TRACK + ACCENT), or resting CUTOFF (+ LFO) when silent. Matches voice.c:810-815 exactly. */
 static float edit_live_cutoff_hz(int *live)
 {
-    const patch_t *ep = ((seq.mode == SEQ_STEP && seq.running && seq.active_n > 0u) ||
-                         (seq.mode == SEQ_TAPE && seq.running && tape_has_active_params(&seq))) ? &eff_patch : &patch;
+    const patch_t *ep = (seq.mode == SEQ_STEP && seq.running && seq.active_n > 0u) ? &eff_patch : ui_patch();
     float mx = -1.0f, env01 = 0.0f, acc = 0.0f;
     int note = 60, i;
     float lfo_hz = lfo_mods(LFODEST_CUTOFF) ? mod_now(LFODEST_CUTOFF) * 6000.0f : 0.0f;
@@ -7185,34 +7260,35 @@ static void draw_edit_spectrum(int live)
 static void fmt_hz_short(char *t, float hz);
 static void draw_edit_screen(void)
 {
+    const patch_t *dp = ui_patch();
     char t[16];
-    float cutoff01 = (fm_log2f(patch.filter_cutoff_hz) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f));
-    title(FILTER_NAMES[patch.filter_type]);
-    select_bipolar_pct("AMT", patch.filter_env_amt);
+    float cutoff01 = (fm_log2f(dp->filter_cutoff_hz) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f));
+    title(FILTER_NAMES[dp->filter_type]);
+    select_bipolar_pct("AMT", dp->filter_env_amt);
     {
         int live;
         float cut = edit_live_cutoff_hz(&live);
         draw_edit_spectrum(live);
         draw_edit_response(cut);
     }
-    fmt_hz_short(t, patch.filter_cutoff_hz);
+    fmt_hz_short(t, dp->filter_cutoff_hz);
     knob(0, "CUT", cutoff01, t);
     if (lfo_mods(LFODEST_CUTOFF)) { /* voice.c adds lfo x 6000 Hz to the cutoff */
-        float c = fm_clampf(patch.filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 5.0f, 18000.0f);
+        float c = fm_clampf(dp->filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 5.0f, 18000.0f);
         mod_dot(0, (fm_log2f(c) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f)));
     }
-    if (filter_has_bipolar_reso(patch.filter_type)) {
-        knob_bipolar_pct(1, "RES", patch.filter_reso);
+    if (filter_has_bipolar_reso(dp->filter_type)) {
+        knob_bipolar_pct(1, "RES", dp->filter_reso);
         if (lfo_mods(LFODEST_FLT_RESO))
-            mod_dot(1, 0.5f + 0.5f * fm_clampf(patch.filter_reso + mod_now(LFODEST_FLT_RESO), -1.0f, 1.0f));
+            mod_dot(1, 0.5f + 0.5f * fm_clampf(dp->filter_reso + mod_now(LFODEST_FLT_RESO), -1.0f, 1.0f));
     } else {
-        knob_pct(1, "RES", patch.filter_reso);
-        if (lfo_mods(LFODEST_FLT_RESO)) mod_dot(1, patch.filter_reso + mod_now(LFODEST_FLT_RESO));
+        knob_pct(1, "RES", dp->filter_reso);
+        if (lfo_mods(LFODEST_FLT_RESO)) mod_dot(1, dp->filter_reso + mod_now(LFODEST_FLT_RESO));
     }
-    knob_pct(2, "DRIVE", patch.filter_drive);
-    if (lfo_mods(LFODEST_FLT_DRIVE)) mod_dot(2, patch.filter_drive + mod_now(LFODEST_FLT_DRIVE));
-    knob_pct(3, "KEY", patch.filter_keytrack);
-    if (lfo_mods(LFODEST_FLT_KEY)) mod_dot(3, patch.filter_keytrack + mod_now(LFODEST_FLT_KEY));
+    knob_pct(2, "DRIVE", dp->filter_drive);
+    if (lfo_mods(LFODEST_FLT_DRIVE)) mod_dot(2, dp->filter_drive + mod_now(LFODEST_FLT_DRIVE));
+    knob_pct(3, "KEY", dp->filter_keytrack);
+    if (lfo_mods(LFODEST_FLT_KEY)) mod_dot(3, dp->filter_keytrack + mod_now(LFODEST_FLT_KEY));
 }
 
 /* The selected shape over one cycle, animated: a vertical cursor sweeps across in sync with the real, live
@@ -7224,10 +7300,12 @@ static void draw_edit_screen(void)
  * the waveform trace and the live cursor so the dot always lands exactly on the curve it's drawn over. */
 static float lfo_shape_value(float frac)
 {
-    int oneshot = lfo_is_oneshot(patch.lfo_trig);
-    if (patch.lfo_shape == LFO_SQUARE) return frac < 0.5f ? 1.0f : -1.0f;
-    if (patch.lfo_shape == LFO_ASR) {
-        float env = lfo_asr_at(frac * lfo_asr_period());
+    const patch_t *dp = ui_patch();
+    int oneshot = lfo_is_oneshot(dp->lfo_trig);
+    if (dp->lfo_shape == LFO_SQUARE) return frac < 0.5f ? 1.0f : -1.0f;
+    if (dp->lfo_shape == LFO_ASR) {
+        float per = dp->lfo_asr_attack + dp->lfo_asr_sustain + dp->lfo_asr_release;
+        float env = lfo_asr_at_ex(frac * per, dp->lfo_asr_attack, dp->lfo_asr_sustain, dp->lfo_asr_release);
         return oneshot ? env : (env * 2.0f - 1.0f);
     }
     if (oneshot) /* bipolar single cycle: 0 -> +1 -> 0 -> -1 -> 0 */
@@ -7247,10 +7325,11 @@ static __attribute__((noinline)) void draw_bevel3d(int32_t x, int32_t y, int32_t
 
 static void draw_lfo_steps(void)
 {
+    const patch_t *dp = ui_patch();
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 20, x1 = 232, y1 = CONTENT_Y1 - 4;
-    int steps = patch.lfo_shape == LFO_STEPS;
-    int warbly = patch.lfo_shape == LFO_MARBLES;
-    uint8_t L = steps ? patch.lfo_st_length : patch.lfo_mb_length, j;
+    int steps = dp->lfo_shape == LFO_STEPS;
+    int warbly = dp->lfo_shape == LFO_MARBLES;
+    uint8_t L = steps ? dp->lfo_st_length : dp->lfo_mb_length, j;
     uint8_t head;
     int32_t cy = (y0 + y1) / 2, cw, xs, prev_y = 0;
     float amp = (float)(y1 - y0) / 2.0f;
@@ -7264,11 +7343,11 @@ static void draw_lfo_steps(void)
     for (j = 0; j < L; j++) {
         float lv;
         int32_t x = xs + j * cw, y;
-        if (steps) lv = (float)patch.lfo_st_val[j] * 0.01f; /* the values as set: DEPTH scales them after */
+        if (steps) lv = (float)dp->lfo_st_val[j] * 0.01f; /* the values as set: DEPTH scales them after */
         else { /* WARBLY: every value in its own cell, whatever DEJA VU does (marbles_rseq_cell) */
             uint8_t sl = 0, q;
             for (q = 0; q < L; q++) if (marbles_rseq_cell(&lfo_mb_seq, q) == j) { sl = q; break; }
-            lv = marbles_shape(marbles_rseq_slot(&lfo_mb_seq, sl), patch.lfo_depth, patch.lfo_mb_bias) * 2.0f - 1.0f;
+            lv = marbles_shape(marbles_rseq_slot(&lfo_mb_seq, sl), dp->lfo_depth, dp->lfo_mb_bias) * 2.0f - 1.0f;
         }
         y = cy - (int32_t)(lv * amp);
         if (y < y0 + 2) y = y0 + 2;
@@ -7292,7 +7371,7 @@ static void draw_lfo_steps(void)
         if (warbly && j == head) {
             /* Compact micro-blur halo + subtle 3D tile edge + tight 1px hum on the anchored active step */
             float hit = 1.0f - w_phase * 0.78f;
-            int32_t off = (int32_t)fm_floorf((1.5f + 2.4f * patch.lfo_depth) * hit + 0.5f);
+            int32_t off = (int32_t)fm_floorf((1.5f + 2.4f * dp->lfo_depth) * hit + 0.5f);
             int32_t hum = (hit > 0.25f && (tick & 1u)) ? ((tick & 2u) ? 1 : -1) : 0;
             if (off >= 1) {
                 int32_t inner = off / 2;
@@ -7318,12 +7397,14 @@ static void draw_lfo_steps(void)
 
 static void draw_lfo_waveform(void)
 {
+    const patch_t *dp = ui_patch();
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 18, x1 = 232, y1 = CONTENT_Y1;
     const int32_t n = 120;
     int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy, cursor_x, cursor_y;
     float amp = (float)(y1 - y0) / 2.4f;
-    float cursor_frac = patch.lfo_shape == LFO_ASR ? fm_clampf(lfo_asr_t / lfo_asr_period(), 0.0f, 1.0f) : lfo_phase;
-    float fade = (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE) ? patch.lfo_fade : 0.0f;
+    float asr_per = dp->lfo_asr_attack + dp->lfo_asr_sustain + dp->lfo_asr_release;
+    float cursor_frac = dp->lfo_shape == LFO_ASR ? fm_clampf(lfo_asr_t / (asr_per > 1e-4f ? asr_per : 1e-4f), 0.0f, 1.0f) : lfo_phase;
+    float fade = (dp->lfo_shape == LFO_TRIANGLE || dp->lfo_shape == LFO_SQUARE) ? dp->lfo_fade : 0.0f;
     int has_fade = fm_fabsf(fade) > 0.005f;
     float span = 0.20f + 0.78f * fm_fabsf(fade);
     cv_line(x0, cy, x1, cy, C_LINE);
@@ -7363,7 +7444,7 @@ static void draw_lfo_waveform(void)
     /* Subtle 3D jewel bead on the live phase position (parks cleanly at 0 once a one-shot finishes) */
     cursor_x = x0 + (int32_t)(cursor_frac * (float)(x1 - x0));
     {
-        float cv = (lfo_is_oneshot(patch.lfo_trig) && lfo_oneshot_done) ? 0.0f : lfo_shape_value(cursor_frac);
+        float cv = (lfo_is_oneshot(dp->lfo_trig) && lfo_oneshot_done) ? 0.0f : lfo_shape_value(cursor_frac);
         cursor_y = cy - (int32_t)(cv * (has_fade ? lfo_fade_env : 1.0f) * amp);
     }
     cv_rect(cursor_x, cursor_y, 3, 3, CR_GREEN_DIM);
@@ -7373,70 +7454,71 @@ static void draw_lfo_waveform(void)
 
 static void draw_lfo_screen(void)
 {
+    const patch_t *dp = ui_patch();
     char t[16];
-    uint8_t sh = patch.lfo_shape;
+    uint8_t sh = dp->lfo_shape;
     title(LFOSHAPE_NAMES[sh]);
-    draw_mod_dest_hdr(patch.lfo_dest);
+    draw_mod_dest_hdr(dp->lfo_dest);
     if (sh == LFO_STEPS) {
-        int8_t v = patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX];
-        float step01_v = patch.lfo_st_length > 1 ? (float)lfo_st_cursor / (float)(patch.lfo_st_length - 1) : 0.0f;
+        int8_t v = dp->lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX];
+        float step01_v = dp->lfo_st_length > 1 ? (float)lfo_st_cursor / (float)(dp->lfo_st_length - 1) : 0.0f;
         draw_lfo_steps();
-        knob(0, "RATE", (float)patch.lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[patch.lfo_div % N_LFODIV]);
-        mod_dot_s(0, LFODEST_LFOK1, (float)patch.lfo_div / (float)(N_LFODIV - 1), 3.0f / (float)(N_LFODIV - 1));
+        knob(0, "RATE", (float)dp->lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[dp->lfo_div % N_LFODIV]);
+        mod_dot_s(0, LFODEST_LFOK1, (float)dp->lfo_div / (float)(N_LFODIV - 1), 3.0f / (float)(N_LFODIV - 1));
         t[0] = v > 0 ? '+' : (v < 0 ? '-' : ' ');
         itoa_dec(v < 0 ? -v : v, t + (v ? 1 : 0));
         str_append(t, "%");
         knob(1, "VALUE", (float)(v + 100) / 200.0f, t);
         itoa_dec(lfo_st_cursor + 1, t);
         knob(2, "STEP", step01_v, t);
-        itoa_dec(patch.lfo_st_length, t);
-        algo_knob("LENGTH", (float)(patch.lfo_st_length - 1) / 15.0f, t);
+        itoa_dec(dp->lfo_st_length, t);
+        algo_knob("LENGTH", (float)(dp->lfo_st_length - 1) / 15.0f, t);
     } else if (sh == LFO_MARBLES) {
-        float wk = mod_rate_k01(patch.lfo_mb_rate, patch.lfo_div);
+        float wk = mod_rate_k01(dp->lfo_mb_rate, dp->lfo_div);
         draw_lfo_steps();
         knob_mod_hybrid_rate(0, wk);
         mod_dot_s(0, LFODEST_LFOK1, wk, 0.5f);
-        knob_deja_vu(1, patch.lfo_mb_dejavu);
-        mod_dot_1(1, LFODEST_LFOK2, patch.lfo_mb_dejavu);
-        knob_bipolar_pct(2, "BIAS", patch.lfo_mb_bias * 2.0f - 1.0f);
-        mod_dot_s(2, LFODEST_LFOK3, patch.lfo_mb_bias, 0.5f);
-        itoa_dec(patch.lfo_mb_length, t);
-        algo_knob("LENGTH", (float)(patch.lfo_mb_length - 1) / (float)(MARBLES_MAX_LEN - 1), t);
+        knob_deja_vu(1, dp->lfo_mb_dejavu);
+        mod_dot_1(1, LFODEST_LFOK2, dp->lfo_mb_dejavu);
+        knob_bipolar_pct(2, "BIAS", dp->lfo_mb_bias * 2.0f - 1.0f);
+        mod_dot_s(2, LFODEST_LFOK3, dp->lfo_mb_bias, 0.5f);
+        itoa_dec(dp->lfo_mb_length, t);
+        algo_knob("LENGTH", (float)(dp->lfo_mb_length - 1) / (float)(MARBLES_MAX_LEN - 1), t);
     } else {
-        uint8_t lm = patch.lfo_trig % N_LFOMODE;
+        uint8_t lm = dp->lfo_trig % N_LFOMODE;
         float lm01 = (float)lm / (float)(N_LFOMODE - 1);
         draw_lfo_waveform();
         if (sh == LFO_ASR) {
             const char *mode = LFOMODE_NAMES[lm];
             draw_subtitle(mode, CR_YELLOW_DIM);
             algo_knob("MODE", lm01, mode);
-            fmt_time(t, patch.lfo_asr_attack);
-            knob(0, "ATK", patch.lfo_asr_attack / 4.0f, t);
-            if (lfo_mods(LFODEST_LFOK1)) mod_dot(0, fm_clampf(patch.lfo_asr_attack * fm_exp2f(mod_now(LFODEST_LFOK1) * 3.0f), 0.005f, 4.0f) / 4.0f);
-            fmt_time(t, patch.lfo_asr_sustain);
-            knob(1, "SUS", patch.lfo_asr_sustain / 4.0f, t);
-            mod_dot_s(1, LFODEST_LFOK2, patch.lfo_asr_sustain / 4.0f, 0.5f);
-            fmt_time(t, patch.lfo_asr_release);
-            knob(2, "REL", patch.lfo_asr_release / 4.0f, t);
-            if (lfo_mods(LFODEST_LFOK3)) mod_dot(2, fm_clampf(patch.lfo_asr_release * fm_exp2f(mod_now(LFODEST_LFOK3) * 3.0f), 0.005f, 4.0f) / 4.0f);
+            fmt_time(t, dp->lfo_asr_attack);
+            knob(0, "ATK", dp->lfo_asr_attack / 4.0f, t);
+            if (lfo_mods(LFODEST_LFOK1)) mod_dot(0, fm_clampf(dp->lfo_asr_attack * fm_exp2f(mod_now(LFODEST_LFOK1) * 3.0f), 0.005f, 4.0f) / 4.0f);
+            fmt_time(t, dp->lfo_asr_sustain);
+            knob(1, "SUS", dp->lfo_asr_sustain / 4.0f, t);
+            mod_dot_s(1, LFODEST_LFOK2, dp->lfo_asr_sustain / 4.0f, 0.5f);
+            fmt_time(t, dp->lfo_asr_release);
+            knob(2, "REL", dp->lfo_asr_release / 4.0f, t);
+            if (lfo_mods(LFODEST_LFOK3)) mod_dot(2, fm_clampf(dp->lfo_asr_release * fm_exp2f(mod_now(LFODEST_LFOK3) * 3.0f), 0.005f, 4.0f) / 4.0f);
         } else {
-            const char *clk = patch.lfo_sync ? "SYNC" : "HZ";
+            const char *clk = dp->lfo_sync ? "SYNC" : "HZ";
             draw_subtitle(clk, CR_YELLOW_DIM);
-            algo_knob("CLOCK", patch.lfo_sync ? 1.0f : 0.0f, clk);
-            if (patch.lfo_sync) {
-                uint8_t sd = patch.lfo_sync_div % N_LFOSYNC;
+            algo_knob("CLOCK", dp->lfo_sync ? 1.0f : 0.0f, clk);
+            if (dp->lfo_sync) {
+                uint8_t sd = dp->lfo_sync_div % N_LFOSYNC;
                 knob(0, "RATE", (float)sd / (float)(N_LFOSYNC - 1), LFO_SYNC_NAMES[sd]);
                 mod_dot_s(0, LFODEST_LFOK1, (float)sd / (float)(N_LFOSYNC - 1), 4.0f / (float)(N_LFOSYNC - 1));
             } else {
-                float rate01 = (fm_log2f(patch.lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
-                if (patch.lfo_rate_hz < 9.995f) {
-                    int32_t c = (int32_t)(patch.lfo_rate_hz * 100.0f + 0.5f);
+                float rate01 = (fm_log2f(dp->lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
+                if (dp->lfo_rate_hz < 9.995f) {
+                    int32_t c = (int32_t)(dp->lfo_rate_hz * 100.0f + 0.5f);
                     char f[4];
                     itoa_dec(c / 100, t); str_append(t, ".");
                     f[0] = (char)('0' + (c / 10) % 10); f[1] = (char)('0' + c % 10); f[2] = 0;
                     str_append(t, f); str_append(t, "Hz");
                 } else {
-                    int32_t d = (int32_t)(patch.lfo_rate_hz * 10.0f + 0.5f);
+                    int32_t d = (int32_t)(dp->lfo_rate_hz * 10.0f + 0.5f);
                     char f[4];
                     itoa_dec(d / 10, t); str_append(t, ".");
                     itoa_dec(d % 10, f); str_append(t, f); str_append(t, "Hz");
@@ -7445,18 +7527,18 @@ static void draw_lfo_screen(void)
                 mod_dot_s(0, LFODEST_LFOK1, rate01, 0.30103f);
             }
             knob(1, "MODE", lm01, LFOMODE_NAMES[lm]);
-            if (fm_fabsf(patch.lfo_fade) <= 0.005f) {
+            if (fm_fabsf(dp->lfo_fade) <= 0.005f) {
                 knob_at_ex(knob_col_cx(2), KNOB_CY, KNOB_R, "FADE", 0.0f, "OFF", 1);
             } else {
-                t[0] = patch.lfo_fade > 0.0f ? '+' : '-';
-                fmt_time(t + 1, lfo_fade_time_s(patch.lfo_fade));
-                knob_at_ex(knob_col_cx(2), KNOB_CY, KNOB_R, "FADE", patch.lfo_fade, t, 1);
+                t[0] = dp->lfo_fade > 0.0f ? '+' : '-';
+                fmt_time(t + 1, lfo_fade_time_s(dp->lfo_fade));
+                knob_at_ex(knob_col_cx(2), KNOB_CY, KNOB_R, "FADE", dp->lfo_fade, t, 1);
             }
-            if (lfo_mods(LFODEST_LFOK3)) mod_dot(2, 0.5f + 0.5f * fm_clampf(patch.lfo_fade + mod_now(LFODEST_LFOK3), -1.0f, 1.0f));
+            if (lfo_mods(LFODEST_LFOK3)) mod_dot(2, 0.5f + 0.5f * fm_clampf(dp->lfo_fade + mod_now(LFODEST_LFOK3), -1.0f, 1.0f));
         }
     }
-    knob_pct(3, sh == LFO_MARBLES ? "SPREAD" : "DEPTH", patch.lfo_depth);
-    mod_dot_1(3, LFODEST_LFOK4, patch.lfo_depth);
+    knob_pct(3, sh == LFO_MARBLES ? "SPREAD" : "DEPTH", dp->lfo_depth);
+    mod_dot_1(3, LFODEST_LFOK4, dp->lfo_depth);
 }
 
 /* a time in ms, or in s with one decimal past a second: "350ms", "1.4s" */
@@ -7471,22 +7553,24 @@ static void fmt_time(char *t, float sec)
     }
 }
 /* Unified FX slot accessors: slot 0 = FX1 (SCR_FX), slot 1 = FX2 (SCR_HOME). */
-static uint8_t fx_slot_algo(int slot)   { return slot ? patch.fx2_algo : patch.fx_algo; }
-static uint8_t fx_slot_dist(int slot)   { return slot ? patch.fx2_dist_type : patch.fx_dist_type; }
-static int8_t  fx_slot_pitch(int slot)  { return slot ? patch.fx2_pitch : patch.fx_pitch; }
+static uint8_t fx_slot_algo(int slot)   { const patch_t *dp = ui_patch(); return slot ? dp->fx2_algo : dp->fx_algo; }
+static uint8_t fx_slot_dist(int slot)   { const patch_t *dp = ui_patch(); return slot ? dp->fx2_dist_type : dp->fx_dist_type; }
+static int8_t  fx_slot_pitch(int slot)  { const patch_t *dp = ui_patch(); return slot ? dp->fx2_pitch : dp->fx_pitch; }
 static __attribute__((noinline)) uint8_t fx_slot_freeze(int slot)
 {
+    const patch_t *dp = ui_patch();
     uint8_t d = slot ? LFODEST_FX2_FRZ : LFODEST_FX1_FRZ;
     if (mod_targets(&mod_last, d))
         return (uint8_t)(mod_at(&mod_last, d) >= 0.0f);
-    return slot ? patch.fx2_freeze : patch.fx_freeze;
+    return slot ? dp->fx2_freeze : dp->fx_freeze;
 }
-static float   fx_slot_mix(int slot)    { return slot ? patch.reverb_send : patch.fx_mix; }
-static float   fx_slot_width(int slot)  { return slot ? patch.fx2_width : patch.fx_width; }
+static float   fx_slot_mix(int slot)    { const patch_t *dp = ui_patch(); return slot ? dp->reverb_send : dp->fx_mix; }
+static float   fx_slot_width(int slot)  { const patch_t *dp = ui_patch(); return slot ? dp->fx2_width : dp->fx_width; }
 static __attribute__((noinline)) float fx_slot_k(int slot, int i)
 {
-    if (!slot) return patch.fx_k[i];
-    return i == 0 ? patch.rev_decay : (i == 1 ? patch.rev_lo_damp : (i == 2 ? patch.rev_hi_damp : patch.rev_width));
+    const patch_t *dp = ui_patch();
+    if (!slot) return dp->fx_k[i];
+    return i == 0 ? dp->rev_decay : (i == 1 ? dp->rev_lo_damp : (i == 2 ? dp->rev_hi_damp : dp->rev_width));
 }
 static uint8_t fx_slot_k_dest(int slot, int i)
 {
@@ -9877,9 +9961,17 @@ void app_splash(void)
 
 static void draw(void)
 {
+    patch_t ui_p_buf;
     char t[24];
     uint32_t now = plat_ms();
     int list_hot = touch_is_list && last_param_at && now - last_param_at < PARAM_POPUP_MS;
+    if (tape_ui_active()) {
+        ui_p_buf = patch;
+        plock_apply_patch(&ui_p_buf, &seq);
+        ui_p = &ui_p_buf;
+    } else {
+        ui_p = &patch;
+    }
     cv_begin(240, 240, C_BLACK);
     if (boot_splash_until && now < boot_splash_until) {
         draw_boot_splash();
@@ -9930,6 +10022,7 @@ static void draw(void)
             if (w1) cv_text(x0 + w0 + gap, ty, mf, msg[1], CR_YELLOW);
         }
     }
+    ui_p = 0;
     sel_pending.set = 0;
     alg_pending.set = 0;
     (void)t;
@@ -9950,6 +10043,7 @@ static int dest_on_screen(uint8_t d, uint8_t sc)
     case SCR_FX:   return (d >= LFODEST_FXK1 && d <= LFODEST_FXKA) || d == LFODEST_FX1_FRZ;
     case SCR_ENV:  return (d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP) ||
                           (patch.env_mode == ENVMODE_GATE && d == LFODEST_FLT_ENV);
+    case SCR_LFO:  return d >= LFODEST_LFOK1 && d <= LFODEST_LFOKA;
     case SCR_HOME: return (d >= LFODEST_REV_MIX && d <= LFODEST_REV_WID) || d == LFODEST_FX2_KA || d == LFODEST_FX2_FRZ;
     case SCR_ARP:  return d >= LFODEST_ARPK1 && d <= LFODEST_ARPKS;
     case SCR_SEQ:  return d == LFODEST_SEQ_LEN || d == LFODEST_SEQ_RATE;
@@ -9964,6 +10058,11 @@ static int screen_has_mod(uint8_t sc)
     if (dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc)) return 1;
     for (i = 0; i < cn && i < CS_MOD_MAX; i++)
         if (dest_on_screen(cs_mod_dest[i], sc)) return 1;
+    if (tape_ui_active()) {
+        for (i = 1; i < N_LFODEST; i++)
+            if ((seq.tape.param_mask[i >> 5] & (1u << (i & 31))) && dest_on_screen((uint8_t)i, sc))
+                return 1;
+    }
     return 0;
 }
 
@@ -10096,12 +10195,21 @@ void app_frame(void)
             }
         }
         {
+            static uint8_t tape_ui_was;
+            uint8_t tape_now = (uint8_t)tape_ui_active();
+            if (tape_ui_was && !tape_now) {
+                ui_redraw = 1;
+                sel_preview_dirty = 1;
+            }
+            tape_ui_was = tape_now;
+        }
+        {
             int tape_anim = 0;
             if (screen == SCR_SEQ) {
                 if (seq.mode == SEQ_STEP && seq.running) {
                     if (seq.playhead != last_seq_head) { last_seq_head = seq.playhead; seq_anim = 1; }
                 } else if (seq.mode == SEQ_TAPE &&
-                           (seq.running || seq.tape.erase_n_ticks > 0u || seq.tape.erase_p_ticks > 0u)) {
+                           (seq.running || seq.tape.erase_n_on || seq.tape.erase_p_on)) {
                     tape_anim = 1;
                 } else if (seq.mode == SEQ_COSTER) {
                     if (seq_coster_active_blobs(&seq) > 0) tape_anim = 1;
@@ -10482,6 +10590,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "tape_notes")) { int nn = 0; tape_count_events(&seq, &nn, 0); *got = nn; }
     else if (!strcmp(what, "tape_params")) { int np = 0; tape_count_events(&seq, 0, &np); *got = np; }
     else if (!strcmp(what, "tape_n_ev")) *got = (seq.store_kind == 1u) ? (int)seq.tape.n_ev : 0;
+    else if (!strcmp(what, "tape_erase_n")) *got = (seq.store_kind == 1u) ? (int)seq.tape.erase_n_on : 0;
+    else if (!strcmp(what, "tape_erase_p")) *got = (seq.store_kind == 1u) ? (int)seq.tape.erase_p_on : 0;
     else if (!strcmp(what, "rec_led_lit")) *got = (dbg_lit_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "rec_led_dim")) *got = (dbg_dim_btn & (1u << B_REC)) ? 1 : 0;
     else if (!strcmp(what, "oct_both_lit")) *got = ((dbg_lit_btn & ((1u << B_OCTDN) | (1u << B_OCTUP))) == ((1u << B_OCTDN) | (1u << B_OCTUP))) ? 1 : 0;

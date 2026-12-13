@@ -203,8 +203,8 @@ SEQ_MINSIZE void tape_init_storage(seq_t *s)
     s->tape.len_16 = 16u;
     s->tape.param_dirty = 1u;
     s->tape.last_rec_dest = LFODEST_NONE;
-    s->tape.erase_n_ticks = 0u;
-    s->tape.erase_p_ticks = 0u;
+    s->tape.erase_n_on = 0u;
+    s->tape.erase_p_on = 0u;
     s->tape.param_mask[0] = 0u;
     s->tape.param_mask[1] = 0u;
     for (i = 0; i < N_LFODEST; i++) s->tape.param_val[i] = 0xFFu;
@@ -693,10 +693,22 @@ static inline void tape_mask_clr(tape_state_t *tp, uint8_t d)
     if (d < N_LFODEST) tp->param_mask[d >> 5] &= ~(1u << (d & 31u));
 }
 
+static SEQ_MINSIZE void tape_clear_fresh(tape_state_t *tp, int notes, int params)
+{
+    uint16_t i;
+    for (i = 0u; i < tp->n_ev; i++) {
+        uint8_t t = tp->ev[i].type;
+        if ((notes && t != TAPE_EV_PARAM) || (params && t == TAPE_EV_PARAM))
+            tp->ev[i].flags &= (uint8_t)~TAPE_FLAG_FRESH;
+    }
+}
+
 static SEQ_MINSIZE void tape_ev_append(seq_t *s, uint16_t pos, uint8_t type, uint8_t a, uint8_t b)
 {
     tape_state_t *tp = &s->tape;
     uint32_t lt = tape_loop_ticks(tp);
+    uint8_t fl = (uint8_t)(TAPE_FLAG_LIVE | 16u |
+                           ((type == TAPE_EV_PARAM ? tp->erase_p_on : tp->erase_n_on) ? TAPE_FLAG_FRESH : 0u));
     uint16_t i;
     if (s->store_kind != 1u) return;
     if (type == TAPE_EV_PARAM) {
@@ -710,7 +722,7 @@ static SEQ_MINSIZE void tape_ev_append(seq_t *s, uint16_t pos, uint8_t type, uin
                 if (df <= 64u || db <= 64u) {
                     e->pos = pos;
                     e->b = b;
-                    e->flags = 16u;
+                    e->flags = fl;
                     tp->last_rec_dest = a;
                     tp->last_rec_pos = pos;
                     return;
@@ -744,7 +756,7 @@ static SEQ_MINSIZE void tape_ev_append(seq_t *s, uint16_t pos, uint8_t type, uin
         e->type = type;
         e->a = a;
         e->b = b;
-        e->flags = 16u;
+        e->flags = fl;
     }
 }
 
@@ -773,6 +785,8 @@ static SEQ_MINSIZE void tape_erase_window(seq_t *s, arp_t *a, voice_t v[POLY],
     if (s->store_kind != 1u) return;
     while (i < tp->n_ev) {
         tape_ev_t *e = &tp->ev[i];
+        /* Never erase freshly recorded events laid down while erase is active (supports punch-overdub!) */
+        if ((e->flags & (TAPE_FLAG_FRESH | TAPE_FLAG_LIVE)) != 0u) { i++; continue; }
         if (do_notes && e->type == TAPE_EV_NOTE_ON && (uint32_t)e->pos < lt) {
             int hit = tape_in_arc(e->pos, lo, hi, lt) || tape_note_covers_pos(tp, i, hi);
             if (!hit) {
@@ -834,17 +848,24 @@ SEQ_MINSIZE void tape_record_param(seq_t *s, uint8_t dest, uint8_t val)
     s->step_fired = 1u;
 }
 
-SEQ_MINSIZE void tape_erase_notes(seq_t *s, arp_t *a, voice_t v[POLY])
+SEQ_MINSIZE void tape_set_erase_notes(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 {
     tape_state_t *tp = &s->tape;
     if (s->store_kind != 1u) return;
     if (s->running) {
-        uint32_t lt = tape_loop_ticks(tp);
-        tp->erase_n_ticks = 14u;
-        tape_erase_window(s, a, v, tape_sub_mod(tp->pos_u16, 128u, lt),
-                          tape_add_mod(tp->pos_u16, 192u, lt), 1, 0);
+        uint8_t next = on ? 1u : 0u;
+        int rising = (next && !tp->erase_n_on);
+        tp->erase_n_on = next;
+        if (!next) {
+            tape_clear_fresh(tp, 1, 0);
+        } else if (rising) {
+            uint32_t lt = tape_loop_ticks(tp);
+            tape_erase_window(s, a, v, tape_sub_mod(tp->pos_u16, 64u, lt),
+                              tape_add_mod(tp->pos_u16, 64u, lt), 1, 0);
+        }
     } else {
         uint16_t i = 0u, dst = 0u;
+        tp->erase_n_on = 0u;
         for (i = 0u; i < tp->n_ev; i++) {
             if (tp->ev[i].type == TAPE_EV_PARAM) tp->ev[dst++] = tp->ev[i];
         }
@@ -852,18 +873,25 @@ SEQ_MINSIZE void tape_erase_notes(seq_t *s, arp_t *a, voice_t v[POLY])
     }
 }
 
-SEQ_MINSIZE void tape_erase_params(seq_t *s)
+SEQ_MINSIZE void tape_set_erase_params(seq_t *s, int on)
 {
     tape_state_t *tp = &s->tape;
     int k;
     if (s->store_kind != 1u) return;
     if (s->running) {
-        uint32_t lt = tape_loop_ticks(tp);
-        tp->erase_p_ticks = 14u;
-        tape_erase_window(s, 0, 0, tape_sub_mod(tp->pos_u16, 128u, lt),
-                          tape_add_mod(tp->pos_u16, 192u, lt), 0, 1);
+        uint8_t next = on ? 1u : 0u;
+        int rising = (next && !tp->erase_p_on);
+        tp->erase_p_on = next;
+        if (!next) {
+            tape_clear_fresh(tp, 0, 1);
+        } else if (rising) {
+            uint32_t lt = tape_loop_ticks(tp);
+            tape_erase_window(s, 0, 0, tape_sub_mod(tp->pos_u16, 64u, lt),
+                              tape_add_mod(tp->pos_u16, 64u, lt), 0, 1);
+        }
     } else {
         uint16_t i = 0u, dst = 0u;
+        tp->erase_p_on = 0u;
         for (i = 0u; i < tp->n_ev; i++) {
             if (tp->ev[i].type != TAPE_EV_PARAM) tp->ev[dst++] = tp->ev[i];
         }
@@ -876,20 +904,20 @@ SEQ_MINSIZE void tape_erase_params(seq_t *s)
     }
 }
 
-SEQ_MINSIZE void tape_erase_all(seq_t *s, arp_t *a, voice_t v[POLY])
+SEQ_MINSIZE void tape_set_erase_all(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 {
-    tape_erase_notes(s, a, v);
-    tape_erase_params(s);
+    tape_set_erase_notes(s, a, v, on);
+    tape_set_erase_params(s, on);
 }
 
 SEQ_MINSIZE void tape_ui_tick(seq_t *s)
 {
     uint16_t i;
     if (s->mode != SEQ_TAPE || s->store_kind != 1u) return;
-    if (s->tape.erase_n_ticks > 0u) s->tape.erase_n_ticks--;
-    if (s->tape.erase_p_ticks > 0u) s->tape.erase_p_ticks--;
-    for (i = 0u; i < s->tape.n_ev; i++)
-        if (s->tape.ev[i].flags > 0u) s->tape.ev[i].flags--;
+    for (i = 0u; i < s->tape.n_ev; i++) {
+        uint8_t fl = s->tape.ev[i].flags;
+        if ((fl & TAPE_FLAG_UI_MSK) > 0u) s->tape.ev[i].flags = (uint8_t)(fl - 1u);
+    }
 }
 
 SEQ_MINSIZE int tape_has_active_params(const seq_t *s)
@@ -1125,9 +1153,14 @@ SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
         s->tape.param_mask[0] = 0u;
         s->tape.param_mask[1] = 0u;
         s->tape.param_dirty = 1u;
-        s->tape.erase_n_ticks = 0u;
-        s->tape.erase_p_ticks = 0u;
+        s->tape.erase_n_on = 0u;
+        s->tape.erase_p_on = 0u;
         s->tape.last_rec_dest = LFODEST_NONE;
+        {
+            uint16_t j;
+            for (j = 0u; j < s->tape.n_ev; j++)
+                s->tape.ev[j].flags &= (uint8_t)~(TAPE_FLAG_FRESH | TAPE_FLAG_LIVE);
+        }
         s->clock_phase = 0.0f;
         s->tape.pos_u16 = 0u;
         s->tape.prev_u16 = on ? (uint16_t)(lt - 1u) : 0u;
@@ -1148,7 +1181,10 @@ SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
 SEQ_MINSIZE void seq_toggle_rec(seq_t *s)
 {
     s->recording = (uint8_t)!s->recording;
-    if (!s->recording) s->edit_pinned = 0;
+    if (!s->recording) {
+        s->edit_pinned = 0;
+        if (s->store_kind == 1u) tape_clear_fresh(&s->tape, 1, 1);
+    }
 }
 
 /* Precomputed 1 / (SEQ_RATE_QN[i] * 60 * 44100): turns two per-sample float divides into one multiply */
@@ -1219,19 +1255,20 @@ SEQ_MINSIZE void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patc
                 }
             }
         }
-        if (tp->erase_n_ticks > 0u || tp->erase_p_ticks > 0u) {
-            tape_erase_window(s, a, v, prev, tape_add_mod(cur, 192u, lt),
-                              tp->erase_n_ticks > 0u, tp->erase_p_ticks > 0u);
+        /* Continuous playhead erase (skips TAPE_FLAG_FRESH|TAPE_FLAG_LIVE so newly recorded notes/params survive!) */
+        if (tp->erase_n_on || tp->erase_p_on) {
+            tape_erase_window(s, a, v, prev, cur, tp->erase_n_on != 0u, tp->erase_p_on != 0u);
         }
         for (i = 0u; i < tp->n_ev; i++) {
             tape_ev_t *e = &tp->ev[i];
+            if ((e->flags & TAPE_FLAG_LIVE) != 0u) continue;
             if (!tape_in_arc(e->pos, prev, cur, lt)) continue;
             if (e->type == TAPE_EV_NOTE_ON) {
                 int8_t note = (int8_t)e->a;
                 tape_playing_add_cap(s, a, v, note);
                 if (a->mode != ARP_DISABLED) arp_held_add(a, note);
                 else voice_note_on(v, note, (float)e->b * (1.0f / 127.0f), now_ms);
-                e->flags = 16u;
+                e->flags = (uint8_t)((e->flags & TAPE_FLAG_FRESH) | 16u);
             } else if (e->type == TAPE_EV_NOTE_OFF) {
                 int8_t note = (int8_t)e->a;
                 playing_remove(s, note);
@@ -1248,7 +1285,20 @@ SEQ_MINSIZE void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patc
                     tp->param_smooth[d] = (uint16_t)((uint16_t)val << 8);
                 tape_mask_set(tp, d);
                 tp->param_dirty = 1u;
-                e->flags = 16u;
+                e->flags = (uint8_t)((e->flags & TAPE_FLAG_FRESH) | 16u);
+            }
+        }
+        /* Retire TAPE_FLAG_LIVE once playhead cleanly moves past newly recorded events (so they play on next loop) */
+        for (i = 0u; i < tp->n_ev; i++) {
+            tape_ev_t *e = &tp->ev[i];
+            if ((e->flags & TAPE_FLAG_LIVE) == 0u) continue;
+            if (e->type == TAPE_EV_NOTE_ON) {
+                if (!phys_has(s, (int8_t)e->a) && tape_find_matching_off(tp, i) >= 0 &&
+                    !tape_note_covers_pos(tp, i, cur) && e->pos != cur)
+                    e->flags &= (uint8_t)~TAPE_FLAG_LIVE;
+            } else {
+                if (e->pos != cur && !tape_in_arc(e->pos, prev, cur, lt))
+                    e->flags &= (uint8_t)~TAPE_FLAG_LIVE;
             }
         }
     }

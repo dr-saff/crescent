@@ -53,10 +53,14 @@ wait 90
 key 12 up
 wait 35
 
-# Also record a live filter cutoff automation drop while playing
+# Also record live filter cutoff & OSC K1 automation while playing
 tap EDIT
 wait 20
-turn K1 -18
+turn K1 -32
+wait 40
+tap SEL
+wait 20
+turn K1 14
 wait 40
 tap SEQ
 wait 30
@@ -69,10 +73,22 @@ expect rec_led_lit 0
 expect tape_notes 4
 expect tape_params >0
 
-# Wait into playback so automated cutoff & recorded notes ring and capture parchment OLED screenshot
-wait 450
+# Wait into playback so automated cutoff & OSC K1 ring and capture parchment OLED screenshot
+wait 650
 expect eff_cutoff_hz <14000
 shot tape_playing.png
+
+# Verify PARCH automation reflects live on SCR_SEL (waveform preview & knobs move away from resting patch!)
+tap SEL
+wait 20
+# Return resting patch K1 down while REC is OFF so recorded OSC K1 clearly diverges from resting patch.osc_k[0]
+turn K1 -14
+wait 450
+expect eff_osc_k0_pct >45
+expect sel_prev_mod_pmil >50
+shot parch_osc_auto.png
+tap SEQ
+wait 30
 
 # Non-destructive LENGTH change: shortening 8/16 -> 4/16 hides second-half notes/params without erasing,
 # and lengthening 4/16 -> 8/16 restores all 4 notes and all automation intact at original tempo!
@@ -88,14 +104,41 @@ expect tape_len 8
 expect tape_notes 4
 expect tape_params >0
 
-# Verify live playhead ERASE N (turn K2 while playing near notes)
-wait 500
+# Verify continuous toggle ERASE N + punch-overdub:
+# Turn REC ON + ERASE N ON (CW = ON) simultaneously: old notes under the playhead are wiped across the
+# full 1.0 s loop while a newly played note (key 14) survives even across the loop wrap!
+tap REC
+wait 20
 turn K2 1
-wait 120
-expect tape_notes <4
+wait 30
+expect tape_erase_n 1
 shot parch_erasing.png
+wait 250
+key 14 down
+wait 140
+key 14 up
+# Let playhead sweep past all remaining old notes (total >= 1.15 s > 1.0 s loop)
+wait 950
+# Only the 1 freshly punch-overdubbed note survives!
+expect tape_notes 1
+# Turn ERASE N OFF (CCW = OFF) and disarm REC
+turn K2 -1
+wait 20
+expect tape_erase_n 0
+tap REC
+wait 20
 
-# Verify stopped CLEAR (K4) wipes both notes & params cleanly
+# Verify continuous ERASE P toggle (CW = ON sweeps away all recorded automation over one loop, CCW = OFF)
+turn K3 1
+wait 30
+expect tape_erase_p 1
+wait 1100
+expect tape_params 0
+turn K3 -1
+wait 20
+expect tape_erase_p 0
+
+# Verify stopped CLEAR (K4) wipes cleanly
 tap PLAY
 wait 40
 expect seq_running 0

@@ -5133,7 +5133,7 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
             x1 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * off_pos) / lt);
             ny = yNBot - ((int32_t)ev->a - min_n) * (yNBot - yNTop) / (max_n - min_n);
             if (s->running) {
-                if (ev->flags > 0u) active = 1;
+                if ((ev->flags & TAPE_FLAG_UI_MSK) > 0u) active = 1;
                 else if (clipped) active = (tp->pos_u16 >= ev->pos);
                 else if (off_pos != (uint32_t)ev->pos) {
                     int32_t d_cur = (int32_t)tp->pos_u16 - (int32_t)ev->pos;
@@ -5143,7 +5143,7 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
                     if (d_cur < d_off) active = 1;
                 }
             }
-            in_erase = (tp->erase_n_ticks > 0u) && (x0 > hx - 9 && x0 < hx + 9);
+            in_erase = (tp->erase_n_on != 0u) && (x0 > hx - 9 && x0 < hx + 9);
             gcol = in_erase ? PV_YF : (active ? PV_G : PV_YD);
             if (x1 >= x0) {
                 if (x1 > x0 + 2) {
@@ -5174,7 +5174,7 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
             x0 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) / lt);
             ny = yNBot - ((int32_t)ev->a - min_n) * (yNBot - yNTop) / (max_n - min_n);
             if (s->running) {
-                if (ev->flags > 0u) active = 1;
+                if ((ev->flags & TAPE_FLAG_UI_MSK) > 0u) active = 1;
                 else if (clipped) active = (tp->pos_u16 >= ev->pos);
                 else if (has_off && off_pos != (uint32_t)ev->pos) {
                     int32_t d_cur = (int32_t)tp->pos_u16 - (int32_t)ev->pos;
@@ -5184,7 +5184,7 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
                     if (d_cur < d_off) active = 1;
                 }
             }
-            in_erase = (tp->erase_n_ticks > 0u) && (x0 > hx - 9 && x0 < hx + 9);
+            in_erase = (tp->erase_n_on != 0u) && (x0 > hx - 9 && x0 < hx + 9);
             tape_viz_neume(x0, ny, active, in_erase);
         }
 
@@ -5195,8 +5195,8 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
             int active, in_erase;
             if (ev->type != TAPE_EV_PARAM || (uint32_t)ev->pos >= lt) continue;
             px = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) / lt);
-            active = (s->running && ev->flags > 0u);
-            in_erase = (tp->erase_p_ticks > 0u) && (px > hx - 9 && px < hx + 9);
+            active = (s->running && (ev->flags & TAPE_FLAG_UI_MSK) > 0u);
+            in_erase = (tp->erase_p_on != 0u) && (px > hx - 9 && px < hx + 9);
             tape_viz_rubric(px, yB - 9, active, in_erase);
         }
     }
@@ -5221,10 +5221,10 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
         pv_poly(bdx, bdy, 4, headCol, 1);
     }
 
-    /* Live erase-head brackets around playhead while ERASE N / ERASE P / CLEAR is active */
-    if (tp->erase_n_ticks > 0u || tp->erase_p_ticks > 0u) {
-        int32_t ey0 = tp->erase_n_ticks > 0u ? (yT + 10) : (yB - 14);
-        int32_t ey1 = tp->erase_p_ticks > 0u ? (yB - 4)  : (yB - 16);
+    /* Live erase-head brackets around playhead while ERASE N / ERASE P / CLEAR toggle is ON */
+    if (tp->erase_n_on || tp->erase_p_on) {
+        int32_t ey0 = tp->erase_n_on ? (yT + 10) : (yB - 14);
+        int32_t ey1 = tp->erase_p_on ? (yB - 4)  : (yB - 16);
         int32_t exL = hx - 8, exR = hx + 8;
         if (exL < xStart + 2) exL = xStart + 2;
         if (exR > xEnd - 2)   exR = xEnd - 2;

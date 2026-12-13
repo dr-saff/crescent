@@ -170,13 +170,16 @@ enum { SEQRATE_16, SEQRATE_8, SEQRATE_4, SEQRATE_2, SEQRATE_1BAR, SEQRATE_2BAR, 
 #define TAPE_MIN_LEN      2u    /* 2..128 1/16th steps (default 16 = 1 bar, up to 8 bars) */
 #define TAPE_MAX_LEN      128u
 #define TAPE_TICKS_PER_16 512u  /* absolute musical ticks per 1/16 step (128 * 512 = 65536 exact) */
+#define TAPE_FLAG_FRESH   0x80u /* recorded during active erase session: immune to erase head until erase/REC stops */
+#define TAPE_FLAG_LIVE    0x40u /* just recorded at playhead: skip immediate re-trigger until playhead passes it */
+#define TAPE_FLAG_UI_MSK  0x3Fu /* bits 0..5: recent trigger UI highlight countdown */
 enum { TAPE_EV_NONE = 0, TAPE_EV_NOTE_ON = 1, TAPE_EV_NOTE_OFF = 2, TAPE_EV_PARAM = 3 };
 typedef struct {
     uint16_t pos;              /* absolute musical tick (512 ticks = 1/16 step, 0..65535 = 0..128 steps) */
     uint8_t  type;             /* TAPE_EV_* */
     uint8_t  a;                /* MIDI note (0..127) or LFODEST_* */
     uint8_t  b;                /* velocity (0..127) or normalized plock val (0..PLOCK_VAL_MAX) */
-    uint8_t  flags;            /* bit0: recently triggered/erased UI highlight */
+    uint8_t  flags;            /* bits 0..5: UI trigger highlight; bit 6: TAPE_FLAG_LIVE; bit 7: TAPE_FLAG_FRESH */
 } tape_ev_t;
 typedef struct {
     tape_ev_t ev[TAPE_MAX_EV];          /* 1,440 B */
@@ -190,8 +193,8 @@ typedef struct {
     uint8_t   len_16;                   /* loop length in 1/16th steps (2..128, default 16) */
     uint8_t   param_dirty;              /* 1 when TAPE playback/erase changed param_val[] */
     uint8_t   last_rec_dest;            /* last recorded param dest for sweep thinning */
-    uint8_t   erase_n_ticks;            /* playhead note-erase active countdown (~20ms ticks) */
-    uint8_t   erase_p_ticks;            /* playhead param-erase active countdown (~20ms ticks) */
+    uint8_t   erase_n_on;               /* 1 = continuous playhead note erase toggle ON */
+    uint8_t   erase_p_on;               /* 1 = continuous playhead param erase toggle ON */
 } tape_state_t;
 typedef char tape_fits_steps_union_[(sizeof(tape_state_t) <= sizeof(step_t) * NSTEPS) ? 1 : -1];
 
