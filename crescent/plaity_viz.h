@@ -5054,9 +5054,11 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
     const int32_t xStart = 35, xEnd = 224;
     const int32_t xN0 = 41, xN1 = 216;
     const int32_t yNTop = 34, yNBot = 112;
-    const float phase = s->clock_phase;
+    const uint8_t len16 = (tp->len_16 >= TAPE_MIN_LEN && tp->len_16 <= TAPE_MAX_LEN) ? tp->len_16 : 16u;
+    const uint32_t lt = (uint32_t)len16 * TAPE_TICKS_PER_16;
+    const float phase = fm_clampf(s->clock_phase / (float)len16, 0.0f, 1.0f);
     int32_t hx = xN0 + pv_irnd((float)(xN1 - xN0) * phase);
-    int32_t i, beats, min_n = 48, max_n = 84;
+    int32_t i, beats, min_n = 48, max_n = 84, has_more = 0;
     int16_t topX[26], topY[26], topRY[26], botY[26], botRY[26];
     int16_t rEX[13], rEY[13], rCX[13], rCY[13];
 
@@ -5091,7 +5093,7 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
     pv_poly(rCX, rCY, 13, PV_YF, 0);
 
     /* Subtle bar/beat notches strictly on outer deckle border */
-    beats = (int32_t)((tp->len_16 + 3u) / 4u);
+    beats = (int32_t)((len16 + 3u) / 4u);
     if (beats < 2) beats = 2;
     if (beats > 16) beats = 16;
     for (i = 1; i < beats; i++) {
@@ -5103,6 +5105,7 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
     /* Determine vertical pitch span of recorded notes (comfortably framed, default C3..C6) */
     if (s->store_kind == 1u) {
         for (i = 0; i < (int32_t)tp->n_ev; i++) {
+            if ((uint32_t)tp->ev[i].pos >= lt) { has_more = 1; continue; }
             if (tp->ev[i].type == TAPE_EV_NOTE_ON) {
                 int32_t n = (int32_t)tp->ev[i].a;
                 if (n < min_n) min_n = n;
@@ -5115,29 +5118,37 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
         for (i = 0; i < (int32_t)tp->n_ev; i++) {
             const tape_ev_t *ev = &tp->ev[i];
             int32_t j, x0, x1, ny;
-            uint16_t off_pos;
-            int has_off = 0, active = 0, in_erase;
+            uint32_t off_pos = 0u;
+            int has_off = 0, clipped = 0, active = 0, in_erase;
             uint16_t gcol;
-            if (ev->type != TAPE_EV_NOTE_ON) continue;
+            if (ev->type != TAPE_EV_NOTE_ON || (uint32_t)ev->pos >= lt) continue;
             for (j = i + 1; j < (int32_t)tp->n_ev; j++) {
                 if (tp->ev[j].a != ev->a) continue;
                 if (tp->ev[j].type == TAPE_EV_NOTE_OFF) { off_pos = tp->ev[j].pos; has_off = 1; break; }
                 if (tp->ev[j].type == TAPE_EV_NOTE_ON) break;
             }
-            if (!has_off) off_pos = s->running ? tp->pos_u16 : (uint16_t)(ev->pos + 1600u);
-            x0 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) >> 16);
-            x1 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)off_pos) >> 16);
+            if (!has_off) off_pos = s->running ? (uint32_t)tp->pos_u16 : ((uint32_t)ev->pos + 256u);
+            if (off_pos >= lt) { off_pos = lt; clipped = 1; }
+            x0 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) / lt);
+            x1 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * off_pos) / lt);
             ny = yNBot - ((int32_t)ev->a - min_n) * (yNBot - yNTop) / (max_n - min_n);
             if (s->running) {
                 if (ev->flags > 0u) active = 1;
-                else if (off_pos != ev->pos && (uint16_t)(tp->pos_u16 - ev->pos) < (uint16_t)(off_pos - ev->pos)) active = 1;
+                else if (clipped) active = (tp->pos_u16 >= ev->pos);
+                else if (off_pos != (uint32_t)ev->pos) {
+                    int32_t d_cur = (int32_t)tp->pos_u16 - (int32_t)ev->pos;
+                    int32_t d_off = (int32_t)off_pos - (int32_t)ev->pos;
+                    if (d_cur < 0) d_cur += (int32_t)lt;
+                    if (d_off < 0) d_off += (int32_t)lt;
+                    if (d_cur < d_off) active = 1;
+                }
             }
             in_erase = (tp->erase_n_ticks > 0u) && (x0 > hx - 9 && x0 < hx + 9);
             gcol = in_erase ? PV_YF : (active ? PV_G : PV_YD);
             if (x1 >= x0) {
                 if (x1 > x0 + 2) {
                     pv_line(x0 + 2, ny, x1, ny, gcol);
-                    pv_line(x1, ny - 1, x1, ny + 1, gcol);
+                    if (!clipped) pv_line(x1, ny - 1, x1, ny + 1, gcol);
                 }
             } else {
                 /* Note wraps cleanly around the loop seam */
@@ -5151,20 +5162,27 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
         for (i = 0; i < (int32_t)tp->n_ev; i++) {
             const tape_ev_t *ev = &tp->ev[i];
             int32_t j, x0, ny;
-            uint16_t off_pos = ev->pos;
-            int has_off = 0, active = 0, in_erase;
-            if (ev->type != TAPE_EV_NOTE_ON) continue;
+            uint32_t off_pos = ev->pos;
+            int has_off = 0, clipped = 0, active = 0, in_erase;
+            if (ev->type != TAPE_EV_NOTE_ON || (uint32_t)ev->pos >= lt) continue;
             for (j = i + 1; j < (int32_t)tp->n_ev; j++) {
                 if (tp->ev[j].a != ev->a) continue;
                 if (tp->ev[j].type == TAPE_EV_NOTE_OFF) { off_pos = tp->ev[j].pos; has_off = 1; break; }
                 if (tp->ev[j].type == TAPE_EV_NOTE_ON) break;
             }
-            x0 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) >> 16);
+            if (has_off && off_pos >= lt) { off_pos = lt; clipped = 1; }
+            x0 = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) / lt);
             ny = yNBot - ((int32_t)ev->a - min_n) * (yNBot - yNTop) / (max_n - min_n);
             if (s->running) {
                 if (ev->flags > 0u) active = 1;
-                else if (has_off && off_pos != ev->pos &&
-                         (uint16_t)(tp->pos_u16 - ev->pos) < (uint16_t)(off_pos - ev->pos)) active = 1;
+                else if (clipped) active = (tp->pos_u16 >= ev->pos);
+                else if (has_off && off_pos != (uint32_t)ev->pos) {
+                    int32_t d_cur = (int32_t)tp->pos_u16 - (int32_t)ev->pos;
+                    int32_t d_off = (int32_t)off_pos - (int32_t)ev->pos;
+                    if (d_cur < 0) d_cur += (int32_t)lt;
+                    if (d_off < 0) d_off += (int32_t)lt;
+                    if (d_cur < d_off) active = 1;
+                }
             }
             in_erase = (tp->erase_n_ticks > 0u) && (x0 > hx - 9 && x0 < hx + 9);
             tape_viz_neume(x0, ny, active, in_erase);
@@ -5175,12 +5193,19 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
             const tape_ev_t *ev = &tp->ev[i];
             int32_t px;
             int active, in_erase;
-            if (ev->type != TAPE_EV_PARAM) continue;
-            px = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) >> 16);
+            if (ev->type != TAPE_EV_PARAM || (uint32_t)ev->pos >= lt) continue;
+            px = xN0 + (int32_t)(((uint32_t)(xN1 - xN0) * (uint32_t)ev->pos) / lt);
             active = (s->running && ev->flags > 0u);
             in_erase = (tp->erase_p_ticks > 0u) && (px > hx - 9 && px < hx + 9);
             tape_viz_rubric(px, yB - 9, active, in_erase);
         }
+    }
+
+    /* Subtle ochre continuation chevron on the right tail when preserved events lie beyond current LENGTH */
+    if (has_more) {
+        int32_t cy = (yT + yB) / 2;
+        pv_line(xEnd + 6, cy - 4, xEnd + 9, cy, PV_YD);
+        pv_line(xEnd + 9, cy, xEnd + 6, cy + 4, PV_YD);
     }
 
     /* 2. S1 Vertical Read Head (dashed vertical line + top & bottom diamond cursor nibs) */
@@ -5212,7 +5237,7 @@ static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
     }
 
     /* 3. Heavy multi-turn 3D left parchment coil drawn last for solid occlusion */
-    tape_viz_roller(xCoil, yT, yB, 11.5f, phase * 4.5f);
+    tape_viz_roller(xCoil, yT, yB, 11.5f, s->clock_phase * 0.28f);
 }
 
 

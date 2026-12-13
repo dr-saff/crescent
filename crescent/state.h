@@ -163,13 +163,14 @@ enum { SEQRATE_16, SEQRATE_8, SEQRATE_4, SEQRATE_2, SEQRATE_1BAR, SEQRATE_2BAR, 
 
 /* TAPE: live unquantized loop recorder (notes + parameter automation) sharing seq_t's 1.6 KiB
  * step buffer via union -> 0 B extra global SRAM. */
-#define TAPE_MAX_EV   240u  /* 240 * 6 B = 1,440 B */
-#define TAPE_MAX_POLY 8u    /* max simultaneous notes on TAPE; recording past 8 erases oldest overlapping notes */
-#define TAPE_MIN_LEN  2u    /* 2..128 1/16th steps (default 16 = 1 bar, up to 8 bars) */
-#define TAPE_MAX_LEN  128u
+#define TAPE_MAX_EV       240u  /* 240 * 6 B = 1,440 B */
+#define TAPE_MAX_POLY     8u    /* max simultaneous notes on PARCH; recording past 8 erases oldest overlapping notes */
+#define TAPE_MIN_LEN      2u    /* 2..128 1/16th steps (default 16 = 1 bar, up to 8 bars) */
+#define TAPE_MAX_LEN      128u
+#define TAPE_TICKS_PER_16 512u  /* absolute musical ticks per 1/16 step (128 * 512 = 65536 exact) */
 enum { TAPE_EV_NONE = 0, TAPE_EV_NOTE_ON = 1, TAPE_EV_NOTE_OFF = 2, TAPE_EV_PARAM = 3 };
 typedef struct {
-    uint16_t pos;              /* 0..65535 normalized unquantized loop phase */
+    uint16_t pos;              /* absolute musical tick (512 ticks = 1/16 step, 0..65535 = 0..128 steps) */
     uint8_t  type;             /* TAPE_EV_* */
     uint8_t  a;                /* MIDI note (0..127) or LFODEST_* */
     uint8_t  b;                /* velocity (0..127) or normalized plock val (0..PLOCK_VAL_MAX) */

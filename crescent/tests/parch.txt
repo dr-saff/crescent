@@ -74,6 +74,20 @@ wait 450
 expect eff_cutoff_hz <14000
 shot tape_playing.png
 
+# Non-destructive LENGTH change: shortening 8/16 -> 4/16 hides second-half notes/params without erasing,
+# and lengthening 4/16 -> 8/16 restores all 4 notes and all automation intact at original tempo!
+turn K1 -4
+wait 40
+expect tape_len 4
+expect tape_notes <4
+expect tape_notes >0
+expect tape_n_ev >10
+turn K1 4
+wait 40
+expect tape_len 8
+expect tape_notes 4
+expect tape_params >0
+
 # Verify live playhead ERASE N (turn K2 while playing near notes)
 wait 500
 turn K2 1

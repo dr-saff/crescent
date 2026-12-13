@@ -519,8 +519,35 @@ static SEQ_MINSIZE void seq_live_hold_event(seq_t *s, arp_t *a, voice_t v[POLY],
 }
 
 /* ================================================================ TAPE ENGINE === */
-static SEQ_MINSIZE int tape_in_arc(uint16_t p, uint16_t prev, uint16_t cur)
+static inline uint32_t tape_loop_ticks(const tape_state_t *tp)
 {
+    uint8_t l = tp->len_16 >= TAPE_MIN_LEN ? tp->len_16 : 16u;
+    if (l > TAPE_MAX_LEN) l = (uint8_t)TAPE_MAX_LEN;
+    return (uint32_t)l * TAPE_TICKS_PER_16; /* 1024..65536 */
+}
+
+static inline uint32_t tape_dist_mod(uint16_t from, uint16_t to, uint32_t loop_ticks)
+{
+    int32_t d = (int32_t)to - (int32_t)from;
+    if (d < 0) d += (int32_t)loop_ticks;
+    return (uint32_t)d;
+}
+
+static inline uint16_t tape_sub_mod(uint16_t pos, uint32_t delta, uint32_t loop_ticks)
+{
+    int32_t v = (int32_t)pos - (int32_t)(delta % loop_ticks);
+    if (v < 0) v += (int32_t)loop_ticks;
+    return (uint16_t)v;
+}
+
+static inline uint16_t tape_add_mod(uint16_t pos, uint32_t delta, uint32_t loop_ticks)
+{
+    return (uint16_t)(((uint32_t)pos + delta) % loop_ticks);
+}
+
+static SEQ_MINSIZE int tape_in_arc(uint16_t p, uint16_t prev, uint16_t cur, uint32_t loop_ticks)
+{
+    if ((uint32_t)p >= loop_ticks) return 0;
     if (cur >= prev) return (p > prev && p <= cur);
     return (p > prev || p <= cur);
 }
@@ -548,18 +575,21 @@ static SEQ_MINSIZE int tape_find_matching_off(const tape_state_t *tp, uint16_t o
     return -1;
 }
 
-/* True if the recorded note starting at on_idx spans playhead phase pos (handles loop wraparound). */
+/* True if the recorded note starting at on_idx spans playhead tick pos within current loop_ticks. */
 static SEQ_MINSIZE int tape_note_covers_pos(const tape_state_t *tp, uint16_t on_idx, uint16_t pos)
 {
+    uint32_t lt = tape_loop_ticks(tp);
     int off_idx;
     uint16_t on_p, off_p;
     if (on_idx >= tp->n_ev || tp->ev[on_idx].type != TAPE_EV_NOTE_ON) return 0;
     on_p = tp->ev[on_idx].pos;
+    if ((uint32_t)on_p >= lt || (uint32_t)pos >= lt) return 0;
     off_idx = tape_find_matching_off(tp, on_idx);
     if (off_idx < 0) return 1; /* still held / unclosed */
     off_p = tp->ev[off_idx].pos;
+    if ((uint32_t)off_p >= lt) return (pos >= on_p); /* release lies past shortened loop end */
     if (on_p == off_p) return (pos == on_p);
-    return (uint16_t)(pos - on_p) < (uint16_t)(off_p - on_p);
+    return tape_dist_mod(on_p, pos, lt) < tape_dist_mod(on_p, off_p, lt);
 }
 
 /* Delete a recorded note (its NOTE_ON and paired NOTE_OFF) and stop it if currently sounding. */
@@ -582,8 +612,8 @@ static SEQ_MINSIZE void tape_delete_note_instance(seq_t *s, arp_t *a, voice_t v[
     }
 }
 
-/* Enforce at most max_notes overlapping recorded notes at phase pos by erasing the oldest ones first.
- * If protect_idx >= 0, never erase that note index (used to keep the newly recorded note). */
+/* Enforce at most max_notes overlapping recorded notes at tick pos by erasing the oldest ones first.
+ * If protect_on_idx >= 0, never erase that note index (used to keep the newly recorded note). */
 static SEQ_MINSIZE void tape_enforce_poly_at(seq_t *s, arp_t *a, voice_t v[POLY],
                                              uint16_t pos, uint8_t max_notes, int protect_on_idx)
 {
@@ -648,16 +678,18 @@ static inline void tape_mask_clr(tape_state_t *tp, uint8_t d)
 static SEQ_MINSIZE void tape_ev_append(seq_t *s, uint16_t pos, uint8_t type, uint8_t a, uint8_t b)
 {
     tape_state_t *tp = &s->tape;
+    uint32_t lt = tape_loop_ticks(tp);
     uint16_t i;
     if (s->store_kind != 1u) return;
     if (type == TAPE_EV_PARAM) {
-        /* Overwrite any existing point for the same dest within ~+-0.8% of loop so sweeps stay smooth
-         * and overdubbing a second pass replaces old automation instead of fighting it! */
+        /* Overwrite any existing point for the same dest within +-64 ticks (~1/8 of 1/16 step = ~15 ms at 120 BPM)
+         * so sweeps stay smooth independent of loop length and overdubbing replaces cleanly! */
         for (i = tp->n_ev; i > 0u; i--) {
             tape_ev_t *e = &tp->ev[i - 1u];
-            if (e->type == TAPE_EV_PARAM && e->a == a) {
-                int16_t dp = (int16_t)(pos - e->pos);
-                if (dp >= -512 && dp <= 512) {
+            if (e->type == TAPE_EV_PARAM && e->a == a && (uint32_t)e->pos < lt) {
+                uint32_t df = tape_dist_mod(e->pos, pos, lt);
+                uint32_t db = tape_dist_mod(pos, e->pos, lt);
+                if (df <= 64u || db <= 64u) {
                     e->pos = pos;
                     e->b = b;
                     e->flags = 16u;
@@ -700,10 +732,12 @@ static SEQ_MINSIZE void tape_ev_append(seq_t *s, uint16_t pos, uint8_t type, uin
 
 static SEQ_MINSIZE void tape_recompute_param_presence(seq_t *s, uint8_t dest)
 {
+    uint32_t lt = tape_loop_ticks(&s->tape);
     uint16_t i;
     if (dest >= N_LFODEST) return;
     for (i = 0u; i < s->tape.n_ev; i++)
-        if (s->tape.ev[i].type == TAPE_EV_PARAM && s->tape.ev[i].a == dest) return;
+        if (s->tape.ev[i].type == TAPE_EV_PARAM && s->tape.ev[i].a == dest &&
+            (uint32_t)s->tape.ev[i].pos < lt) return;
     if (s->tape.param_val[dest] != 0xFFu) {
         s->tape.param_val[dest] = 0xFFu;
         tape_mask_clr(&s->tape, dest);
@@ -716,22 +750,23 @@ static SEQ_MINSIZE void tape_erase_window(seq_t *s, arp_t *a, voice_t v[POLY],
                                           uint16_t lo, uint16_t hi, int do_notes, int do_params)
 {
     tape_state_t *tp = &s->tape;
+    uint32_t lt = tape_loop_ticks(tp);
     uint16_t i = 0u;
     if (s->store_kind != 1u) return;
     while (i < tp->n_ev) {
         tape_ev_t *e = &tp->ev[i];
-        if (do_notes && e->type == TAPE_EV_NOTE_ON) {
-            int hit = tape_in_arc(e->pos, lo, hi) || tape_note_covers_pos(tp, i, hi);
+        if (do_notes && e->type == TAPE_EV_NOTE_ON && (uint32_t)e->pos < lt) {
+            int hit = tape_in_arc(e->pos, lo, hi, lt) || tape_note_covers_pos(tp, i, hi);
             if (!hit) {
                 int oi = tape_find_matching_off(tp, i);
-                if (oi >= 0 && tape_in_arc(tp->ev[oi].pos, lo, hi)) hit = 1;
+                if (oi >= 0 && tape_in_arc(tp->ev[oi].pos, lo, hi, lt)) hit = 1;
             }
             if (hit) {
                 tape_delete_note_instance(s, a, v, i);
                 continue;
             }
         }
-        if (do_notes && e->type == TAPE_EV_NOTE_OFF && tape_in_arc(e->pos, lo, hi)) {
+        if (do_notes && e->type == TAPE_EV_NOTE_OFF && tape_in_arc(e->pos, lo, hi, lt)) {
             int8_t note = (int8_t)e->a;
             tape_ev_delete_at(tp, i);
             if (playing_has(s, note)) {
@@ -743,7 +778,7 @@ static SEQ_MINSIZE void tape_erase_window(seq_t *s, arp_t *a, voice_t v[POLY],
             }
             continue;
         }
-        if (do_params && e->type == TAPE_EV_PARAM && tape_in_arc(e->pos, lo, hi)) {
+        if (do_params && e->type == TAPE_EV_PARAM && tape_in_arc(e->pos, lo, hi, lt)) {
             uint8_t ea = e->a;
             tape_ev_delete_at(tp, i);
             tape_recompute_param_presence(s, ea);
@@ -755,10 +790,17 @@ static SEQ_MINSIZE void tape_erase_window(seq_t *s, arp_t *a, voice_t v[POLY],
 
 SEQ_MINSIZE void tape_set_length(seq_t *s, uint8_t len_16)
 {
+    uint32_t lt;
     if (s->store_kind != 1u) return;
     if (len_16 < TAPE_MIN_LEN) len_16 = TAPE_MIN_LEN;
     if (len_16 > TAPE_MAX_LEN) len_16 = TAPE_MAX_LEN;
     s->tape.len_16 = len_16;
+    lt = (uint32_t)len_16 * TAPE_TICKS_PER_16;
+    while (s->clock_phase >= (float)len_16) s->clock_phase -= (float)len_16;
+    if (s->clock_phase < 0.0f) s->clock_phase = 0.0f;
+    s->tape.pos_u16 = (uint16_t)(s->clock_phase * (float)TAPE_TICKS_PER_16);
+    if ((uint32_t)s->tape.prev_u16 >= lt)
+        s->tape.prev_u16 = s->tape.pos_u16;
 }
 
 SEQ_MINSIZE void tape_record_param(seq_t *s, uint8_t dest, uint8_t val)
@@ -779,8 +821,10 @@ SEQ_MINSIZE void tape_erase_notes(seq_t *s, arp_t *a, voice_t v[POLY])
     tape_state_t *tp = &s->tape;
     if (s->store_kind != 1u) return;
     if (s->running) {
+        uint32_t lt = tape_loop_ticks(tp);
         tp->erase_n_ticks = 14u;
-        tape_erase_window(s, a, v, (uint16_t)(tp->pos_u16 - 512u), (uint16_t)(tp->pos_u16 + 512u), 1, 0);
+        tape_erase_window(s, a, v, tape_sub_mod(tp->pos_u16, 128u, lt),
+                          tape_add_mod(tp->pos_u16, 192u, lt), 1, 0);
     } else {
         uint16_t i = 0u, dst = 0u;
         for (i = 0u; i < tp->n_ev; i++) {
@@ -796,8 +840,10 @@ SEQ_MINSIZE void tape_erase_params(seq_t *s)
     int k;
     if (s->store_kind != 1u) return;
     if (s->running) {
+        uint32_t lt = tape_loop_ticks(tp);
         tp->erase_p_ticks = 14u;
-        tape_erase_window(s, 0, 0, (uint16_t)(tp->pos_u16 - 512u), (uint16_t)(tp->pos_u16 + 512u), 0, 1);
+        tape_erase_window(s, 0, 0, tape_sub_mod(tp->pos_u16, 128u, lt),
+                          tape_add_mod(tp->pos_u16, 192u, lt), 0, 1);
     } else {
         uint16_t i = 0u, dst = 0u;
         for (i = 0u; i < tp->n_ev; i++) {
@@ -839,7 +885,9 @@ SEQ_MINSIZE void tape_count_events(const seq_t *s, int *out_notes, int *out_para
     int nn = 0, np = 0;
     uint16_t i;
     if (s->store_kind == 1u) {
+        uint32_t lt = tape_loop_ticks(&s->tape);
         for (i = 0u; i < s->tape.n_ev; i++) {
+            if ((uint32_t)s->tape.ev[i].pos >= lt) continue;
             if (s->tape.ev[i].type == TAPE_EV_NOTE_ON) nn++;
             else if (s->tape.ev[i].type == TAPE_EV_PARAM) np++;
         }
@@ -875,6 +923,7 @@ static SEQ_MINSIZE void tape_live_note(seq_t *s, arp_t *a, voice_t v[POLY], int8
         phys_remove(s, note);
         if (s->running && s->recording && s->store_kind == 1u) {
             tape_state_t *tp = &s->tape;
+            uint32_t lt = tape_loop_ticks(tp);
             uint16_t pos = tp->pos_u16;
             int on_idx = -1;
             uint16_t i;
@@ -896,12 +945,13 @@ static SEQ_MINSIZE void tape_live_note(seq_t *s, arp_t *a, voice_t v[POLY], int8
                     }
                 }
                 /* If this sustained note overlapped existing chords, enforce <= 8 at every onset inside its span */
-                if (on_idx >= 0 && pos != on_p) {
-                    uint16_t span = (uint16_t)(pos - on_p);
+                if (on_idx >= 0 && pos != on_p && (uint32_t)on_p < lt) {
+                    uint32_t span = tape_dist_mod(on_p, pos, lt);
                     i = 0u;
                     while (i < tp->n_ev) {
                         if (tp->ev[i].type == TAPE_EV_NOTE_ON && (int)i != on_idx &&
-                            (uint16_t)(tp->ev[i].pos - on_p) < span) {
+                            (uint32_t)tp->ev[i].pos < lt &&
+                            tape_dist_mod(on_p, tp->ev[i].pos, lt) < span) {
                             uint16_t check_pos = tp->ev[i].pos;
                             uint16_t before = tp->n_ev;
                             tape_enforce_poly_at(s, a, v, check_pos, (uint8_t)TAPE_MAX_POLY, on_idx);
@@ -1031,6 +1081,7 @@ SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
     s->step_fired = 0u;
     seq_clear_active_locks(s);
     if (s->mode == SEQ_TAPE && s->store_kind == 1u) {
+        uint32_t lt = tape_loop_ticks(&s->tape);
         for (k = 0; k < N_LFODEST; k++) s->tape.param_val[k] = 0xFFu;
         s->tape.param_mask[0] = 0u;
         s->tape.param_mask[1] = 0u;
@@ -1040,7 +1091,7 @@ SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
         s->tape.last_rec_dest = LFODEST_NONE;
         s->clock_phase = 0.0f;
         s->tape.pos_u16 = 0u;
-        s->tape.prev_u16 = on ? 65535u : 0u;
+        s->tape.prev_u16 = on ? (uint16_t)(lt - 1u) : 0u;
         if (!on) playing_off(s, a, v, 0);
         return;
     }
@@ -1080,30 +1131,62 @@ static inline int tape_dest_is_discrete(uint8_t d)
             d == LFODEST_OSCKA || d == LFODEST_LFOKA);
 }
 
-/* Block-rate PARCH (SEQ_TAPE) tick: runs ONCE per 256-sample audio block (~5.8 ms / 172 Hz),
- * eliminating 190x redundant per-sample scans, keeping Core 1 + Core 2 on the fast dual-core path,
- * and gliding continuous recorded automation smoothly via Q8.8 one-pole slew! */
+/* Block-rate PARCH (SEQ_TAPE) tick: runs ONCE per 256-sample audio block (~5.8 ms / 172 Hz)
+ * at constant musical tempo (512 absolute ticks = 1/16 step), keeping Core 1 + Core 2 on the
+ * fast dual-core path and gliding continuous recorded automation smoothly via Q8.8 one-pole slew! */
 SEQ_MINSIZE void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, uint32_t n_samples)
 {
     tape_state_t *tp = &s->tape;
     uint16_t prev, cur, i;
+    uint32_t lt;
     uint8_t len16;
     if (!s->running || s->mode != SEQ_TAPE || s->store_kind != 1u) return;
     len16 = tp->len_16 >= TAPE_MIN_LEN ? tp->len_16 : 16u;
-    s->clock_phase += ((float)n_samples * p->tempo_bpm * SEQ_RATE_INV_S[SEQRATE_16]) / (float)len16;
-    while (s->clock_phase >= 1.0f) s->clock_phase -= 1.0f;
-    cur = (uint16_t)(s->clock_phase * 65536.0f);
+    if (len16 > TAPE_MAX_LEN) len16 = (uint8_t)TAPE_MAX_LEN;
+    lt = (uint32_t)len16 * TAPE_TICKS_PER_16;
+    s->clock_phase += (float)n_samples * p->tempo_bpm * SEQ_RATE_INV_S[SEQRATE_16];
+    while (s->clock_phase >= (float)len16) s->clock_phase -= (float)len16;
+    cur = (uint16_t)(s->clock_phase * (float)TAPE_TICKS_PER_16);
+    if ((uint32_t)cur >= lt) cur = (uint16_t)(lt - 1u);
     prev = tp->prev_u16;
+    if ((uint32_t)prev >= lt) prev = (uint16_t)(lt - 1u);
     tp->pos_u16 = cur;
     if (cur != prev) {
+        int wrapped = (cur < prev);
         tp->prev_u16 = cur;
+        if (wrapped) {
+            /* Release any sounding note whose NOTE_OFF was clipped past a shortened loop length */
+            int pi;
+            for (pi = 0; pi < STEP_NOTES; pi++) {
+                int8_t pn = s->playing[pi];
+                int has_wrap_off = 0;
+                if (pn == NOTE_NONE) continue;
+                for (i = 0u; i < tp->n_ev; i++) {
+                    if (tp->ev[i].type == TAPE_EV_NOTE_ON && tp->ev[i].a == (uint8_t)pn &&
+                        (uint32_t)tp->ev[i].pos < lt) {
+                        int oi = tape_find_matching_off(tp, i);
+                        if (oi >= 0 && (uint32_t)tp->ev[oi].pos < lt && tp->ev[oi].pos < tp->ev[i].pos) {
+                            has_wrap_off = 1;
+                            break;
+                        }
+                    }
+                }
+                if (!has_wrap_off) {
+                    s->playing[pi] = NOTE_NONE;
+                    if (!phys_has(s, pn)) {
+                        if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, pn);
+                        else voice_note_off(v, pn);
+                    }
+                }
+            }
+        }
         if (tp->erase_n_ticks > 0u || tp->erase_p_ticks > 0u) {
-            tape_erase_window(s, a, v, prev, (uint16_t)(cur + 768u),
+            tape_erase_window(s, a, v, prev, tape_add_mod(cur, 192u, lt),
                               tp->erase_n_ticks > 0u, tp->erase_p_ticks > 0u);
         }
         for (i = 0u; i < tp->n_ev; i++) {
             tape_ev_t *e = &tp->ev[i];
-            if (!tape_in_arc(e->pos, prev, cur)) continue;
+            if (!tape_in_arc(e->pos, prev, cur, lt)) continue;
             if (e->type == TAPE_EV_NOTE_ON) {
                 int8_t note = (int8_t)e->a;
                 tape_playing_add_cap(s, a, v, note);
