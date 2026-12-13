@@ -53,7 +53,6 @@ uint32_t voice_phrase_starts;
 static uint8_t env_legato = 0;
 static uint8_t cur_poly_cap = POLY;
 static uint8_t fx_poly_cap = POLY;
-static uint8_t poly_floor = 0;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
 enum { STOR_PLAITS = 0, STOR_RINGS = 1, STOR_RIFTIA = 2, STOR_RAINS = 3, STOR_DRYAD = 4, STOR_TRYAD = 5 };
@@ -61,8 +60,7 @@ static volatile uint8_t storage_kind = STOR_PLAITS;
 
 static inline int voice_eff_poly_cap(void)
 {
-    int base = cur_poly_cap > poly_floor ? (int)cur_poly_cap : (int)poly_floor;
-    int c = base < (int)fx_poly_cap ? base : (int)fx_poly_cap;
+    int c = cur_poly_cap < fx_poly_cap ? (int)cur_poly_cap : (int)fx_poly_cap;
     return c < 1 ? 1 : (c > POLY ? POLY : c);
 }
 
@@ -91,8 +89,7 @@ V_MINSIZE int voice_max_poly(int osc_algo)
     if (osc_algo == OSC_PLAITS_STRING || osc_algo == OSC_PLAITS_MODAL ||
         osc_algo == OSC_PLAITS_ADDITIVE || osc_algo == OSC_PLAITS_STRING_MACHINE ||
         osc_algo == OSC_PLAITS_BASS_DRUM || osc_algo == OSC_PLAITS_SNARE_DRUM ||
-        osc_algo == OSC_RINGS || osc_algo == OSC_RIFTIA || osc_is_rains(osc_algo) ||
-        osc_algo == OSC_DRYAD || osc_algo == OSC_TRYAD ||
+        osc_algo == OSC_RINGS || osc_algo == OSC_DRYAD || osc_algo == OSC_TRYAD ||
         (osc_algo >= OSC_PLAITS_SIX_OP_1 && osc_algo <= OSC_PLAITS_SIX_OP_3))
         return 3;
     return POLY;
@@ -116,10 +113,7 @@ V_MINSIZE void voice_set_fx_poly_cap(voice_t v[POLY], uint8_t cap)
     }
 }
 
-V_MINSIZE void voice_set_poly_floor(uint8_t min_voices)
-{
-    poly_floor = min_voices <= POLY ? min_voices : (uint8_t)POLY;
-}
+V_MINSIZE int voice_cur_poly_cap(void) { return voice_eff_poly_cap(); }
 
 static float porta_amt = 0.0f;
 static float last_played_note = -1.0f;
@@ -140,7 +134,6 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
     int i;
     cur_poly_cap = POLY;
     fx_poly_cap = POLY;
-    poly_floor = 0;
     cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     cur_rings_model = RINGS_MODEL_MODAL;
     storage_kind = STOR_PLAITS;

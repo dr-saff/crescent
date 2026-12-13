@@ -283,7 +283,6 @@ uint8_t seq_target_step(const seq_t *s)
 SEQ_MINSIZE void seq_set_mode(seq_t *s, uint8_t mode)
 {
     s->mode = mode % N_SEQMODE;
-    voice_set_poly_floor(s->mode == SEQ_COSTER ? POLY : 0u);
     if (s->mode == SEQ_TAPE && s->store_kind != 1u) {
         tape_init_storage(s);
     } else if (s->mode == SEQ_COSTER && s->store_kind != 2u) {
@@ -1867,7 +1866,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
         -1.0f, -0.924f, -0.707f, -0.383f, 0.0f, 0.383f, 0.707f, 0.924f
     };
     coster_work_t *cs = &s->cs;
-    int max_blobs = (p->voice_mode == VMODE_POLY) ? POLY : 1;
+    int max_blobs = (p->voice_mode == VMODE_POLY) ? voice_cur_poly_cap() : 1;
     float dt = (float)n_samples * (1.0f / 44100.0f);
     float m_rate = mod ? mod_at(mod, LFODEST_SEQ_RATE) : 0.0f;
     int i, j, mut_budget = 1, start_slot;

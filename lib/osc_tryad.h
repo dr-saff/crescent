@@ -598,8 +598,8 @@ void tryad_render_core(tryad_t *t, const float *in_l, const float *in_r,
             if (is_fx) {
                 float sl = 0.64f * py0 + 0.40f * py1 + 0.16f * py2;
                 float sr_out = 0.16f * py0 + 0.40f * py1 + 0.64f * py2;
-                out_l[idx] = dryad_drive_stage(sl, out_pre, out_bias, out_dc, out_fold, out_comp);
-                if (out_r) out_r[idx] = dryad_drive_stage(sr_out, out_pre, -out_bias, -out_dc, out_fold, out_comp);
+                out_l[idx] = 0.62f * dryad_drive_stage(sl, out_pre, out_bias, out_dc, out_fold, out_comp);
+                if (out_r) out_r[idx] = 0.62f * dryad_drive_stage(sr_out, out_pre, -out_bias, -out_dc, out_fold, out_comp);
             } else {
                 float mono = 0.58f * py0 + 0.54f * py1 + 0.50f * py2;
                 out_l[idx] = dryad_drive_stage(mono, out_pre, out_bias, out_dc, out_fold, out_comp);

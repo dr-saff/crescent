@@ -3154,10 +3154,13 @@ static volatile uint16_t edit_cap_pos;
 /* Measured per-voice Core 1 and stereo FX Core 2 CPU % budgets from real FM-1 hardware profiling. */
 static uint8_t osc_voice_cpu_cost(uint8_t algo)
 {
+    if (osc_is_rains(algo)) return 16u;
     switch (algo) {
     case OSC_PLAITS_PARTICLE:       return 47u;
-    case OSC_RINGS:                 return 43u;
-    case OSC_PLAITS_ADDITIVE:       return 40u;
+    case OSC_RINGS:
+    case OSC_TRYAD:                 return 43u;
+    case OSC_PLAITS_ADDITIVE:
+    case OSC_DRYAD:                 return 40u;
     case OSC_PLAITS_MODAL:
     case OSC_PLAITS_STRING_MACHINE:
     case OSC_PLAITS_STRING:
@@ -3165,7 +3168,8 @@ static uint8_t osc_voice_cpu_cost(uint8_t algo)
     case OSC_PLAITS_SNARE_DRUM:     return 35u;
     case OSC_PLAITS_SIX_OP_1:
     case OSC_PLAITS_SIX_OP_2:
-    case OSC_PLAITS_SIX_OP_3:       return 20u;
+    case OSC_PLAITS_SIX_OP_3:
+    case OSC_RIFTIA:                return 20u;
     case OSC_SAMPLER:               return 14u;
     default:                        return 24u;
     }
@@ -3176,7 +3180,10 @@ static uint8_t fx_slot_cpu_cost(uint8_t algo, float mix)
     if (algo == FX_NONE || mix <= 0.001f) return 0u;
     switch (algo) {
     case FX_CLOUDY_SPECTRAL: return 65u;
-    case FX_RINGS:           return 55u;
+    case FX_RINGS:
+    case FX_TRYAD:           return 55u;
+    case FX_DRYAD:           return 45u;
+    case FX_SAP:             return 28u;
     case FX_REVERB:
     case FX_GRAIN_CLOUD:
     case FX_CLOUDY_STRETCH:

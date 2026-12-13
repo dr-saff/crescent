@@ -16,7 +16,11 @@ expect coster_blobs 0
 expect coster_sel -1
 expect coster_zone 3
 
-# --- 1. Seed 4 notes (all 4 blobs + 4 sounding voices even on default Modal); newest is selected ---
+# Switch to a 4-voice oscillator (PLAITY VIRT AN) so POLY 2-4 allows all 4 colonies/voices
+midi C0 00
+wait 80
+
+# --- 1. Seed 4 notes (all 4 blobs + 4 sounding voices on 4-voice engine); newest is selected ---
 tapkey 0
 wait 50
 tapkey 4
