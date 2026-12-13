@@ -14,7 +14,7 @@ Delay/2048-pt Spectral, Distort, Ping Pong, Cloudy Reverb, Ring Mod, Ringy, Tape
 
 This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.
 
-- [Try it in the browser](emu/). Play Crescent right here, with sound — runs the exact same code as the FM-1 (boots straight into `01 ORGANIC ARP`).
+- [Try it in the browser](emu/) (or test the [latest dev build](emu-dev/)). Play Crescent right here, with sound — runs the exact same code as the FM-1 (boots straight into `01 ORGANIC ARP`).
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
 - [Preset Manager](presets/). Browse, audition live, load the **Factory Bank** (`ORGANIC ARP`, `AETHERIC CALLS`, `FUNGAL GROWTHS`, `CHTHONIC BASS`, `SPECTRANCE`, `SHIMMERY WAVES`, `WAVERING SHIMS`), rename, organize, record performances, back up all 64 OTA-safe preset slots over Web MIDI, and share compact `CR1:` preset strings.
 - [Sample Bank Manager](sampler/). Build, tune, loop, audition, and export custom `.CRSB` multi-sample banks (268 KiB) right in your browser.

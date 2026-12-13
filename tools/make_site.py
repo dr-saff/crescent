@@ -30,6 +30,7 @@ backup = true, backup_ext (the files' extension, default "bak") and backup_holds
 the page: "the songs and the settings"). tool_pages(APP_DIR) gives those two pages filled in, for a firmware's own
 site tool."""
 import hashlib
+import html as html_mod
 import json
 import re
 import shutil
@@ -352,6 +353,64 @@ def main(app, pkg, version, out, prev_dir=None, prev_site=None):
         presets_src = SRC / "web" / "presets"
         if presets_src.is_dir():
             shutil.copytree(presets_src, out / "presets")
+
+    # Inject Stable <-> Latest dev build switcher into both emu/ and emu-dev/ (idempotent across preserved stable copies)
+    stable_lbl = f"Stable (v{numbered[0]['version']})" if numbered else "Stable"
+    has_dev_emu = (out / "emu-dev" / "index.html").is_file()
+    dev_hash = (unstable_entry.get("hash") or "").upper()
+    emu_style = (
+        "/*EMU_CHAN_STYLE*/\n"
+        "header { align-items: center; }\n"
+        "header nav { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; font-size: .92rem; }\n"
+        ".chan-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: var(--card); border: 1px solid var(--rule); border-radius: 999px; }\n"
+        ".chan-switch a { text-decoration: none; color: var(--muted); padding: .24em .78em; border-radius: 999px; font-weight: 600; line-height: 1.25; }\n"
+        ".chan-switch a:hover { color: var(--ink); }\n"
+        ".chan-switch a.on { background: var(--ink); color: var(--ground); }\n"
+        ".chan-switch a.on.dev { background: var(--accent); color: var(--ground); }\n"
+        ".dev-banner { margin: 0 0 .9rem; padding: .6rem .95rem; background: var(--card); border: 1px solid var(--accent); border-radius: 10px; font-size: .92rem; }\n"
+        ".dev-banner strong { color: var(--accent); }\n"
+        "/*END_EMU_CHAN_STYLE*/\n"
+    )
+    def _patch_emu_html(hp: Path, is_dev_page: bool) -> None:
+        if not hp.is_file():
+            return
+        txt = hp.read_text(encoding="utf-8")
+        txt = re.sub(r"/\*EMU_CHAN_STYLE\*/.*?/\*END_EMU_CHAN_STYLE\*/\n?", "", txt, flags=re.S)
+        txt = txt.replace("</style>", emu_style + "</style>", 1)
+        if is_dev_page:
+            txt = re.sub(r"<title>([^<]+?) in the browser</title>", lambda m: f"<title>{m.group(1).replace(' (dev)', '')} (dev) in the browser</title>", txt, count=1)
+            txt = txt.replace('-emu-store"', '-dev-emu-store"').replace('-dev-dev-emu-store"', '-dev-emu-store"')
+        nav_parts = []
+        if has_dev_emu:
+            s_cls = '' if is_dev_page else ' class="on" aria-current="page"'
+            d_cls = ' class="on dev" aria-current="page"' if is_dev_page else ''
+            nav_parts.append(
+                f'<div class="chan-switch" role="group" aria-label="Emulator build">'
+                f'<a href="../emu/"{s_cls}>{html_mod.escape(stable_lbl)}</a>'
+                f'<a href="../emu-dev/"{d_cls}>Latest dev</a>'
+                f'</div>'
+            )
+        nav_parts.append('<a href="../">Home</a>')
+        nav_parts.append(f'<a href="../{"install-dev" if is_dev_page else "install"}/">{"Install dev" if is_dev_page else "Install"}</a>')
+        if (out / "manual").is_dir():
+            nav_parts.append('<a href="../manual/">Manual</a>')
+        nav_html = f'<!--EMU_CHAN-->\n  <nav aria-label="Build channel and links">{"".join(nav_parts)}</nav>\n<!--/EMU_CHAN-->'
+        txt = re.sub(r"<!--EMU_CHAN-->.*?<!--/EMU_CHAN-->", "", txt, flags=re.S)
+        txt = txt.replace("</header>", nav_html + "\n</header>", 1)
+        txt = re.sub(r"<!--EMU_DEV_BANNER-->.*?<!--/EMU_DEV_BANNER-->\n?", "", txt, flags=re.S)
+        if is_dev_page:
+            hash_s = f" ({html_mod.escape(dev_hash)})" if dev_hash else ""
+            banner = (
+                f'<!--EMU_DEV_BANNER--><p class="dev-banner"><strong>Latest dev build{hash_s}</strong> — '
+                f'experimental <code>dev</code> branch with upcoming features (Dryads &amp; Tryads, Coster\'s dream, '
+                f'Rains, Riftia, Parch, Step P-Locks). Switch back to <a href="../emu/">{html_mod.escape(stable_lbl)}</a> '
+                f'anytime, or <a href="../install-dev/">install dev on FM-1</a>.</p><!--/EMU_DEV_BANNER-->\n'
+            )
+            txt = re.sub(r"<main>\s*", "<main>\n" + banner, txt, count=1)
+        hp.write_text(txt, encoding="utf-8")
+
+    _patch_emu_html(out / "emu" / "index.html", False)
+    _patch_emu_html(out / "emu-dev" / "index.html", True)
 
     # Cookie-free GoatCounter analytics across landing, manual, emulators, sample manager, and preset manager (installers already include it)
     gc_tag = '<script data-goatcounter="https://dr-saff.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>\n</body>'
