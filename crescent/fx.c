@@ -5,8 +5,10 @@
 
 #if defined(__GNUC__) || defined(__clang__)
 #define FX_NOINLINE __attribute__((noinline))
+#define FX_ALWAYS_INLINE static inline __attribute__((always_inline))
 #else
 #define FX_NOINLINE
+#define FX_ALWAYS_INLINE static inline
 #endif
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(minsize)
@@ -339,7 +341,7 @@ FX_MINSIZE float fx_pp_time_s(float k1, float bpm)
 {
     return fx_hybrid_time_s(k1, bpm, 0.010f, (float)(FX_PP_LEN - 4) / 44100.0f);
 }
-static float fx_pp_read(const int16_t *buf, uint32_t write, float back)
+FX_ALWAYS_INLINE float fx_pp_read(const int16_t *buf, uint32_t write, float back)
 {
     float pos = (float)write - back, frac;
     int32_t i0, i1;
@@ -351,13 +353,13 @@ static float fx_pp_read(const int16_t *buf, uint32_t write, float back)
     i1 = i0 + 1 == FX_PP_LEN ? 0 : i0 + 1;
     return ((float)buf[i0] * (1.0f - frac) + (float)buf[i1] * frac) * (1.0f / 32767.0f);
 }
-static int16_t fx_pp_sat(float x)
+FX_ALWAYS_INLINE int16_t fx_pp_sat(float x)
 {
     x = fm_clampf(x, -3.0f, 3.0f);
     x = x * (27.0f + x * x) / (27.0f + 9.0f * x * x); /* tanh, near enough */
     return (int16_t)(x * 32767.0f);
 }
-static FX_NOINLINE FX_MINSIZE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
+static FX_NOINLINE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
                         float dry_l, float dry_r, float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     int16_t *bl = s->mem.grain_buf, *br = s->mem.grain_buf + FX_PP_LEN;
@@ -376,7 +378,7 @@ static FX_NOINLINE FX_MINSIZE void fx_pingpong(fx_slot_t *s, float target, float
 }
 
 /* ------------------------------------------------------------- granular (Clouds/Beads in spirit) --- */
-static float fx_randf(fx_slot_t *s)
+FX_ALWAYS_INLINE float fx_randf(fx_slot_t *s)
 {
     s->grain_rng ^= s->grain_rng << 13; s->grain_rng ^= s->grain_rng >> 17; s->grain_rng ^= s->grain_rng << 5;
     return (float)(s->grain_rng & 0xFFFFFFu) * (1.0f / 16777216.0f);
@@ -385,7 +387,7 @@ static float fx_randf(fx_slot_t *s)
 /* One linearly-interpolated sample, `back` samples behind the current write head (wrapping through the ring).
  * Linear interpolation throughout, matching the rest of this plain-C codebase (grain.h's LUT-based windows and
  * AudioBuffer's own interpolation modes are a vendored-engine technique, not reused here). */
-static float fx_grain_read(const fx_slot_t *s, float back)
+FX_ALWAYS_INLINE float fx_grain_read(const fx_slot_t *s, float back)
 {
     float read_pos = (float)s->grain_write - back;
     int32_t i0, i1;
@@ -425,17 +427,17 @@ FX_MINSIZE float fx_td_drive(float k3)
     float d = fm_clampf(k3, 0.0f, 1.0f);
     return 1.0f + 11.0f * d * d; /* 1.0x (0 dB clean) .. 12.0x (+22 dB hot tape saturation) */
 }
-static inline float fx_fast_sin01(float ph)
+FX_ALWAYS_INLINE float fx_fast_sin01(float ph)
 {
     float t = ph * 2.0f - 1.0f;
     return -4.0f * t * (1.0f - fm_fabsf(t));
 }
-static inline float fx_tape_sat(float x)
+FX_ALWAYS_INLINE float fx_tape_sat(float x)
 {
     float b = fm_clampf(x + 0.12f * x * x, -3.0f, 3.0f);
     return b * (27.0f + b * b) / (27.0f + 9.0f * b * b);
 }
-static inline float fx_tape_crunch(float x, float drive, float wear)
+FX_ALWAYS_INLINE float fx_tape_crunch(float x, float drive, float inv_norm, float wear)
 {
     /* Asymmetric magnetic bias saturation + oxide grit on the feedback path */
     float d = x * drive;
@@ -447,10 +449,10 @@ static inline float fx_tape_crunch(float x, float drive, float wear)
         float q = fm_floorf(sat * steps + 0.5f) / steps;
         sat += (q - sat) * (0.60f * g * g);
     }
-    return sat / (1.0f + 0.70f * (drive - 1.0f));
+    return sat * inv_norm;
 }
 typedef struct {
-    float target, fb_gain, in_drive, fb_drive, wear, c_lp, c_hp, out_g;
+    float target, fb_gain, in_drive, fb_drive, inv_fb_norm, wear, c_lp, c_hp, out_g;
 } fx_td_p_t;
 static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, float k2, float k3,
                                               float tone_in, float tempo_bpm)
@@ -466,6 +468,7 @@ static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, 
     p->fb_gain = fbk * (1.02f + 0.36f * fbk * fbk);
     p->in_drive = fx_td_drive(drv) + 0.35f * wear;
     p->fb_drive = 1.15f + 2.8f * fbk + 12.0f * drv * drv + 4.0f * wear * wear;
+    p->inv_fb_norm = 1.0f / (1.0f + 0.70f * (p->fb_drive - 1.0f));
     p->wear = wear;
     /* 2-pole wet LP sweeps ~310 Hz dark dub (0%) -> ~1.4 kHz warm tape (50%) -> open crisp (100%) */
     clp = 0.068f + 0.89f * eff_tone * eff_tone;
@@ -476,7 +479,7 @@ static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, 
     p->c_hp = chp;
     p->out_g = (1.25f + dark_comp + chp * 1.6f) / (1.0f + 1.35f * drv * drv);
 }
-static FX_NOINLINE FX_MINSIZE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *p, float mix, float dry_l, float dry_r,
+static FX_NOINLINE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *p, float mix, float dry_l, float dry_r,
                           float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     float wear = p->wear, c_lp = p->c_lp, c_hp = p->c_hp;
@@ -529,7 +532,7 @@ static FX_NOINLINE FX_MINSIZE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *
 
     /* Feedback crunch, hiss, crackle & magnetic head preamp saturation */
     fb_in = s->td_lp - s->td_hp * 0.55f;
-    fb_sig = fx_tape_crunch(fb_in, p->fb_drive, wear);
+    fb_sig = fx_tape_crunch(fb_in, p->fb_drive, p->inv_fb_norm, wear);
     rec = fx_tape_sat(in_m * p->in_drive + p->fb_gain * fb_sig + hiss + crackle);
     s->mem.grain_buf[s->grain_write] = (int16_t)(rec * 32767.0f);
     if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
@@ -555,7 +558,7 @@ FX_MINSIZE float fx_rm_track_ratio(float k0)
 {
     return fm_exp2f(fx_rings_tune_st(k0) * (1.0f / 12.0f)); /* 0.25x .. 4.0x, fine cents around 1.00x */
 }
-static inline float fx_rm_diode(float a)
+FX_ALWAYS_INLINE float fx_rm_diode(float a)
 {
     if (a <= 0.08f) return 0.0f;
     {
@@ -563,7 +566,7 @@ static inline float fx_rm_diode(float a)
         return (d * d) / (0.35f + 0.65f * a);
     }
 }
-static inline float fx_rm_ch(float in, float ph, float wave)
+FX_ALWAYS_INLINE float fx_rm_ch(float in, float ph, float wave)
 {
     float s = fx_fast_sin01(ph);
     float sin_v = 0.225f * (s * fm_fabsf(s) - s) + s; /* <0.1% error smooth sine */
@@ -585,7 +588,7 @@ static inline float fx_rm_ch(float in, float ph, float wave)
         return ideal + (diode_v - ideal) * w;
     }
 }
-static FX_NOINLINE FX_MINSIZE void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
+static FX_NOINLINE void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
                         float dry_l, float dry_r, float *l_out, float *r_out, float *wet_aud)
 {
     float ph_l = s->rm_phase;

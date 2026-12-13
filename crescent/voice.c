@@ -849,23 +849,10 @@ static V_NOINLINE void voice_osc_block(voice_t *vv, int algo, float aux_mix, flo
     vv->plaits_block_pos = 0;
 }
 
-static inline float voice_osc_sample(voice_t *vv, int algo, float aux_mix, float r_twist, float sr, const float *mk)
+static inline float voice_osc_sample(voice_t *vv, int algo, float aux_mix, float r_twist, float sr, const float *mk, int stor_ok)
 {
     if (algo == OSC_SAMPLER) return osc_sampler_process(&vv->sampler);
-    if (vv->engine_busy) return 0.0f; /* its engine half rebuilt (voice_set_algo, interrupted): not rendered */
-    if (algo == OSC_RINGS) {
-        if (storage_kind != STOR_RINGS) return 0.0f;
-    } else if (algo == OSC_RIFTIA) {
-        if (storage_kind != STOR_RIFTIA) return 0.0f;
-    } else if (osc_is_rains(algo)) {
-        if (storage_kind != STOR_RAINS) return 0.0f;
-    } else if (algo == OSC_DRYAD) {
-        if (storage_kind != STOR_DRYAD) return 0.0f;
-    } else if (algo == OSC_TRYAD) {
-        if (storage_kind != STOR_TRYAD) return 0.0f;
-    } else {
-        if (storage_kind != STOR_PLAITS) return 0.0f;
-    }
+    if (vv->engine_busy || !stor_ok) return 0.0f;
     if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK)
         voice_osc_block(vv, algo, aux_mix, r_twist, sr, mk);
     return vv->plaits_block[vv->plaits_block_pos++];
@@ -881,7 +868,7 @@ static V_NOINLINE float voice_filter_proc(filter_multi_t *f, float x)
     return filter_multi_process(f, x);
 }
 
-static V_NOINLINE float voice_tanh(float x)
+static inline float voice_tanh(float x)
 {
     return filter_fast_tanh(x);
 }
@@ -1225,6 +1212,12 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     float porta_alpha = 1.0f;
     uint8_t ftype = p->filter_type;
     int algo = p->osc_algo;
+    int stor_ok = (algo == OSC_RINGS) ? (storage_kind == STOR_RINGS)
+                : (algo == OSC_RIFTIA) ? (storage_kind == STOR_RIFTIA)
+                : osc_is_rains(algo) ? (storage_kind == STOR_RAINS)
+                : (algo == OSC_DRYAD) ? (storage_kind == STOR_DRYAD)
+                : (algo == OSC_TRYAD) ? (storage_kind == STOR_TRYAD)
+                : (storage_kind == STOR_PLAITS);
     uint8_t want_inst = p->sampler_inst;
     voice_smod_t base_sm, sm;
     uint32_t s;
@@ -1303,7 +1296,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
                 }
             }
 
-            raw = voice_osc_sample(vv, algo, sm.aux_mix, sm.r_twist, sr, sm.pmk);
+            raw = voice_osc_sample(vv, algo, sm.aux_mix, sm.r_twist, sr, sm.pmk, stor_ok);
 
             if (is_gate) {
                 voice_gate_step(vv, sm.eff_a_rise, sm.eff_a_fall, sm.eff_g_hold, sm.eff_g_ring, sm.eff_g_rise, &env_val, &flt_env);

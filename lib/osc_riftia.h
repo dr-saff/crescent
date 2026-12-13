@@ -281,8 +281,13 @@ static __attribute__((noinline)) void osc_riftia_render(osc_riftia_t *s, float *
                 float y = sum - dcx + 0.996f * dcy;
                 dcx = sum;
                 dcy = y;
-                if (y > 0.95f) y = 0.95f + 0.05f * (y - 0.95f) / (1.0f + (y - 0.95f));
-                else if (y < -0.95f) y = -0.95f + 0.05f * (y + 0.95f) / (1.0f - (y + 0.95f));
+                if (y > 0.90f) {
+                    float d = y - 0.90f;
+                    y = 0.90f + (d < 0.30f ? d * (1.0f - d * (5.0f / 3.0f)) : 0.10f);
+                } else if (y < -0.90f) {
+                    float d = -0.90f - y;
+                    y = -0.90f - (d < 0.30f ? d * (1.0f - d * (5.0f / 3.0f)) : 0.10f);
+                }
                 out[i] = y;
             }
         }

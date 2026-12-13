@@ -1623,12 +1623,18 @@ def cxx_dev_objects():
              *inc(SRC / "device" / "cxx_shim", ROOT / "third_party" / "vendor" / "mutable-instruments",
                   SRC / "include", SRC / "lib", APP, GEN,
                   dst / "include_lib" / "c++" / "include", dst / "include_lib" / "newlib" / "include")]
+    cxx_o2 = {str((ROOT / u).resolve()) for u in CONF.get("cxx_o2", [])}
+    cxx_os = {str((ROOT / u).resolve()) for u in CONF.get("cxx_os", [])}
+    flags_o2 = ["-O2" if f == f"-O{cxx_opt}" else f for f in flags]
+    flags_os = ["-Os" if f == f"-O{cxx_opt}" else f for f in flags]
     out = OUT / "cxx"
     out.mkdir(parents=True, exist_ok=True)
     units, objs = [], []
     for f in files:
         o = out / ("cxx_" + "_".join(f.relative_to(ROOT).with_suffix("").parts) + ".o")
-        units.append(("cxx", *flags, "-c", f, "-o", o))
+        rp = str(f.resolve())
+        use_flags = flags_o2 if rp in cxx_o2 else (flags_os if rp in cxx_os else flags)
+        units.append(("cxx", *use_flags, "-c", f, "-o", o))
         objs.append(o)
     libs = [dst / "lib" / "libcompiler_rt.a", dst / "lib" / "libc.a", dst / "lib" / "libm.a"]
     return units, objs, libs
