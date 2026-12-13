@@ -129,6 +129,13 @@ Replace/expand the 6 procedural factory instruments in `crescent/factory_bank.cr
 
 Longer-horizon ideas to research and evaluate after `v1.0`. Ideas here may turn into standalone oscillators, existing-engine recipes, arpeggiators, FX, or Voice + FX hybrids depending on preliminary DSP and UX research.
 
+### Upcoming `dev` Features — One-Line Pitches
+- **Dryads and Tryads:** Overdrive two and three resonators with feedback. Wild and hard to tame, embrace their energy.
+- **Coster's dream:** Sequence via the growth and evolution of bacterial colonies. Life finds a way.
+- **Rains:** Shower drops on various materials. From cool drizzle to warm monsoon.
+- **Riftia:** Explore additive madness and exotic tuning systems. From the abyss to outer space.
+- **Parch:** Record notes and automation with a classic tape workflow. The simplest stories are the best.
+
 ### [RESEARCH] 1. "Saffisms" — New Oscillator / Instrument Category (`OSCFAM_SAFFISMS`)
 A new top-level instrument category on `SEL` (alongside `PLAITY`, `RINGY`, and `SAMPLER`) housing original Dr. Saff sound-design engines, with preliminary feasibility and placement research tracked in **[`docs/SAFFISMS.md`](SAFFISMS.md)**.
 

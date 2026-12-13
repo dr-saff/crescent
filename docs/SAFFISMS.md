@@ -11,6 +11,18 @@ On the `SEL` screen, these would live under a fourth top-level instrument catego
 
 ---
 
+## Upcoming `dev` Features — One-Line Pitches
+
+Canonical copy for release notes, landing page, manual intros, and launch videos when these `dev` features graduate to stable:
+
+- **Dryads and Tryads:** Overdrive two and three resonators with feedback. Wild and hard to tame, embrace their energy.
+- **Coster's dream:** Sequence via the growth and evolution of bacterial colonies. Life finds a way.
+- **Rains:** Shower drops on various materials. From cool drizzle to warm monsoon.
+- **Riftia:** Explore additive madness and exotic tuning systems. From the abyss to outer space.
+- **Parch:** Record notes and automation with a classic tape workflow. The simplest stories are the best.
+
+---
+
 ## Hardware & Architecture Reference (Quick Constraints)
 
 - **MCU / DSP:** AC7911B dual-core 32-bit, single-precision FPU only (zero `double`, zero 64-bit mul beside load).
