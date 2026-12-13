@@ -80,9 +80,9 @@ wait 1100
 expect osc_algo 0
 
 # --- 2. Rings FX Mode (FX_RINGS = 11) ---
-# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward -5 (peek, 1, 0, 11, 10) -> FX_RINGS (11)
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward -6 (incl peek -> -7) -> pos 11 (FX_RINGS = 11)
 tap FX
-turn PRESET -6
+turn PRESET -7
 wait 30
 expect fx_algo 11
 shot fx_rings_menu.png
@@ -143,14 +143,14 @@ wait 400
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# One-slot exclusivity: FX1 holds FX_RINGS (pos 10), so FX2 scrolling forward from REVERB (pos 8) -> RING MOD (pos 9) -> skips RINGY (pos 10) -> lands on TAPE DELAY (pos 11 = fx_algo 9)!
+# One-slot exclusivity: FX1 holds FX_RINGS (pos 11), so FX2 scrolling forward from REVERB (pos 9) -> RING MOD (pos 10) -> skips RINGY (pos 11) -> lands on SAP (pos 12 = fx_algo 14)!
 tap HOME
 turn PRESET 2
 wait 30
 expect fx2_algo 10
 turn PRESET 1
 wait 30
-expect fx2_algo 9
+expect fx2_algo 14
 
 # Switch SEL back to OSC_RINGS (model 1 SYMPATH), SAVE + reboot, and confirm full persistence
 tap SEL

@@ -766,6 +766,8 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
         dryad_init((dryad_t *)(void *)s->mem.grain_buf, 0x44525941u);
     } else if (algo == FX_TRYAD) {
         tryad_init((tryad_t *)(void *)s->mem.grain_buf, 0x54525941u);
+    } else if (algo == FX_SAP) {
+        sap_init((sap_state_t *)(void *)s->mem.grain_buf, 0x53415021u);
     } else if (algo == FX_DISTORT) {
         int c;
         for (c = 0; c < 2; c++) {
@@ -1086,6 +1088,56 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
                     float mag = mono_in ? fm_fabsf(dl) : 0.5f * (fm_fabsf(dl) + fm_fabsf(dr_s));
                     fx_env_step(&s->env_in, mag, 0.11f, 0.00176f);
                     fx_env_step(&s->env_wet, 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix, 0.105f, 0.00112f);
+                }
+                buf_l[off + i] = dl + (wl - dl) * mix;
+                buf_r[off + i] = dr_s + (wr - dr_s) * mix;
+            }
+            off += chunk;
+        }
+        return;
+    }
+
+    if (fx_algo == FX_SAP) {
+        /* 5-algorithm SAP stereo phase/chorus hybrid (64-sample chunks keep Core-2 stack small). */
+        float wet_l[64], wet_r[64];
+        float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
+        float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
+        float ma = (sl == 5 ? mid_lfo : 0.0f) + (sd == 5 ? mid_dr : 0.0f);
+        uint8_t smode = base_dist < N_SAP_MODE ? base_dist : SAP_LATEX;
+        uint32_t off = 0u;
+        if (sl >= 0 && sl < 4) cur_k[sl] = fm_clampf(cur_k[sl] + mid_lfo, 0.0f, 1.0f);
+        if (sd >= 0 && sd < 4) cur_k[sd] = fm_clampf(cur_k[sd] + mid_dr, 0.0f, 1.0f);
+        if (ma != 0.0f) {
+            int sm = (int)smode + (int)fm_floorf(ma * (float)(N_SAP_MODE - 1) + 0.5f);
+            if (sm < 0) sm = 0;
+            if (sm >= N_SAP_MODE) sm = N_SAP_MODE - 1;
+            smode = (uint8_t)sm;
+        }
+        if (sl < 0 && sd < 0 && base_mix <= 0.001f) {
+            for (i = 0; i < n; i += 8u) {
+                float mag = mono_in ? fm_fabsf(buf_l[i]) : 0.5f * (fm_fabsf(buf_l[i]) + fm_fabsf(buf_r[i]));
+                fx_env_step(&s->env_in, mag, 0.11f, 0.00176f);
+                fx_env_step(&s->env_wet, 0.0f, 0.105f, 0.00144f);
+            }
+            return;
+        }
+        while (off < n) {
+            uint32_t chunk = n - off;
+            if (chunk > 64u) chunk = 64u;
+            sap_process_chunk((sap_state_t *)(void *)s->mem.grain_buf, smode,
+                              buf_l + off, mono_in ? 0 : (buf_r + off),
+                              wet_l, wet_r, chunk, cur_k[0], cur_k[1], cur_k[2], cur_k[3]);
+            for (i = 0; i < chunk; i++) {
+                float dl = buf_l[off + i], dr_s = mono_in ? dl : buf_r[off + i];
+                float mix = base_mix;
+                float wl = wet_l[i], wr = wet_r[i];
+                if (sl == 4 && lfo) mix += lfo[off + i];
+                if (sd == 4) mix += dr0 + dd * (float)(off + i);
+                mix = fm_clampf(mix, 0.0f, 1.0f);
+                if ((i & 7u) == 0u) {
+                    float mag = mono_in ? fm_fabsf(dl) : 0.5f * (fm_fabsf(dl) + fm_fabsf(dr_s));
+                    fx_env_step(&s->env_in, mag, 0.11f, 0.00176f);
+                    fx_env_step(&s->env_wet, 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix, 0.105f, 0.00128f);
                 }
                 buf_l[off + i] = dl + (wl - dl) * mix;
                 buf_r[off + i] = dr_s + (wr - dr_s) * mix;

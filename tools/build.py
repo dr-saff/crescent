@@ -1606,7 +1606,10 @@ def cxx_dev_objects():
     # *FPU: the AC79's hardware single-precision FPU, the same as the C units get. Without it clang++ defaults to
     # soft-float and every Plaits multiply/add became an __mulsf3/__addsf3 call: renders overran their half and the
     # DMA replayed stale audio (heard on the first real device as detuned, aliased Plaits). -O2: DSP, like o2 units.
-    flags = [*FPU, "-O2", "-ffunction-sections", "-fdata-sections", "-fno-exceptions", "-fno-rtti",
+    cxx_opt = CONF.get("cxx_opt", "2")
+    if cxx_opt not in ("2", "s", "z"):
+        raise SystemExit(f"fm1.toml: cxx_opt is \"2\", \"s\", or \"z\", not {cxx_opt!r}")
+    flags = [*FPU, f"-O{cxx_opt}", "-ffunction-sections", "-fdata-sections", "-fno-exceptions", "-fno-rtti",
              "-fno-threadsafe-statics", "-fno-use-cxa-atexit", "-std=c++11", "-w",
              # TEST: see build_host's cxx_objects call for why (stmlib/dsp/dsp.h's portable-C vs. ARM inline asm
              # choice; pi32v2 isn't ARM either). _LIBCPP_NO_NATIVE_SEMAPHORES/_POSIX_TIMERS/_POSIX_THREADS/

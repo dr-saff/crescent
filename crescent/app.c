@@ -385,12 +385,12 @@ static const uint8_t LFODEST_ORDER[N_LFODEST] = {
 };
 static const char *const FX_NAMES[N_FX] = {
     "DISTORT", "CLOUDY GRANULAR", "CLOUDY STRETCH", "CLOUDY LOOPING DELAY", "CLOUDY SPECTRAL",
-    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY", "DRYADS", "TRYADS"
+    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY", "DRYADS", "TRYADS", "SAP"
 }; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Ringy restricted to one slot. */
 static const uint8_t FX_ORDER[N_FX] = {
     FX_NONE,
     FX_GRAIN_BEADS, FX_GRAIN_CLOUD, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL, FX_CLOUDY_STRETCH,
-    FX_DISTORT, FX_DRYAD, FX_PINGPONG, FX_REVERB, FX_RING_MOD, FX_RINGS, FX_TAPE_DELAY, FX_TRYAD
+    FX_DISTORT, FX_DRYAD, FX_PINGPONG, FX_REVERB, FX_RING_MOD, FX_RINGS, FX_SAP, FX_TAPE_DELAY, FX_TRYAD
 };
 static inline int fx_is_exclusive(uint8_t algo)
 {
@@ -399,6 +399,7 @@ static inline int fx_is_exclusive(uint8_t algo)
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
 static const char *const RM_MODE_NAMES[N_RM_MODE] = {"FREE", "TRACK"};
 static const char *const RINGS_MODEL_NAMES[N_RINGS_MODEL] = {"MODAL", "SYMPATH", "STRING", "FM VOICE"};
+static const char *const SAP_MODE_NAMES[N_SAP_MODE] = {"LATEX", "WOUND", "CONE", "SLICE", "BURL"};
 /* Consistent K4 TONE/TEXTURE across DISTORT, BITCRUSH, PING PONG, RING MOD, and CLOUDY*;
  * REVERB K4 = DIFFUSE, TAPE DELAY K4 = DRIVE (KA = TONE), and REVERB & PING PONG put WIDTH on KA. */
 static const char *const FX_K_LABELS[N_FX][4] = {
@@ -416,11 +417,20 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"STRUCT", "BRIGHT", "DAMP", "TUNE"},        /* RINGS */
     {"COUPLE", "DRIVE", "RATIO", "FILTER"},      /* DRYADS (KA = MORPH, OCT-/OCT+ = CYCLE) */
     {"COUPLE", "DRIVE", "RATIO", "FILTER"},      /* TRYADS (KA = MORPH, OCT-/OCT+ = CYCLE) */
+    {"CENTER", "SELF-PM", "X-FM", "DAMP"},       /* SAP (per-mode labels via SAP_K_LABELS) */
 };
 static const char *const DIST_CRUSH_LABELS[4] = {"RATE", "LEVEL", "BITS", "TONE"};
+static const char *const SAP_K_LABELS[N_SAP_MODE][4] = {
+    {"CENTER", "SELF-PM", "X-FM",   "DAMP"},     /* LATEX */
+    {"CENTER", "GHOST",   "RESO",   "RATE"},     /* WOUND */
+    {"FREQ",   "INDEX",   "BIAS",   "WAVE"},     /* CONE  */
+    {"CHAOS",  "DRIFT",   "STARVE", "SPUTTR"},   /* SLICE */
+    {"SPIN",   "VORTEX",  "MORPH",  "WHIP"},     /* BURL  */
+};
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
 {
     if (fx_algo == FX_DISTORT && dist_type == DIST_CRUSH) return DIST_CRUSH_LABELS[idx];
+    if (fx_algo == FX_SAP) return SAP_K_LABELS[dist_type < N_SAP_MODE ? dist_type : SAP_LATEX][idx];
     return FX_K_LABELS[fx_algo][idx];
 }
 static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "LEGATO", "MIDI CH", "PANIC", "PERF", "TEMPO", "VISUALS", "VOICES"};
@@ -1346,6 +1356,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx_algo == FX_RINGS)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
+        else if (patch.fx_algo == FX_SAP)
+            patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_SAP_MODE - 1);
         else if (patch.fx_algo == FX_REVERB || patch.fx_algo == FX_PINGPONG ||
                  patch.fx_algo == FX_TAPE_DELAY || patch.fx_algo == FX_DRYAD || patch.fx_algo == FX_TRYAD)
             patch.fx_width = v01;
@@ -1371,6 +1383,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx2_algo == FX_RINGS)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
+        else if (patch.fx2_algo == FX_SAP)
+            patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_SAP_MODE - 1);
         else if (patch.fx2_algo == FX_REVERB || patch.fx2_algo == FX_PINGPONG ||
                  patch.fx2_algo == FX_TAPE_DELAY || patch.fx2_algo == FX_DRYAD || patch.fx2_algo == FX_TRYAD)
             patch.fx2_width = v01;
@@ -2417,6 +2431,12 @@ static int input_fx_slot(int slot, uint32_t k, int32_t e)
             uint8_t cur_rg = *dist < N_RINGS_MODEL ? *dist : RINGS_MODEL_MODAL;
             *dist = (uint8_t)step_enum(cur_rg, e, N_RINGS_MODEL);
             touch_param(RINGS_MODEL_NAMES[*dist]);
+            return 1;
+        }
+        if (*algo == FX_SAP) {
+            uint8_t cur_sp = *dist < N_SAP_MODE ? *dist : SAP_LATEX;
+            *dist = (uint8_t)step_enum(cur_sp, e, N_SAP_MODE);
+            touch_param(SAP_MODE_NAMES[*dist]);
             return 1;
         }
         if (*algo == FX_DRYAD || *algo == FX_TRYAD) {
@@ -3921,7 +3941,7 @@ static int lfodest_desc(uint8_t d, char *out)
 {
     static const char *const FX_SHORT[N_FX] = {
         "DIST", "CLOUD", "STRETCH", "LOOP", "SPECTR",
-        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY", "DRYADS", "TRYADS"
+        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY", "DRYADS", "TRYADS", "SAP"
     };
     static const char *const ENV_ADSR_LBL[5] = {"ADSR ATK", "ADSR DCY", "ADSR SUS", "ADSR REL", "ADSR SHAPE"};
     static const char *const ENV_GATE_LBL[5] = {"GATE RISE", "GATE FALL", "GATE HOLD", "GATE RING", "GATE AMT"};
@@ -3991,6 +4011,7 @@ static int lfodest_desc(uint8_t d, char *out)
             str_set(out, pfx);
             if (fa == FX_DISTORT) { str_append(out, " MODE"); return 1; }
             if (fa == FX_RINGS) { str_append(out, " MODEL"); return 1; }
+            if (fa == FX_SAP) { str_append(out, " MODE"); return 1; }
             if (fa == FX_DRYAD || fa == FX_TRYAD) { str_append(out, " MORPH"); return 1; }
             if (fa == FX_REVERB || fa == FX_PINGPONG) { str_append(out, " WIDTH"); return 1; }
             if (fa == FX_TAPE_DELAY) { str_append(out, " TONE"); return 1; }
@@ -6167,6 +6188,7 @@ static void draw_sel_sampler(void)
 }
 
 #include "plaity_viz.h"
+#include "sap_viz.h"
 
 static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, float env, int live, float phase, int orb_slot);
 
@@ -9376,6 +9398,106 @@ static void draw_dryad_fx_knobs(int slot)
     knob_pct(3, "FILTER", k3);
 }
 
+static APP_MINSIZE void fmt_dec1(char *out, float v, const char *sfx)
+{
+    int32_t neg = v < 0.0f;
+    float av = neg ? -v : v;
+    int32_t d10 = (int32_t)fm_floorf(av * 10.0f + 0.5f);
+    char f[4];
+    out[0] = 0;
+    if (neg && d10 > 0) str_append(out, "-");
+    itoa_dec(d10 / 10, out + (neg && d10 > 0 ? 1 : 0));
+    str_append(out, ".");
+    f[0] = (char)('0' + (d10 % 10));
+    f[1] = 0;
+    str_append(out, f);
+    str_append(out, sfx);
+}
+
+static APP_MINSIZE void draw_fx_sap(int slot)
+{
+    const fx_slot_t *s = &fx.slot[slot];
+    uint8_t sm = fx_slot_dist(slot) < N_SAP_MODE ? fx_slot_dist(slot) : SAP_LATEX;
+    float k0 = fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f);
+    float k1 = fm_clampf(fx_slot_k_eff(slot, 1), 0.0f, 1.0f);
+    float k2 = fm_clampf(fx_slot_k_eff(slot, 2), 0.0f, 1.0f);
+    float k3 = fm_clampf(fx_slot_k_eff(slot, 3), 0.0f, 1.0f);
+    float hit = fm_clampf((s->env_wet + s->env_in) * 3.5f, 0.0f, 1.0f);
+    float t = fx_wet_phase[slot] + fx_in_phase[slot] * 0.35f;
+    const sap_state_t *sap = (s->last_algo == FX_SAP) ? (const sap_state_t *)(const void *)s->mem.grain_buf : 0;
+    draw_sap_viz(sm, sap, t, k0, k1, k2, k3, hit);
+}
+
+static APP_MINSIZE void draw_sap_knobs(int slot)
+{
+    uint8_t sm = fx_slot_dist(slot) < N_SAP_MODE ? fx_slot_dist(slot) : SAP_LATEX;
+    float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
+    char t0[16], t1[16], t2[16], t3[16];
+    switch (sm) {
+    case SAP_LATEX:
+        fmt_dec1(t0, sap_latex_ms(k0), "ms");
+        knob(0, "CENTER", k0, t0);
+        knob_pct(1, "SELF-PM", k1);
+        knob_bipolar_pct(2, "X-FM", k2 * 2.0f - 1.0f);
+        knob_pct(3, "DAMP", k3);
+        break;
+    case SAP_WOUND:
+        fmt_hz_short(t0, sap_wound_hz(k0));
+        knob(0, "CENTER", k0, t0);
+        knob_pct(1, "GHOST", k1);
+        knob_bipolar_pct(2, "RESO", k2 * 2.0f - 1.0f);
+        {
+            float hz = sap_wound_rate_hz(k3);
+            if (hz < 9.95f) fmt_dec1(t3, hz, "Hz");
+            else fmt_hz_short(t3, hz);
+            knob(3, "RATE", k3, t3);
+        }
+        break;
+    case SAP_CONE:
+        {
+            float hz = sap_cone_hz(k0);
+            if (hz < 9.95f) fmt_dec1(t0, hz, "Hz");
+            else fmt_hz_short(t0, hz);
+            knob(0, "FREQ", k0, t0);
+        }
+        knob_pct(1, "INDEX", k1);
+        knob_bipolar_pct(2, "BIAS", k2 * 2.0f - 1.0f);
+        knob(3, "WAVE", k3, k3 > 0.58f ? "S&H -FB" : "SIN +FB");
+        break;
+    case SAP_SLICE:
+        fmt_dec1(t0, sap_slice_speed(k0), "x");
+        knob(0, "CHAOS", k0, t0);
+        fmt_dec1(t1, sap_slice_ms(k1), "ms");
+        knob(1, "DRIFT", k1, t1);
+        knob_pct(2, "STARVE", k2);
+        knob_pct(3, "SPUTTR", k3);
+        break;
+    default: /* SAP_BURL */
+        {
+            float sh = sap_burl_shift_hz(k0);
+            if (fm_fabsf(sh) < 9.95f) {
+                t0[0] = sh > 0.05f ? '+' : 0;
+                fmt_dec1(t0 + (t0[0] ? 1 : 0), sh, "Hz");
+            } else {
+                int32_t hzi = (int32_t)fm_floorf(sh + (sh >= 0.0f ? 0.5f : -0.5f));
+                if (hzi > 0) { t0[0] = '+'; itoa_dec(hzi, t0 + 1); }
+                else itoa_dec(hzi, t0);
+                str_append(t0, "Hz");
+            }
+            knob(0, "SPIN", k0, t0);
+        }
+        knob_bipolar_pct(1, "VORTEX", k1 * 2.0f - 1.0f);
+        if (k2 < 0.5f) {
+            str_set(t2, "FOLD "); itoa_dec((int32_t)(k2 * 200.0f + 0.5f), t2 + 5); str_append(t2, "%");
+        } else {
+            str_set(t2, "X-RM "); itoa_dec((int32_t)((k2 - 0.5f) * 200.0f + 0.5f), t2 + 5); str_append(t2, "%");
+        }
+        knob(2, "MORPH", k2, t2);
+        knob_bipolar_pct(3, "WHIP", k3 * 2.0f - 1.0f);
+        break;
+    }
+}
+
 static APP_MINSIZE void draw_fx_screen(int slot)
 {
     uint8_t algo = fx_slot_algo(slot);
@@ -9386,17 +9508,34 @@ static APP_MINSIZE void draw_fx_screen(int slot)
     int popup_up = ctl_shown(EN_SELECT, now_ms) || ctl_shown(EN_ALGO, now_ms);
     int32_t i;
 
-    title(FX_NAMES[algo]);
     if (algo == FX_NONE) {
         const char *bp = "BYPASS";
         int32_t cy = (CONTENT_Y0 + CONTENT_Y1) / 2;
         int32_t tw = text_w(&FONT_S, bp);
+        title(FX_NAMES[algo]);
         cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
         cv_line(24, cy, 114 - tw / 2, cy, C_LINE);
         cv_line(126 + tw / 2, cy, 216, cy, C_LINE);
         cv_text(120 - tw / 2, cy - 8, &FONT_S, bp, C_DIM);
         return;
     }
+    switch (algo) {
+    case FX_GRAIN_CLOUD:     draw_fx_cloud(slot);           draw_cloud_knobs(slot);           break;
+    case FX_CLOUDY_STRETCH:  draw_fx_cloudy_stretch(slot);  draw_cloudy_stretch_knobs(slot);  break;
+    case FX_CLOUDY_LOOP:     draw_fx_cloudy_loop(slot);     draw_cloudy_loop_knobs(slot);     break;
+    case FX_CLOUDY_SPECTRAL: draw_fx_cloudy_spectral(slot); draw_cloudy_spectral_knobs(slot); break;
+    case FX_GRAIN_BEADS:     draw_fx_beads(slot);           draw_beads_knobs(slot);           break;
+    case FX_PINGPONG:        draw_fx_pingpong(slot);        draw_pingpong_knobs(slot);        break;
+    case FX_TAPE_DELAY:      draw_fx_tape_delay(slot);      draw_tape_delay_knobs(slot);      break;
+    case FX_RING_MOD:        draw_fx_ring_mod(slot);        draw_ring_mod_knobs(slot);        break;
+    case FX_RINGS:           draw_fx_rings(slot);           draw_rings_knobs(slot);           break;
+    case FX_SAP:             draw_fx_sap(slot);             draw_sap_knobs(slot);             break;
+    case FX_DRYAD:
+    case FX_TRYAD:           draw_fx_dryad_scope(slot);     draw_dryad_fx_knobs(slot);        break;
+    case FX_REVERB:          draw_fx_reverb(slot);          draw_reverb_knobs(slot);          break;
+    default:                 draw_fx_distort(slot);         if (algo == FX_DISTORT) draw_dist_knobs(slot); break;
+    }
+    title(FX_NAMES[algo]);
     select_pct("MIX", fx_slot_mix(slot));
     if (algo == FX_DISTORT) {
         uint8_t dt = dist < N_DIST ? dist : DIST_SCURVE;
@@ -9419,6 +9558,11 @@ static APP_MINSIZE void draw_fx_screen(int slot)
         const char *mode = RINGS_MODEL_NAMES[rg];
         draw_subtitle(mode, CR_WHITE);
         algo_knob("MODEL", (float)rg / (float)(N_RINGS_MODEL - 1), mode);
+    } else if (algo == FX_SAP) {
+        uint8_t sp = dist < N_SAP_MODE ? dist : SAP_LATEX;
+        const char *mode = SAP_MODE_NAMES[sp];
+        draw_subtitle(mode, CR_WHITE);
+        algo_knob("MODE", (float)sp / (float)(N_SAP_MODE - 1), mode);
     } else if (algo == FX_DRYAD || algo == FX_TRYAD) {
         float w = fx_slot_width(slot);
         const char *mode = (algo == FX_TRYAD) ? tryad_morph_label(w) : dryad_morph_label(w);
@@ -9445,21 +9589,6 @@ static APP_MINSIZE void draw_fx_screen(int slot)
         } else {
             cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
         }
-    }
-    switch (algo) {
-    case FX_GRAIN_CLOUD:     draw_fx_cloud(slot);           draw_cloud_knobs(slot);           break;
-    case FX_CLOUDY_STRETCH:  draw_fx_cloudy_stretch(slot);  draw_cloudy_stretch_knobs(slot);  break;
-    case FX_CLOUDY_LOOP:     draw_fx_cloudy_loop(slot);     draw_cloudy_loop_knobs(slot);     break;
-    case FX_CLOUDY_SPECTRAL: draw_fx_cloudy_spectral(slot); draw_cloudy_spectral_knobs(slot); break;
-    case FX_GRAIN_BEADS:     draw_fx_beads(slot);           draw_beads_knobs(slot);           break;
-    case FX_PINGPONG:        draw_fx_pingpong(slot);        draw_pingpong_knobs(slot);        break;
-    case FX_TAPE_DELAY:      draw_fx_tape_delay(slot);      draw_tape_delay_knobs(slot);      break;
-    case FX_RING_MOD:        draw_fx_ring_mod(slot);        draw_ring_mod_knobs(slot);        break;
-    case FX_RINGS:           draw_fx_rings(slot);           draw_rings_knobs(slot);           break;
-    case FX_DRYAD:
-    case FX_TRYAD:           draw_fx_dryad_scope(slot);     draw_dryad_fx_knobs(slot);        break;
-    case FX_REVERB:          draw_fx_reverb(slot);          draw_reverb_knobs(slot);          break;
-    default:                 draw_fx_distort(slot);         if (algo == FX_DISTORT) draw_dist_knobs(slot); break;
     }
     for (i = 0; i < 4; i++) {
         uint8_t d = fx_slot_k_dest(slot, (int)i);

@@ -291,7 +291,7 @@ static inline void rains_push_ev(osc_rains_t *s, float u, float ti, float ri, fl
     s->ev_seq = seq + 1u;
 }
 
-static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
+static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
                                                       float r_a, float r_b, float r_c, float r_d, float u_bias)
 {
     /* K1 TONE inverted: 0% = dark & pure (tonal_base=1.0), 100% = bright with attack & shatter (tonal_base=0.0) */
@@ -449,7 +449,7 @@ static __attribute__((noinline)) void rains_fire_drop(osc_rains_t *s, float f0, 
     d->active = 1u;
 }
 
-static __attribute__((noinline)) void rains_schedule_drop(osc_rains_t *s, float f0, float inv_sr, float u_bias, int immediate)
+static RAINS_MINSIZE void rains_schedule_drop(osc_rains_t *s, float f0, float inv_sr, float u_bias, int immediate)
 {
     float r_a = rains_rand01(&s->rng), r_b = rains_rand01(&s->rng);
     float r_c = rains_rand01(&s->rng), r_d = rains_rand01(&s->rng);
@@ -477,7 +477,7 @@ static __attribute__((noinline)) void rains_schedule_drop(osc_rains_t *s, float 
     }
 }
 
-static __attribute__((noinline)) void rains_refresh_flow_lfo(osc_rains_t *s)
+static RAINS_MINSIZE void rains_refresh_flow_lfo(osc_rains_t *s)
 {
     float flow = s->k[3];
     float rate_hz = 0.70f + flow * 7.5f + flow * flow * 16.5f;

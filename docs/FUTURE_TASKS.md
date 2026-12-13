@@ -91,16 +91,14 @@ Use live audio tapped from the oscillator or filter as an audio-rate modulation 
   - Which destinations should be supported at audio rate (Cutoff, Pitch/FM, Timbre, Morph, Amp/AM)?
   - Acceptable voice-count cap if per-voice audio-rate modulation increases CPU on heavy Plaits engines?
 
-### [NEEDS INPUT] 2. Unconventional Chorus / Phaser FX
-The user generally dislikes standard/cheesy chorus and phaser effects — brainstorm distinctive, musical alternatives before implementing.
-
-- **Open Questions:**
-  - Which direction sounds most compelling? Candidates to pitch:
-    1. **BBD / Tape-Warble Random-Drift Ensemble** (asymmetric chaotic drift, dark anti-aliasing rolloff, subtle vinyl/clock patina).
-    2. **Barber-Pole / Shepard Endless Phaser** (continuous unidirectional spectral sweep that never reverses).
-    3. **Envelope / Pitch-Tracked Resonator Phaser** (all-pass notches tuned to the played note or reacting dynamically to pick/note transients).
-    4. **Through-Zero Asymmetric Tape Flanger** (zero-crossing metallic cancellations + tape saturation).
-  - Should it be one multi-mode FX slot (`MOD` / `PHASE` with `SELECT` mode picker) or a single focused algorithm?
+### [ON DEV] 2. Unconventional Chorus / Phaser FX — `SAP` (`FX_SAP`)
+Implemented on `dev` (`FX_SAP = 14`, available in both FX1 and FX2, `+0 B` extra static SRAM via `fx_slot_t.mem.grain_buf`, `+0 B` `patch_t`) with 5 botanical hybrid algorithms selectable via `ALGORITHM`, each paired with a bespoke 240×154 live visual in `crescent/sap_viz.h`:
+- `0 LATEX`: Self-PM / L↔R Cross-FM through-zero flanger (`CENTER`, `SELF-PM`, `X-FM`, `DAMP`).
+- `1 WOUND`: Ghost-Multiply phaser morphing `dry + AP(dry)` → `dry × AP(dry)` (`CENTER`, `GHOST`, `RESO`, `RATE`).
+- `2 CONE`: Kleimola 12-stage quadrature audio-rate all-pass FM (`FREQ`, `INDEX`, `BIAS`, `WAVE` `SIN +FB`/`S&H -FB`).
+- `3 SLICE`: Starved-BBD 4-tap chaos swarm driven by a live Core-2 3D Lorenz attractor (`CHAOS`, `DRIFT`, `STARVE`, `SPUTTR`).
+- `4 BURL`: Whirlpool Feber mashup — envelope-whipped counter-rotating 16th-order Hilbert SSB shifter + wavefold ↔ L×R cross-ring feedback (`SPIN`, `VORTEX`, `MORPH`, `WHIP`).
+- Pending hardware listening & final tuning on FM-1 before promoting to `main`.
 
 ### [NEEDS INPUT] 3. Unquantized Tape Sequencer (`SEQ`)
 Free-running real-time note/chord loop recorder (unquantized timing like an OP-1 / magnetic tape loop, with overdub and loop-length/varispeed potential).

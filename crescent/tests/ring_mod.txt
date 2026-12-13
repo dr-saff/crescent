@@ -11,9 +11,9 @@ tap SEQ
 turn K4 -1
 wait 30
 
-# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 5 steps (incl peek -> -6) -> pos 9 (FX_RING_MOD = 10)
+# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward 7 steps (incl peek -> -8) -> pos 10 (FX_RING_MOD = 10)
 tap FX
-turn PRESET -7
+turn PRESET -8
 wait 30
 expect fx_algo 10
 shot fx_ring_mod_menu.png
