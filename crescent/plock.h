@@ -46,9 +46,21 @@ static inline uint8_t plock_idx_to_u(int idx, int n)
 #define PLOCK_LFOR_LOG2  9.965784f /* log2(20.0 / 0.02) */
 #define PLOCK_LASR_LOG2  9.643856f /* log2(4.0 / 0.005) */
 
+static inline float plock_log_f(float u, float lo, float log2_span, float hi)
+{
+    return fm_clampf(lo * fm_exp2f(u * log2_span), lo, hi);
+}
+
+static inline uint8_t plock_dest_voice_bit(uint8_t d)
+{
+    if (d >= LFODEST_OSCK1 && d <= LFODEST_OSCKA) return 1u;
+    if (d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP) return 2u;
+    return 0u;
+}
+
 static float plock_cutoff_from_u(uint8_t val)
 {
-    return fm_clampf(5.0f * fm_exp2f(plock_u(val) * PLOCK_CUT_LOG2), 5.0f, 18000.0f);
+    return plock_log_f(plock_u(val), 5.0f, PLOCK_CUT_LOG2, 18000.0f);
 }
 
 static uint8_t plock_cutoff_to_u(float hz)
@@ -59,7 +71,7 @@ static uint8_t plock_cutoff_to_u(float hz)
 
 static float plock_log_from_u(uint8_t val, float lo, float log2_span, float hi)
 {
-    return fm_clampf(lo * fm_exp2f(plock_u(val) * log2_span), lo, hi);
+    return plock_log_f(plock_u(val), lo, log2_span, hi);
 }
 
 static uint8_t plock_log_to_u(float v, float lo, float log2_span, float hi)
@@ -290,12 +302,12 @@ static int plock_step_val(uint8_t dest, int cur_val, int32_t e)
     return (int)clampi(cur_val + e * 4, 0, (int)PLOCK_VAL_MAX);
 }
 
-/* Apply a single absolute P-Lock onto an effective patch_t copy. */
-static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t dest, uint8_t val)
+/* Apply a single absolute P-Lock (continuous float u in 0..1) onto an effective patch_t copy. */
+static __attribute__((noinline)) void plock_apply_dest_patch_u(patch_t *p, uint8_t dest, float u)
 {
-    float u = plock_u(val);
+    uint8_t val = plock_from01(u);
     switch (dest) {
-    case LFODEST_CUTOFF:    p->filter_cutoff_hz = plock_cutoff_from_u(val); break;
+    case LFODEST_CUTOFF:    p->filter_cutoff_hz = plock_log_f(u, 5.0f, PLOCK_CUT_LOG2, 18000.0f); break;
     case LFODEST_FLT_RESO:
         p->filter_reso = filter_has_bipolar_reso(p->filter_type) ? (2.0f * u - 1.0f) : u;
         break;
@@ -328,12 +340,12 @@ static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t
         else if (p->osc_algo == OSC_TRYAD) p->tryad_morph = (uint8_t)clampi((int32_t)(u * 100.0f + 0.5f), 0, 100);
         break;
     case LFODEST_ENV_ATK:
-        if (p->env_mode == ENVMODE_GATE) p->gate_rise = plock_log_from_u(val, 0.001f, PLOCK_GRIS_LOG2, 1.0f);
-        else p->env_a = plock_log_from_u(val, 0.001f, PLOCK_ENV_LOG2, 4.0f);
+        if (p->env_mode == ENVMODE_GATE) p->gate_rise = plock_log_f(u, 0.001f, PLOCK_GRIS_LOG2, 1.0f);
+        else p->env_a = plock_log_f(u, 0.001f, PLOCK_ENV_LOG2, 4.0f);
         break;
     case LFODEST_ENV_DCY:
-        if (p->env_mode == ENVMODE_GATE) p->gate_fall = plock_log_from_u(val, 0.015f, PLOCK_GFAL_LOG2, 4.0f);
-        else p->env_d = plock_log_from_u(val, 0.001f, PLOCK_ENV_LOG2, 4.0f);
+        if (p->env_mode == ENVMODE_GATE) p->gate_fall = plock_log_f(u, 0.015f, PLOCK_GFAL_LOG2, 4.0f);
+        else p->env_d = plock_log_f(u, 0.001f, PLOCK_ENV_LOG2, 4.0f);
         break;
     case LFODEST_ENV_SUS:
         if (p->env_mode == ENVMODE_GATE) p->gate_hold = u;
@@ -341,7 +353,7 @@ static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t
         break;
     case LFODEST_ENV_REL:
         if (p->env_mode == ENVMODE_GATE) p->gate_ring = u;
-        else p->env_r = plock_log_from_u(val, 0.001f, PLOCK_ENV_LOG2, 4.0f);
+        else p->env_r = plock_log_f(u, 0.001f, PLOCK_ENV_LOG2, 4.0f);
         break;
     case LFODEST_ENV_SHP:
         if (p->env_mode == ENVMODE_GATE) p->filter_env_amt = 2.0f * u - 1.0f;
@@ -374,9 +386,9 @@ static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t
     case LFODEST_LFOK1:
         if (p->lfo_shape == LFO_MARBLES) p->lfo_mb_rate = (uint8_t)(1 + clampi((int32_t)(u * 100.0f + 0.5f), 0, 100));
         else if (p->lfo_shape == LFO_STEPS) p->lfo_div = (uint8_t)plock_u_to_idx(val, N_LFODIV);
-        else if (p->lfo_shape == LFO_ASR) p->lfo_asr_attack = plock_log_from_u(val, 0.005f, PLOCK_LASR_LOG2, 4.0f);
+        else if (p->lfo_shape == LFO_ASR) p->lfo_asr_attack = plock_log_f(u, 0.005f, PLOCK_LASR_LOG2, 4.0f);
         else if (p->lfo_sync) p->lfo_sync_div = (uint8_t)plock_u_to_idx(val, N_LFOSYNC);
-        else p->lfo_rate_hz = plock_log_from_u(val, 0.02f, PLOCK_LFOR_LOG2, 20.0f);
+        else p->lfo_rate_hz = plock_log_f(u, 0.02f, PLOCK_LFOR_LOG2, 20.0f);
         break;
     case LFODEST_LFOK2:
         if (p->lfo_shape == LFO_MARBLES) p->lfo_mb_dejavu = u;
@@ -385,7 +397,7 @@ static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t
         break;
     case LFODEST_LFOK3:
         if (p->lfo_shape == LFO_MARBLES) p->lfo_mb_bias = u;
-        else if (p->lfo_shape == LFO_ASR) p->lfo_asr_release = plock_log_from_u(val, 0.005f, PLOCK_LASR_LOG2, 4.0f);
+        else if (p->lfo_shape == LFO_ASR) p->lfo_asr_release = plock_log_f(u, 0.005f, PLOCK_LASR_LOG2, 4.0f);
         else p->lfo_fade = 2.0f * u - 1.0f;
         break;
     case LFODEST_LFOK4:
@@ -400,42 +412,68 @@ static __attribute__((noinline)) void plock_apply_dest_patch(patch_t *p, uint8_t
     }
 }
 
+static inline void plock_apply_dest_patch(patch_t *p, uint8_t dest, uint8_t val)
+{
+    plock_apply_dest_patch_u(p, dest, plock_u(val));
+}
+
 static void plock_apply_patch(patch_t *p, const seq_t *s)
 {
     uint8_t i;
     if (s->mode == SEQ_TAPE && s->store_kind == 1u) {
-        for (i = 1u; i < N_LFODEST; i++)
-            if (s->tape.param_val[i] <= PLOCK_VAL_MAX)
-                plock_apply_dest_patch(p, i, s->tape.param_val[i]);
+        const float inv_q8 = 1.0f / ((float)PLOCK_VAL_MAX * 256.0f);
+        uint32_t w;
+        for (w = s->tape.param_mask[0]; w; w &= w - 1u) {
+            uint8_t d = (uint8_t)__builtin_ctz(w);
+            if (d > 0u && s->tape.param_val[d] <= PLOCK_VAL_MAX)
+                plock_apply_dest_patch_u(p, d, (float)s->tape.param_smooth[d] * inv_q8);
+        }
+        for (w = s->tape.param_mask[1]; w; w &= w - 1u) {
+            uint8_t d = (uint8_t)(32u + (uint32_t)__builtin_ctz(w));
+            if (d < N_LFODEST && s->tape.param_val[d] <= PLOCK_VAL_MAX)
+                plock_apply_dest_patch_u(p, d, (float)s->tape.param_smooth[d] * inv_q8);
+        }
         return;
     }
     for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++)
         plock_apply_dest_patch(p, s->active_locks[i].dest, s->active_locks[i].val);
 }
 
-static uint32_t plock_compute_sig(const seq_t *s, int enabled)
+/* Compute signature strictly over voice-sync targets (OSCK1..OSCKA -> bit 0, ENV_ATK..ENV_SHP -> bit 1).
+ * Automating Filter/FX/LFO/ARP leaves this signature unchanged so voice_apply_plock_sync costs 0 CPU! */
+static uint32_t plock_compute_voice_sig(const seq_t *s, int enabled, uint8_t *out_mask)
 {
     uint32_t h = 0u;
-    uint8_t i;
+    uint8_t i, mask = 0u;
+    if (out_mask) *out_mask = 0u;
     if (!enabled) return 0u;
     if (s->mode == SEQ_TAPE && s->store_kind == 1u) {
-        for (i = 1u; i < N_LFODEST; i++) {
-            uint8_t v = s->tape.param_val[i];
-            if (v <= PLOCK_VAL_MAX) {
-                if (!h) h = 0x54415045u;
-                h ^= ((uint32_t)i << 8) | (uint32_t)v;
-                h *= 16777619u;
-            }
+        const uint32_t voice_bits = ((1u << (LFODEST_OSCKA - LFODEST_OSCK1 + 1u)) - 1u) << LFODEST_OSCK1
+                                  | ((1u << (LFODEST_ENV_SHP - LFODEST_ENV_ATK + 1u)) - 1u) << LFODEST_ENV_ATK;
+        uint32_t w = s->tape.param_mask[0] & voice_bits;
+        if (!w) return 0u;
+        h = 0x54415045u;
+        for (; w; w &= w - 1u) {
+            uint8_t d = (uint8_t)__builtin_ctz(w);
+            mask |= plock_dest_voice_bit(d);
+            h ^= ((uint32_t)d << 16) | (uint32_t)s->tape.param_smooth[d];
+            h *= 16777619u;
         }
-        return h;
+        if (out_mask) *out_mask = mask;
+        return h ? h : 1u;
     }
     if (s->active_n == 0u) return 0u;
-    h = 0x811C9DC5u ^ (uint32_t)s->active_n;
     for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++) {
-        h ^= ((uint32_t)s->active_locks[i].dest << 8) | (uint32_t)s->active_locks[i].val;
+        uint8_t d = s->active_locks[i].dest;
+        uint8_t b = plock_dest_voice_bit(d);
+        if (!b) continue;
+        if (!h) h = 0x811C9DC5u;
+        mask |= b;
+        h ^= ((uint32_t)d << 8) | (uint32_t)s->active_locks[i].val;
         h *= 16777619u;
     }
-    return h ? h : 1u;
+    if (out_mask) *out_mask = mask;
+    return h;
 }
 
 /* Temporary stack override for ARP K1..K4/KS P-Locks around arp_tick_* (zero extra SRAM, zero arp.c changes). */
@@ -446,9 +484,9 @@ typedef struct {
     float cs_rate, cs_grow, cs_slew, cs_depth;
 } arp_plock_snap_t;
 
-static void plock_arp_apply_one(arp_t *a, uint8_t d, uint8_t v)
+static void plock_arp_apply_one_u(arp_t *a, uint8_t d, float u)
 {
-    float u = plock_u(v);
+    uint8_t v = plock_from01(u);
     if (d == LFODEST_ARPK1) {
         if (a->mode == ARP_ARPEGGIATE) a->subdiv = (uint8_t)plock_u_to_idx(v, N_ARPSUBDIV);
         else if (a->mode == ARP_TURING) a->tm.probability = u;
@@ -492,8 +530,11 @@ static void plock_arp_push(arp_t *a, const seq_t *s, int enabled, arp_plock_snap
     sn->active = 0u;
     if (!enabled) return;
     if (is_tape) {
-        for (i = LFODEST_ARPK1; i <= LFODEST_ARPKS; i++)
-            if (s->tape.param_val[i] <= PLOCK_VAL_MAX) { any = 1u; break; }
+        uint32_t arp_m0 = (1u << LFODEST_ARPK1) | (1u << LFODEST_ARPK2) |
+                          (1u << LFODEST_ARPK3) | (1u << LFODEST_ARPK4);
+        uint32_t arp_m1 = (1u << (LFODEST_ARPKS - 32u));
+        if (((s->tape.param_mask[0] & arp_m0) | (s->tape.param_mask[1] & arp_m1)) == 0u) return;
+        any = 1u;
     } else {
         if (s->active_n == 0u) return;
         for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++) {
@@ -514,11 +555,13 @@ static void plock_arp_push(arp_t *a, const seq_t *s, int enabled, arp_plock_snap
     sn->dr_djv = a->dr_dejavu; sn->dr_bias = a->dr_bias; sn->dr_depth = a->dr_depth;
     sn->cs_rate = a->cs_rate; sn->cs_grow = a->cs_grow; sn->cs_slew = a->cs_slew; sn->cs_depth = a->cs_depth;
     if (is_tape) {
+        const float inv_q8 = 1.0f / ((float)PLOCK_VAL_MAX * 256.0f);
         for (i = LFODEST_ARPK1; i <= LFODEST_ARPKS; i++)
-            if (s->tape.param_val[i] <= PLOCK_VAL_MAX) plock_arp_apply_one(a, i, s->tape.param_val[i]);
+            if (s->tape.param_val[i] <= PLOCK_VAL_MAX)
+                plock_arp_apply_one_u(a, i, (float)s->tape.param_smooth[i] * inv_q8);
     } else {
         for (i = 0u; i < s->active_n && i < PLOCK_PER_STEP; i++)
-            plock_arp_apply_one(a, s->active_locks[i].dest, s->active_locks[i].val);
+            plock_arp_apply_one_u(a, s->active_locks[i].dest, plock_u(s->active_locks[i].val));
     }
 }
 

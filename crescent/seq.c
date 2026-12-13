@@ -204,6 +204,8 @@ SEQ_MINSIZE void tape_init_storage(seq_t *s)
     s->tape.last_rec_dest = LFODEST_NONE;
     s->tape.erase_n_ticks = 0u;
     s->tape.erase_p_ticks = 0u;
+    s->tape.param_mask[0] = 0u;
+    s->tape.param_mask[1] = 0u;
     for (i = 0; i < N_LFODEST; i++) s->tape.param_val[i] = 0xFFu;
 }
 
@@ -633,20 +635,33 @@ static SEQ_MINSIZE void tape_playing_add_cap(seq_t *s, arp_t *a, voice_t v[POLY]
     for (i = n; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
 }
 
+static inline void tape_mask_set(tape_state_t *tp, uint8_t d)
+{
+    if (d < N_LFODEST) tp->param_mask[d >> 5] |= (1u << (d & 31u));
+}
+
+static inline void tape_mask_clr(tape_state_t *tp, uint8_t d)
+{
+    if (d < N_LFODEST) tp->param_mask[d >> 5] &= ~(1u << (d & 31u));
+}
+
 static SEQ_MINSIZE void tape_ev_append(seq_t *s, uint16_t pos, uint8_t type, uint8_t a, uint8_t b)
 {
     tape_state_t *tp = &s->tape;
     uint16_t i;
     if (s->store_kind != 1u) return;
     if (type == TAPE_EV_PARAM) {
-        /* Thin consecutive moves of the same dest within ~0.6% of loop to keep sweeps silky & compact */
-        if (tp->last_rec_dest == a && (uint16_t)(pos - tp->last_rec_pos) < 384u) {
-            for (i = tp->n_ev; i > 0u; i--) {
-                tape_ev_t *e = &tp->ev[i - 1u];
-                if (e->type == TAPE_EV_PARAM && e->a == a && (uint16_t)(pos - e->pos) < 384u) {
+        /* Overwrite any existing point for the same dest within ~+-0.8% of loop so sweeps stay smooth
+         * and overdubbing a second pass replaces old automation instead of fighting it! */
+        for (i = tp->n_ev; i > 0u; i--) {
+            tape_ev_t *e = &tp->ev[i - 1u];
+            if (e->type == TAPE_EV_PARAM && e->a == a) {
+                int16_t dp = (int16_t)(pos - e->pos);
+                if (dp >= -512 && dp <= 512) {
                     e->pos = pos;
                     e->b = b;
                     e->flags = 16u;
+                    tp->last_rec_dest = a;
                     tp->last_rec_pos = pos;
                     return;
                 }
@@ -691,6 +706,7 @@ static SEQ_MINSIZE void tape_recompute_param_presence(seq_t *s, uint8_t dest)
         if (s->tape.ev[i].type == TAPE_EV_PARAM && s->tape.ev[i].a == dest) return;
     if (s->tape.param_val[dest] != 0xFFu) {
         s->tape.param_val[dest] = 0xFFu;
+        tape_mask_clr(&s->tape, dest);
         s->tape.param_dirty = 1u;
         s->step_fired = 1u;
     }
@@ -752,6 +768,8 @@ SEQ_MINSIZE void tape_record_param(seq_t *s, uint8_t dest, uint8_t val)
     if (val > PLOCK_VAL_MAX) val = (uint8_t)PLOCK_VAL_MAX;
     tape_ev_append(s, s->tape.pos_u16, TAPE_EV_PARAM, dest, val);
     s->tape.param_val[dest] = val;
+    s->tape.param_smooth[dest] = (uint16_t)((uint16_t)val << 8);
+    tape_mask_set(&s->tape, dest);
     s->tape.param_dirty = 1u;
     s->step_fired = 1u;
 }
@@ -787,6 +805,8 @@ SEQ_MINSIZE void tape_erase_params(seq_t *s)
         }
         tp->n_ev = dst;
         for (k = 0; k < N_LFODEST; k++) tp->param_val[k] = 0xFFu;
+        tp->param_mask[0] = 0u;
+        tp->param_mask[1] = 0u;
         tp->param_dirty = 1u;
         s->step_fired = 1u;
     }
@@ -810,11 +830,8 @@ SEQ_MINSIZE void tape_ui_tick(seq_t *s)
 
 SEQ_MINSIZE int tape_has_active_params(const seq_t *s)
 {
-    int k;
     if (s->mode != SEQ_TAPE || s->store_kind != 1u) return 0;
-    for (k = 1; k < N_LFODEST; k++)
-        if (s->tape.param_val[k] <= PLOCK_VAL_MAX) return 1;
-    return 0;
+    return (s->tape.param_mask[0] | s->tape.param_mask[1]) != 0u;
 }
 
 SEQ_MINSIZE void tape_count_events(const seq_t *s, int *out_notes, int *out_params)
@@ -1015,6 +1032,8 @@ SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
     seq_clear_active_locks(s);
     if (s->mode == SEQ_TAPE && s->store_kind == 1u) {
         for (k = 0; k < N_LFODEST; k++) s->tape.param_val[k] = 0xFFu;
+        s->tape.param_mask[0] = 0u;
+        s->tape.param_mask[1] = 0u;
         s->tape.param_dirty = 1u;
         s->tape.erase_n_ticks = 0u;
         s->tape.erase_p_ticks = 0u;
@@ -1054,25 +1073,30 @@ static const float SEQ_RATE_INV_S[N_SEQRATE] = {
     1.0f / (32.0f * 60.0f * 44100.0f)
 };
 
-SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
+static inline int tape_dest_is_discrete(uint8_t d)
 {
-    int rate_i, pv;
-    if (!s->running) return;
+    return (d == LFODEST_FX1_FRZ || d == LFODEST_FX2_FRZ ||
+            d == LFODEST_FXKA || d == LFODEST_FX2_KA ||
+            d == LFODEST_OSCKA || d == LFODEST_LFOKA);
+}
 
-    if (s->mode == SEQ_TAPE) {
-        tape_state_t *tp = &s->tape;
-        uint16_t prev, cur, i;
-        uint8_t len16;
-        if (s->store_kind != 1u) return;
-        len16 = tp->len_16 >= TAPE_MIN_LEN ? tp->len_16 : 16u;
-        s->clock_phase += (p->tempo_bpm * SEQ_RATE_INV_S[SEQRATE_16]) / (float)len16;
-        if (s->clock_phase >= 1.0f) s->clock_phase -= 1.0f;
-        cur = (uint16_t)(s->clock_phase * 65536.0f);
-        prev = tp->prev_u16;
-        tp->pos_u16 = cur;
-        if (cur == prev) return;
+/* Block-rate PARCH (SEQ_TAPE) tick: runs ONCE per 256-sample audio block (~5.8 ms / 172 Hz),
+ * eliminating 190x redundant per-sample scans, keeping Core 1 + Core 2 on the fast dual-core path,
+ * and gliding continuous recorded automation smoothly via Q8.8 one-pole slew! */
+SEQ_MINSIZE void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, uint32_t n_samples)
+{
+    tape_state_t *tp = &s->tape;
+    uint16_t prev, cur, i;
+    uint8_t len16;
+    if (!s->running || s->mode != SEQ_TAPE || s->store_kind != 1u) return;
+    len16 = tp->len_16 >= TAPE_MIN_LEN ? tp->len_16 : 16u;
+    s->clock_phase += ((float)n_samples * p->tempo_bpm * SEQ_RATE_INV_S[SEQRATE_16]) / (float)len16;
+    while (s->clock_phase >= 1.0f) s->clock_phase -= 1.0f;
+    cur = (uint16_t)(s->clock_phase * 65536.0f);
+    prev = tp->prev_u16;
+    tp->pos_u16 = cur;
+    if (cur != prev) {
         tp->prev_u16 = cur;
-
         if (tp->erase_n_ticks > 0u || tp->erase_p_ticks > 0u) {
             tape_erase_window(s, a, v, prev, (uint16_t)(cur + 768u),
                               tp->erase_n_ticks > 0u, tp->erase_p_ticks > 0u);
@@ -1094,16 +1118,46 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
                     else voice_note_off(v, note);
                 }
             } else if (e->type == TAPE_EV_PARAM && e->a > 0u && e->a < N_LFODEST) {
-                tp->param_val[e->a] = e->b <= PLOCK_VAL_MAX ? e->b : (uint8_t)PLOCK_VAL_MAX;
+                uint8_t d = e->a;
+                uint8_t val = e->b <= PLOCK_VAL_MAX ? e->b : (uint8_t)PLOCK_VAL_MAX;
+                int was_active = (tp->param_mask[d >> 5] & (1u << (d & 31u))) != 0u;
+                tp->param_val[d] = val;
+                if (!was_active || tape_dest_is_discrete(d))
+                    tp->param_smooth[d] = (uint16_t)((uint16_t)val << 8);
+                tape_mask_set(tp, d);
                 tp->param_dirty = 1u;
-                s->step_fired = 1u;
                 e->flags = 16u;
             }
         }
-        return;
     }
+    /* Smooth active automated parameters in Q8.8 (~24 ms one-pole glide at 172 Hz; zero zipper ticks!) */
+    {
+        int widx;
+        for (widx = 0; widx < 2; widx++) {
+            uint32_t w = tp->param_mask[widx];
+            while (w) {
+                uint8_t d = (uint8_t)((uint32_t)(widx << 5) + (uint32_t)__builtin_ctz(w));
+                w &= w - 1u;
+                if (d > 0u && d < N_LFODEST && tp->param_val[d] <= PLOCK_VAL_MAX) {
+                    int32_t tgt = (int32_t)((uint32_t)tp->param_val[d] << 8);
+                    int32_t cur_s = (int32_t)tp->param_smooth[d];
+                    int32_t diff = tgt - cur_s;
+                    if (diff != 0) {
+                        if (tape_dest_is_discrete(d) || (diff > -4 && diff < 4))
+                            tp->param_smooth[d] = (uint16_t)tgt;
+                        else
+                            tp->param_smooth[d] = (uint16_t)(cur_s + (diff >> 2));
+                    }
+                }
+            }
+        }
+    }
+}
 
-    if (s->mode != SEQ_STEP)
+SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
+{
+    int rate_i, pv;
+    if (!s->running || s->mode != SEQ_STEP)
         return;
 
     pv = seq_active_lock_val(s, LFODEST_SEQ_RATE);

@@ -50,6 +50,7 @@ void tape_erase_notes(seq_t *s, arp_t *a, voice_t v[POLY]);
 void tape_erase_params(seq_t *s);
 void tape_erase_all(seq_t *s, arp_t *a, voice_t v[POLY]);
 void tape_ui_tick(seq_t *s);
+void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, uint32_t n_samples);
 int  tape_has_active_params(const seq_t *s);
 void tape_count_events(const seq_t *s, int *out_notes, int *out_params);
 

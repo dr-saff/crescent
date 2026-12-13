@@ -3093,7 +3093,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float gain = (float)master_q12 / 4096.0f;
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
-    uint8_t lfo_dest, dr_dest, cs_y_dest;
+    uint8_t lfo_dest, dr_dest, cs_y_dest, vmask = 0u;
     int seq_active, arp_active, arp_block_mode, handed, plock_on, is_coster;
     uint32_t psig;
     const patch_t *ep;
@@ -3101,12 +3101,14 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     midi_in(now_ms);
     lfo_check_trigger();
     is_coster = (arp.mode == ARP_COSTER);
-    seq_active = ((seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) && seq.running);
+    if (seq.mode == SEQ_TAPE && seq.running)
+        tape_tick_block(&seq, &arp, voices, &patch, now_ms, n);
+    seq_active = (seq.mode == SEQ_STEP && seq.running);
     plock_on = (seq.mode == SEQ_STEP && (seq.running || screen == SCR_SEQ) && seq.active_n > 0u)
             || (seq.mode == SEQ_TAPE && seq.running && tape_has_active_params(&seq));
     eff_patch = patch;
     if (plock_on) plock_apply_patch(&eff_patch, &seq);
-    psig = plock_compute_sig(&seq, plock_on);
+    psig = plock_compute_voice_sig(&seq, plock_on, &vmask);
     ep = &eff_patch;
     v_cost = osc_voice_cpu_cost(ep->osc_algo);
     c2_fx = (uint32_t)fx_slot_cpu_cost(ep->fx_algo, ep->fx_mix) +
@@ -3195,8 +3197,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
             if (cs_y_dest != LFODEST_NONE) {
                 uint8_t yu = plock_from01(plock_u(plock_base_val(cs_y_dest)) + arp.cs.mod_y * 0.5f);
+                uint8_t yb = plock_dest_voice_bit(cs_y_dest);
                 plock_apply_dest_patch(&eff_patch, cs_y_dest, yu);
-                psig = (psig * 16777619u) ^ ((uint32_t)cs_y_dest << 8) ^ (uint32_t)yu;
+                if (yb) {
+                    vmask |= yb;
+                    psig = (psig * 16777619u) ^ ((uint32_t)cs_y_dest << 8) ^ (uint32_t)yu;
+                    if (!psig) psig = 1u;
+                }
             }
         } else {
             if (dr_dest == LFODEST_NONE) fx_dr0[fx_cur] = 0.0f;
@@ -3204,7 +3211,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         if (psig != plock_last_sig) {
             plock_last_sig = psig;
-            voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
+            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
         }
         /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
          * core max(C1, C2) and Core 2 isn't running Cloudy Spectral's 2048-pt FFT. */
@@ -3234,7 +3241,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         float dr_v = is_coster ? arp.cs.mod_x : 0.0f, lv = 0.0f;
         if (psig != plock_last_sig) {
             plock_last_sig = psig;
-            voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
+            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
         }
         fx_job_patch = *ep;
         fx_job_n = n;
@@ -3265,13 +3272,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                     seq_tick_sample(&seq, &arp, voices, ep, now_ms, &m);
                     if (seq.step_fired) {
                         seq.step_fired = 0u;
-                        plock_on = (seq.mode == SEQ_TAPE) ? tape_has_active_params(&seq) : (seq.active_n > 0u);
+                        plock_on = (seq.active_n > 0u);
                         eff_patch = patch;
                         if (plock_on) plock_apply_patch(&eff_patch, &seq);
-                        psig = plock_compute_sig(&seq, plock_on);
+                        psig = plock_compute_voice_sig(&seq, plock_on, &vmask);
                         if (psig != plock_last_sig) {
                             plock_last_sig = psig;
-                            voice_apply_plock_sync(voices, &eff_patch, 44100.0f);
+                            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
                         }
                         lfo_eval_eff(&lfo_eff, &eff_patch, lfo_dest, lv, dr_dest, dr_v);
                     }

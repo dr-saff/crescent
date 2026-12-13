@@ -177,7 +177,9 @@ typedef struct {
 } tape_ev_t;
 typedef struct {
     tape_ev_t ev[TAPE_MAX_EV];          /* 1,440 B */
-    uint8_t   param_val[N_LFODEST];     /* 44 B: 0xFF = unautomated, 0..200 = latched automated value */
+    uint16_t  param_smooth[N_LFODEST];  /* 86 B: Q8.8 smoothed value (0..51200) for zipper-free playback */
+    uint8_t   param_val[N_LFODEST];     /* 43 B: 0xFF = unautomated, 0..200 = target automated value */
+    uint32_t  param_mask[2];            /* 8 B: bitmask of active automated destinations (O(1) skip) */
     uint16_t  n_ev;                     /* active event count (0..TAPE_MAX_EV) */
     uint16_t  pos_u16;                  /* current playhead phase 0..65535 */
     uint16_t  prev_u16;                 /* previous tick playhead phase 0..65535 */

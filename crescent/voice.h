@@ -45,7 +45,7 @@ void voice_set_rings_model(voice_t v[POLY], uint8_t model);
 /* Recomputes every voice's filter target and oscillator K-parameters from the patch (call whenever a knob that
  * affects them changes, and once at init/load). sample_rate: 44100.0f. */
 void voice_apply_osc_k(voice_t v[POLY], const patch_t *p);
-void voice_apply_plock_sync(voice_t v[POLY], const patch_t *p, float sample_rate);
+void voice_apply_plock_sync(voice_t v[POLY], const patch_t *p, float sample_rate, uint8_t mask);
 void voice_apply_env_times(voice_t v[POLY], const patch_t *p, float sample_rate);
 void voice_apply_env_shape(voice_t v[POLY], const patch_t *p);
 void voice_apply_env_mode(voice_t v[POLY], const patch_t *p);
