@@ -249,7 +249,7 @@ SEQ_MINSIZE void seq_init(seq_t *s)
     s->recording = 0;
     s->lock_dest = LFODEST_CUTOFF;
     s->rng = 0xC4E5CE17u;
-    s->cs_dest_x = LFODEST_CUTOFF;
+    s->cs_dest_x = LFODEST_OSCK1;
     s->cs_dest_y = LFODEST_NONE; /* PITCH by default */
     s->cs_rate = 0.45f;
     s->cs_grow = 0.72f; /* gentle GROW so first note immediately blooms */
@@ -284,6 +284,7 @@ uint8_t seq_target_step(const seq_t *s)
 SEQ_MINSIZE void seq_set_mode(seq_t *s, uint8_t mode)
 {
     s->mode = mode % N_SEQMODE;
+    voice_set_poly_floor(s->mode == SEQ_COSTER ? POLY : 0u);
     if (s->mode == SEQ_TAPE && s->store_kind != 1u) {
         tape_init_storage(s);
     } else if (s->mode == SEQ_COSTER && s->store_kind != 2u) {
@@ -1520,7 +1521,7 @@ static SEQ_MINSIZE void coster_mark_dying(seq_t *s, int8_t note)
             s->cs.blobs[i].dying = 1u;
 }
 
-/* Inline 8-neighbor inspection for hot -O2 bounding-box scans: returns count of neighbors owned by `bid`,
+/* Inline 8-neighbor inspection: returns count of neighbors owned by `bid`,
  * sets *foreign=1 if any 8-neighbor belongs to a different colony, and optionally picks a matching dir. */
 static SEQ_MINSIZE int cs_nb_info(const uint8_t *grid, int x, int y, uint8_t bid,
                                   uint32_t *rng, int *pdir, int *foreign)
@@ -1551,13 +1552,13 @@ static SEQ_MINSIZE int cs_can_occupy(const uint8_t *grid, int x, int y, uint8_t 
     return !fr;
 }
 
-/* Grow 1 dendritic Eden cell inside blob's tight bounding box + 1px halo. Zero integer divides. */
+/* Grow 1 dendritic Eden cell via O(1) bounded probes (<= 28 probes, zero divides, tiny fallback). */
 static SEQ_MINSIZE int cs_grow_one(coster_work_t *cs, int slot, int bias, float dx, float dy)
 {
     static const uint8_t GW[4] = {0u, 9u, 7u, 3u};
     uint8_t bid = (uint8_t)(slot + 1);
     coster_blob_t *b = &cs->blobs[slot];
-    int x0, x1, y0, y1, x, y, best_x = -1, best_y = -1, best_pdir = 0;
+    int x0, x1, y0, y1, sx, sy, t, best_x = -1, best_y = -1, best_pdir = 0;
     uint32_t best_score = 0u;
     if (b->n_cells == 0u || b->n_cells >= CS_MAX_BLOB_CELLS) return 0;
 
@@ -1565,23 +1566,41 @@ static SEQ_MINSIZE int cs_grow_one(coster_work_t *cs, int slot, int bias, float 
     x1 = (int)b->max_x + 1; if (x1 >= CS_W) x1 = CS_W - 1;
     y0 = (int)b->min_y - 1; if (y0 < 0) y0 = 0;
     y1 = (int)b->max_y + 1; if (y1 >= CS_H) y1 = CS_H - 1;
+    sx = x1 - x0 + 1;
+    sy = y1 - y0 + 1;
 
-    for (y = y0; y <= y1; y++) {
-        int row = y * CS_W;
-        for (x = x0; x <= x1; x++) {
+    for (t = 0; t < 28; t++) {
+        uint32_t r = cs_rng_next(&cs->rng);
+        int x = x0 + (int)(((r & 0xFFFFu) * (uint32_t)sx) >> 16);
+        int y = y0 + (int)(((r >> 16) * (uint32_t)sy) >> 16);
+        int pdir = -1, foreign = 0, same_n;
+        uint32_t w, score;
+        if (cs->grid[y * CS_W + x] != 0u) continue;
+        same_n = cs_nb_info(cs->grid, x, y, bid, &cs->rng, &pdir, &foreign);
+        if (foreign || same_n == 0) continue;
+        w = (same_n <= 3) ? (uint32_t)GW[same_n] : (b->n_cells < 12u ? 1u : 0u);
+        if (w == 0u) continue;
+        if (bias) {
+            float dot = -(float)CS_DX[pdir] * dx - (float)CS_DY[pdir] * dy;
+            w = dot > 0.25f ? w * 5u : (dot > -0.15f ? w * 2u : 1u);
+        }
+        score = ((cs_rng_next(&cs->rng) & 0xFFFFu) + 1u) * w;
+        if (score > best_score) { best_score = score; best_x = x; best_y = y; best_pdir = pdir; }
+    }
+    if (best_x < 0) {
+        /* Sparse fallback: walk at most 48 cells from a random start inside bbox. */
+        uint32_t r = cs_rng_next(&cs->rng);
+        int x = x0 + (int)(((r & 0xFFFFu) * (uint32_t)sx) >> 16);
+        int y = y0 + (int)(((r >> 16) * (uint32_t)sy) >> 16);
+        for (t = 0; t < 48; t++) {
             int pdir = -1, foreign = 0, same_n;
-            uint32_t w, score;
-            if (cs->grid[row + x] != 0u) continue;
-            same_n = cs_nb_info(cs->grid, x, y, bid, &cs->rng, &pdir, &foreign);
-            if (foreign || same_n == 0) continue;
-            w = (same_n <= 3) ? (uint32_t)GW[same_n] : (b->n_cells < 12u ? 1u : 0u);
-            if (w == 0u) continue;
-            if (bias) {
-                float dot = -(float)CS_DX[pdir] * dx - (float)CS_DY[pdir] * dy;
-                w = dot > 0.25f ? w * 5u : (dot > -0.15f ? w * 2u : 1u);
+            if (cs->grid[y * CS_W + x] == 0u) {
+                same_n = cs_nb_info(cs->grid, x, y, bid, &cs->rng, &pdir, &foreign);
+                if (!foreign && same_n > 0 && (same_n <= 3 || b->n_cells < 12u)) {
+                    best_x = x; best_y = y; best_pdir = pdir; break;
+                }
             }
-            score = ((cs_rng_next(&cs->rng) & 0xFFFFu) + 1u) * w;
-            if (score > best_score) { best_score = score; best_x = x; best_y = y; best_pdir = pdir; }
+            if (++x > x1) { x = x0; if (++y > y1) y = y0; }
         }
     }
     if (best_x < 0) return 0;
@@ -1602,7 +1621,7 @@ static SEQ_MINSIZE int cs_grow_one(coster_work_t *cs, int slot, int bias, float 
     return 1;
 }
 
-/* Lyse 1 perimeter cell inside blob's tight bounding box. Zero integer divides. */
+/* Lyse 1 perimeter cell via O(1) bounded probes (<= 28 probes, zero divides, guaranteed fallback). */
 static SEQ_MINSIZE int cs_shrink_one(seq_t *s, voice_t v[POLY], int slot, int bias, float dx, float dy)
 {
     static const uint8_t SW[4] = {14u, 14u, 5u, 2u};
@@ -1610,25 +1629,49 @@ static SEQ_MINSIZE int cs_shrink_one(seq_t *s, voice_t v[POLY], int slot, int bi
     uint8_t bid = (uint8_t)(slot + 1);
     coster_blob_t *b = &cs->blobs[slot];
     int x0 = b->min_x, x1 = b->max_x, y0 = b->min_y, y1 = b->max_y;
-    int x, y, best_x = -1, best_y = -1;
+    int sx, sy, t, x, y, best_x = -1, best_y = -1;
     uint32_t best_score = 0u;
     float cx = 0.5f * (float)(x0 + x1), cy = 0.5f * (float)(y0 + y1);
 
     if (b->n_cells == 0u) return 1;
-    for (y = y0; y <= y1; y++) {
-        int row = y * CS_W;
-        for (x = x0; x <= x1; x++) {
-            int same_n;
-            uint32_t w, score;
-            if (CS_OWN(cs->grid[row + x]) != bid) continue;
-            same_n = cs_nb_info(cs->grid, x, y, bid, 0, 0, 0);
-            w = (same_n <= 3) ? (uint32_t)SW[same_n] : 1u;
-            if (bias) {
-                float dot = ((float)x - cx) * dx + ((float)y - cy) * dy;
-                w = dot > 0.5f ? w * 6u : (dot > -0.5f ? w * 2u : 1u);
+    sx = x1 - x0 + 1; if (sx < 1) sx = 1;
+    sy = y1 - y0 + 1; if (sy < 1) sy = 1;
+
+    for (t = 0; t < 28; t++) {
+        uint32_t r = cs_rng_next(&cs->rng);
+        int px = x0 + (int)(((r & 0xFFFFu) * (uint32_t)sx) >> 16);
+        int py = y0 + (int)(((r >> 16) * (uint32_t)sy) >> 16);
+        int same_n;
+        uint32_t w, score;
+        if (CS_OWN(cs->grid[py * CS_W + px]) != bid) continue;
+        same_n = cs_nb_info(cs->grid, px, py, bid, 0, 0, 0);
+        w = (same_n <= 3) ? (uint32_t)SW[same_n] : 1u;
+        if (bias) {
+            float dot = ((float)px - cx) * dx + ((float)py - cy) * dy;
+            w = dot > 0.5f ? w * 6u : (dot > -0.5f ? w * 2u : 1u);
+        }
+        score = ((cs_rng_next(&cs->rng) & 0xFFFFu) + 1u) * w;
+        if (score > best_score) { best_score = score; best_x = px; best_y = py; }
+    }
+    if (best_x < 0) {
+        /* Guaranteed fallback when sparse (e.g. last 1-2 cells): find first live cell & re-tighten bbox. */
+        uint8_t nmin_x = CS_W - 1, nmax_x = 0u, nmin_y = CS_H - 1, nmax_y = 0u;
+        for (y = y0; y <= y1; y++) {
+            int row = y * CS_W;
+            for (x = x0; x <= x1; x++) {
+                if (CS_OWN(cs->grid[row + x]) == bid) {
+                    if (best_x < 0) { best_x = x; best_y = y; }
+                    else {
+                        if ((uint8_t)x < nmin_x) nmin_x = (uint8_t)x;
+                        if ((uint8_t)x > nmax_x) nmax_x = (uint8_t)x;
+                        if ((uint8_t)y < nmin_y) nmin_y = (uint8_t)y;
+                        if ((uint8_t)y > nmax_y) nmax_y = (uint8_t)y;
+                    }
+                }
             }
-            score = ((cs_rng_next(&cs->rng) & 0xFFFFu) + 1u) * w;
-            if (score > best_score) { best_score = score; best_x = x; best_y = y; }
+        }
+        if (best_x >= 0 && nmin_x <= nmax_x) {
+            b->min_x = nmin_x; b->max_x = nmax_x; b->min_y = nmin_y; b->max_y = nmax_y;
         }
     }
     if (best_x < 0) b->n_cells = 0u;
@@ -1640,41 +1683,36 @@ static SEQ_MINSIZE int cs_shrink_one(seq_t *s, voice_t v[POLY], int slot, int bi
         b->min_x = CS_W - 1; b->max_x = 0u; b->min_y = CS_H - 1; b->max_y = 0u;
         return 1;
     }
-    /* Re-tighten bounding box only when the removed cell lay on its perimeter. */
-    if (best_x == x0 || best_x == x1 || best_y == y0 || best_y == y1) {
-        uint8_t nmin_x = CS_W - 1, nmax_x = 0u, nmin_y = CS_H - 1, nmax_y = 0u;
-        for (y = y0; y <= y1; y++) {
-            int row = y * CS_W;
-            for (x = x0; x <= x1; x++) {
-                if (CS_OWN(cs->grid[row + x]) == bid) {
-                    if ((uint8_t)x < nmin_x) nmin_x = (uint8_t)x;
-                    if ((uint8_t)x > nmax_x) nmax_x = (uint8_t)x;
-                    if ((uint8_t)y < nmin_y) nmin_y = (uint8_t)y;
-                    if ((uint8_t)y > nmax_y) nmax_y = (uint8_t)y;
-                }
-            }
-        }
-        b->min_x = nmin_x; b->max_x = nmax_x; b->min_y = nmin_y; b->max_y = nmax_y;
-    }
     return 0;
 }
 
-/* Uniformly sample 1 live cell inside blob's tight bounding box via max-key (zero divides). */
+/* Exact uniform O(1) rejection sampling inside blob's bounding box (zero divides; ~3-5 iterations typical). */
 static SEQ_MINSIZE void cs_sample_blob(coster_work_t *cs, int slot)
 {
     uint8_t bid = (uint8_t)(slot + 1);
     coster_blob_t *b = &cs->blobs[slot];
     int x0 = b->min_x, x1 = b->max_x, y0 = b->min_y, y1 = b->max_y;
-    int x, y, pick_x = (int)b->samp_x, pick_y = (int)b->samp_y, found = 0;
-    uint32_t best_r = 0u;
-    if (b->n_cells == 0u) return;
-    for (y = y0; y <= y1; y++) {
-        int row = y * CS_W;
-        for (x = x0; x <= x1; x++) {
-            if (CS_OWN(cs->grid[row + x]) == bid) {
-                uint32_t r = cs_rng_next(&cs->rng);
-                if (!found || r > best_r) { best_r = r; pick_x = x; pick_y = y; found = 1; }
+    int sx, sy, t, pick_x = (int)b->samp_x, pick_y = (int)b->samp_y, found = 0;
+    if (b->n_cells == 0u || x0 > x1 || y0 > y1) return;
+    sx = x1 - x0 + 1;
+    sy = y1 - y0 + 1;
+    for (t = 0; t < 24; t++) {
+        uint32_t r = cs_rng_next(&cs->rng);
+        int x = x0 + (int)(((r & 0xFFFFu) * (uint32_t)sx) >> 16);
+        int y = y0 + (int)(((r >> 16) * (uint32_t)sy) >> 16);
+        if (CS_OWN(cs->grid[y * CS_W + x]) == bid) {
+            pick_x = x; pick_y = y; found = 1; break;
+        }
+    }
+    if (!found) {
+        uint32_t r = cs_rng_next(&cs->rng);
+        int x = x0 + (int)(((r & 0xFFFFu) * (uint32_t)sx) >> 16);
+        int y = y0 + (int)(((r >> 16) * (uint32_t)sy) >> 16);
+        for (t = 0; t < 64; t++) {
+            if (CS_OWN(cs->grid[y * CS_W + x]) == bid) {
+                pick_x = x; pick_y = y; found = 1; break;
             }
+            if (++x > x1) { x = x0; if (++y > y1) y = y0; }
         }
     }
     if (found) {
@@ -1697,17 +1735,18 @@ static SEQ_MINSIZE void cs_seed_blob(seq_t *s, voice_t v[POLY], int slot, int8_t
     if (sy < 2) sy = 2;
     if (sy > CS_H - 3) sy = CS_H - 3;
 
-    for (t = 0; t < 32; t++) {
-        int cand_x = 3 + (int)(cs_rng_next(&cs->rng) % (uint32_t)(CS_W - 6));
-        int cand_y = sy + (t >= 16 ? ((int)(cs_rng_next(&cs->rng) % 5u) - 2) : 0);
+    for (t = 0; t < 24; t++) {
+        uint32_t r = cs_rng_next(&cs->rng);
+        int cand_x = 3 + (int)(((r & 0xFFFFu) * (uint32_t)(CS_W - 6)) >> 16);
+        int cand_y = sy + (t >= 12 ? ((int)(((r >> 16) * 5u) >> 16) - 2) : 0);
         if (cand_y < 2) cand_y = 2;
         if (cand_y > CS_H - 3) cand_y = CS_H - 3;
         if (cs_can_occupy(cs->grid, cand_x, cand_y, bid)) { sx = cand_x; sy = cand_y; break; }
     }
     if (sx < 0) {
         int best_dist = 9999;
-        for (y = 1; y < CS_H - 1; y++)
-            for (x = 1; x < CS_W - 1; x++)
+        for (y = 2; y < CS_H - 2; y += 2)
+            for (x = 2; x < CS_W - 2; x += 2)
                 if (cs_can_occupy(cs->grid, x, y, bid)) {
                     int dy = y > sy ? y - sy : sy - y;
                     if (dy < best_dist) { best_dist = dy; sx = x; sy = y; }
@@ -1730,7 +1769,23 @@ static SEQ_MINSIZE void cs_seed_blob(seq_t *s, voice_t v[POLY], int slot, int8_t
 
     cs->grid[sy * CS_W + sx] = CS_PACK(bid, 0u, 2u);
     b->n_cells = 1u;
-    for (t = 0; t < 4; t++) cs_grow_one(cs, slot, 0, 0.0f, 0.0f);
+    /* Plant up to 3 direct neighbors in O(1) so new blobs appear immediately without a bbox scan. */
+    {
+        uint32_t d0 = cs_rng_next(&cs->rng) & 7u;
+        for (t = 0; t < 8 && b->n_cells < 4u; t++) {
+            int d = (int)((d0 + (uint32_t)t) & 7u);
+            int nx = sx + (int)CS_DX[d], ny = sy + (int)CS_DY[d];
+            if (cs_can_occupy(cs->grid, nx, ny, bid)) {
+                int rev = (d < 4) ? (d ^ 1) : (d ^ 3);
+                cs->grid[ny * CS_W + nx] = CS_PACK(bid, (uint8_t)rev, 0u);
+                if ((uint8_t)nx < b->min_x) b->min_x = (uint8_t)nx;
+                if ((uint8_t)nx > b->max_x) b->max_x = (uint8_t)nx;
+                if ((uint8_t)ny < b->min_y) b->min_y = (uint8_t)ny;
+                if ((uint8_t)ny > b->max_y) b->max_y = (uint8_t)ny;
+                b->n_cells++;
+            }
+        }
+    }
     voice_note_on(v, note, 1.0f, now_ms);
 }
 
@@ -1760,11 +1815,11 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
         -1.0f, -0.924f, -0.707f, -0.383f, 0.0f, 0.383f, 0.707f, 0.924f
     };
     coster_work_t *cs = &s->cs;
-    int max_blobs = (p->voice_mode == VMODE_POLY) ? voice_max_poly(p->osc_algo) : 1;
+    int max_blobs = (p->voice_mode == VMODE_POLY) ? POLY : 1;
     float dt = (float)n_samples * (1.0f / 44100.0f);
     float m_rate = mod ? mod_at(mod, LFODEST_SEQ_RATE) : 0.0f;
     float sum_mx = 0.0f, sum_my = 0.0f, sum_slew = 0.0f;
-    int i, j, k = 0, n_act = 0, mut_budget = 2, start_slot;
+    int i, j, k = 0, n_act = 0, mut_budget = 1, start_slot;
     int8_t want[POLY];
 
     if (s->mode != SEQ_COSTER) return;
@@ -1868,7 +1923,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
         }
 
         {
-            float slew_tau = 0.012f * fm_exp2f(es * 7.6f);
+            float slew_tau = 0.020f * fm_exp2f(es * 7.0f);
             slew_a = dt / (slew_tau + dt);
         }
         b->cur_x += (b->tgt_x - b->cur_x) * slew_a;

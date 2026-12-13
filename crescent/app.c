@@ -297,7 +297,7 @@ static const uint8_t RT_ORDER[N_RT_TOPOLOGY] = {
 };
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
-static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTER"};
+static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTER'S DREAM"};
 static const uint8_t SEQ_ORDER[N_SEQMODE] = { SEQ_COSTER, SEQ_KEYS, SEQ_TAPE, SEQ_STEP };
 static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
@@ -719,7 +719,7 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
         arp.dr_depth = fm_clampf(s->dr_depth, 0.0f, 1.0f);
     }
     if (got == (int)sizeof *s) {
-        seq.cs_dest_x = (uint8_t)(s->cs_dest_x < N_LFODEST ? s->cs_dest_x : LFODEST_CUTOFF);
+        seq.cs_dest_x = (uint8_t)(s->cs_dest_x < N_LFODEST ? s->cs_dest_x : LFODEST_OSCK1);
         seq.cs_dest_y = (uint8_t)(s->cs_dest_y < N_LFODEST ? s->cs_dest_y : LFODEST_NONE);
         seq.cs_rate   = fm_clampf(s->cs_rate, 0.0f, 1.0f);
         seq.cs_grow   = fm_clampf(s->cs_grow, 0.0f, 1.0f);
@@ -4358,9 +4358,12 @@ static void draw_seq_screen(void)
                 cv_rect(8, 10, 5, 5, CS_PAL[hb][0]);
                 cv_text(16, 8, &FONT_XS, hdr, CR_WHITE);
             } else {
+                const felucca_font_t *hf;
+                int32_t avail = 232 - text_w(&FONT_B, SEQMODE_NAMES[SEQ_COSTER]) - 14;
                 str_set(hdr, "Y:"); str_append(hdr, yn);
                 str_append(hdr, " X:"); str_append(hdr, LFODEST_NAMES[dx]);
-                cv_text(8, 8, &FONT_XS, hdr, (dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
+                hf = text_w(&FONT_XS, hdr) > avail ? &FONT_T : &FONT_XS;
+                cv_text(8, hf == &FONT_T ? 10 : 8, hf, hdr, (dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
             }
         }
         draw_coster();
@@ -5581,24 +5584,8 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         {3,1,255,255},     {2,1,255,255}, {3,2,255,255}, {255,255,255,255}
     };
     const coster_work_t *cs = &seq.cs;
-    const uint16_t FRAME_COL = RGB(58, 42, 0);
     uint8_t held_mask = coster_held_blob_mask(ui_keys);
     int x, y, i, any = 0;
-
-    /* Petri dish hairline frame (X0=10..230, Y0=24..158) + calibration ticks on all 4 axes. */
-    outline(10, 24, 220, 134, FRAME_COL);
-    for (x = 0; x <= CS_W; x += 6) {
-        int32_t tx = 13 + (x * 214) / CS_W;
-        int32_t tl = (x % 12 == 0) ? 3 : 2;
-        cv_line(tx, 158 - tl, tx, 157, FRAME_COL);
-        cv_line(tx, 25, tx, 24 + tl, FRAME_COL);
-    }
-    for (y = 0; y <= CS_H; y += 4) {
-        int32_t ty = 155 - (y * 128) / CS_H;
-        int32_t tl = (y % 8 == 0) ? 3 : 2;
-        cv_line(11, ty, 10 + tl, ty, FRAME_COL);
-        cv_line(229 - tl, ty, 228, ty, FRAME_COL);
-    }
 
     if (seq.store_kind != 2u || !cs->init_done) return;
 
@@ -5683,13 +5670,13 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         }
     }
 
-    /* Pass 3: per-blob colored sampled target reticles & hairline axis projections. */
+    /* Pass 3: per-blob colored sampled target reticles (borderless). */
     for (i = 0; i < POLY; i++) {
         const coster_blob_t *b = &cs->blobs[i];
-        int32_t mx, my, p;
+        int32_t mx, my;
         int is_held = (held_mask & (1u << i)) != 0u;
         int dim_other = (held_mask != 0u) && !is_held;
-        uint16_t rc, dc;
+        uint16_t rc;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         mx = 13 + (int32_t)(b->cur_x * 214.0f);
         my = 155 - (int32_t)(b->cur_y * 128.0f);
@@ -5698,13 +5685,6 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         if (my < 27) my = 27;
         if (my > 155) my = 155;
         rc = (b->dying || dim_other) ? CS_PAL[i][2] : CS_PAL[i][0];
-        dc = (b->dying || dim_other) ? CS_PAL[i][3] : CS_PAL[i][2];
-        /* Dotted hairline projections to Y axis (left) and X axis (bottom). */
-        for (p = 12; p < mx - 3; p += 4) cv_pset(p, my, dc);
-        for (p = my + 4; p < 157; p += 4) cv_pset(mx, p, dc);
-        cv_line(10, my, 13, my, rc);
-        cv_line(mx, 155, mx, 158, rc);
-        /* Crisp hollow 5x5 target reticle + center flash pixel. */
         outline(mx - 2, my - 2, 5, 5, rc);
         cv_pset(mx, my, b->samp_flash > 0.35f ? CR_WHITE : rc);
     }
@@ -10555,6 +10535,8 @@ int app_expect(const char *what, int *got)
             for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
     }
     else if (!strcmp(what, "coster_blobs")) *got = seq_coster_active_blobs(&seq);
+    else if (!strcmp(what, "coster_dest_x")) *got = (int)seq.cs_dest_x;
+    else if (!strcmp(what, "coster_dest_y")) *got = (int)seq.cs_dest_y;
     else if (!strcmp(what, "coster_cells")) *got = seq_coster_total_cells(&seq);
     else if (!strcmp(what, "coster_zone")) *got = seq_coster_zone(seq.cs_grow);
     else if (!strcmp(what, "coster_b0_zone")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? seq_coster_zone(seq.cs.blobs[0].grow) : -1;

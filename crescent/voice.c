@@ -53,6 +53,7 @@ uint32_t voice_phrase_starts;
 static uint8_t env_legato = 0;
 static uint8_t cur_poly_cap = POLY;
 static uint8_t fx_poly_cap = POLY;
+static uint8_t poly_floor = 0;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
 enum { STOR_PLAITS = 0, STOR_RINGS = 1, STOR_RIFTIA = 2, STOR_RAINS = 3, STOR_DRYAD = 4, STOR_TRYAD = 5 };
@@ -60,7 +61,8 @@ static volatile uint8_t storage_kind = STOR_PLAITS;
 
 static inline int voice_eff_poly_cap(void)
 {
-    int c = cur_poly_cap < fx_poly_cap ? (int)cur_poly_cap : (int)fx_poly_cap;
+    int base = cur_poly_cap > poly_floor ? (int)cur_poly_cap : (int)poly_floor;
+    int c = base < (int)fx_poly_cap ? base : (int)fx_poly_cap;
     return c < 1 ? 1 : (c > POLY ? POLY : c);
 }
 
@@ -107,11 +109,16 @@ V_MINSIZE void voice_set_fx_poly_cap(voice_t v[POLY], uint8_t cap)
     for (i = eff; i < POLY; i++) {
         if (v[i].gate_on) {
             v[i].gate_on = 0;
-            if (!v[i].engine_busy && osc_is_plaits(cur_osc_algo) && !storage_is_rings)
+            if (!v[i].engine_busy && osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
                 plaits_voice_note_off(v[i].plaits_storage.bytes);
             envelope_adsr_gate_off(&v[i].env);
         }
     }
+}
+
+V_MINSIZE void voice_set_poly_floor(uint8_t min_voices)
+{
+    poly_floor = min_voices <= POLY ? min_voices : (uint8_t)POLY;
 }
 
 static float porta_amt = 0.0f;
@@ -133,6 +140,7 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
     int i;
     cur_poly_cap = POLY;
     fx_poly_cap = POLY;
+    poly_floor = 0;
     cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     cur_rings_model = RINGS_MODEL_MODAL;
     storage_kind = STOR_PLAITS;
@@ -966,6 +974,8 @@ static V_NOINLINE V_MINSIZE int voice_block_prep(voice_t v[POLY], int v0, int v1
         m0.v[0] = lfo_buf ? lfo_buf[0] : 0.0f;
         m0.dest[1] = dr_dest;
         m0.v[1] = dr0;
+        m0.dest[2] = LFODEST_NONE;
+        m0.v[2] = 0.0f;
         if (plaits) {
             want_eng = osc_to_plaits_engine(plaits_mod_algo((uint8_t)algo, mod_at(&m0, LFODEST_OSCKA)));
         } else if (algo == OSC_RINGS) {
@@ -1103,8 +1113,10 @@ V_MINSIZE void voice_set_pitch_live(voice_t v[POLY], int8_t note, float pitch_f)
         if (vv->note != note || !vv->gate_on) continue;
         pf = pitch_f + (vmode != VMODE_POLY ? DETUNE[n - 1][i] : 0.0f);
         vv->pitch_target = pf;
-        vv->pitch_cur = pf;
-        voice_glide_step(vv, cur_osc_algo, plaits, 1.0f, 44100.0f);
+        if (fm_fabsf(vv->pitch_cur - pf) > 1e-4f) {
+            vv->pitch_cur = pf;
+            voice_glide_step(vv, cur_osc_algo, plaits, 1.0f, 44100.0f);
+        }
     }
 }
 
@@ -1150,6 +1162,8 @@ static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int 
     sm->m.v[0] = lfo_v;
     sm->m.dest[1] = dr_dest;
     sm->m.v[1] = dr_v;
+    sm->m.dest[2] = LFODEST_NONE;
+    sm->m.v[2] = 0.0f;
     sm->lfo_cutoff_hz = mod_at(&sm->m, LFODEST_CUTOFF) * 6000.0f;
     sm->eff_reso = fm_clampf(sm->eff_reso + mod_at(&sm->m, LFODEST_FLT_RESO), reso_lo, 1.0f);
     md = mod_at(&sm->m, LFODEST_FLT_DRIVE);
@@ -1214,7 +1228,7 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
     uint8_t ftype = p->filter_type;
     int algo = p->osc_algo;
     uint8_t want_inst = p->sampler_inst;
-    voice_smod_t base_sm;
+    voice_smod_t base_sm, sm;
     uint32_t s;
 
     if (n == 0u) return;
@@ -1257,11 +1271,12 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
         return;
     }
 
+    sm = base_sm;
     for (s = 0; s < n; s++) {
         float sum = 0.0f;
-        voice_smod_t sm = base_sm;
 
-        if (any_vmod) {
+        if (any_vmod && (s & 7u) == 0u) {
+            sm = base_sm;
             voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
                            lfo_dest, lfo_buf ? lfo_buf[s] : 0.0f, dr_dest, dr0 + dd * (float)s, &sm);
         }

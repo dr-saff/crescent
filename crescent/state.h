@@ -265,7 +265,7 @@ typedef struct {
     float clock_phase;         /* 0..1 of one step (STEP) or full loop (TAPE), sample-accurate */
 
     /* COSTER'S DREAM persistent settings (survive mode switches & saved with state) */
-    uint8_t cs_dest_x;         /* SELECT: X-axis LFODEST_* (default LFODEST_CUTOFF) */
+    uint8_t cs_dest_x;         /* SELECT: X-axis LFODEST_* (default LFODEST_OSCK1) */
     uint8_t cs_dest_y;         /* ALGORITHM: Y-axis target (LFODEST_NONE = PITCH default, else LFODEST_*) */
     float cs_rate;             /* K1 RATE: 0..1 biological tick & sample speed */
     float cs_grow;             /* K2 GROW: 4-zone command (0..0.30 SHRINK, 0.30..0.45 STAY, 0.45..0.65 ROAM, 0.65..1 GROW) */
