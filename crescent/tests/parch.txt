@@ -9,9 +9,9 @@ turn PRESET -4
 wait 30
 expect arp_mode 0
 
-# Select SEQ -> TAPE (KEYS=0 -> STEP=1 -> TAPE=2; first PRESET click opens list, +2 steps -> TAPE)
+# Select SEQ -> PARCH (SEQ_ORDER: COSTER=0, KEYS=1, PARCH=2, STEP=3; +1 click opens list, +1 -> PARCH)
 tap SEQ
-turn PRESET 3
+turn PRESET 2
 wait 1100
 expect seq_mode 2
 expect tape_len 16

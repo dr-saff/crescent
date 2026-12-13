@@ -22,7 +22,7 @@ wait 100
 expect seq_mode 0
 turn PRESET 1
 wait 30
-expect seq_mode 1
+expect seq_mode 2
 tap GLO
 turn ALGO 1
 wait 30

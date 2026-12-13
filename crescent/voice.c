@@ -1090,7 +1090,7 @@ static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int pla
     }
 }
 
-/* Continuous microtonal pitch update on a sustained voice (ARP_COSTER): updates pitch_cur/pitch_target
+/* Continuous microtonal pitch update on a sustained voice (SEQ_COSTER): updates pitch_cur/pitch_target
  * and oscillator frequency directly without retriggering envelopes, preserving unison detune in UNI2/UNI3. */
 V_MINSIZE void voice_set_pitch_live(voice_t v[POLY], int8_t note, float pitch_f)
 {

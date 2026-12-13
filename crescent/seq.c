@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 the Crescent project */
 #include "seq.h"
+#include "fastmath.h"
 
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(minsize)
@@ -228,6 +229,9 @@ SEQ_MINSIZE void seq_clear_pattern(seq_t *s)
     }
 }
 
+static void coster_init_work(seq_t *s);
+static void coster_mark_dying(seq_t *s, int8_t note);
+
 SEQ_MINSIZE void seq_init(seq_t *s)
 {
     int i;
@@ -245,6 +249,12 @@ SEQ_MINSIZE void seq_init(seq_t *s)
     s->recording = 0;
     s->lock_dest = LFODEST_CUTOFF;
     s->rng = 0xC4E5CE17u;
+    s->cs_dest_x = LFODEST_CUTOFF;
+    s->cs_dest_y = LFODEST_NONE; /* PITCH by default */
+    s->cs_rate = 0.45f;
+    s->cs_grow = 0.72f; /* gentle GROW so first note immediately blooms */
+    s->cs_slew = 0.55f;
+    s->cs_depth = 0.50f;
     for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
     seq_clear_pattern(s);
 }
@@ -254,6 +264,8 @@ SEQ_MINSIZE int seq_has_notes(const seq_t *s)
     int i, j;
     if (s->mode == SEQ_TAPE)
         return (s->store_kind == 1u && s->tape.n_ev > 0u) ? 1 : 0;
+    if (s->mode == SEQ_COSTER)
+        return seq_coster_active_blobs(s) > 0 ? 1 : 0;
     if (s->store_kind != 0u) return 0;
     for (i = 0; i < s->length; i++) {
         for (j = 0; j < STEP_NOTES; j++)
@@ -274,10 +286,12 @@ SEQ_MINSIZE void seq_set_mode(seq_t *s, uint8_t mode)
     s->mode = mode % N_SEQMODE;
     if (s->mode == SEQ_TAPE && s->store_kind != 1u) {
         tape_init_storage(s);
+    } else if (s->mode == SEQ_COSTER && s->store_kind != 2u) {
+        coster_init_work(s);
     } else if (s->mode == SEQ_STEP && s->store_kind != 0u) {
         seq_clear_pattern(s);
     }
-    if (s->mode == SEQ_KEYS) {
+    if (s->mode == SEQ_KEYS || s->mode == SEQ_COSTER) {
         s->recording = 0;
         s->edit_pinned = 0;
         seq_clear_active_locks(s);
@@ -398,6 +412,10 @@ static SEQ_MINSIZE void seq_latch_replace(seq_t *s, arp_t *a, voice_t v[POLY], c
 
 SEQ_MINSIZE void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
+    if (s->mode == SEQ_COSTER) {
+        seq_coster_release_all(s, v);
+        return;
+    }
     seq_latch_replace(s, a, v, 0, 0, now_ms);
 }
 
@@ -982,8 +1000,24 @@ static SEQ_MINSIZE void tape_live_note(seq_t *s, arp_t *a, voice_t v[POLY], int8
     }
 }
 
+static SEQ_MINSIZE void coster_key_event(seq_t *s, int8_t note, int on)
+{
+    if (!on || note == NOTE_NONE) return;
+    if (chord_has(s, note)) {
+        /* Tapping a living note marks its colony dying (organic shrink-to-death, not instant cut). */
+        chord_remove(s, note);
+        coster_mark_dying(s, note);
+    } else {
+        chord_add(s, note);
+    }
+}
+
 SEQ_MINSIZE void seq_midi_note(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
 {
+    if (s->mode == SEQ_COSTER) {
+        coster_key_event(s, note, on);
+        return;
+    }
     if (s->mode == SEQ_TAPE) {
         tape_live_note(s, a, v, note, on, now_ms);
         return;
@@ -997,6 +1031,10 @@ SEQ_MINSIZE void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note,
     s->held_keys_phys = phys_keys;
     (void)can_edit_step;
 
+    if (s->mode == SEQ_COSTER) {
+        coster_key_event(s, note, on);
+        return;
+    }
     if (s->mode == SEQ_KEYS) {
         seq_live_hold_event(s, a, v, note, on, s->hold_mode, now_ms);
         return;
@@ -1324,3 +1362,535 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
         }
     }
 }
+
+/* ========================================================= COSTER'S DREAM === */
+/* 2D bacterial-colony cellular automaton sequencer (Eden dendritic branching + perimeter lysis +
+ * Brownian chemotaxis). Lives in seq_t's 1.6 KiB step union (0 B extra SRAM) and runs at -O2 with
+ * tight per-blob bounding boxes, zero integer divides in inner loops, and a hard per-block mutation
+ * budget (<= 2 cell mutations per 5.8 ms audio block) so audio stays crackle-free at max RATE & GROW. */
+#define CS_OWN(c) ((uint8_t)((c) & 7u))
+#define CS_DIR(c) ((uint8_t)(((c) >> 3) & 7u))
+#define CS_AGE(c) ((uint8_t)(((c) >> 6) & 3u))
+#define CS_PACK(o, d, ag) ((uint8_t)(((o) & 7u) | (((d) & 7u) << 3) | (((ag) & 3u) << 6)))
+
+static const int8_t CS_DX[8] = {-1,  1,  0,  0, -1,  1, -1,  1};
+static const int8_t CS_DY[8] = { 0,  0, -1,  1, -1, -1,  1,  1};
+
+static inline uint32_t cs_rng_next(uint32_t *st)
+{
+    uint32_t x = *st ? *st : 0xC057E21Du;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *st = x;
+    return x;
+}
+
+static inline float cs_rand01(uint32_t *st)
+{
+    return (float)(cs_rng_next(st) & 0xFFFFu) * (1.0f / 65536.0f);
+}
+
+SEQ_MINSIZE int seq_coster_zone(float grow01)
+{
+    if (grow01 < 0.30f) return 0; /* SHRINK */
+    if (grow01 < 0.45f) return 1; /* STAY */
+    if (grow01 < 0.65f) return 2; /* ROAM */
+    return 3;                     /* GROW */
+}
+
+SEQ_MINSIZE int seq_coster_active_blobs(const seq_t *s)
+{
+    int i, n = 0;
+    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return 0;
+    for (i = 0; i < POLY; i++)
+        if (s->cs.blobs[i].note != NOTE_NONE && s->cs.blobs[i].n_cells > 0u) n++;
+    return n;
+}
+
+SEQ_MINSIZE int seq_coster_total_cells(const seq_t *s)
+{
+    int i, sum = 0;
+    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return 0;
+    for (i = 0; i < POLY; i++)
+        if (s->cs.blobs[i].note != NOTE_NONE) sum += (int)s->cs.blobs[i].n_cells;
+    return sum;
+}
+
+SEQ_MINSIZE int seq_coster_find_blob(const seq_t *s, int8_t note)
+{
+    int i;
+    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done || note == NOTE_NONE) return -1;
+    for (i = 0; i < POLY; i++)
+        if (s->cs.blobs[i].note == note && !s->cs.blobs[i].dying && s->cs.blobs[i].n_cells > 0u)
+            return i;
+    return -1;
+}
+
+SEQ_MINSIZE void seq_coster_sync_param(seq_t *s, int k_idx, float val)
+{
+    int i;
+    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return;
+    for (i = 0; i < POLY; i++) {
+        coster_blob_t *b = &s->cs.blobs[i];
+        if (b->note == NOTE_NONE) continue;
+        if (k_idx == 0) b->rate = val;
+        else if (k_idx == 1) b->grow = val;
+        else if (k_idx == 2) b->slew = val;
+        else if (k_idx == 3) b->depth = val;
+    }
+}
+
+static SEQ_MINSIZE void coster_init_work(seq_t *s)
+{
+    int i;
+    coster_work_t *cs = &s->cs;
+    s->store_kind = 2u;
+    for (i = 0; i < CS_CELLS; i++) cs->grid[i] = 0u;
+    for (i = 0; i < POLY; i++) {
+        cs->blobs[i].note = NOTE_NONE;
+        cs->blobs[i].dying = 0u;
+        cs->blobs[i].n_cells = 0u;
+        cs->blobs[i].min_x = CS_W - 1; cs->blobs[i].max_x = 0u;
+        cs->blobs[i].min_y = CS_H - 1; cs->blobs[i].max_y = 0u;
+        cs->blobs[i].samp_flash = 0.0f;
+        cs->blobs[i].act_acc = 0.0f;
+        cs->blobs[i].sample_wait_s = 0.0f;
+        cs->blobs[i].metab = 1.0f;
+        cs->blobs[i].burst_rem = 0u;
+    }
+    cs->mod_x = 0.0f;
+    cs->mod_y = 0.0f;
+    cs->rng = s->rng ? (s->rng ^ 0xC057E21Du) : 0xC057E21Du;
+    cs->seq_gen = 1u;
+    cs->init_done = 1u;
+    cs->last_vmode = 0xFFu;
+    cs->tick_rr = 0u;
+}
+
+static SEQ_MINSIZE void cs_clear_blob_cells(coster_work_t *cs, int slot)
+{
+    uint8_t bid = (uint8_t)(slot + 1);
+    coster_blob_t *b = &cs->blobs[slot];
+    int x, y;
+    if (b->n_cells > 0u) {
+        int y0 = b->min_y, y1 = b->max_y, x0 = b->min_x, x1 = b->max_x;
+        if (y1 >= CS_H) y1 = CS_H - 1;
+        if (x1 >= CS_W) x1 = CS_W - 1;
+        for (y = y0; y <= y1; y++)
+            for (x = x0; x <= x1; x++)
+                if (CS_OWN(cs->grid[y * CS_W + x]) == bid) cs->grid[y * CS_W + x] = 0u;
+    }
+    b->n_cells = 0u;
+    b->min_x = CS_W - 1; b->max_x = 0u;
+    b->min_y = CS_H - 1; b->max_y = 0u;
+}
+
+static SEQ_MINSIZE void cs_kill_slot_now(seq_t *s, voice_t v[POLY], int slot)
+{
+    coster_blob_t *b = &s->cs.blobs[slot];
+    if (b->note != NOTE_NONE) {
+        int8_t n = b->note;
+        voice_note_off(v, n);
+        chord_remove(s, n);
+        b->note = NOTE_NONE;
+    }
+    b->dying = 0u;
+    b->samp_flash = 0.0f;
+    b->act_acc = 0.0f;
+    cs_clear_blob_cells(&s->cs, slot);
+}
+
+SEQ_MINSIZE void seq_coster_release_all(seq_t *s, voice_t v[POLY])
+{
+    int i;
+    for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
+    if (s->store_kind != 2u || !s->cs.init_done) return;
+    for (i = 0; i < POLY; i++) cs_kill_slot_now(s, v, i);
+    s->cs.mod_x = 0.0f;
+    s->cs.mod_y = 0.0f;
+}
+
+static SEQ_MINSIZE void coster_mark_dying(seq_t *s, int8_t note)
+{
+    int i;
+    if (s->store_kind != 2u || !s->cs.init_done) return;
+    for (i = 0; i < POLY; i++)
+        if (s->cs.blobs[i].note == note && s->cs.blobs[i].n_cells > 0u)
+            s->cs.blobs[i].dying = 1u;
+}
+
+/* Inline 8-neighbor inspection for hot -O2 bounding-box scans: returns count of neighbors owned by `bid`,
+ * sets *foreign=1 if any 8-neighbor belongs to a different colony, and optionally picks a matching dir. */
+static SEQ_MINSIZE int cs_nb_info(const uint8_t *grid, int x, int y, uint8_t bid,
+                                  uint32_t *rng, int *pdir, int *foreign)
+{
+    int d, same = 0, pd = -1, fr = 0;
+    for (d = 0; d < 8; d++) {
+        int nx = x + (int)CS_DX[d], ny = y + (int)CS_DY[d];
+        if ((unsigned)nx < (unsigned)CS_W && (unsigned)ny < (unsigned)CS_H) {
+            uint8_t o = CS_OWN(grid[ny * CS_W + nx]);
+            if (o == bid) {
+                same++;
+                if (pdir && (pd < 0 || (cs_rng_next(rng) & 3u) == 0u)) pd = d;
+            } else if (o != 0u) {
+                fr = 1;
+            }
+        }
+    }
+    if (pdir) *pdir = pd;
+    if (foreign) *foreign = fr;
+    return same;
+}
+
+static SEQ_MINSIZE int cs_can_occupy(const uint8_t *grid, int x, int y, uint8_t bid)
+{
+    int fr = 0;
+    if ((unsigned)x >= (unsigned)CS_W || (unsigned)y >= (unsigned)CS_H || grid[y * CS_W + x] != 0u) return 0;
+    cs_nb_info(grid, x, y, bid, 0, 0, &fr);
+    return !fr;
+}
+
+/* Grow 1 dendritic Eden cell inside blob's tight bounding box + 1px halo. Zero integer divides. */
+static SEQ_MINSIZE int cs_grow_one(coster_work_t *cs, int slot, int bias, float dx, float dy)
+{
+    static const uint8_t GW[4] = {0u, 9u, 7u, 3u};
+    uint8_t bid = (uint8_t)(slot + 1);
+    coster_blob_t *b = &cs->blobs[slot];
+    int x0, x1, y0, y1, x, y, best_x = -1, best_y = -1, best_pdir = 0;
+    uint32_t best_score = 0u;
+    if (b->n_cells == 0u || b->n_cells >= CS_MAX_BLOB_CELLS) return 0;
+
+    x0 = (int)b->min_x - 1; if (x0 < 0) x0 = 0;
+    x1 = (int)b->max_x + 1; if (x1 >= CS_W) x1 = CS_W - 1;
+    y0 = (int)b->min_y - 1; if (y0 < 0) y0 = 0;
+    y1 = (int)b->max_y + 1; if (y1 >= CS_H) y1 = CS_H - 1;
+
+    for (y = y0; y <= y1; y++) {
+        int row = y * CS_W;
+        for (x = x0; x <= x1; x++) {
+            int pdir = -1, foreign = 0, same_n;
+            uint32_t w, score;
+            if (cs->grid[row + x] != 0u) continue;
+            same_n = cs_nb_info(cs->grid, x, y, bid, &cs->rng, &pdir, &foreign);
+            if (foreign || same_n == 0) continue;
+            w = (same_n <= 3) ? (uint32_t)GW[same_n] : (b->n_cells < 12u ? 1u : 0u);
+            if (w == 0u) continue;
+            if (bias) {
+                float dot = -(float)CS_DX[pdir] * dx - (float)CS_DY[pdir] * dy;
+                w = dot > 0.25f ? w * 5u : (dot > -0.15f ? w * 2u : 1u);
+            }
+            score = ((cs_rng_next(&cs->rng) & 0xFFFFu) + 1u) * w;
+            if (score > best_score) { best_score = score; best_x = x; best_y = y; best_pdir = pdir; }
+        }
+    }
+    if (best_x < 0) return 0;
+    cs->grid[best_y * CS_W + best_x] = CS_PACK(bid, (uint8_t)best_pdir, 0u);
+    if ((uint8_t)best_x < b->min_x) b->min_x = (uint8_t)best_x;
+    if ((uint8_t)best_x > b->max_x) b->max_x = (uint8_t)best_x;
+    if ((uint8_t)best_y < b->min_y) b->min_y = (uint8_t)best_y;
+    if ((uint8_t)best_y > b->max_y) b->max_y = (uint8_t)best_y;
+    {
+        int px = best_x + (int)CS_DX[best_pdir], py = best_y + (int)CS_DY[best_pdir];
+        if ((unsigned)px < (unsigned)CS_W && (unsigned)py < (unsigned)CS_H) {
+            uint8_t pc = cs->grid[py * CS_W + px];
+            if (CS_OWN(pc) == bid && CS_AGE(pc) < 3u)
+                cs->grid[py * CS_W + px] = CS_PACK(bid, CS_DIR(pc), (uint8_t)(CS_AGE(pc) + 1u));
+        }
+    }
+    b->n_cells++;
+    return 1;
+}
+
+/* Lyse 1 perimeter cell inside blob's tight bounding box. Zero integer divides. */
+static SEQ_MINSIZE int cs_shrink_one(seq_t *s, voice_t v[POLY], int slot, int bias, float dx, float dy)
+{
+    static const uint8_t SW[4] = {14u, 14u, 5u, 2u};
+    coster_work_t *cs = &s->cs;
+    uint8_t bid = (uint8_t)(slot + 1);
+    coster_blob_t *b = &cs->blobs[slot];
+    int x0 = b->min_x, x1 = b->max_x, y0 = b->min_y, y1 = b->max_y;
+    int x, y, best_x = -1, best_y = -1;
+    uint32_t best_score = 0u;
+    float cx = 0.5f * (float)(x0 + x1), cy = 0.5f * (float)(y0 + y1);
+
+    if (b->n_cells == 0u) return 1;
+    for (y = y0; y <= y1; y++) {
+        int row = y * CS_W;
+        for (x = x0; x <= x1; x++) {
+            int same_n;
+            uint32_t w, score;
+            if (CS_OWN(cs->grid[row + x]) != bid) continue;
+            same_n = cs_nb_info(cs->grid, x, y, bid, 0, 0, 0);
+            w = (same_n <= 3) ? (uint32_t)SW[same_n] : 1u;
+            if (bias) {
+                float dot = ((float)x - cx) * dx + ((float)y - cy) * dy;
+                w = dot > 0.5f ? w * 6u : (dot > -0.5f ? w * 2u : 1u);
+            }
+            score = ((cs_rng_next(&cs->rng) & 0xFFFFu) + 1u) * w;
+            if (score > best_score) { best_score = score; best_x = x; best_y = y; }
+        }
+    }
+    if (best_x < 0) b->n_cells = 0u;
+    else { cs->grid[best_y * CS_W + best_x] = 0u; b->n_cells--; }
+    if (b->n_cells == 0u) {
+        int8_t dead = b->note;
+        if (dead != NOTE_NONE) { voice_note_off(v, dead); chord_remove(s, dead); }
+        b->note = NOTE_NONE; b->dying = 0u; b->samp_flash = 0.0f; b->act_acc = 0.0f;
+        b->min_x = CS_W - 1; b->max_x = 0u; b->min_y = CS_H - 1; b->max_y = 0u;
+        return 1;
+    }
+    /* Re-tighten bounding box only when the removed cell lay on its perimeter. */
+    if (best_x == x0 || best_x == x1 || best_y == y0 || best_y == y1) {
+        uint8_t nmin_x = CS_W - 1, nmax_x = 0u, nmin_y = CS_H - 1, nmax_y = 0u;
+        for (y = y0; y <= y1; y++) {
+            int row = y * CS_W;
+            for (x = x0; x <= x1; x++) {
+                if (CS_OWN(cs->grid[row + x]) == bid) {
+                    if ((uint8_t)x < nmin_x) nmin_x = (uint8_t)x;
+                    if ((uint8_t)x > nmax_x) nmax_x = (uint8_t)x;
+                    if ((uint8_t)y < nmin_y) nmin_y = (uint8_t)y;
+                    if ((uint8_t)y > nmax_y) nmax_y = (uint8_t)y;
+                }
+            }
+        }
+        b->min_x = nmin_x; b->max_x = nmax_x; b->min_y = nmin_y; b->max_y = nmax_y;
+    }
+    return 0;
+}
+
+/* Uniformly sample 1 live cell inside blob's tight bounding box via max-key (zero divides). */
+static SEQ_MINSIZE void cs_sample_blob(coster_work_t *cs, int slot)
+{
+    uint8_t bid = (uint8_t)(slot + 1);
+    coster_blob_t *b = &cs->blobs[slot];
+    int x0 = b->min_x, x1 = b->max_x, y0 = b->min_y, y1 = b->max_y;
+    int x, y, pick_x = (int)b->samp_x, pick_y = (int)b->samp_y, found = 0;
+    uint32_t best_r = 0u;
+    if (b->n_cells == 0u) return;
+    for (y = y0; y <= y1; y++) {
+        int row = y * CS_W;
+        for (x = x0; x <= x1; x++) {
+            if (CS_OWN(cs->grid[row + x]) == bid) {
+                uint32_t r = cs_rng_next(&cs->rng);
+                if (!found || r > best_r) { best_r = r; pick_x = x; pick_y = y; found = 1; }
+            }
+        }
+    }
+    if (found) {
+        b->samp_x = (uint8_t)pick_x; b->samp_y = (uint8_t)pick_y;
+        b->tgt_x = ((float)pick_x + cs_rand01(&cs->rng)) * (1.0f / (float)CS_W);
+        b->tgt_y = ((float)pick_y + cs_rand01(&cs->rng)) * (1.0f / (float)CS_H);
+        b->samp_flash = 1.0f;
+    }
+}
+
+static SEQ_MINSIZE void cs_seed_blob(seq_t *s, voice_t v[POLY], int slot, int8_t note, uint32_t now_ms)
+{
+    coster_work_t *cs = &s->cs;
+    coster_blob_t *b = &cs->blobs[slot];
+    uint8_t bid = (uint8_t)(slot + 1);
+    int sy, sx = -1, t, x, y;
+
+    cs_clear_blob_cells(cs, slot);
+    sy = ((int)note - 36) * (CS_H - 4) / 48 + 2;
+    if (sy < 2) sy = 2;
+    if (sy > CS_H - 3) sy = CS_H - 3;
+
+    for (t = 0; t < 32; t++) {
+        int cand_x = 3 + (int)(cs_rng_next(&cs->rng) % (uint32_t)(CS_W - 6));
+        int cand_y = sy + (t >= 16 ? ((int)(cs_rng_next(&cs->rng) % 5u) - 2) : 0);
+        if (cand_y < 2) cand_y = 2;
+        if (cand_y > CS_H - 3) cand_y = CS_H - 3;
+        if (cs_can_occupy(cs->grid, cand_x, cand_y, bid)) { sx = cand_x; sy = cand_y; break; }
+    }
+    if (sx < 0) {
+        int best_dist = 9999;
+        for (y = 1; y < CS_H - 1; y++)
+            for (x = 1; x < CS_W - 1; x++)
+                if (cs_can_occupy(cs->grid, x, y, bid)) {
+                    int dy = y > sy ? y - sy : sy - y;
+                    if (dy < best_dist) { best_dist = dy; sx = x; sy = y; }
+                }
+    }
+    if (sx < 0) { sx = CS_W / 2; sy = CS_H / 2; }
+
+    b->note = note; b->dying = 0u;
+    b->seed_x = b->samp_x = b->min_x = b->max_x = (uint8_t)sx;
+    b->seed_y = b->samp_y = b->min_y = b->max_y = (uint8_t)sy;
+    b->born_seq = ++cs->seq_gen;
+    b->drift_ang = cs_rand01(&cs->rng) * 6.2831853f;
+    b->cur_x = b->tgt_x = ((float)sx + 0.5f) * (1.0f / (float)CS_W);
+    b->cur_y = b->tgt_y = ((float)sy + 0.5f) * (1.0f / (float)CS_H);
+    b->samp_flash = 1.0f; b->act_acc = 0.0f;
+    b->rate = s->cs_rate; b->grow = s->cs_grow; b->slew = s->cs_slew; b->depth = s->cs_depth;
+    b->metab = 0.75f + 0.50f * cs_rand01(&cs->rng);
+    b->burst_rem = 0u;
+    b->sample_wait_s = (0.12f + 0.55f * cs_rand01(&cs->rng)) / (0.30f * fm_exp2f(b->rate * 5.2f));
+
+    cs->grid[sy * CS_W + sx] = CS_PACK(bid, 0u, 2u);
+    b->n_cells = 1u;
+    for (t = 0; t < 4; t++) cs_grow_one(cs, slot, 0, 0.0f, 0.0f);
+    voice_note_on(v, note, 1.0f, now_ms);
+}
+
+/* Organic Cox/Poisson + bacterial run-and-tumble burst inter-sample interval (seconds). */
+static SEQ_MINSIZE float cs_next_wait(coster_work_t *cs, coster_blob_t *b, float eff_rate)
+{
+    float mean_s;
+    b->metab = fm_clampf(b->metab + (cs_rand01(&cs->rng) - 0.5f) * 0.36f, 0.45f, 1.75f);
+    mean_s = 1.0f / (0.30f * fm_exp2f(eff_rate * 5.2f) * b->metab);
+    if (b->burst_rem > 0u) {
+        b->burst_rem--;
+        return mean_s * (0.14f + 0.18f * cs_rand01(&cs->rng));
+    }
+    {
+        float u = 0.025f + 0.975f * cs_rand01(&cs->rng);
+        float exp_mul = fm_clampf(-fm_log2f(u) * 0.693147f, 0.18f, 3.6f);
+        if ((cs_rng_next(&cs->rng) & 3u) == 0u)
+            b->burst_rem = (uint8_t)(1u + (cs_rng_next(&cs->rng) & 1u));
+        return mean_s * exp_mul;
+    }
+}
+
+SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
+{
+    static const float COS16[16] = {
+        1.0f, 0.924f, 0.707f, 0.383f, 0.0f, -0.383f, -0.707f, -0.924f,
+        -1.0f, -0.924f, -0.707f, -0.383f, 0.0f, 0.383f, 0.707f, 0.924f
+    };
+    coster_work_t *cs = &s->cs;
+    int max_blobs = (p->voice_mode == VMODE_POLY) ? voice_max_poly(p->osc_algo) : 1;
+    float dt = (float)n_samples * (1.0f / 44100.0f);
+    float m_rate = mod ? mod_at(mod, LFODEST_SEQ_RATE) : 0.0f;
+    float sum_mx = 0.0f, sum_my = 0.0f, sum_slew = 0.0f;
+    int i, j, k = 0, n_act = 0, mut_budget = 2, start_slot;
+    int8_t want[POLY];
+
+    if (s->mode != SEQ_COSTER) return;
+    if (s->store_kind != 2u || !cs->init_done) coster_init_work(s);
+    if (max_blobs < 1) max_blobs = 1;
+    if (max_blobs > POLY) max_blobs = POLY;
+
+    if (cs->last_vmode != p->voice_mode) {
+        if (cs->last_vmode != 0xFFu)
+            for (i = 0; i < POLY; i++) cs_kill_slot_now(s, v, i);
+        cs->last_vmode = p->voice_mode;
+    }
+
+    for (i = ARP_MAX_HELD - 1; i >= 0 && k < max_blobs; i--)
+        if (s->chord_notes[i] != NOTE_NONE) want[k++] = s->chord_notes[i];
+
+    for (i = 0; i < ARP_MAX_HELD; i++) {
+        int8_t hn = s->chord_notes[i];
+        if (hn == NOTE_NONE) continue;
+        for (j = 0; j < k; j++) if (want[j] == hn) break;
+        if (j == k) {
+            s->chord_notes[i] = NOTE_NONE;
+            for (j = 0; j < POLY; j++)
+                if (cs->blobs[j].note == hn) cs_kill_slot_now(s, v, j);
+        }
+    }
+
+    for (j = 0; j < k; j++) {
+        int found = -1, free_s = -1, dying_s = -1, oldest_s = 0;
+        uint32_t oldest_seq = 0xFFFFFFFFu;
+        uint16_t min_dying = 0xFFFFu;
+        for (i = 0; i < max_blobs; i++) {
+            if (cs->blobs[i].note == want[j]) { found = i; break; }
+            if (cs->blobs[i].note == NOTE_NONE && free_s < 0) free_s = i;
+            if (cs->blobs[i].dying && cs->blobs[i].n_cells < min_dying) { min_dying = cs->blobs[i].n_cells; dying_s = i; }
+            if (cs->blobs[i].born_seq < oldest_seq) { oldest_seq = cs->blobs[i].born_seq; oldest_s = i; }
+        }
+        if (found >= 0) { cs->blobs[found].dying = 0u; continue; }
+        i = (free_s >= 0) ? free_s : (dying_s >= 0 ? dying_s : oldest_s);
+        if (cs->blobs[i].note != NOTE_NONE) cs_kill_slot_now(s, v, i);
+        cs_seed_blob(s, v, i, want[j], now_ms);
+    }
+
+    start_slot = (int)(cs->tick_rr & 3u);
+    cs->tick_rr = (uint8_t)((start_slot + 1) & 3);
+
+    for (j = 0; j < POLY; j++) {
+        int slot = (start_slot + j) & 3;
+        coster_blob_t *b = &cs->blobs[slot];
+        float er, eg, es, ed, bio_base, rate, slew_a;
+        int zone, act;
+        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
+        if (b->samp_flash > 0.0f) { b->samp_flash -= dt * 3.5f; if (b->samp_flash < 0.0f) b->samp_flash = 0.0f; }
+
+        er = fm_clampf(b->rate + m_rate, 0.0f, 1.0f);
+        eg = fm_clampf(b->grow, 0.0f, 1.0f);
+        es = fm_clampf(b->slew, 0.0f, 1.0f);
+        ed = fm_clampf(b->depth, 0.0f, 1.0f);
+        zone = seq_coster_zone(eg);
+        bio_base = 1.6f * fm_exp2f(er * 4.2f);
+
+        act = b->dying ? 0 : zone;
+        if (act == 1) {
+            b->act_acc = 0.0f;
+        } else {
+            if (b->dying) rate = 24.0f + 1.25f * (float)b->n_cells;
+            else if (act == 0) rate = bio_base * (0.15f + 4.5f * (0.30f - eg));
+            else if (act == 2) rate = bio_base * (0.20f + 5.75f * (eg - 0.45f));
+            else rate = bio_base * (0.15f + 4.14f * (eg - 0.65f));
+            /* Organic jitter on cell-division cadence so buds sprout in natural irregular spurts. */
+            b->act_acc += rate * (0.65f + 0.70f * cs_rand01(&cs->rng)) * dt;
+            if (b->act_acc > 2.0f) b->act_acc = 2.0f;
+            if (b->act_acc >= 1.0f && mut_budget > 0) {
+                b->act_acc -= 1.0f;
+                mut_budget--;
+                if (act == 0) {
+                    cs_shrink_one(s, v, slot, 0, 0.0f, 0.0f);
+                } else if (act == 2) {
+                    int ai;
+                    float dx, dy;
+                    b->drift_ang += (cs_rand01(&cs->rng) - 0.5f) * 1.15f;
+                    ai = (int)(b->drift_ang * 2.546479f) & 15;
+                    dx = COS16[ai]; dy = COS16[(ai + 12) & 15];
+                    if (cs_grow_one(cs, slot, 1, dx, dy)) {
+                        if (b->n_cells > 3u) cs_shrink_one(s, v, slot, 1, -dx, -dy);
+                    } else {
+                        b->drift_ang += 1.57f + (cs_rand01(&cs->rng) - 0.5f) * 1.2f;
+                    }
+                } else {
+                    cs_grow_one(cs, slot, 0, 0.0f, 0.0f);
+                }
+            }
+        }
+        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
+
+        /* Per-blob independent Cox/Poisson + run-and-tumble spatial sampling. */
+        b->sample_wait_s -= dt;
+        if (b->sample_wait_s <= 0.0f) {
+            cs_sample_blob(cs, slot);
+            b->sample_wait_s = cs_next_wait(cs, b, er);
+        }
+
+        {
+            float slew_tau = 0.012f * fm_exp2f(es * 7.6f);
+            slew_a = dt / (slew_tau + dt);
+        }
+        b->cur_x += (b->tgt_x - b->cur_x) * slew_a;
+        b->cur_y += (b->tgt_y - b->cur_y) * slew_a;
+        if (s->cs_dest_y == LFODEST_NONE) {
+            float dy_cells = b->cur_y * (float)CS_H - ((float)b->seed_y + 0.5f);
+            voice_set_pitch_live(v, b->note, fm_clampf((float)b->note + dy_cells * 1.5f, 12.0f, 115.0f));
+        }
+        sum_mx += (b->cur_x * 2.0f - 1.0f) * ed;
+        sum_my += (b->cur_y * 2.0f - 1.0f) * ed;
+        sum_slew += slew_a;
+        n_act++;
+    }
+    if (n_act > 0) {
+        float inv = 1.0f / (float)n_act;
+        float ms = sum_slew * inv;
+        cs->mod_x += (sum_mx * inv - cs->mod_x) * ms;
+        cs->mod_y += (sum_my * inv - cs->mod_y) * ms;
+    } else {
+        float ds = dt / (0.08f + dt);
+        cs->mod_x *= (1.0f - ds);
+        cs->mod_y *= (1.0f - ds);
+    }
+}
+

@@ -1,0 +1,5 @@
+# Verify every UI menu in Crescent (SEQ, ARP, RAINTREE, OSC_FAM, PLAITY, ENV, FILTER,
+# LFO, FX, GLO, LFODEST, SAMPLE) stays strictly sorted alphabetically (with DISABLED/NONE
+# pinned first where applicable) and has no duplicate IDs in any *_ORDER table.
+wait 2200
+expect menus_sorted 1

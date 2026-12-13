@@ -288,16 +288,17 @@ static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "H
 static const uint8_t FILTER_ORDER[N_FILTER] = {
     FILTER_BP12, FILTER_COMB, FILTER_HP12, FILTER_LP12, FILTER_LP24, FILTER_NOTCH
 };
-static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE", "COSTER"};
+static const char *const ARPMODE_NAMES[N_ARPMODE] = {"DISABLED", "ARP", "TURING", "RAINTREE", "MARBLY", "DRONE"};
 static const uint8_t ARP_ORDER[N_ARPMODE] = {
-    ARP_DISABLED, ARP_ARPEGGIATE, ARP_DRONE, ARP_MARBLES, ARP_RAINTREE, ARP_TURING, ARP_COSTER
+    ARP_DISABLED, ARP_ARPEGGIATE, ARP_DRONE, ARP_MARBLES, ARP_RAINTREE, ARP_TURING
 };
 static const uint8_t RT_ORDER[N_RT_TOPOLOGY] = {
     RT_ASYMMETRIC_BONSAI, RT_BROAD_OAK, RT_DESERT_SCRUB, RT_LIGHTNING_CORAL, RT_TALL_CONIFER, RT_WEEPING_WILLOW
 };
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
-static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH"};
+static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTER"};
+static const uint8_t SEQ_ORDER[N_SEQMODE] = { SEQ_COSTER, SEQ_KEYS, SEQ_TAPE, SEQ_STEP };
 static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
 #define N_LFO_MENU 5
@@ -690,8 +691,8 @@ static void arp_pack(arp_saved_t *s)
     s->rt_spread = arp.rt_spread; s->rt_bend = arp.rt_bend;
     s->dr_div = arp.dr_div; s->dr_rate = arp.dr_rate; s->dr_length = arp.dr_length; s->dr_dest = arp.dr_dest;
     s->dr_dejavu = arp.dr_dejavu; s->dr_bias = arp.dr_bias; s->dr_depth = arp.dr_depth;
-    s->cs_dest_x = arp.cs_dest_x; s->cs_dest_y = arp.cs_dest_y;
-    s->cs_rate = arp.cs_rate; s->cs_grow = arp.cs_grow; s->cs_slew = arp.cs_slew; s->cs_depth = arp.cs_depth;
+    s->cs_dest_x = seq.cs_dest_x; s->cs_dest_y = seq.cs_dest_y;
+    s->cs_rate = seq.cs_rate; s->cs_grow = seq.cs_grow; s->cs_slew = seq.cs_slew; s->cs_depth = seq.cs_depth;
 }
 
 static void arp_apply_loaded(const arp_saved_t *s, int got)
@@ -708,12 +709,12 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
         arp.dr_depth = fm_clampf(s->dr_depth, 0.0f, 1.0f);
     }
     if (got == (int)sizeof *s) {
-        arp.cs_dest_x = (uint8_t)(s->cs_dest_x < N_LFODEST ? s->cs_dest_x : LFODEST_CUTOFF);
-        arp.cs_dest_y = (uint8_t)(s->cs_dest_y < N_LFODEST ? s->cs_dest_y : LFODEST_NONE);
-        arp.cs_rate   = fm_clampf(s->cs_rate, 0.0f, 1.0f);
-        arp.cs_grow   = fm_clampf(s->cs_grow, 0.0f, 1.0f);
-        arp.cs_slew   = fm_clampf(s->cs_slew, 0.0f, 1.0f);
-        arp.cs_depth  = fm_clampf(s->cs_depth, 0.0f, 1.0f);
+        seq.cs_dest_x = (uint8_t)(s->cs_dest_x < N_LFODEST ? s->cs_dest_x : LFODEST_CUTOFF);
+        seq.cs_dest_y = (uint8_t)(s->cs_dest_y < N_LFODEST ? s->cs_dest_y : LFODEST_NONE);
+        seq.cs_rate   = fm_clampf(s->cs_rate, 0.0f, 1.0f);
+        seq.cs_grow   = fm_clampf(s->cs_grow, 0.0f, 1.0f);
+        seq.cs_slew   = fm_clampf(s->cs_slew, 0.0f, 1.0f);
+        seq.cs_depth  = fm_clampf(s->cs_depth, 0.0f, 1.0f);
     }
     arp.direction = (uint8_t)(s->direction < N_ARPDIR ? s->direction : 0);
     arp.subdiv = (uint8_t)(s->subdiv < N_ARPSUBDIV ? s->subdiv : 2);
@@ -1109,13 +1110,65 @@ static void note_off(int8_t note, uint32_t now_ms)
 /* ------------------------------------------------------------------- input --- */
 static int8_t octave = 0;
 static uint8_t oct_chord_used = 0; /* 1 after OCT- + OCT+ chord toggled Freeze, suppresses octave step on release */
+static uint32_t cs_edit_mask = 0u; /* physical keys currently holding a living Coster blob for K1-K4 editing */
+static uint32_t cs_edit_used = 0u; /* keys in cs_edit_mask that had K1-K4 turned while held (suppress tap-to-kill) */
+
+static uint8_t coster_held_blob_mask(uint32_t keys)
+{
+    uint8_t m = 0u;
+    uint32_t k;
+    if (screen != SCR_SEQ || seq.mode != SEQ_COSTER || !keys) return 0u;
+    for (k = 0; k < NKEYS; k++) {
+        if (keys & (1u << k)) {
+            int8_t note = (int8_t)(53 + (int32_t)k + 12 * octave);
+            int s = seq_coster_find_blob(&seq, note);
+            if (s >= 0) m |= (uint8_t)(1u << s);
+        }
+    }
+    return m;
+}
+
+static int coster_first_held_blob(uint32_t keys)
+{
+    uint8_t m = coster_held_blob_mask(keys);
+    int i;
+    for (i = 0; i < POLY; i++) if (m & (1u << i)) return i;
+    return -1;
+}
 
 static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
 {
     int8_t note = (int8_t)(53 + (int32_t)k + 12 * octave); /* key 0 = F3, as the panel's PLAT_WHITE/BLACK_KEYS */
-    uint32_t f = plat_lock();
-    seq_key_event(&seq, &arp, voices, note, on, cur_keys, screen == SCR_SEQ, now_ms);
-    plat_unlock(f);
+    uint32_t bit = 1u << k;
+    if (screen == SCR_SEQ && seq.mode == SEQ_COSTER) {
+        if (on && seq_coster_find_blob(&seq, note) >= 0) {
+            /* Holding a living blob's key focuses it for per-blob K1-K4 editing; releasing without turning
+             * K1-K4 falls through to a plain tap that kills the blob via organic shrinking. */
+            cs_edit_mask |= bit;
+            cs_edit_used &= ~bit;
+            return;
+        }
+        if (!on && (cs_edit_mask & bit)) {
+            int used = (cs_edit_used & bit) != 0u;
+            cs_edit_mask &= ~bit;
+            cs_edit_used &= ~bit;
+            if (!used) {
+                uint32_t f = plat_lock();
+                seq_key_event(&seq, &arp, voices, note, 1, cur_keys | bit, 0, now_ms);
+                seq_key_event(&seq, &arp, voices, note, 0, cur_keys, 0, now_ms);
+                plat_unlock(f);
+            }
+            return;
+        }
+    } else if (!on) {
+        cs_edit_mask &= ~bit;
+        cs_edit_used &= ~bit;
+    }
+    {
+        uint32_t f = plat_lock();
+        seq_key_event(&seq, &arp, voices, note, on, cur_keys, screen == SCR_SEQ, now_ms);
+        plat_unlock(f);
+    }
     if (on && (seq.mode == SEQ_STEP || (seq.mode == SEQ_TAPE && seq.running)) && seq.recording) patch_dirty = 1u;
 }
 
@@ -1327,46 +1380,50 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     /* Arpeggiator / Generative / Drone (ARP) */
     case 102: seq_sync_arp_mode(&seq, &arp, voices, (uint8_t)clampi((int32_t)val, 0, N_ARPMODE - 1), now_ms); break;
     case 103:
-        if (arp.mode == ARP_ARPEGGIATE) arp.subdiv = (uint8_t)clampi((int32_t)val, 0, N_ARPSUBDIV - 1);
+        if (seq.mode == SEQ_COSTER) { seq.cs_rate = v01; seq_coster_sync_param(&seq, 0, v01); }
+        else if (arp.mode == ARP_ARPEGGIATE) arp.subdiv = (uint8_t)clampi((int32_t)val, 0, N_ARPSUBDIV - 1);
         else if (arp.mode == ARP_TURING) tm_set_probability(&arp.tm, v01);
         else if (arp.mode == ARP_RAINTREE) arp.rt_speed = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.gates = v01;
         else if (arp.mode == ARP_DRONE) {
             arp.dr_div = (uint8_t)clampi((int32_t)val, 0, N_LFODIV - 1);
             arp.dr_rate = (uint8_t)(1 + ((int32_t)val * 100 + 63) / 127);
-        } else if (arp.mode == ARP_COSTER) arp.cs_rate = v01;
+        }
         break;
     case 104:
-        if (arp.mode == ARP_ARPEGGIATE) arp.octaves = (uint8_t)clampi((int32_t)val, 1, 4);
+        if (seq.mode == SEQ_COSTER) { seq.cs_grow = v01; seq_coster_sync_param(&seq, 1, v01); }
+        else if (arp.mode == ARP_ARPEGGIATE) arp.octaves = (uint8_t)clampi((int32_t)val, 1, 4);
         else if (arp.mode == ARP_TURING) arp.tm_accent = v01;
         else if (arp.mode == ARP_RAINTREE) arp.rt_centre = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.deja_vu = v01;
         else if (arp.mode == ARP_DRONE) arp.dr_dejavu = v01;
-        else if (arp.mode == ARP_COSTER) arp.cs_grow = v01;
         break;
     case 105:
-        if (arp.mode == ARP_ARPEGGIATE) arp.gate_len = v01;
+        if (seq.mode == SEQ_COSTER) {
+            seq.cs_dest_x = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            voice_apply_osc_k(voices, &patch);
+        } else if (arp.mode == ARP_ARPEGGIATE) arp.gate_len = v01;
         else if (arp.mode == ARP_TURING) arp.tm_legato = v01;
         else if (arp.mode == ARP_RAINTREE) arp.rt_spread = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.bias = v01;
         else if (arp.mode == ARP_DRONE) {
             arp.dr_dest = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
             voice_apply_osc_k(voices, &patch);
-        } else if (arp.mode == ARP_COSTER) {
-            arp.cs_dest_x = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
-            voice_apply_osc_k(voices, &patch);
         }
         break;
     case 106:
-        if (arp.mode == ARP_ARPEGGIATE) arp.direction = (uint8_t)clampi((int32_t)val, 0, N_ARPDIR - 1);
+        if (seq.mode == SEQ_COSTER) { seq.cs_depth = v01; seq_coster_sync_param(&seq, 3, v01); }
+        else if (arp.mode == ARP_ARPEGGIATE) arp.direction = (uint8_t)clampi((int32_t)val, 0, N_ARPDIR - 1);
         else if (arp.mode == ARP_TURING) arp.tm_range = (uint8_t)clampi((int32_t)val, 1, 4);
         else if (arp.mode == ARP_RAINTREE) arp.rt_bend = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.spread = v01;
         else if (arp.mode == ARP_DRONE) arp.dr_depth = v01;
-        else if (arp.mode == ARP_COSTER) arp.cs_depth = v01;
         break;
     case 107:
-        if (arp.mode == ARP_ARPEGGIATE) arp.pattern = (uint8_t)clampi((int32_t)val, 0, N_ARPPAT - 1);
+        if (seq.mode == SEQ_COSTER) {
+            seq.cs_dest_y = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            voice_apply_osc_k(voices, &patch);
+        } else if (arp.mode == ARP_ARPEGGIATE) arp.pattern = (uint8_t)clampi((int32_t)val, 0, N_ARPPAT - 1);
         else if (arp.mode == ARP_TURING) {
             arp.tm_length = (uint8_t)clampi((int32_t)val, 1, TM_MAX_LEN);
             tm_set_length(&arp.tm, arp.tm_length);
@@ -1376,13 +1433,18 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
             marbles_set_length(&arp.mb, (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN));
         } else if (arp.mode == ARP_DRONE) {
             arp.dr_length = (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN);
-        } else if (arp.mode == ARP_COSTER) {
-            arp.cs_dest_y = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
-            voice_apply_osc_k(voices, &patch);
         }
         break;
     /* Sequencer (SEQ) + Global (GLO) */
-    case 108: seq_set_mode(&seq, (uint8_t)clampi((int32_t)val, 0, N_SEQMODE - 1)); break;
+    case 108: {
+        uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_SEQMODE - 1);
+        if (next != seq.mode) {
+            if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, voices);
+            else if (next == SEQ_COSTER) { seq_chord_release(&seq, &arp, voices, now_ms); arp_panic(&arp, voices); }
+            seq_set_mode(&seq, next);
+        }
+        break;
+    }
     case 109: seq_set_length(&seq, (uint8_t)clampi((int32_t)val, 2, NSTEPS)); break;
     case 110: seq.rate = (uint8_t)clampi((int32_t)val, 0, N_SEQRATE - 1); break;
     case 111: patch.tempo_bpm = fm_clampf(40.0f + (float)val * 2.0f, 20.0f, 300.0f); break;
@@ -1397,8 +1459,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 114: env_set_mode_raw((uint8_t)clampi((int32_t)val, 0, N_ENVMODE - 1)); break;
     case 115: patch.fx_route = (uint8_t)clampi((int32_t)val, 0, N_FXROUTE - 1); break;
     case 116:
-        if (arp.mode == ARP_DRONE) arp.dr_bias = v01;
-        else if (arp.mode == ARP_COSTER) arp.cs_slew = v01;
+        if (seq.mode == SEQ_COSTER) { seq.cs_slew = v01; seq_coster_sync_param(&seq, 2, v01); }
+        else if (arp.mode == ARP_DRONE) arp.dr_bias = v01;
         break;
     /* Standard Panic: All Sound Off (120) and All Notes Off (123) */
     case 120:
@@ -1527,13 +1589,73 @@ static int input_seq(uint32_t k, int32_t e)
     if (k == EN_PRESET) {
         int32_t d = list_step_delta("SEQUENCER", LIST_SEQMODE, e);
         if (d) {
-            uint8_t next = (uint8_t)step_enum(seq.mode, d, N_SEQMODE);
+            uint8_t next = step_ordered(SEQ_ORDER, N_SEQMODE, seq.mode, d);
             uint32_t f = plat_lock();
-            if (next != seq.mode && seq.running)
-                seq_play(&seq, &arp, voices, 0);
-            seq_set_mode(&seq, next);
+            if (next != seq.mode) {
+                if (seq.running) seq_play(&seq, &arp, voices, 0);
+                if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, voices);
+                else if (next == SEQ_COSTER) {
+                    seq_chord_release(&seq, &arp, voices, plat_ms());
+                    arp_panic(&arp, voices);
+                }
+                cs_edit_mask = 0u;
+                cs_edit_used = 0u;
+                seq_set_mode(&seq, next);
+            }
             plat_unlock(f);
             return 1;
+        }
+    } else if (seq.mode == SEQ_COSTER) {
+        if (k == EN_SELECT) {
+            int32_t d = list_step_delta("X TARGET", LIST_CSDESTX, e);
+            if (d) {
+                uint32_t f = plat_lock();
+                seq.cs_dest_x = step_ordered(LFODEST_ORDER, N_LFODEST, seq.cs_dest_x, d);
+                voice_apply_osc_k(voices, &patch);
+                plat_unlock(f);
+                return 1;
+            }
+        } else if (k == EN_ALGO) {
+            int32_t d = list_step_delta("Y TARGET", LIST_CSDESTY, e);
+            if (d) {
+                uint32_t f = plat_lock();
+                seq.cs_dest_y = step_ordered(LFODEST_ORDER, N_LFODEST, seq.cs_dest_y, d);
+                voice_apply_osc_k(voices, &patch);
+                plat_unlock(f);
+                return 1;
+            }
+        } else if (k == EN_K1 || k == EN_K2 || k == EN_K3 || k == EN_K4) {
+            static const char *const G_LBL[4] = {"RATE", "GROWTH", "SLEW", "DEPTH"};
+            static const char *const B_LBL[4] = {"BLOB RATE", "BLOB GROW", "BLOB SLEW", "BLOB DEPTH"};
+            int ki = (k == EN_K1) ? 0 : (k == EN_K2 ? 1 : (k == EN_K3 ? 2 : 3));
+            uint32_t hk = plat_keys();
+            uint8_t bm = coster_held_blob_mask(hk);
+            if (bm != 0u) {
+                int i;
+                uint32_t f = plat_lock();
+                cs_edit_used |= (hk & cs_edit_mask);
+                for (i = 0; i < POLY; i++) {
+                    if (!(bm & (1u << i))) continue;
+                    coster_blob_t *b = &seq.cs.blobs[i];
+                    if (ki == 0) b->rate = step01(b->rate, e, 0.02f);
+                    else if (ki == 1) b->grow = step01(b->grow, e, 0.02f);
+                    else if (ki == 2) b->slew = step01(b->slew, e, 0.02f);
+                    else b->depth = step01(b->depth, e, 0.02f);
+                }
+                plat_unlock(f);
+                touch_param(B_LBL[ki]);
+            } else {
+                float nv;
+                uint32_t f = plat_lock();
+                if (ki == 0) nv = seq.cs_rate = step01(seq.cs_rate, e, 0.02f);
+                else if (ki == 1) nv = seq.cs_grow = step01(seq.cs_grow, e, 0.02f);
+                else if (ki == 2) nv = seq.cs_slew = step01(seq.cs_slew, e, 0.02f);
+                else nv = seq.cs_depth = step01(seq.cs_depth, e, 0.02f);
+                seq_coster_sync_param(&seq, ki, nv);
+                plat_unlock(f);
+                touch_param(G_LBL[ki]);
+                return 1;
+            }
         }
     } else if (seq.mode == SEQ_TAPE) {
         if (k == EN_SELECT || k == EN_K1) {
@@ -1767,14 +1889,6 @@ static int input_arp(uint32_t k, int32_t e)
                 voice_apply_osc_k(voices, &patch);
                 plat_unlock(f);
             }
-        } else if (arp.mode == ARP_COSTER) {
-            int32_t d = list_step_delta("X TARGET", LIST_CSDESTX, e);
-            if (d) {
-                uint32_t f = plat_lock();
-                arp.cs_dest_x = step_ordered(LFODEST_ORDER, N_LFODEST, arp.cs_dest_x, d);
-                voice_apply_osc_k(voices, &patch);
-                plat_unlock(f);
-            }
         }
         return 0;
     }
@@ -1797,16 +1911,6 @@ static int input_arp(uint32_t k, int32_t e)
     if (k == EN_ALGO && e && arp.mode == ARP_DRONE) {
         arp.dr_length = (uint8_t)clampi(arp.dr_length + e, 1, MARBLES_MAX_LEN);
         touch_param("LENGTH");
-        return 0;
-    }
-    if (k == EN_ALGO && e && arp.mode == ARP_COSTER) {
-        int32_t d = list_step_delta("Y TARGET", LIST_CSDESTY, e);
-        if (d) {
-            uint32_t f = plat_lock();
-            arp.cs_dest_y = step_ordered(LFODEST_ORDER, N_LFODEST, arp.cs_dest_y, d);
-            voice_apply_osc_k(voices, &patch);
-            plat_unlock(f);
-        }
         return 0;
     }
     if (arp.mode == ARP_ARPEGGIATE) {
@@ -1834,11 +1938,6 @@ static int input_arp(uint32_t k, int32_t e)
         else if (k == EN_K2) { arp.dr_dejavu = step_dejavu(arp.dr_dejavu, e); touch_param("DEJA VU"); }
         else if (k == EN_K3) { arp.dr_bias = step01(arp.dr_bias, e, 0.02f); touch_param("BIAS"); }
         else if (k == EN_K4) { arp.dr_depth = step_fine_low(arp.dr_depth, e); touch_param("SPREAD"); }
-    } else if (arp.mode == ARP_COSTER) { /* SELECT X TARGET, ALGO Y TARGET (PITCH/MOD), K1 RATE, K2 GROW, K3 SLEW, K4 DEPTH */
-        if (k == EN_K1) { arp.cs_rate = step01(arp.cs_rate, e, 0.02f); touch_param("RATE"); }
-        else if (k == EN_K2) { arp.cs_grow = step01(arp.cs_grow, e, 0.02f); touch_param("GROWTH"); }
-        else if (k == EN_K3) { arp.cs_slew = step01(arp.cs_slew, e, 0.02f); touch_param("SLEW"); }
-        else if (k == EN_K4) { arp.cs_depth = step01(arp.cs_depth, e, 0.02f); touch_param("DEPTH"); }
     }
     return 0;
 }
@@ -2418,6 +2517,17 @@ static uint32_t latched_keys(void)
 {
     uint32_t bits = 0;
     int i;
+    if (seq.mode == SEQ_COSTER) {
+        if (seq.store_kind == 2u && seq.cs.init_done) {
+            for (i = 0; i < POLY; i++) {
+                int8_t n = seq.cs.blobs[i].note;
+                int32_t k = (int32_t)n - 53 - 12 * octave;
+                if (n != NOTE_NONE && seq.cs.blobs[i].n_cells > 0u && k >= 0 && k < NKEYS)
+                    bits |= 1u << k;
+            }
+        }
+        return bits;
+    }
     if (seq.mode == SEQ_TAPE) {
         if (seq.running) {
             if (arp.mode != ARP_DISABLED) {
@@ -2662,6 +2772,8 @@ static void input(void)
             else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP/TAPE */
             preset_renaming = 0u;
             preset_confirm = 0u;
+            cs_edit_mask = 0u;
+            cs_edit_used = 0u;
             touch_is_list = 0;
             last_param_at = 0;
         }
@@ -2767,9 +2879,9 @@ static void input(void)
         }
         int rec_active = ((seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) && seq.recording);
         int editing_other_step = (seq.mode == SEQ_STEP && seq.recording) && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
-        int hold_leds = (seq.mode == SEQ_STEP) || (seq.mode == SEQ_KEYS && seq.hold_mode != HOLD_OFF);
+        int hold_leds = (seq.mode == SEQ_STEP) || (seq.mode == SEQ_COSTER) || (seq.mode == SEQ_KEYS && seq.hold_mode != HOLD_OFF);
         uint32_t base_keys = hold_leds ? latched_keys() : (keys | latched_keys());
-        uint32_t arp_keys = (editing_other_step || (seq.mode == SEQ_STEP && seq.recording && !seq.running)) ? 0u : arp_playing_keys();
+        uint32_t arp_keys = (seq.mode == SEQ_COSTER || editing_other_step || (seq.mode == SEQ_STEP && seq.recording && !seq.running)) ? 0u : arp_playing_keys();
         uint32_t arp_mid = 0u, arp_lit = 0u;
         uint32_t rec_bit = 1u << B_REC;
         uint32_t play_bit = 1u << B_PLAY;
@@ -3100,7 +3212,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in(now_ms);
     lfo_check_trigger();
-    is_coster = (arp.mode == ARP_COSTER);
+    is_coster = (seq.mode == SEQ_COSTER);
     if (seq.mode == SEQ_TAPE && seq.running)
         tape_tick_block(&seq, &arp, voices, &patch, now_ms, n);
     seq_active = (seq.mode == SEQ_STEP && seq.running);
@@ -3115,15 +3227,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             (uint32_t)fx_slot_cpu_cost(ep->fx2_algo, ep->reverb_send);
     voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
     lfo_dest = ep->lfo_dest;
-    if (arp.mode == ARP_DRONE && arp.held_n > 0) dr_dest = arp.dr_dest;
-    else if (is_coster && (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_x) > 1e-4f)) dr_dest = arp.cs_dest_x;
-    else dr_dest = LFODEST_NONE;
-    cs_y_dest = (is_coster && arp.cs_dest_y != LFODEST_NONE &&
-                 (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_y) > 1e-4f))
-                ? arp.cs_dest_y : LFODEST_NONE;
+    if (is_coster) {
+        int cs_live = seq_coster_active_blobs(&seq) > 0;
+        dr_dest = (cs_live || fm_fabsf(seq.cs.mod_x) > 1e-4f) ? seq.cs_dest_x : LFODEST_NONE;
+        cs_y_dest = (seq.cs_dest_y != LFODEST_NONE && (cs_live || fm_fabsf(seq.cs.mod_y) > 1e-4f))
+                    ? seq.cs_dest_y : LFODEST_NONE;
+    } else {
+        dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
+        cs_y_dest = LFODEST_NONE;
+    }
     lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest,
-                 dr_dest != LFODEST_NONE ? (is_coster ? arp.cs.mod_x : dr_out) : 0.0f);
-    if (arp.mode == ARP_DRONE && dr_dest != LFODEST_NONE) {
+                 dr_dest != LFODEST_NONE ? (is_coster ? seq.cs.mod_x : dr_out) : 0.0f);
+    if (!is_coster && arp.mode == ARP_DRONE && dr_dest != LFODEST_NONE) {
         arp_plock_snap_t dsn;
         float m_dr, dk;
         plock_arp_push(&arp, &seq, plock_on, &dsn);
@@ -3132,10 +3247,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         dr_inc = 1.0f / (mod_hybrid_period_s(dk, ep->tempo_bpm) * 44100.0f);
         plock_arp_pop(&arp, &dsn);
     }
-    arp_active = (arp.mode != ARP_DISABLED);
-    /* RAINTREE, DRONE, and COSTER tick cleanly once per block at block start,
+    arp_active = (arp.mode != ARP_DISABLED) && !is_coster;
+    /* RAINTREE, DRONE, and SEQ COSTER tick cleanly once per block at block start,
      * keeping Core 1 on the full 256-sample fast path AND letting Core 2 offload a voice in parallel. */
-    arp_block_mode = (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE || is_coster);
+    arp_block_mode = (arp_active && (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE));
     fx_dr_dest[fx_cur] = dr_dest;
 
     if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
@@ -3155,7 +3270,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
 
     if (!seq_active && (!arp_active || arp_block_mode)) {
-        float dr_v = 0.0f, lv = 0.0f, cs_x0 = is_coster ? arp.cs.mod_x : 0.0f;
+        float dr_v = 0.0f, lv = 0.0f, cs_x0 = is_coster ? seq.cs.mod_x : 0.0f;
         int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
         uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
         for (i = 0; i < n; i++) {
@@ -3172,31 +3287,30 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         lfo_last = lv;
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
         mod_last.dest[1] = dr_dest;  mod_last.v[1] = is_coster ? cs_x0 : dr_v;
-        mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
+        mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? seq.cs.mod_y : 0.0f;
         if (arp_block_mode) {
             arp_plock_snap_t asn;
             plock_arp_push(&arp, &seq, plock_on, &asn);
             arp_tick_block(&arp, voices, ep, now_ms, &mod_last, n);
             plock_arp_pop(&arp, &asn);
-            if (is_coster) {
-                int8_t dn;
-                while ((dn = arp_coster_pop_dead(&arp)) != NOTE_NONE)
-                    seq_chord_drop_note(&seq, dn);
-            }
             lfo_check_trigger();
         }
         if (is_coster) {
-            dr_dest = (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_x) > 1e-4f) ? arp.cs_dest_x : LFODEST_NONE;
-            cs_y_dest = (arp.cs_dest_y != LFODEST_NONE && (arp_coster_active_blobs(&arp) > 0 || fm_fabsf(arp.cs.mod_y) > 1e-4f))
-                        ? arp.cs_dest_y : LFODEST_NONE;
+            int cs_live;
+            seq_coster_tick(&seq, voices, ep, now_ms, &mod_last, n);
+            lfo_check_trigger();
+            cs_live = seq_coster_active_blobs(&seq) > 0;
+            dr_dest = (cs_live || fm_fabsf(seq.cs.mod_x) > 1e-4f) ? seq.cs_dest_x : LFODEST_NONE;
+            cs_y_dest = (seq.cs_dest_y != LFODEST_NONE && (cs_live || fm_fabsf(seq.cs.mod_y) > 1e-4f))
+                        ? seq.cs_dest_y : LFODEST_NONE;
             fx_dr_dest[fx_cur] = dr_dest;
-            dr_v = (dr_dest != LFODEST_NONE) ? arp.cs.mod_x : 0.0f;
+            dr_v = (dr_dest != LFODEST_NONE) ? seq.cs.mod_x : 0.0f;
             fx_dr0[fx_cur] = (dr_dest != LFODEST_NONE) ? cs_x0 : 0.0f;
             fx_dr1[fx_cur] = dr_v;
             mod_last.dest[1] = dr_dest;   mod_last.v[1] = dr_v;
-            mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
+            mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? seq.cs.mod_y : 0.0f;
             if (cs_y_dest != LFODEST_NONE) {
-                uint8_t yu = plock_from01(plock_u(plock_base_val(cs_y_dest)) + arp.cs.mod_y * 0.5f);
+                uint8_t yu = plock_from01(plock_u(plock_base_val(cs_y_dest)) + seq.cs.mod_y * 0.5f);
                 uint8_t yb = plock_dest_voice_bit(cs_y_dest);
                 plock_apply_dest_patch(&eff_patch, cs_y_dest, yu);
                 if (yb) {
@@ -3238,7 +3352,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         tv = plat_ticks24() - t;
     } else {
         uint32_t off = 0u;
-        float dr_v = is_coster ? arp.cs.mod_x : 0.0f, lv = 0.0f;
+        float dr_v = 0.0f, lv = 0.0f;
         if (psig != plock_last_sig) {
             plock_last_sig = psig;
             voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
@@ -3255,19 +3369,19 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 mod_t m;
                 lv = lfo_process(&lfo_eff);
                 fx_lfo[fx_cur][off + i] = lv;
-                if (!is_coster && dr_dest != LFODEST_NONE) {
+                if (dr_dest != LFODEST_NONE) {
                     arp_plock_snap_t dsn;
                     plock_arp_push(&arp, &seq, plock_on, &dsn);
                     dr_v = drone_process(dr_inc, lv, lfo_dest);
                     plock_arp_pop(&arp, &dsn);
-                } else if (!is_coster) {
+                } else {
                     dr_v = 0.0f;
                 }
                 if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
                 if (i == 0u) sub_dr0 = dr_v;
                 m.dest[0] = lfo_dest; m.v[0] = lv;
                 m.dest[1] = dr_dest;  m.v[1] = dr_v;
-                m.dest[2] = cs_y_dest; m.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
+                m.dest[2] = LFODEST_NONE; m.v[2] = 0.0f;
                 if (seq_active) {
                     seq_tick_sample(&seq, &arp, voices, ep, now_ms, &m);
                     if (seq.step_fired) {
@@ -3295,16 +3409,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 arp_plock_snap_t asn;
                 mb.dest[0] = lfo_dest; mb.v[0] = lv;
                 mb.dest[1] = dr_dest;  mb.v[1] = dr_v;
-                mb.dest[2] = cs_y_dest; mb.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
+                mb.dest[2] = LFODEST_NONE; mb.v[2] = 0.0f;
                 plock_arp_push(&arp, &seq, plock_on, &asn);
                 arp_tick_block(&arp, voices, &eff_patch, now_ms, &mb, sub);
                 plock_arp_pop(&arp, &asn);
-                if (is_coster) {
-                    int8_t dn;
-                    while ((dn = arp_coster_pop_dead(&arp)) != NOTE_NONE)
-                        seq_chord_drop_note(&seq, dn);
-                    dr_v = (dr_dest != LFODEST_NONE) ? arp.cs.mod_x : 0.0f;
-                }
             }
             lfo_check_trigger();
             t = plat_ticks24();
@@ -3317,7 +3425,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         lfo_last = lv;
         mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
         mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
-        mod_last.dest[2] = cs_y_dest; mod_last.v[2] = (cs_y_dest != LFODEST_NONE) ? arp.cs.mod_y : 0.0f;
+        mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
     }
 
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
@@ -3823,8 +3931,7 @@ static int lfodest_desc(uint8_t d, char *out)
         {"TURING PROB", "TURING ACC", "TURING LEG", "TURING RNG", "TURING LEN"},
         {"TREE SPEED", "TREE CTR", "TREE SPRD", "TREE BEND", "-"},
         {"MARBLY GATE", "MARBLY DEJA", "MARBLY BIAS", "MARBLY SPRD", "MARBLY LEN"},
-        {"DRONE RATE", "DRONE DEJA", "DRONE BIAS", "DRONE SPRD", "DRONE LEN"},
-        {"COSTER RATE", "COSTER GROW", "COSTER SLEW", "COSTER DPTH", "-"}
+        {"DRONE RATE", "DRONE DEJA", "DRONE BIAS", "DRONE SPRD", "DRONE LEN"}
     };
     const char *fam = OSCFAM_NAMES[osc_family(patch.osc_algo)];
     out[0] = 0;
@@ -4004,7 +4111,7 @@ static void draw_lfodest_list(uint8_t current)
 static void draw_hot_list(void)
 {
     switch (hot_list) {
-    case LIST_SEQMODE: list_options_ord(SEQMODE_NAMES, 0, N_SEQMODE, seq.mode, 0); break;
+    case LIST_SEQMODE: list_options_ord(SEQMODE_NAMES, SEQ_ORDER, N_SEQMODE, seq.mode, 0); break;
     case LIST_ARPMODE: list_options_ord(ARPMODE_NAMES, ARP_ORDER, N_ARPMODE, arp.mode, 0); break;
     case LIST_RTTOPO: list_options_ord(RT_TOPOLOGY_NAMES, RT_ORDER, N_RT_TOPOLOGY, arp.rt_topology, 0); break;
     case LIST_OSC: list_options_ord(OSCFAM_NAMES, 0, N_OSCFAM, (uint8_t)osc_family(patch.osc_algo), 0); break;
@@ -4052,8 +4159,8 @@ static void draw_hot_list(void)
     case LIST_LFODEST: draw_lfodest_list(patch.lfo_dest); break;
     case LIST_DRDEST: draw_lfodest_list(arp.dr_dest); break;
     case LIST_SEQDEST: draw_lfodest_list_ex(seq.lock_dest, &seq.steps[seq_target_step(&seq)]); break;
-    case LIST_CSDESTX: draw_lfodest_list(arp.cs_dest_x); break;
-    case LIST_CSDESTY: draw_lfodest_list(arp.cs_dest_y); break;
+    case LIST_CSDESTX: draw_lfodest_list(seq.cs_dest_x); break;
+    case LIST_CSDESTY: draw_lfodest_list(seq.cs_dest_y); break;
     default: break;
     }
 }
@@ -4177,6 +4284,14 @@ static void draw_seq_keys_viz(void)
 }
 
 static void draw_seq_tape_viz(const seq_t *s);
+static const uint16_t CS_PAL[4][4] = {
+    /* { bright, mid, dim, deep } — 4 distinct Crescent hues (yellow, green, lime, warm white) */
+    { CR_YELLOW,          RGB(184, 130,   0), CR_YELLOW_DIM,    RGB(52, 36,  0) }, /* 0: Amber Gold */
+    { RGB(120, 235, 160), RGB( 72, 168, 108), RGB( 38,  96,  60), RGB(20, 52, 32) }, /* 1: Mint Green */
+    { RGB(205, 240,  72), RGB(142, 170,  44), RGB( 78,  96,  22), RGB(40, 50, 12) }, /* 2: Chartreuse Lime */
+    { CR_WHITE,           RGB(162, 154, 136), RGB( 90,  84,  72), RGB(48, 44, 38) }  /* 3: Warm Ivory */
+};
+static APP_MINSIZE __attribute__((noinline)) void draw_coster(void);
 
 static void draw_seq_screen(void)
 {
@@ -4191,6 +4306,81 @@ static void draw_seq_screen(void)
         draw_seq_keys_viz();
         select_knob("HOLD", hf, hn);
         knob(3, "HOLD", hf, hn);
+        return;
+    }
+    if (seq.mode == SEQ_COSTER) {
+        static const char *const ZN[4] = {"SHRK", "STAY", "ROAM", "GROW"};
+        static const char *const NN[12] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+        static const float ZT[3] = {0.30f, 0.45f, 0.65f};
+        uint8_t dx = seq.cs_dest_x < N_LFODEST ? seq.cs_dest_x : LFODEST_NONE;
+        uint8_t dy = seq.cs_dest_y < N_LFODEST ? seq.cs_dest_y : LFODEST_NONE;
+        const char *yn = (dy == LFODEST_NONE) ? "PITCH" : LFODEST_NAMES[dy];
+        int hb = coster_first_held_blob(ui_keys);
+        float vr = (hb >= 0) ? seq.cs.blobs[hb].rate  : seq.cs_rate;
+        float vg = (hb >= 0) ? seq.cs.blobs[hb].grow  : seq.cs_grow;
+        float vs = (hb >= 0) ? seq.cs.blobs[hb].slew  : seq.cs_slew;
+        float vd = (hb >= 0) ? seq.cs.blobs[hb].depth : seq.cs_depth;
+        char rt[12], st[12], dt[12];
+        float hz = 0.30f * fm_exp2f(fm_clampf(vr, 0.0f, 1.0f) * 5.2f);
+        int z = seq_coster_zone(vg), zi;
+        select_knob("X TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dx) / (float)(N_LFODEST - 1), LFODEST_NAMES[dx]);
+        algo_knob("Y TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dy) / (float)(N_LFODEST - 1), yn);
+        if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+            char hdr[36];
+            if (hb >= 0) {
+                int8_t nt = seq.cs.blobs[hb].note;
+                char oc[4];
+                str_set(hdr, "BLOB ");
+                str_append(hdr, NN[nt % 12]);
+                itoa_dec((nt / 12) - 1, oc);
+                str_append(hdr, oc);
+                cv_rect(8, 10, 5, 5, CS_PAL[hb][0]);
+                cv_text(16, 8, &FONT_XS, hdr, CR_WHITE);
+            } else {
+                str_set(hdr, "Y:"); str_append(hdr, yn);
+                str_append(hdr, " X:"); str_append(hdr, LFODEST_NAMES[dx]);
+                cv_text(8, 8, &FONT_XS, hdr, (dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
+            }
+        }
+        draw_coster();
+        if (hz < 9.95f) {
+            int32_t d = (int32_t)(hz * 10.0f + 0.5f);
+            char f[4];
+            itoa_dec(d / 10, rt); str_append(rt, "."); itoa_dec(d % 10, f); str_append(rt, f); str_append(rt, "Hz");
+        } else {
+            itoa_dec((int32_t)(hz + 0.5f), rt); str_append(rt, "Hz");
+        }
+        if (hb >= 0) {
+            static const char *const KL[4] = {"RATE", "GROW", "SLEW", "DEPTH"};
+            uint16_t hc = CS_PAL[hb][0];
+            float kv[4] = { vr, vg, vs, vd };
+            const char *kt[4];
+            int ki;
+            itoa_dec((int32_t)(vs * 100.0f + 0.5f), st); str_append(st, "%");
+            if (vd < 0.005f) str_set(dt, "OFF");
+            else { itoa_dec((int32_t)(vd * 100.0f + 0.5f), dt); str_append(dt, "%"); }
+            kt[0] = rt; kt[1] = ZN[z]; kt[2] = st; kt[3] = dt;
+            for (ki = 0; ki < 4; ki++) {
+                int32_t cx = knob_col_cx(ki);
+                dial_ex_col(cx, KNOB_CY, KNOB_R, kv[ki], 0, hc, CR_WHITE);
+                cv_text(cx - text_w(&FONT_XS, KL[ki]) / 2, KNOB_CY + KNOB_R + 6, &FONT_XS, KL[ki], hc);
+                cv_text(cx - text_w(&FONT_XS, kt[ki]) / 2, KNOB_CY + KNOB_R + 18, &FONT_XS, kt[ki], CR_WHITE);
+            }
+        } else {
+            knob(0, "RATE", vr, rt);
+            knob(1, "GROW", vg, ZN[z]);
+            knob_pct(2, "SLEW", vs);
+            if (vd < 0.005f) knob(3, "DEPTH", 0.0f, "OFF");
+            else knob_pct(3, "DEPTH", vd);
+        }
+        mod_dot_1(0, LFODEST_SEQ_RATE, vr);
+        for (zi = 0; zi < 3; zi++) {
+            int32_t x0, y0, x1, y1;
+            float deg = DIAL_START_DEG + DIAL_SWEEP_DEG * ZT[zi];
+            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R - 3, deg, &x0, &y0);
+            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R + 2, deg, &x1, &y1);
+            cv_line(x0, y0, x1, y1, CR_WHITE);
+        }
         return;
     }
     if (seq.mode == SEQ_TAPE) {
@@ -5362,9 +5552,16 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
 {
     static const int8_t DX[8] = {-1,  1,  0,  0, -1,  1, -1,  1};
     static const int8_t DY[8] = { 0,  0, -1,  1, -1, -1,  1,  1};
-    const coster_work_t *cs = &arp.cs;
+    /* Marching Squares segments per 4-bit mask (TL=8, TR=4, BR=2, BL=1); edges: 0=T,1=R,2=B,3=L, 255=none */
+    static const uint8_t MS_SEG[16][4] = {
+        {255,255,255,255}, {3,2,255,255}, {2,1,255,255}, {3,1,255,255},
+        {0,1,255,255},     {3,0,2,1},     {0,2,255,255}, {3,0,255,255},
+        {0,3,255,255},     {0,2,255,255}, {0,1,3,2},     {0,1,255,255},
+        {3,1,255,255},     {2,1,255,255}, {3,2,255,255}, {255,255,255,255}
+    };
+    const coster_work_t *cs = &seq.cs;
     const uint16_t FRAME_COL = RGB(58, 42, 0);
-    const uint16_t VEIN_COL[4] = { CR_YELLOW, RGB(185, 134, 0), CR_YELLOW_DIM, RGB(66, 47, 0) };
+    uint8_t held_mask = coster_held_blob_mask(ui_keys);
     int x, y, i, any = 0;
 
     /* Petri dish hairline frame (X0=10..230, Y0=24..158) + calibration ticks on all 4 axes. */
@@ -5382,9 +5579,9 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         cv_line(229 - tl, ty, 228, ty, FRAME_COL);
     }
 
-    if (!cs->init_done) return;
+    if (seq.store_kind != 2u || !cs->init_done) return;
 
-    /* Pass 1: reticulated dendritic coral veins (child -> parent_dir neighbor). */
+    /* Pass 1: reticulated dendritic coral veins shaded in each blob's own hue. */
     for (y = 0; y < CS_H; y++) {
         for (x = 0; x < CS_W; x++) {
             uint8_t c = cs->grid[y * CS_W + x];
@@ -5392,11 +5589,17 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
             if (!own || own > POLY) continue;
             {
                 const coster_blob_t *b = &cs->blobs[own - 1u];
+                const uint16_t *pal = CS_PAL[own - 1u];
+                int is_held = (held_mask & (1u << (own - 1u))) != 0u;
+                int dim_other = (held_mask != 0u) && !is_held;
                 uint8_t pdir = (uint8_t)((c >> 3) & 7u);
                 uint8_t age = (uint8_t)((c >> 6) & 3u);
                 int px = x + (int)DX[pdir], py = y + (int)DY[pdir];
                 int32_t sx, sy, psx, psy;
-                uint16_t col = b->dying ? (age <= 1u ? RGB(125, 72, 0) : RGB(62, 34, 0)) : VEIN_COL[age];
+                uint16_t col = dim_other ? pal[3]
+                             : (b->dying ? (age <= 1u ? pal[2] : pal[3])
+                             : (is_held  ? (age == 0u ? pal[0] : (age == 1u ? pal[1] : pal[2]))
+                                         : (age == 0u ? pal[1] : (age == 1u ? pal[2] : pal[3]))));
                 any = 1;
                 cs_cell_px(x, y, &sx, &sy);
                 if (px >= 0 && px < CS_W && py >= 0 && py < CS_H && (cs->grid[py * CS_W + px] & 7u) == own) {
@@ -5405,11 +5608,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
                 } else {
                     cv_pset(sx, sy, col);
                 }
-                /* Pass 2 inline: sparkling warm-white frontier spore tips on newborn buds. */
-                if (age == 0u && !b->dying) {
-                    cv_pset(sx, sy, CR_WHITE);
-                    if (b->n_cells < 64u) cv_pset(sx + 1, sy, CR_YELLOW);
-                }
+                if (age == 0u && !b->dying && !dim_other) cv_pset(sx, sy, CR_WHITE);
             }
         }
     }
@@ -5420,11 +5619,56 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         return;
     }
 
-    /* Pass 3: mint-green sampled target reticles & hairline axis projections. */
+    /* Pass 2: solid organic Marching-Squares membrane border (tight per-blob bounding-box scan). */
+    for (i = 0; i < POLY; i++) {
+        const coster_blob_t *b = &cs->blobs[i];
+        uint8_t own = (uint8_t)(i + 1);
+        int is_held = (held_mask & (1u << i)) != 0u;
+        int dim_other = (held_mask != 0u) && !is_held;
+        uint16_t bcol = (b->dying || dim_other) ? CS_PAL[i][2] : CS_PAL[i][0];
+        int bx0, bx1, by0, by1;
+        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
+        bx0 = (int)b->min_x - 1; if (bx0 < -1) bx0 = -1;
+        bx1 = (int)b->max_x;     if (bx1 >= CS_W) bx1 = CS_W - 1;
+        by0 = (int)b->min_y - 1; if (by0 < -1) by0 = -1;
+        by1 = (int)b->max_y;     if (by1 >= CS_H) by1 = CS_H - 1;
+        for (y = by0; y <= by1; y++) {
+            int32_t cy0 = 155 - (y * 128 + (CS_H / 2)) / CS_H;
+            int32_t cy1 = 155 - ((y + 1) * 128 + (CS_H / 2)) / CS_H;
+            int32_t my = (cy0 + cy1) / 2;
+            for (x = bx0; x <= bx1; x++) {
+                uint8_t bl = (x >= 0 && y >= 0 && (cs->grid[y * CS_W + x] & 7u) == own) ? 1u : 0u;
+                uint8_t br = (x + 1 < CS_W && y >= 0 && (cs->grid[y * CS_W + (x + 1)] & 7u) == own) ? 2u : 0u;
+                uint8_t tr = (x + 1 < CS_W && y + 1 < CS_H && (cs->grid[(y + 1) * CS_W + (x + 1)] & 7u) == own) ? 4u : 0u;
+                uint8_t tl = (x >= 0 && y + 1 < CS_H && (cs->grid[(y + 1) * CS_W + x] & 7u) == own) ? 8u : 0u;
+                uint8_t m = (uint8_t)(bl | br | tr | tl);
+                if (m == 0u || m == 15u) continue;
+                {
+                    int32_t cx0 = 13 + (x * 214 + (CS_W / 2)) / CS_W;
+                    int32_t cx1 = 13 + ((x + 1) * 214 + (CS_W / 2)) / CS_W;
+                    int32_t mx = (cx0 + cx1) / 2;
+                    /* Edge midpoint coords: 0=T, 1=R, 2=B, 3=L */
+                    int32_t ex[4] = { mx, cx1, mx, cx0 };
+                    int32_t ey[4] = { cy1, my, cy0, my };
+                    const uint8_t *s = MS_SEG[m];
+                    int k;
+                    for (k = 0; k < 4; k += 2) {
+                        uint8_t e0 = s[k], e1 = s[k + 1];
+                        if (e0 > 3u) break;
+                        cv_line(ex[e0], ey[e0], ex[e1], ey[e1], bcol);
+                    }
+                }
+            }
+        }
+    }
+
+    /* Pass 3: per-blob colored sampled target reticles & hairline axis projections. */
     for (i = 0; i < POLY; i++) {
         const coster_blob_t *b = &cs->blobs[i];
         int32_t mx, my, p;
-        uint16_t rc;
+        int is_held = (held_mask & (1u << i)) != 0u;
+        int dim_other = (held_mask != 0u) && !is_held;
+        uint16_t rc, dc;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         mx = 13 + (int32_t)(b->cur_x * 214.0f);
         my = 155 - (int32_t)(b->cur_y * 128.0f);
@@ -5432,10 +5676,11 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         if (mx > 226) mx = 226;
         if (my < 27) my = 27;
         if (my > 155) my = 155;
-        rc = b->dying ? CR_GREEN_DIM : CR_GREEN;
+        rc = (b->dying || dim_other) ? CS_PAL[i][2] : CS_PAL[i][0];
+        dc = (b->dying || dim_other) ? CS_PAL[i][3] : CS_PAL[i][2];
         /* Dotted hairline projections to Y axis (left) and X axis (bottom). */
-        for (p = 12; p < mx - 3; p += 4) cv_pset(p, my, CR_GREEN_DIM);
-        for (p = my + 4; p < 157; p += 4) cv_pset(mx, p, CR_GREEN_DIM);
+        for (p = 12; p < mx - 3; p += 4) cv_pset(p, my, dc);
+        for (p = my + 4; p < 157; p += 4) cv_pset(mx, p, dc);
         cv_line(10, my, 13, my, rc);
         cv_line(mx, 155, mx, 158, rc);
         /* Crisp hollow 5x5 target reticle + center flash pixel. */
@@ -5548,48 +5793,6 @@ static APP_MINSIZE void draw_arp_screen(void)
         if (arp.dr_depth < 0.005f) knob(3, "SPREAD", 0.0f, "OFF");
         else knob_pct(3, "SPREAD", arp.dr_depth);
         mod_dot_1(3, LFODEST_ARPK4, arp.dr_depth);
-    } else if (arp.mode == ARP_COSTER) {
-        static const char *const ZN[4] = {"SHRK", "STAY", "ROAM", "GROW"};
-        static const float ZT[3] = {0.30f, 0.45f, 0.65f};
-        uint32_t now = plat_ms();
-        uint8_t dx = arp.cs_dest_x < N_LFODEST ? arp.cs_dest_x : LFODEST_NONE;
-        uint8_t dy = arp.cs_dest_y < N_LFODEST ? arp.cs_dest_y : LFODEST_NONE;
-        const char *yn = (dy == LFODEST_NONE) ? "PITCH" : LFODEST_NAMES[dy];
-        char rt[12];
-        float hz = 0.30f * fm_exp2f(fm_clampf(arp.cs_rate, 0.0f, 1.0f) * 5.2f);
-        int z = arp_coster_zone(arp.cs_grow), zi;
-        select_knob("X TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dx) / (float)(N_LFODEST - 1), LFODEST_NAMES[dx]);
-        algo_knob("Y TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dy) / (float)(N_LFODEST - 1), yn);
-        if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
-            char hdr[36];
-            str_set(hdr, "Y:"); str_append(hdr, yn);
-            str_append(hdr, " X:"); str_append(hdr, LFODEST_NAMES[dx]);
-            cv_text(8, 8, &FONT_XS, hdr, (dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
-        }
-        draw_coster();
-        if (hz < 9.95f) {
-            int32_t d = (int32_t)(hz * 10.0f + 0.5f);
-            char f[4];
-            itoa_dec(d / 10, rt); str_append(rt, "."); itoa_dec(d % 10, f); str_append(rt, f); str_append(rt, "Hz");
-        } else {
-            itoa_dec((int32_t)(hz + 0.5f), rt); str_append(rt, "Hz");
-        }
-        knob(0, "RATE", arp.cs_rate, rt);
-        mod_dot_1(0, LFODEST_ARPK1, arp.cs_rate);
-        knob(1, "GROW", arp.cs_grow, ZN[z]);
-        for (zi = 0; zi < 3; zi++) {
-            int32_t x0, y0, x1, y1;
-            float deg = DIAL_START_DEG + DIAL_SWEEP_DEG * ZT[zi];
-            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R - 3, deg, &x0, &y0);
-            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R + 2, deg, &x1, &y1);
-            cv_line(x0, y0, x1, y1, CR_WHITE);
-        }
-        mod_dot_1(1, LFODEST_ARPK2, arp.cs_grow);
-        knob_pct(2, "SLEW", arp.cs_slew);
-        mod_dot_1(2, LFODEST_ARPK3, arp.cs_slew);
-        if (arp.cs_depth < 0.005f) knob(3, "DEPTH", 0.0f, "OFF");
-        else knob_pct(3, "DEPTH", arp.cs_depth);
-        mod_dot_1(3, LFODEST_ARPK4, arp.cs_depth);
     }
 }
 
@@ -9673,9 +9876,9 @@ static int dest_on_screen(uint8_t d, uint8_t sc)
 
 static int screen_has_mod(uint8_t sc)
 {
-    uint8_t dr = arp.mode == ARP_DRONE ? arp.dr_dest
-               : (arp.mode == ARP_COSTER ? arp.cs_dest_x : LFODEST_NONE);
-    uint8_t cy = arp.mode == ARP_COSTER ? arp.cs_dest_y : LFODEST_NONE;
+    uint8_t dr = seq.mode == SEQ_COSTER ? seq.cs_dest_x
+               : (arp.mode == ARP_DRONE ? arp.dr_dest : LFODEST_NONE);
+    uint8_t cy = seq.mode == SEQ_COSTER ? seq.cs_dest_y : LFODEST_NONE;
     return dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc) || dest_on_screen(cy, sc);
 }
 
@@ -9796,8 +9999,6 @@ void app_frame(void)
                 arp_anim = arp.rt_n_live < arp.rt_n_branches || rt_sway_active;
                 for (bi = 0; !arp_anim && bi < arp.rt_n_live && bi < arp.rt_n_branches; bi++)
                     if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
-            } else if (arp.mode == ARP_COSTER) {
-                arp_anim = (arp_coster_active_blobs(&arp) > 0);
             }
         }
         {
@@ -9817,6 +10018,8 @@ void app_frame(void)
                 } else if (seq.mode == SEQ_TAPE &&
                            (seq.running || seq.tape.erase_n_ticks > 0u || seq.tape.erase_p_ticks > 0u)) {
                     tape_anim = 1;
+                } else if (seq.mode == SEQ_COSTER) {
+                    if (seq_coster_active_blobs(&seq) > 0) tape_anim = 1;
                 } else if (seq.mode == SEQ_KEYS) {
                     int8_t sn = arp.gate_open ? arp.sounding_note : NOTE_NONE;
                     if (sn != last_keys_note) { last_keys_note = sn; seq_anim = 1; }
@@ -9958,6 +10161,66 @@ void app_backup_restored(void)
 
 #ifdef PLAT_HOST
 #include <stdlib.h>
+#include <stdio.h>
+
+static int check_menu_alpha(const char *menu_name, const char *const *names, const uint8_t *ord, int n, int skip, const char *pin_first)
+{
+    int i, j, start = 0;
+    if (pin_first && n > 0) {
+        const char *s0 = names[ord ? ord[0] : 0] + skip;
+        if (strcmp(s0, pin_first) != 0) {
+            fprintf(stderr, "MENU ORDER FAIL [%s]: expected '%s' pinned first, got '%s'\n", menu_name, pin_first, s0);
+            return 0;
+        }
+        start = 1;
+    }
+    if (ord) {
+        for (i = 0; i < n; i++)
+            for (j = i + 1; j < n; j++)
+                if (ord[i] == ord[j]) {
+                    fprintf(stderr, "MENU ORDER FAIL [%s]: duplicate id %u at pos %d and %d\n", menu_name, ord[i], i, j);
+                    return 0;
+                }
+    }
+    for (i = start; i + 1 < n; i++) {
+        const char *a = names[ord ? ord[i] : i] + skip;
+        const char *b = names[ord ? ord[i + 1] : (i + 1)] + skip;
+        if (strcmp(a, b) > 0) {
+            fprintf(stderr, "MENU ORDER FAIL [%s]: '%s' (pos %d) > '%s' (pos %d)\n", menu_name, a, i, b, i + 1);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int all_menus_sorted(void)
+{
+    int ok = 1;
+    ok &= check_menu_alpha("SEQ", SEQMODE_NAMES, SEQ_ORDER, N_SEQMODE, 0, 0);
+    ok &= check_menu_alpha("ARP", ARPMODE_NAMES, ARP_ORDER, N_ARPMODE, 0, "DISABLED");
+    ok &= check_menu_alpha("RAINTREE", RT_TOPOLOGY_NAMES, RT_ORDER, N_RT_TOPOLOGY, 0, 0);
+    ok &= check_menu_alpha("OSC_FAM", OSCFAM_NAMES, 0, N_OSCFAM, 0, 0);
+    ok &= check_menu_alpha("PLAITY", OSC_NAMES, PLAITS_ORDER, N_PLAITS_ALGOS, 7, 0);
+    ok &= check_menu_alpha("ENV", ENVMODE_NAMES, 0, N_ENVMODE, 0, 0);
+    ok &= check_menu_alpha("FILTER", FILTER_NAMES, FILTER_ORDER, N_FILTER, 0, 0);
+    ok &= check_menu_alpha("LFO", LFOSHAPE_NAMES, LFO_MENU_ORDER, N_LFO_MENU, 0, 0);
+    ok &= check_menu_alpha("FX", FX_NAMES, FX_ORDER, N_FX, 0, "NONE");
+    ok &= check_menu_alpha("GLO", GLO_NAMES, 0, N_GLOITEM, 0, 0);
+    ok &= check_menu_alpha("LFODEST", LFODEST_NAMES, LFODEST_ORDER, N_LFODEST, 0, "NONE");
+    {
+        const uint8_t *bank = sampler_active_bank();
+        uint8_t ord[32];
+        int n_inst = sampler_menu_order(bank, ord), i;
+        const char *names[32];
+        for (i = 0; i < n_inst; i++) {
+            const sampler_inst_t *inst = sampler_bank_inst(bank, (uint8_t)i);
+            names[i] = inst ? inst->name : "";
+        }
+        if (n_inst > 0) ok &= check_menu_alpha("SAMPLE", names, ord, n_inst, 0, 0);
+    }
+    return ok;
+}
+
 int app_expect(const char *what, int *got)
 {
     if (!strcmp(what, "screen")) *got = screen;
@@ -10162,28 +10425,32 @@ int app_expect(const char *what, int *got)
         if (arp.mode == ARP_RAINTREE)
             for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
     }
-    else if (!strcmp(what, "coster_blobs")) *got = arp_coster_active_blobs(&arp);
-    else if (!strcmp(what, "coster_cells")) *got = arp_coster_total_cells(&arp);
-    else if (!strcmp(what, "coster_zone")) *got = arp_coster_zone(arp.cs_grow);
+    else if (!strcmp(what, "coster_blobs")) *got = seq_coster_active_blobs(&seq);
+    else if (!strcmp(what, "coster_cells")) *got = seq_coster_total_cells(&seq);
+    else if (!strcmp(what, "coster_zone")) *got = seq_coster_zone(seq.cs_grow);
+    else if (!strcmp(what, "coster_b0_zone")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? seq_coster_zone(seq.cs.blobs[0].grow) : -1;
+    else if (!strcmp(what, "coster_b1_zone")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? seq_coster_zone(seq.cs.blobs[1].grow) : -1;
+    else if (!strcmp(what, "coster_b0_rate_pct")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)(seq.cs.blobs[0].rate * 100.0f + 0.5f) : -1;
+    else if (!strcmp(what, "coster_b1_rate_pct")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)(seq.cs.blobs[1].rate * 100.0f + 0.5f) : -1;
     else if (!strcmp(what, "coster_dying")) {
         int i, d = 0;
-        if (arp.mode == ARP_COSTER)
-            for (i = 0; i < POLY; i++) if (arp.cs.blobs[i].note != NOTE_NONE && arp.cs.blobs[i].dying) d++;
+        if (seq.mode == SEQ_COSTER && seq.store_kind == 2u)
+            for (i = 0; i < POLY; i++) if (seq.cs.blobs[i].note != NOTE_NONE && seq.cs.blobs[i].dying) d++;
         *got = d;
     }
     else if (!strcmp(what, "coster_mixed")) {
         /* 0 iff zero 8-connected pairs of cells belong to two different colonies (non-mixing invariant). */
         int x, y, dx, dy, mix = 0;
-        if (arp.mode == ARP_COSTER) {
+        if (seq.mode == SEQ_COSTER && seq.store_kind == 2u) {
             for (y = 0; y < CS_H && !mix; y++) {
                 for (x = 0; x < CS_W && !mix; x++) {
-                    uint8_t o = (uint8_t)(arp.cs.grid[y * CS_W + x] & 7u);
+                    uint8_t o = (uint8_t)(seq.cs.grid[y * CS_W + x] & 7u);
                     if (!o) continue;
                     for (dy = -1; dy <= 1 && !mix; dy++)
                         for (dx = -1; dx <= 1 && !mix; dx++) {
                             int nx = x + dx, ny = y + dy;
                             if ((dx || dy) && nx >= 0 && nx < CS_W && ny >= 0 && ny < CS_H) {
-                                uint8_t o2 = (uint8_t)(arp.cs.grid[ny * CS_W + nx] & 7u);
+                                uint8_t o2 = (uint8_t)(seq.cs.grid[ny * CS_W + nx] & 7u);
                                 if (o2 && o2 != o) mix = 1;
                             }
                         }
@@ -10192,13 +10459,14 @@ int app_expect(const char *what, int *got)
         }
         *got = mix;
     }
-    else if (!strcmp(what, "coster_mod_x_pmil")) *got = arp.mode == ARP_COSTER ? (int)(arp.cs.mod_x * 1000.0f) : 0;
-    else if (!strcmp(what, "coster_mod_y_pmil")) *got = arp.mode == ARP_COSTER ? (int)(arp.cs.mod_y * 1000.0f) : 0;
+    else if (!strcmp(what, "coster_mod_x_pmil")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u) ? (int)(seq.cs.mod_x * 1000.0f) : 0;
+    else if (!strcmp(what, "coster_mod_y_pmil")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u) ? (int)(seq.cs.mod_y * 1000.0f) : 0;
     else if (!strcmp(what, "coster_v0_cents")) {
         float diff = (voices[0].note != NOTE_NONE && voices[0].pitch_cur >= 0.0f)
                      ? (voices[0].pitch_cur - (float)voices[0].note) * 100.0f : 0.0f;
         *got = (int)(diff >= 0.0f ? diff + 0.5f : diff - 0.5f);
     }
+    else if (!strcmp(what, "menus_sorted")) *got = all_menus_sorted();
     else if (!strcmp(what, "va_detune_cents")) {
         float st = plaits_va_detune_st(patch.osc_k[2]);
         *got = (int)(st * 100.0f + (st >= 0.0f ? 0.5f : -0.5f));

@@ -123,7 +123,7 @@ expect midi_channel 3
 # Program a 4-step SEQ pattern with a note on step 0 (switch SEQ KEYS -> STEP via PRESET +2)
 tap SEQ
 wait 30
-turn PRESET 2
+turn PRESET 3
 wait 30
 expect seq_mode 1
 turn SELECT -4

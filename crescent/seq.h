@@ -54,6 +54,15 @@ void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint
 int  tape_has_active_params(const seq_t *s);
 void tape_count_events(const seq_t *s, int *out_notes, int *out_params);
 
+/* COSTER'S DREAM: 2D bacterial-colony cellular automaton sequencer (mode == SEQ_COSTER). */
+int  seq_coster_zone(float grow01); /* 0=SHRINK, 1=STAY, 2=ROAM, 3=GROW */
+int  seq_coster_active_blobs(const seq_t *s);
+int  seq_coster_total_cells(const seq_t *s);
+int  seq_coster_find_blob(const seq_t *s, int8_t note); /* slot 0..POLY-1 of living non-dying blob, or -1 */
+void seq_coster_sync_param(seq_t *s, int k_idx, float val); /* Option A: apply global K1-4 (0..3) to all living blobs */
+void seq_coster_release_all(seq_t *s, voice_t v[POLY]);
+void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
+
 /* Advances the STEP or TAPE playhead by one sample (a no-op unless running). Call once per sample, every sample. */
 extern const float SEQ_RATE_QN[N_SEQRATE];
 extern const char *const SEQ_RATE_NAMES[N_SEQRATE];

@@ -16,7 +16,7 @@ expect filter_reso_pct 0
 
 # Enter SEQ -> STEP, 4 steps at 1/4 note (500 ms/step at 120 BPM)
 tap SEQ
-turn PRESET 2
+turn PRESET 3
 wait 1100
 expect seq_mode 1
 turn SELECT -4

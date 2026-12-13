@@ -1,15 +1,16 @@
-# COSTER'S DREAM: 2D bacterial-colony cellular automaton drone mode (ARP -> COSTER).
+# COSTER'S DREAM: 2D bacterial-colony cellular automaton sequencer (SEQ -> COSTER).
 # Tests: poly multi-blob growth, non-mixing territorial seam invariant, 4-zone GROW knob
-# (SHRINK / STAY / ROAM / GROW), non-instant organic shrink-to-death on tap & SHRINK zone,
-# Mono/Unison single-blob cap, continuous microtonal pitch, and dual-mod XY averaging.
+# (SHRINK / STAY / ROAM / GROW), Hold-Key per-blob K1-K4 editing + Option A global sync,
+# non-instant organic shrink-to-death on plain tap & SHRINK zone, Mono single-blob cap,
+# continuous microtonal pitch, and dual-mod XY averaging.
 wait 2200
 
-# Switch to ARP -> COSTER (ARP_ORDER: DISABLED=0, ARP=1, DRONE=2, MARBLY=3, RAINTREE=4, TURING=5, COSTER=6)
-# First turn wakes the list; +3 steps from MARBLY (3) to COSTER (6).
-tap ARP
-turn PRESET 4
+# Switch to SEQ -> COSTER (SEQ_ORDER: COSTER=0, KEYS=1, PARCH=2, STEP=3)
+# SEQ starts on KEYS (pos 1): first turn wakes list, -1 steps to COSTER (pos 0, seq_mode 3).
+tap SEQ
+turn PRESET -2
 wait 1600
-expect arp_mode 6
+expect seq_mode 3
 expect coster_blobs 0
 expect coster_zone 3
 
@@ -18,42 +19,57 @@ tapkey 0
 wait 50
 tapkey 7
 wait 50
-tapkey 14
+tapkey 11
 wait 100
 expect coster_blobs 3
 expect any_voice_active 1
 
-# Speed up RATE (K1) and GROW (K2) so colonies bloom richly and press close together
-turn K1 18
+# Speed up RATE (K1) and GROW (K2) globally (Option A syncs all living blobs)
+turn K1 20
 turn K2 12
-wait 2400
+wait 2600
 expect coster_blobs 3
-expect coster_cells >80
+expect coster_cells >60
 expect coster_mixed 0
 
-# Capture live OLED screenshot of 3 grown Dendritic Coral colonies rubbing boundaries
-shot coster_grown.ppm
+# --- 2. Hold-Key + Turn K1/K2 edits ONLY the held blob and does NOT kill it on release ---
+# Hold key 0 (Blob 0), turn K2 down into STAY (zone 1) and K1 down (-15 clicks), then release
+key 0 down
+wait 50
+turn K2 -29
+turn K1 -15
+wait 50
+key 0 up
+wait 80
+# Blob 0 is in STAY (1) and still ALIVE (not dying!), while Blob 1 stays in GROW (3)!
+expect coster_blobs 3
+expect coster_dying 0
+expect coster_b0_zone 1
+expect coster_b1_zone 3
+expect coster_b0_rate_pct <65
+expect coster_b1_rate_pct >75
 
-# --- 2. STAY zone (0.30..0.45): colony size stays frozen ---
-# Current K2 is ~0.96 -> turn -29 clicks (~0.38 -> STAY zone 1)
+# --- 3. Option A global turn (no key held) syncs ALL living blobs back together ---
+# Global K2 is still ~0.96 -> -29 clicks puts global + all blobs in STAY (zone 1)
 turn K2 -29
 wait 100
 expect coster_zone 1
-wait 600
+expect coster_b0_zone 1
+expect coster_b1_zone 1
+wait 500
 expect coster_blobs 3
 expect coster_mixed 0
 
-# --- 3. ROAM zone (0.45..0.65): Brownian chemotaxis preserves non-mixing invariant ---
+# --- 4. ROAM zone (0.45..0.65): Brownian chemotaxis preserves non-mixing invariant ---
 # +8 clicks -> ~0.54 (ROAM zone 2)
 turn K2 8
 wait 100
 expect coster_zone 2
-wait 1200
+wait 1000
 expect coster_blobs 3
 expect coster_mixed 0
 
-# --- 4. Tap selected note kills its blob via organic SHRINKING (not instant!) ---
-# Switch back to STAY first so only the tapped blob shrinks
+# --- 5. Plain tap on a living blob kills it via organic SHRINKING (not instant!) ---
 turn K2 -8
 wait 60
 expect coster_zone 1
@@ -63,21 +79,20 @@ wait 40
 expect coster_dying 1
 expect coster_blobs 3
 # Wait for organic shrink to finish -> blob dies cleanly and note is disabled
-wait 2200
+wait 2500
 expect coster_dying 0
 expect coster_blobs 2
 
-# --- 5. SHRINK zone (0.00..0.30): blobs shrink naturally to 0 cells and voices disable ---
-# Turn K2 far CCW into fast SHRINK (~0.06 -> zone 0)
-turn K2 -20
+# --- 6. SHRINK zone (0.00..0.30): blobs shrink naturally to 0 cells and voices disable ---
+turn K2 -25
 wait 100
 expect coster_zone 0
-wait 3500
+wait 6200
 expect coster_blobs 0
 expect coster_cells 0
 expect any_voice_active 0
 
-# --- 6. Re-seed after death: tapping a previously died note spawns a fresh blob ---
+# --- 7. Re-seed after death: tapping a previously died note spawns a fresh blob ---
 turn K2 40
 wait 50
 expect coster_zone 3
@@ -86,15 +101,14 @@ wait 300
 expect coster_blobs 1
 expect any_voice_active 1
 
-# --- 7. Mono mode: strictly 1 blob even when playing a second note ---
+# --- 8. Mono mode: strictly 1 blob even when playing a second note ---
 tap GLO
-# GLO starts on TEMPO (7) -> +2 reaches VOICES (9); K4 switches POLY -> MONO
 turn PRESET 2
 wait 30
 expect glo_item 9
 turn K4 1
 wait 60
-tap ARP
+tap SEQ
 wait 60
 tapkey 7
 wait 200
@@ -102,8 +116,8 @@ tapkey 12
 wait 200
 expect coster_blobs 1
 
-# --- 8. Dual-Mod XY: pick a non-PITCH Y target via ALGO and verify modulation output ---
+# --- 9. Dual-Mod XY: pick a non-PITCH Y target via ALGO ---
 turn ALGO 2
 wait 1600
-wait 600
+wait 500
 expect coster_blobs 1

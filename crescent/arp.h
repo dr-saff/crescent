@@ -45,10 +45,3 @@ extern const char *const RT_TOPOLOGY_NAMES[N_RT_TOPOLOGY];
 /* Held/latched notes compacted and sorted ascending into out[]; returns count (0..ARP_MAX_HELD). */
 int arp_held_sorted(const arp_t *a, int8_t out[ARP_MAX_HELD]);
 uint8_t arp_marbles_step_subdiv(float g, uint8_t step_pos, float gates01);
-
-/* COSTER'S DREAM: pop naturally-died notes (shrunk to 0 cells) so SEQ can clear its latched key LEDs,
- * and query living blob count / growth zone for UI & host tests. */
-int8_t arp_coster_pop_dead(arp_t *a);
-int    arp_coster_active_blobs(const arp_t *a);
-int    arp_coster_total_cells(const arp_t *a);
-int    arp_coster_zone(float grow01); /* 0=SHRINK, 1=STAY, 2=ROAM, 3=GROW */
