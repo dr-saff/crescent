@@ -1274,8 +1274,43 @@ def build_scenarios(suite):
     return scenarios
 
 
-def write_summary_and_bundle(out_dir, report_data, zip_all=False):
-    """Write human-readable summary.txt and create a shareable stress_bundle.zip."""
+# Engines whose normal musical waveform intentionally contains sharp pulses or rapid decay to silence
+_PERCUSSIVE_DECAY_SCENARIOS = {"osc_12_bass_drum", "osc_13_snare_drum", "osc_14_hi_hat"}
+_TRANSIENT_TIMBRE_SCENARIOS = {"osc_10_noise", "osc_15_speech", "osc_16_va_vcf", "osc_18_wave_terrain", "osc_20_chiptune"}
+
+
+def wav_relevance_score(name, entry):
+    """Return a positive diagnostic priority score if this scenario's WAV is worth listening to, else 0."""
+    aud = entry.get("audio") or {}
+    cpu = entry.get("peak_cpu_pct") or 0
+    t5l = entry.get("t5_late") or 0
+    drops = aud.get("dropouts") or 0
+    clicks = aud.get("clicks") or 0
+    crackles = aud.get("crackles") or 0
+    clips = aud.get("clip_samples") or 0
+    hot_sat = aud.get("near_clip_pct") or 0.0
+    warns = aud.get("warnings") or []
+
+    score = 0.0
+    if cpu >= 100:
+        score += 100.0 + (cpu - 100) * 3.0
+    if t5l > 0:
+        score += 80.0 + t5l * 10.0
+    if drops > 0 and (cpu >= 95 or name not in _PERCUSSIVE_DECAY_SCENARIOS):
+        score += 90.0 + drops * 25.0
+    if (clicks > 3 or crackles > 12) and (cpu >= 95 or name not in _TRANSIENT_TIMBRE_SCENARIOS):
+        score += min(120.0, clicks * 1.5 + crackles * 0.8)
+    if clips > 64:
+        score += 60.0
+    if hot_sat >= 15.0:
+        score += 35.0 + hot_sat * 0.5
+    if any(w.startswith(("near-silent", "dc(", "lr-imbalance")) for w in warns):
+        score += 70.0
+    return score
+
+
+def write_summary_and_bundle(out_dir, report_data, zip_all=False, max_zip_mb=18.0):
+    """Write human-readable summary.txt and create a shareable stress_bundle.zip (capped to max_zip_mb)."""
     scenarios = report_data.get("scenarios", {})
     lines = [
         f"Crescent FM-1 Hardware Performance & Audio Stress Report",
@@ -1292,13 +1327,13 @@ def write_summary_and_bundle(out_dir, report_data, zip_all=False):
     lines.append("-" * 114)
 
     def sort_key(kv):
-        _, d = kv
+        nm, d = kv
         aud = d.get("audio") or {}
         cpu = d.get("peak_cpu_pct") if d.get("peak_cpu_pct") is not None else -1
-        bad = (1 if (aud.get("warnings") or cpu >= 90 or d.get("t5_late", 0) > 0) else 0)
-        return (-bad, -cpu, -aud.get("dropouts", 0), -aud.get("clicks", 0), -aud.get("crackles", 0), kv[0])
+        rel = wav_relevance_score(nm, d)
+        return (-(1 if rel > 0 else 0), -rel, -cpu, -aud.get("dropouts", 0), -aud.get("clicks", 0), nm)
 
-    flagged_wavs = []
+    relevant_wavs = []
     all_wavs = []
     for name, d in sorted(scenarios.items(), key=sort_key):
         aud = d.get("audio") or {}
@@ -1322,15 +1357,37 @@ def write_summary_and_bundle(out_dir, report_data, zip_all=False):
         wp = os.path.join(out_dir, f"{name}.wav")
         if os.path.isfile(wp):
             all_wavs.append((name, wp))
-            if warns or (cpu is not None and cpu >= 85):
-                flagged_wavs.append((name, wp))
+            sc = wav_relevance_score(name, d)
+            if sc > 0:
+                relevant_wavs.append((sc, name, wp))
+
+    relevant_wavs.sort(key=lambda x: (-x[0], x[1]))
+    candidates = [(nm, wp) for nm, wp in all_wavs] if zip_all else [(nm, wp) for _, nm, wp in relevant_wavs]
+
+    max_bytes = int(max_zip_mb * 1024 * 1024) if (max_zip_mb and max_zip_mb > 0 and not zip_all) else 0
+    wavs_to_zip = []
+    skipped_cap = 0
+    used_bytes = 256 * 1024  # reserve for report.json + summary.txt + ZIP headers
+    for nm, wp in candidates:
+        sz = os.path.getsize(wp)
+        if max_bytes and (used_bytes + sz > max_bytes) and wavs_to_zip:
+            skipped_cap += 1
+            continue
+        wavs_to_zip.append((nm, wp))
+        used_bytes += sz
+
+    lines.append("")
+    lines.append(f"Bundled {len(wavs_to_zip)}/{len(all_wavs)} WAVs into stress_bundle.zip"
+                 + (f" ({skipped_cap} lower-priority WAVs omitted to stay under {max_zip_mb:.0f} MB)" if skipped_cap else "")
+                 + ":")
+    for nm, _ in wavs_to_zip:
+        lines.append(f"  - wavs/{nm}.wav")
 
     summary_path = os.path.join(out_dir, "summary.txt")
     with open(summary_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
     bundle_path = os.path.join(out_dir, "stress_bundle.zip")
-    wavs_to_zip = all_wavs if zip_all else flagged_wavs
     with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(os.path.join(out_dir, "report.json"), "report.json")
         zf.write(summary_path, "summary.txt")
@@ -1348,10 +1405,27 @@ def main():
     ap.add_argument("--out-dir", help="Directory to save per-scenario WAVs, report.json, summary.txt, and stress_bundle.zip")
     ap.add_argument("--audio-device", help="Audio input device name/index (auto-detects CRESCENT/FM-1 USB audio by default)")
     ap.add_argument("--no-audio", action="store_true", help="Skip USB audio recording (MIDI + CPU/crash telemetry only)")
-    ap.add_argument("--zip-all", action="store_true", help="Include ALL scenario WAVs in stress_bundle.zip (default: flagged/high-CPU WAVs only)")
+    ap.add_argument("--relevant-only", action="store_true", default=True,
+                    help="Bundle only diagnostic-relevant WAVs (CPU>=100%%, real dropouts/clicks/crackles/saturation) capped under --max-zip-mb (default)")
+    ap.add_argument("--zip-all", action="store_true", help="Include ALL scenario WAVs in stress_bundle.zip (ignores --max-zip-mb)")
+    ap.add_argument("--max-zip-mb", type=float, default=18.0,
+                    help="Max size in MB for stress_bundle.zip when bundling relevant WAVs (default: 18.0 MB)")
+    ap.add_argument("--repack", metavar="DIR",
+                    help="Repack stress_bundle.zip + summary.txt from an existing stress_runs/DIR without re-running hardware")
     ap.add_argument("--baseline-dir", help="Previous run directory containing report.json to compare against")
     ap.add_argument("--analyze-only", metavar="DIR", help="Skip hardware run; re-analyze existing WAVs in DIR")
     args = ap.parse_args()
+
+    if args.repack:
+        rep_path = os.path.join(args.repack, "report.json")
+        report_data = json.load(open(rep_path, encoding="utf-8"))
+        sp, bp, nz, na = write_summary_and_bundle(
+            args.repack, report_data, zip_all=args.zip_all, max_zip_mb=args.max_zip_mb
+        )
+        sz_mb = os.path.getsize(bp) / (1024 * 1024)
+        print(f"Repacked {bp} ({sz_mb:.2f} MB, {nz}/{na} relevant WAVs)")
+        print(f"Updated  {sp}")
+        return
 
     if args.analyze_only:
         report = {}
@@ -1467,11 +1541,12 @@ def main():
         with open(out_json, "w", encoding="utf-8") as f:
             json.dump(report_data, f, indent=2)
         summary_path, bundle_path, n_zip, n_all = write_summary_and_bundle(
-            args.out_dir, report_data, zip_all=args.zip_all
+            args.out_dir, report_data, zip_all=args.zip_all, max_zip_mb=args.max_zip_mb
         )
+        sz_mb = os.path.getsize(bundle_path) / (1024 * 1024)
         print(f"\nSaved report:  {out_json}")
         print(f"Saved summary: {summary_path}")
-        print(f"Shareable zip: {bundle_path} ({n_zip}/{n_all} WAVs bundled; use --zip-all for every WAV)")
+        print(f"Shareable zip: {bundle_path} ({sz_mb:.2f} MB, {n_zip}/{n_all} relevant WAVs; use --zip-all for all)")
 
     if args.baseline_dir and scen_report:
         base = json.load(open(os.path.join(args.baseline_dir, "report.json")))

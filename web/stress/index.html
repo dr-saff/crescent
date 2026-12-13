@@ -1402,19 +1402,50 @@ function buildSummaryText(rep) {
   return lines.join("\n") + "\n";
 }
 
+const PERC_DECAY = new Set(["osc_12_bass_drum", "osc_13_snare_drum", "osc_14_hi_hat"]);
+const TRANS_TIMBRE = new Set(["osc_10_noise", "osc_15_speech", "osc_16_va_vcf", "osc_18_wave_terrain", "osc_20_chiptune"]);
+
+function wavRelevanceScore(name, r) {
+  const aud = r.audio || {};
+  const cpu = r.peak_cpu_pct || 0;
+  const t5l = r.t5_late || 0;
+  const drops = aud.dropouts || 0;
+  const clicks = aud.clicks || 0;
+  const crackles = aud.crackles || 0;
+  const clips = aud.clip_samples || 0;
+  const hotSat = aud.near_clip_pct || 0;
+  const warns = aud.warnings || [];
+  let score = 0;
+  if (cpu >= 100) score += 100 + (cpu - 100) * 3;
+  if (t5l > 0) score += 80 + t5l * 10;
+  if (drops > 0 && (cpu >= 95 || !PERC_DECAY.has(name))) score += 90 + drops * 25;
+  if ((clicks > 3 || crackles > 12) && (cpu >= 95 || !TRANS_TIMBRE.has(name))) score += Math.min(120, clicks * 1.5 + crackles * 0.8);
+  if (clips > 64) score += 60;
+  if (hotSat >= 15) score += 35 + hotSat * 0.5;
+  if (warns.some((w) => /^(near-silent|dc\(|lr-imbalance)/.test(w))) score += 70;
+  return score;
+}
+
 function buildBundleBlob() {
   const enc = new TextEncoder();
   const rep = buildReportObject();
   const summary = buildSummaryText(rep);
   const zipAll = $("chkZipAll").checked;
+  const maxBytes = zipAll ? Infinity : 18 * 1024 * 1024;
   const files = [
     { name: "summary.txt", data: enc.encode(summary) },
     { name: "report.json", data: enc.encode(JSON.stringify(rep, null, 2)) },
   ];
-  for (const [name, r] of results.entries()) {
-    if (!r.wav) continue;
-    const flagged = rowWarnings(r).length > 0 || (r.peak_cpu_pct != null && r.peak_cpu_pct >= 85);
-    if (zipAll || flagged) files.push({ name: `wavs/${name}.wav`, data: r.wav });
+  let used = files[0].data.length + files[1].data.length + 65536;
+  const cands = [...results.entries()]
+    .filter(([, r]) => r.wav)
+    .map(([name, r]) => ({ name, r, score: wavRelevanceScore(name, r) }))
+    .filter((x) => zipAll || x.score > 0)
+    .sort((a, b) => (b.score - a.score) || a.name.localeCompare(b.name));
+  for (const x of cands) {
+    if (files.length > 2 && used + x.r.wav.length > maxBytes) continue;
+    files.push({ name: `wavs/${x.name}.wav`, data: x.r.wav });
+    used += x.r.wav.length;
   }
   return { blob: makeZip(files), wavCount: files.length - 2 };
 }

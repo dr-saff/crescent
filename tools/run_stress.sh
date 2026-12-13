@@ -5,9 +5,11 @@
 #
 # Usage:
 #   ./tools/run_stress.sh                       # 24 worst-case heavy combos + USB audio -> stress_runs/<timestamp>
-#   ./tools/run_stress.sh --zip-all             # bundle EVERY scenario WAV into stress_bundle.zip (for sharing)
+#                                               # (bundles only diagnostic-relevant WAVs under 18 MB by default!)
+#   ./tools/run_stress.sh --max-zip-mb 15       # tighter ZIP budget (e.g. 15 MB)
+#   ./tools/run_stress.sh --repack DIR          # repack stress_bundle.zip from an existing run under 18 MB
+#   ./tools/run_stress.sh --zip-all             # bundle EVERY scenario WAV into stress_bundle.zip
 #   ./tools/run_stress.sh --suite all           # all 30 osc + 14 fx + 24 heavy combos
-#   ./tools/run_stress.sh --suite mod           # heavy combos & modulators only
 #   ./tools/run_stress.sh --baseline-dir DIR    # compare against a prior stress_runs/<...>
 #   ./tools/run_stress.sh --no-audio            # skip USB audio recording (MIDI + CPU/crash telemetry only)
 set -euo pipefail
@@ -31,11 +33,13 @@ fi
 
 HAS_SUITE=0
 HAS_OUT=0
+IS_REPACK=0
 OUT_DIR=""
 for arg in "$@"; do
     case "$arg" in
         --suite|--suite=*) HAS_SUITE=1 ;;
         --out-dir|--out-dir=*|--analyze-only|--analyze-only=*) HAS_OUT=1 ;;
+        --repack|--repack=*) HAS_SUITE=1; HAS_OUT=1; IS_REPACK=1 ;;
     esac
 done
 
@@ -51,9 +55,11 @@ fi
 echo "Running Crescent FM-1 performance & USB audio stress test..."
 "$PY" tools/fm1_stress_test.py "${EXTRA[@]}" "$@"
 
-echo ""
-echo "Checking FM-1 flash crash log..."
-"$PY" tools/fm1_remote.py crashes
+if [ "$IS_REPACK" -eq 0 ]; then
+    echo ""
+    echo "Checking FM-1 flash crash log..."
+    "$PY" tools/fm1_remote.py crashes
+fi
 
 if [ -n "$OUT_DIR" ] && [ -f "$OUT_DIR/summary.txt" ]; then
     echo ""
