@@ -98,7 +98,7 @@ Implemented on `dev` (`FX_SAP = 14`, available in both FX1 and FX2, `+0 B` extra
 - `2 CONE`: Kleimola 12-stage quadrature audio-rate all-pass FM (`FREQ`, `INDEX`, `BIAS`, `WAVE` `SIN +FB`/`S&H -FB`).
 - `3 SLICE`: Starved-BBD 4-tap chaos swarm driven by a live Core-2 3D Lorenz attractor (`CHAOS`, `DRIFT`, `STARVE`, `SPUTTR`).
 - `4 BURL`: Whirlpool Feber mashup — envelope-whipped counter-rotating 16th-order Hilbert SSB shifter + wavefold ↔ L×R cross-ring feedback (`SPIN`, `VORTEX`, `MORPH`, `WHIP`).
-- Pending hardware listening & final tuning on FM-1 before promoting to `main`.
+- **Held back from `v2.0` (`dev`-only):** Not ready for `main` — keep `FX_SAP` on `dev` and exclude it when graduating `v2.0` features (`RIFTIA`, `RAINS`, `DRYADS`/`TRYADS`, `PARCH`, `COSTER'S DREAM`, `STEP` P-Locks, `GLO → LARGE UI`, performance optimizations) to `main`. (Bonus: omitting `FX_SAP` + `sap_viz.h` also frees ~12+ KiB Flash headroom on `main`.)
 
 ### [NEEDS INPUT] 3. Unquantized Tape Sequencer (`SEQ`)
 Free-running real-time note/chord loop recorder (unquantized timing like an OP-1 / magnetic tape loop, with overdub and loop-length/varispeed potential).
