@@ -519,6 +519,9 @@ typedef struct {
     /* OSC_DRYAD / OSC_TRYAD ALGORITHM (KA) MORPH (0..100). Both fit in tail padding (0 B growth). */
     uint8_t dryad_morph;
     uint8_t tryad_morph;
+    /* GLO LARGE UI: 0 = OFF (standard UI), 1 = ON (high-contrast Large UI + zero animations).
+     * Fits in existing tail padding (0 B sizeof(patch_t) growth). */
+    uint8_t large_ui;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

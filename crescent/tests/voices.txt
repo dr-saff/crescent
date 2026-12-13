@@ -171,11 +171,11 @@ expect attacks_since 2
 key 12 up
 key 0 up
 wait 30
-# Enable GLO LEGATO (glo_item 3: from VOICES=9, -6 -> 3)
+# Enable GLO LEGATO (glo_item 4: from VOICES=10, -6 -> 4)
 tap GLO
 turn PRESET -6
 wait 30
-expect glo_item 3
+expect glo_item 4
 turn SELECT 1
 wait 30
 expect env_legato 1

@@ -132,6 +132,7 @@ static void patch_defaults(patch_t *p)
     p->rains_mode = RAINS_MODE_CASCADE;
     p->dryad_morph = 0; /* 0..100: 15-stop cross-material DRYADS path */
     p->tryad_morph = 0; /* 0..100: 17-stop cross-material TRYADS path */
+    p->large_ui = 0;    /* GLO LARGE UI: 0=OFF, 1=ON (high-contrast Large UI + zero animations) */
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -172,7 +173,7 @@ static uint32_t boot_splash_until = 1u; /* nonzero: the logo shows until this pl
 #define BOOT_SPLASH_MS 2000u
 #define BOOT_SPLASH_OTA_MS 7000u         /* post-OTA hold: covers Stage 1 -> Stage 2 bootloader handoff without flashing HOME */
 #define BOOT_SPLASH_OTA_DISMISS_MS 2500u /* earliest time a key/button press can dismiss the post-OTA splash */
-enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_LEGATO, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VISUALS, GLO_VOICES, N_GLOITEM };
+enum { GLO_ABOUT, GLO_CLOCK, GLO_FXROUTE, GLO_LARGE_UI, GLO_LEGATO, GLO_MIDICH, GLO_PANIC, GLO_PERF, GLO_TEMPO, GLO_VISUALS, GLO_VOICES, N_GLOITEM };
 static int8_t glo_item = GLO_TEMPO;     /* GLO: the cursor's row (PRESET) */
 static uint32_t perf_cmax;              /* GLO PERF: peak audio CPU % (resettable via SELECT/K4 on GLO PERF) */
 static uint8_t  perf_c1_max, perf_c2_max; /* peak Core 1 (voices) and Core 2 (FX/offload) % since last reset */
@@ -185,6 +186,10 @@ static char last_param_name[20];     /* the full name of whichever knob was last
 static uint32_t last_param_at;       /* plat_ms() of that turn; 0 = none yet */
 #define PARAM_POPUP_MS 950u            /* how long the full name (and a hot list) shows before the screen title
                                         * returns -- shortened from 1.5s per the user's own feel */
+#define LUI_POPUP_MS     1200u         /* Large UI K1 fullscreen turned-knob overlay duration */
+#define LUI_KSKA_HOLD_MS 4000u         /* Large UI KS (top-left) / KA (bottom-left) slot hold duration */
+#define LUI_LIST_MS      1800u         /* Large UI L1 extended hot-list timeout */
+static inline uint32_t param_popup_ms(void) { return patch.large_ui ? LUI_LIST_MS : PARAM_POPUP_MS; }
 
 /* A discrete-choice list (SEQ mode, ARP mode/direction/topology, SEL's instruments/models, EDIT's filter types, LFO
  * shape/destination, FX algorithm, GLO's rows) shows fullscreen, taking over the whole draw, only while its
@@ -437,7 +442,7 @@ static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
     if (fx_algo == FX_SAP) return SAP_K_LABELS[dist_type < N_SAP_MODE ? dist_type : SAP_LATEX][idx];
     return FX_K_LABELS[fx_algo][idx];
 }
-static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "LEGATO", "MIDI CH", "PANIC", "PERF", "TEMPO", "VISUALS", "VOICES"};
+static const char *const GLO_NAMES[N_GLOITEM] = {"ABOUT", "CLOCK", "FX ROUTE", "LARGE UI", "LEGATO", "MIDI CH", "PANIC", "PERF", "TEMPO", "VISUALS", "VOICES"};
 static const char *const FXROUTE_NAMES[N_FXROUTE] = {"SERIES", "PARALLEL", "FX2 WET"};
 static const char *const VMODE_NAMES[N_VMODE] = {"POLY 2-4", "MONO", "UNISON x2", "UNISON x3"};
 
@@ -1103,7 +1108,7 @@ static void touch_list(const char *name, uint8_t list_id)
 static int32_t list_step_delta(const char *name, uint8_t list_id, int32_t e)
 {
     uint32_t now = plat_ms();
-    int was_open = touch_is_list && hot_list == list_id && last_param_at && (now - last_param_at < PARAM_POPUP_MS);
+    int was_open = touch_is_list && hot_list == list_id && last_param_at && (now - last_param_at < param_popup_ms());
     touch_list(name, list_id);
     if (was_open) return e;
     if (e > 1) return e - 1;
@@ -2457,6 +2462,7 @@ static int input_glo(uint32_t k, int32_t e)
     }
     case GLO_CLOCK: patch.clock_source = (uint8_t)step_enum(patch.clock_source, e, N_CLOCKSRC); touch_param("CLOCK SOURCE"); return 1;
     case GLO_FXROUTE: patch.fx_route = (uint8_t)step_enum(patch.fx_route, e, N_FXROUTE); touch_param("FX ROUTE"); return 1;
+    case GLO_LARGE_UI: patch.large_ui = (uint8_t)step_enum(patch.large_ui, e, 2); touch_param("LARGE UI"); return 1;
     case GLO_LEGATO: patch.env_legato = (uint8_t)step_enum(patch.env_legato, e, 2); voice_set_legato(patch.env_legato); touch_param("LEGATO"); return 1;
     case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
     case GLO_VISUALS: patch.sel_viz = (uint8_t)step_enum(patch.sel_viz, e, 2); sel_preview_dirty = 1; touch_param("VISUALS"); return 1;
@@ -2758,6 +2764,7 @@ static void input(void)
             preset_confirm = 0u;
             touch_is_list = 0;
             last_param_at = 0;
+            { uint32_t j; for (j = 0; j < NE; j++) ui_turned_at[j] = 0u; }
         }
         ui_redraw = 1;
     }
@@ -2792,6 +2799,7 @@ static void input(void)
             preset_renaming = 0u;
             touch_is_list = 0;
             last_param_at = 0;
+            { uint32_t j; for (j = 0; j < NE; j++) ui_turned_at[j] = 0u; }
             save_held_acted = 1u;
             ui_redraw = 1;
         } else if (!(btn & save_bit) && (ui_btn & save_bit) && !save_held_acted) {
@@ -3583,11 +3591,12 @@ static void dial_ex(int32_t cx, int32_t cy, int32_t r, float val, int bipolar)
 typedef struct { uint8_t set, bipolar; char label[16], val[20]; float v; } ctl_pending_t;
 static ctl_pending_t sel_pending, alg_pending;
 static uint8_t sel_capture;
+typedef struct { char title_txt[20]; ctl_pending_t k[4]; } large_ui_cap_t;
+static large_ui_cap_t *lui_cap;
 static void str_copy(char *d, const char *s, int n) { int i = 0; if (s) for (; s[i] && i < n - 1; i++) d[i] = s[i]; d[i] = 0; }
 
 static __attribute__((noinline)) void knob_at_ex(int32_t cx, int32_t cy, int32_t r, const char *label, float value, const char *valtext, int bipolar)
 {
-    int32_t lx = cx - text_w(&FONT_XS, label) / 2, vx = valtext ? cx - text_w(&FONT_XS, valtext) / 2 : 0;
     if (sel_capture) { /* SELECT's or ALGORITHM's: kept for the end of draw() */
         ctl_pending_t *p = (sel_capture == 2) ? &alg_pending : &sel_pending;
         p->set = 1; p->bipolar = (uint8_t)bipolar; p->v = value;
@@ -3595,9 +3604,20 @@ static __attribute__((noinline)) void knob_at_ex(int32_t cx, int32_t cy, int32_t
         str_copy(p->val, valtext, (int)sizeof p->val);
         return;
     }
-    dial_ex(cx, cy, r, value, bipolar);
-    cv_text(lx < 2 ? 2 : lx, cy + r + 6, &FONT_XS, label, C_GRAY); /* a long name next to the edge: kept on screen */
-    if (valtext) cv_text(vx < 2 ? 2 : vx, cy + r + 18, &FONT_XS, valtext, CR_WHITE);
+    if (lui_cap) { /* Large UI centralized capture: record K1..K4 without drawing small dials */
+        int32_t col = clampi((cx - 30 + 29) / 58, 0, 3);
+        ctl_pending_t *p = &lui_cap->k[col];
+        p->set = 1; p->bipolar = (uint8_t)bipolar; p->v = value;
+        str_copy(p->label, label, (int)sizeof p->label);
+        str_copy(p->val, valtext, (int)sizeof p->val);
+        return;
+    }
+    {
+        int32_t lx = cx - text_w(&FONT_XS, label) / 2, vx = valtext ? cx - text_w(&FONT_XS, valtext) / 2 : 0;
+        dial_ex(cx, cy, r, value, bipolar);
+        cv_text(lx < 2 ? 2 : lx, cy + r + 6, &FONT_XS, label, C_GRAY); /* a long name next to the edge: kept on screen */
+        if (valtext) cv_text(vx < 2 ? 2 : vx, cy + r + 18, &FONT_XS, valtext, CR_WHITE);
+    }
 }
 
 static __attribute__((noinline)) void knob_at(int32_t cx, int32_t cy, int32_t r, const char *label, float value01, const char *valtext)
@@ -3612,6 +3632,7 @@ static int32_t knob_col_cx(int32_t col) { return 30 + col * 58; }
 static __attribute__((noinline)) void mod_dot_at(int32_t cx, int32_t cy, int32_t r, float value01)
 {
     int32_t x, y, dx, dy;
+    if (lui_cap) return;
     dial_point(cx, cy, r, DIAL_START_DEG + DIAL_SWEEP_DEG * fm_clampf(value01, 0.0f, 1.0f), &x, &y);
     for (dy = -2; dy <= 2; dy++)
         for (dx = -2; dx <= 2; dx++)
@@ -3914,8 +3935,13 @@ static void draw_title_battery(int32_t x, int mode)
  * the top-right corner when there is no title). */
 static __attribute__((noinline)) void title(const char *algo)
 {
-    int mode = batt_title_mode(0);
+    int mode;
     int32_t bx = 215;
+    if (lui_cap) {
+        if (algo) str_copy(lui_cap->title_txt, algo, (int)sizeof lui_cap->title_txt);
+        return;
+    }
+    mode = batt_title_mode(0);
     if (algo && !(msg_until && plat_ms() < msg_until)) {
         int32_t max_w = mode ? (232 - 8 - 23) : (232 - 8);
         const felucca_font_t *f = text_w(&FONT_B, algo) > max_w ? &FONT_S : &FONT_B;
@@ -3928,7 +3954,116 @@ static __attribute__((noinline)) void title(const char *algo)
 }
 static __attribute__((noinline)) void draw_subtitle(const char *s, uint16_t col)
 {
+    if (lui_cap) return;
     if (s && s[0]) cv_text(232 - text_w(&FONT_XS, s), 22, &FONT_XS, s, col);
+}
+
+/* ----------------------------------------------------- Large UI (GLO -> LARGE UI) --- */
+/* High-contrast R1 (2x2 grid) + K1 (fullscreen turned knob) + L1 (5-row FONT_M menus). */
+#define LUI_LIST_VIS 5
+#define LUI_LIST_ROW_H 40
+
+static APP_MINSIZE __attribute__((noinline)) void lui_fit_text(
+    int32_t cx, int32_t y, int32_t max_w, const char *s,
+    const felucca_font_t *big, const felucca_font_t *small, uint16_t col)
+{
+    const felucca_font_t *f = big;
+    int32_t w;
+    if (!s || !s[0]) return;
+    if (text_w(f, s) > max_w) f = small;
+    if (f == &FONT_B && text_w(f, s) > max_w) f = &FONT_S;
+    if (f == &FONT_S && text_w(f, s) > max_w) f = &FONT_XS;
+    w = text_w(f, s);
+    if (f != big) y += (big == &FONT_M) ? 5 : 2;
+    cv_text(cx - w / 2, y, f, s, col);
+}
+
+/* 2x-scaled FONT_B (~30 px tall bold) for fullscreen K1 knob value, 0 B extra font Flash. */
+static APP_MINSIZE __attribute__((noinline)) void lui_text_2x(int32_t cx, int32_t y, const char *s, uint16_t col)
+{
+    int32_t w = text_w(&FONT_B, s);
+    if (w > 0 && w * 2 <= 220) {
+        int32_t dx = cx - w, r, c;
+        cv_rect(0, 222, w + 4, 18, C_BLACK);
+        cv_text(1, 223, &FONT_B, s, col);
+        for (r = 0; r < 18; r++) {
+            for (c = 0; c < w + 2; c++) {
+                uint16_t px = cv_px[(uint32_t)(222 + r) * 240u + (uint32_t)c];
+                int32_t tx = dx + c * 2, ty = y + r * 2;
+                if (px && tx >= 0 && tx < 239 && ty >= 0 && ty < 239) {
+                    uint16_t *p = &cv_px[(uint32_t)ty * 240u + (uint32_t)tx];
+                    p[0] = px; p[1] = px; p[240] = px; p[241] = px;
+                }
+            }
+        }
+        cv_rect(0, 222, w + 4, 18, C_BLACK);
+    } else {
+        lui_fit_text(cx, y + 6, 220, s, &FONT_M, &FONT_B, col);
+    }
+}
+
+static APP_MINSIZE __attribute__((noinline)) void lui_bar(
+    int32_t x, int32_t y, int32_t w, int32_t h, float v, int bipolar, uint16_t col)
+{
+    int32_t iw = w - 4, ih = h - 4;
+    outline(x, y, w, h, C_GRAY);
+    if (bipolar) {
+        int32_t mid = x + w / 2;
+        float cv = fm_clampf(v, -1.0f, 1.0f);
+        int32_t hw = (iw / 2);
+        int32_t fw = (int32_t)(fm_fabsf(cv) * (float)hw + 0.5f);
+        if (fw > hw) fw = hw;
+        if (fw > 0) cv_rect(cv >= 0.0f ? mid : mid - fw, y + 2, fw, ih, col);
+        cv_rect(mid - 1, y + 1, 2, h - 2, CR_WHITE);
+    } else {
+        int32_t fw = (int32_t)(fm_clampf(v, 0.0f, 1.0f) * (float)iw + 0.5f);
+        if (fw > 0) cv_rect(x + 2, y + 2, fw, ih, col);
+    }
+}
+
+static APP_MINSIZE __attribute__((noinline)) void lui_list_hdr(const char *hdr, int32_t cur_pos, int32_t n)
+{
+    char cnt[12], nb[6];
+    const char *h = (hdr && hdr[0]) ? hdr : last_param_name;
+    itoa_dec(cur_pos + 1, cnt);
+    str_append(cnt, "/");
+    itoa_dec(n, nb);
+    str_append(cnt, nb);
+    if (h && h[0]) cv_text(6, 7, &FONT_B, h, CR_WHITE);
+    cv_text(234 - text_w(&FONT_B, cnt), 7, &FONT_B, cnt, CR_YELLOW);
+    cv_line(4, 29, 235, 29, C_LINE);
+}
+
+static APP_MINSIZE __attribute__((noinline)) void lui_list_row(
+    int32_t i, int on, const char *left, const char *right, uint16_t fg_l, uint16_t fg_r)
+{
+    int32_t ry = 35 + i * LUI_LIST_ROW_H;
+    int32_t rw = 0;
+    const felucca_font_t *lf = &FONT_M;
+    if (on) cv_rect(4, ry, 232, 36, CR_YELLOW);
+    if (right && right[0]) {
+        const felucca_font_t *rf = text_w(&FONT_B, right) > 106 ? &FONT_S : &FONT_B;
+        int32_t tw = text_w(rf, right);
+        cv_text(230 - tw, ry + 10, rf, right, on ? C_BLACK : fg_r);
+        rw = tw + 8;
+    }
+    if (left && left[0]) {
+        int32_t avail = 218 - rw;
+        if (text_w(lf, left) > avail) lf = &FONT_B;
+        if (lf == &FONT_B && text_w(lf, left) > avail) lf = &FONT_S;
+        if (lf == &FONT_S && text_w(lf, left) > avail) lf = &FONT_XS;
+        cv_text(10, ry + (lf == &FONT_M ? 6 : 10), lf, left, on ? C_BLACK : fg_l);
+    }
+}
+
+static APP_MINSIZE __attribute__((noinline)) int32_t lui_win(int32_t cur, int32_t n, int32_t lim, int32_t *vis_out)
+{
+    int32_t vis = n < lim ? n : lim;
+    int32_t top = cur - vis / 2;
+    if (top > n - vis) top = n - vis;
+    if (top < 0) top = 0;
+    if (vis_out) *vis_out = vis;
+    return top;
 }
 
 /* Every option in a named-choice list (mode, algorithm, direction...), the current one highlighted (filled,
@@ -3937,19 +4072,23 @@ static __attribute__((noinline)) void draw_subtitle(const char *s, uint16_t col)
  * a permanent part of any screen's layout, so it can take the whole width without crowding anything else. */
 #define LIST_VISIBLE 11 /* rows from y 36 down to the bottom of the screen */
 #define LIST_ROW_H 18
-static __attribute__((noinline)) void list_options_ord(const char *const *names, const uint8_t *ord, int n, uint8_t cur, int strip)
+static APP_MINSIZE __attribute__((noinline)) void list_options_ord(const char *const *names, const uint8_t *ord, int n, uint8_t cur, int strip)
 {
-    int32_t visible = n < LIST_VISIBLE ? n : LIST_VISIBLE;
+    int lui = patch.large_ui != 0u;
     int32_t cur_pos = ord ? order_pos(ord, n, cur) : (int32_t)cur;
-    int32_t top = cur_pos - visible / 2, i;
-    if (top > n - visible) top = n - visible;
-    if (top < 0) top = 0;
+    int32_t visible, top = lui_win(cur_pos, n, lui ? LUI_LIST_VIS : LIST_VISIBLE, &visible), i;
+    if (lui) lui_list_hdr(0, cur_pos, n);
     for (i = 0; i < visible; i++) {
-        int32_t idx = top + i, ry = 36 + i * LIST_ROW_H;
+        int32_t idx = top + i;
         int on = (idx == cur_pos);
         const char *label = names[ord ? ord[idx] : idx] + strip;
-        if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
-        cv_text(12, ry + 2, &FONT_S, label, on ? C_BLACK : CR_YELLOW_DIM);
+        if (lui) {
+            lui_list_row(i, on, label, 0, CR_WHITE, CR_WHITE);
+        } else {
+            int32_t ry = 36 + i * LIST_ROW_H;
+            if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
+            cv_text(12, ry + 2, &FONT_S, label, on ? C_BLACK : CR_YELLOW_DIM);
+        }
     }
 }
 
@@ -4090,7 +4229,7 @@ static void draw_mod_dest_hdr(uint8_t dest)
     uint32_t now = plat_ms();
     uint8_t d = dest < N_LFODEST ? dest : LFODEST_NONE;
     select_knob("DEST", (float)order_pos(LFODEST_ORDER, N_LFODEST, d) / (float)(N_LFODEST - 1), LFODEST_NAMES[d]);
-    if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+    if (!lui_cap && !ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
         char desc[28], lbl[40];
         int active = lfodest_desc(d, desc);
         str_set(lbl, LFODEST_NAMES[d]);
@@ -4099,43 +4238,56 @@ static void draw_mod_dest_hdr(uint8_t dest)
     }
 }
 
-static void draw_lfodest_list_ex(uint8_t current, const step_t *plock_step)
+static APP_MINSIZE void draw_lfodest_list_ex(uint8_t current, const step_t *plock_step)
 {
-    int32_t visible = N_LFODEST < LIST_VISIBLE ? N_LFODEST : LIST_VISIBLE;
+    int lui = patch.large_ui != 0u;
     int32_t cur_pos = order_pos(LFODEST_ORDER, N_LFODEST, current);
-    int32_t top = cur_pos - visible / 2, i;
-    if (top > N_LFODEST - visible) top = N_LFODEST - visible;
-    if (top < 0) top = 0;
+    int32_t visible, top = lui_win(cur_pos, N_LFODEST, lui ? LUI_LIST_VIS : LIST_VISIBLE, &visible), i;
+    if (lui) lui_list_hdr(0, cur_pos, N_LFODEST);
     for (i = 0; i < visible; i++) {
         uint8_t id = LFODEST_ORDER[top + i];
-        int32_t ry = 36 + i * LIST_ROW_H;
         int on = (id == current);
         int li = plock_step ? step_lock_find(plock_step, id) : -1;
         char desc[28], vtxt[16];
-        int32_t vw = 0;
         int active = lfodest_desc(id, desc);
         const char *base = (hot_list == LIST_CSDESTY && id == LFODEST_NONE) ? "PITCH" : LFODEST_NAMES[id];
         if (hot_list == LIST_CSDESTY && id == LFODEST_NONE) str_set(desc, "MICROTONAL");
-        if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
-        if (li >= 0) {
-            plock_fmt_val(id, plock_step->locks[li].val, vtxt);
-            vw = text_w(&FONT_XS, vtxt) + 6;
-            cv_text(228 - text_w(&FONT_XS, vtxt), ry + 4, &FONT_XS, vtxt, on ? C_BLACK : CR_GREEN);
-        }
-        if (!desc[0]) {
-            cv_text(12, ry + 2, &FONT_S, base, on ? C_BLACK : (li >= 0 ? CR_WHITE : CR_YELLOW_DIM));
+        if (lui) {
+            const char *rt = 0;
+            uint16_t fg_r = CR_YELLOW;
+            if (li >= 0) {
+                plock_fmt_val(id, plock_step->locks[li].val, vtxt);
+                rt = vtxt;
+                fg_r = CR_GREEN;
+            } else if (desc[0]) {
+                rt = desc;
+                fg_r = active ? CR_YELLOW : C_DIM;
+            }
+            lui_list_row(i, on, base, rt, (li >= 0 || active) ? CR_WHITE : C_DIM, fg_r);
         } else {
-            char pref[16];
-            int32_t pw, avail = 216 - vw;
-            const felucca_font_t *df;
-            str_set(pref, base);
-            str_append(pref, ": ");
-            pw = text_w(&FONT_S, pref);
-            df = (pw + text_w(&FONT_S, desc) > avail) ? &FONT_XS : &FONT_S;
-            cv_text(12, ry + 2, &FONT_S, pref, on ? C_BLACK : (li >= 0 ? CR_WHITE : (active ? CR_YELLOW_DIM : C_DIM)));
-            if (pw + text_w(df, desc) <= avail)
-                cv_text(12 + pw, ry + (df == &FONT_XS ? 3 : 2), df, desc,
-                        on ? C_BLACK : (active ? CR_WHITE : C_DIM));
+            int32_t ry = 36 + i * LIST_ROW_H;
+            int32_t vw = 0;
+            if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
+            if (li >= 0) {
+                plock_fmt_val(id, plock_step->locks[li].val, vtxt);
+                vw = text_w(&FONT_XS, vtxt) + 6;
+                cv_text(228 - text_w(&FONT_XS, vtxt), ry + 4, &FONT_XS, vtxt, on ? C_BLACK : CR_GREEN);
+            }
+            if (!desc[0]) {
+                cv_text(12, ry + 2, &FONT_S, base, on ? C_BLACK : (li >= 0 ? CR_WHITE : CR_YELLOW_DIM));
+            } else {
+                char pref[16];
+                int32_t pw, avail = 216 - vw;
+                const felucca_font_t *df;
+                str_set(pref, base);
+                str_append(pref, ": ");
+                pw = text_w(&FONT_S, pref);
+                df = (pw + text_w(&FONT_S, desc) > avail) ? &FONT_XS : &FONT_S;
+                cv_text(12, ry + 2, &FONT_S, pref, on ? C_BLACK : (li >= 0 ? CR_WHITE : (active ? CR_YELLOW_DIM : C_DIM)));
+                if (pw + text_w(df, desc) <= avail)
+                    cv_text(12 + pw, ry + (df == &FONT_XS ? 3 : 2), df, desc,
+                            on ? C_BLACK : (active ? CR_WHITE : C_DIM));
+            }
         }
     }
 }
@@ -4147,7 +4299,7 @@ static void draw_lfodest_list(uint8_t current)
 
 /* Whichever list was most recently touched (hot_list), fullscreen, for as long as touch_is_list stays set --
  * see touch_list. draw() calls this instead of the screen's own draw_xxx_screen while that's true. */
-static void draw_hot_list(void)
+static APP_MINSIZE void draw_hot_list(void)
 {
     switch (hot_list) {
     case LIST_SEQMODE: list_options_ord(SEQMODE_NAMES, SEQ_ORDER, N_SEQMODE, seq.mode, 0); break;
@@ -4172,24 +4324,25 @@ static void draw_hot_list(void)
     case LIST_LFOSHAPE: list_options_ord(LFOSHAPE_NAMES, LFO_MENU_ORDER, N_LFO_MENU, patch.lfo_shape, 0); break;
     case LIST_FX:
     case LIST_FX2: {
+        int lui = patch.large_ui != 0u;
         int slot = (hot_list == LIST_FX2);
         uint8_t cur = slot ? patch.fx2_algo : patch.fx_algo;
         uint8_t other = slot ? patch.fx_algo : patch.fx2_algo;
-        int32_t visible = N_FX < LIST_VISIBLE ? N_FX : LIST_VISIBLE;
         int32_t cur_pos = order_pos(FX_ORDER, N_FX, cur);
-        int32_t top = cur_pos - visible / 2, i;
-        if (top > N_FX - visible) top = N_FX - visible;
-        if (top < 0) top = 0;
+        int32_t visible, top = lui_win(cur_pos, N_FX, lui ? LUI_LIST_VIS : LIST_VISIBLE, &visible), i;
+        if (lui) lui_list_hdr(slot ? "FX2" : "FX1", cur_pos, N_FX);
         for (i = 0; i < visible; i++) {
             uint8_t id = FX_ORDER[top + i];
-            int32_t ry = 36 + i * LIST_ROW_H;
             int on = (id == cur);
             int locked = fx_is_exclusive(id) && other == id;
-            if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
-            cv_text(12, ry + 2, &FONT_S, FX_NAMES[id], on ? C_BLACK : (locked ? C_DIM : CR_YELLOW_DIM));
-            if (locked) {
-                const char *tag = slot ? "FX1" : "FX2";
-                cv_text(228 - text_w(&FONT_XS, tag), ry + 4, &FONT_XS, tag, C_DIM);
+            const char *tag = locked ? (slot ? "FX1" : "FX2") : 0;
+            if (lui) {
+                lui_list_row(i, on, FX_NAMES[id], tag, locked ? C_DIM : CR_WHITE, C_DIM);
+            } else {
+                int32_t ry = 36 + i * LIST_ROW_H;
+                if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
+                cv_text(12, ry + 2, &FONT_S, FX_NAMES[id], on ? C_BLACK : (locked ? C_DIM : CR_YELLOW_DIM));
+                if (tag) cv_text(228 - text_w(&FONT_XS, tag), ry + 4, &FONT_XS, tag, C_DIM);
             }
         }
         break;
@@ -4332,7 +4485,7 @@ static const uint16_t CS_PAL[4][4] = {
 };
 static APP_MINSIZE __attribute__((noinline)) void draw_coster(void);
 
-static void draw_seq_screen(void)
+static APP_MINSIZE void draw_seq_screen(void)
 {
     int32_t i;
     uint8_t cur, dest;
@@ -4342,7 +4495,7 @@ static void draw_seq_screen(void)
     if (seq.mode == SEQ_KEYS) {
         float hf = (float)seq.hold_mode / (float)(N_HOLDMODE - 1);
         const char *hn = HOLDMODE_NAMES[seq.hold_mode % N_HOLDMODE];
-        draw_seq_keys_viz();
+        if (!lui_cap) draw_seq_keys_viz();
         select_knob("HOLD", hf, hn);
         knob(3, "HOLD", hf, hn);
         return;
@@ -4365,7 +4518,7 @@ static void draw_seq_screen(void)
         int z = seq_coster_zone(vg), zi;
         select_knob("X TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dx) / (float)(N_LFODEST - 1), LFODEST_NAMES[dx]);
         algo_knob("Y TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dy) / (float)(N_LFODEST - 1), yn);
-        if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+        if (!lui_cap && !ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
             char hdr[36];
             const felucca_font_t *hf;
             int32_t tx = sel >= 0 ? 16 : 8;
@@ -4377,7 +4530,7 @@ static void draw_seq_screen(void)
             if (sel >= 0) cv_rect(8, 10, 5, 5, hc);
             cv_text(tx, hf == &FONT_T ? 10 : 8, hf, hdr, hc);
         }
-        draw_coster();
+        if (!lui_cap) draw_coster();
         if (hz < 9.95f) {
             int32_t d = (int32_t)(hz * 10.0f + 0.5f);
             char f[4];
@@ -4385,7 +4538,7 @@ static void draw_seq_screen(void)
         } else {
             itoa_dec((int32_t)(hz + 0.5f), rt); str_append(rt, "Hz");
         }
-        if (sel >= 0) {
+        if (sel >= 0 && !lui_cap) {
             static const char *const KL[4] = {"RATE", "GROW", "SLEW", "DEPTH"};
             uint16_t hc = CS_PAL[sel][0];
             float kv[4] = { vr, vg, vs, vd };
@@ -4409,12 +4562,14 @@ static void draw_seq_screen(void)
             else knob_pct(3, "DEPTH", vd);
         }
         mod_dot_1(0, LFODEST_SEQ_RATE, vr);
-        for (zi = 0; zi < 3; zi++) {
-            int32_t x0, y0, x1, y1;
-            float deg = DIAL_START_DEG + DIAL_SWEEP_DEG * ZT[zi];
-            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R - 3, deg, &x0, &y0);
-            dial_point(knob_col_cx(1), KNOB_CY, KNOB_R + 2, deg, &x1, &y1);
-            cv_line(x0, y0, x1, y1, CR_WHITE);
+        if (!lui_cap) {
+            for (zi = 0; zi < 3; zi++) {
+                int32_t x0, y0, x1, y1;
+                float deg = DIAL_START_DEG + DIAL_SWEEP_DEG * ZT[zi];
+                dial_point(knob_col_cx(1), KNOB_CY, KNOB_R - 3, deg, &x0, &y0);
+                dial_point(knob_col_cx(1), KNOB_CY, KNOB_R + 2, deg, &x1, &y1);
+                cv_line(x0, y0, x1, y1, CR_WHITE);
+            }
         }
         return;
     }
@@ -4436,8 +4591,10 @@ static void draw_seq_screen(void)
             itoa_dec(np, pt); str_append(pt, "P");
         }
 
-        if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_RED);
-        draw_seq_tape_viz(&seq);
+        if (!lui_cap) {
+            if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_RED);
+            draw_seq_tape_viz(&seq);
+        }
         select_num("LENGTH", lf, (int32_t)TAPE_MIN_LEN, (int32_t)TAPE_MAX_LEN, "/16");
         knob(0, "LENGTH", lf, lt);
         knob(1, "ERASE N", seq.running ? (en ? 1.0f : 0.0f) : (nn > 0 ? 0.5f : 0.0f), nt);
@@ -4470,28 +4627,37 @@ static void draw_seq_screen(void)
         int li = step_lock_find(cur_st, dest);
         int32_t cx = knob_col_cx(3);
         if (dest == LFODEST_NONE) {
-            int32_t lx = cx - text_w(&FONT_XS, "LOCK") / 2;
-            int32_t vx = cx - text_w(&FONT_XS, "---") / 2;
-            dial_ex_col(cx, KNOB_CY, KNOB_R, 0.0f, 0, C_LINE, C_DIM);
-            cv_text(lx, KNOB_CY + KNOB_R + 6, &FONT_XS, "LOCK", C_GRAY);
-            cv_text(vx, KNOB_CY + KNOB_R + 18, &FONT_XS, "---", C_DIM);
+            if (lui_cap) {
+                knob(3, "LOCK", 0.0f, "---");
+            } else {
+                int32_t lx = cx - text_w(&FONT_XS, "LOCK") / 2;
+                int32_t vx = cx - text_w(&FONT_XS, "---") / 2;
+                dial_ex_col(cx, KNOB_CY, KNOB_R, 0.0f, 0, C_LINE, C_DIM);
+                cv_text(lx, KNOB_CY + KNOB_R + 6, &FONT_XS, "LOCK", C_GRAY);
+                cv_text(vx, KNOB_CY + KNOB_R + 18, &FONT_XS, "---", C_DIM);
+            }
         } else if (li >= 0) {
             char vt[16];
             plock_fmt_val(dest, cur_st->locks[li].val, vt);
             knob(3, "LOCK", plock_u(cur_st->locks[li].val), vt);
         } else {
             float bv = plock_u(plock_base_val(dest));
-            int32_t lx = cx - text_w(&FONT_XS, "LOCK") / 2;
-            int32_t vx = cx - text_w(&FONT_XS, "OFF") / 2;
-            dial_ex_col(cx, KNOB_CY, KNOB_R, bv, 0, CR_YELLOW_DIM, C_GRAY);
-            cv_text(lx, KNOB_CY + KNOB_R + 6, &FONT_XS, "LOCK", C_GRAY);
-            cv_text(vx, KNOB_CY + KNOB_R + 18, &FONT_XS, "OFF", C_DIM);
+            if (lui_cap) {
+                knob(3, "LOCK", bv, "OFF");
+            } else {
+                int32_t lx = cx - text_w(&FONT_XS, "LOCK") / 2;
+                int32_t vx = cx - text_w(&FONT_XS, "OFF") / 2;
+                dial_ex_col(cx, KNOB_CY, KNOB_R, bv, 0, CR_YELLOW_DIM, C_GRAY);
+                cv_text(lx, KNOB_CY + KNOB_R + 6, &FONT_XS, "LOCK", C_GRAY);
+                cv_text(vx, KNOB_CY + KNOB_R + 18, &FONT_XS, "OFF", C_DIM);
+            }
         }
         if (seq.running && !seq.edit_pinned && dest != LFODEST_NONE) {
             int av = seq_active_lock_val(&seq, dest);
             if (av >= 0) mod_dot(3, plock_u((uint8_t)av));
         }
     }
+    if (lui_cap) return;
     if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_GREEN); /* top left (SELECT's dial is hidden) */
     if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
         char hdr[40], val_s[16], n_s[8];
@@ -5742,7 +5908,7 @@ static APP_MINSIZE void draw_arp_screen(void)
         }
         select_knob("PATTERN", (float)pat / (float)(N_ARPPAT - 1), ARP_PAT_NAMES[pat % N_ARPPAT]);
         draw_subtitle(ARP_PAT_NAMES[eff_pat], pat_mod ? CR_GREEN : CR_WHITE);
-        draw_arp_score();
+        if (!lui_cap) draw_arp_score();
         knob(0, "SUBDIV", (float)subdiv / (float)(N_ARPSUBDIV - 1), ARPSUBDIV_NAMES[subdiv]);
         mod_dot_s(0, LFODEST_ARPK1, (float)subdiv / (float)(N_ARPSUBDIV - 1), 2.0f / (float)(N_ARPSUBDIV - 1));
         knob_num(1, "OCTAVES", (float)(octs - 1) / 3.0f, 1, 4, "");
@@ -5758,7 +5924,7 @@ static APP_MINSIZE void draw_arp_screen(void)
         float tleg  = tape_ui_u(LFODEST_ARPK3, arp.tm_legato);
         uint8_t trng = tape_ui_has(LFODEST_ARPK4) ? (uint8_t)(1 + plock_u_to_idx(plock_from01(tape_ui_u(LFODEST_ARPK4, 0.0f)), 4)) : arp.tm_range;
         select_num("LENGTH", (float)(tlen - 1) / (float)(TM_MAX_LEN - 1), 1, TM_MAX_LEN, "");
-        draw_turing_grid();
+        if (!lui_cap) draw_turing_grid();
         {
             static const char *const RANGE_TXT[4] = {"1 OCT", "2 OCT", "3 OCT", "4 OCT"};
             knob_tm_prob(0, tprob);
@@ -5781,7 +5947,7 @@ static APP_MINSIZE void draw_arp_screen(void)
         float rbnd = tape_ui_u(LFODEST_ARPK4, arp.rt_bend);
         float hz = 0.25f * fm_exp2f(fm_clampf(rspd, 0.0f, 1.0f) * 6.9f);
         int32_t bend_c = (int32_t)(fm_clampf(rbnd, 0.0f, 1.0f) * 200.0f + 0.5f);
-        draw_raintree(); /* first: the knobs and labels sit over the tree */
+        if (!lui_cap) draw_raintree(); /* first: the knobs and labels sit over the tree */
         algo_knob("TREE", (float)order_pos(RT_ORDER, N_RT_TOPOLOGY, arp.rt_topology) / (float)(N_RT_TOPOLOGY - 1), RT_TOPOLOGY_NAMES[arp.rt_topology]);
         if (hz < 0.995f) {
             int32_t c = (int32_t)(hz * 100.0f + 0.5f);
@@ -5818,7 +5984,7 @@ static APP_MINSIZE void draw_arp_screen(void)
         if (arp.mb.note_len) itoa_dec(arp.mb.note_len, nt);
         else str_set(nt, "SYNC");
         algo_knob("NOTES", (float)arp.mb.note_len / (float)MARBLES_MAX_LEN, nt);
-        draw_marbles();
+        if (!lui_cap) draw_marbles();
         itoa_dec((int32_t)(g * 100.0f + 0.5f), gt); str_append(gt, "%"); str_append(gt, tier);
         knob(0, "GATES", g, gt);
         mod_dot_1(0, LFODEST_ARPK1, g);
@@ -5838,7 +6004,7 @@ static APP_MINSIZE void draw_arp_screen(void)
         draw_mod_dest_hdr(arp.dr_dest);
         itoa_dec(dlen, lt);
         algo_knob("LENGTH", (float)(dlen - 1) / (float)(MARBLES_MAX_LEN - 1), lt);
-        draw_drone();
+        if (!lui_cap) draw_drone();
         {
             float dk = mod_rate_k01(drt, arp.dr_div);
             knob_mod_hybrid_rate(0, dk);
@@ -6575,7 +6741,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
     else knob_pct(col, lbl, v);
 }
 
-static void draw_sel_screen(void)
+static APP_MINSIZE void draw_sel_screen(void)
 {
     const patch_t *dp = ui_patch();
     int32_t i;
@@ -6596,7 +6762,7 @@ static void draw_sel_screen(void)
             float frac = n_ord > 1 ? (float)order_pos(ord, n_ord, dp->sampler_inst) / (float)(n_ord - 1) : 0.0f;
             select_knob("SAMPLE", frac, inst ? inst->name : "NONE");
             algo_knob("SAMPLE", frac, inst ? inst->name : "NONE");
-            draw_sel_sampler();
+            if (!lui_cap) draw_sel_sampler();
             if (eff_inst != patch.sampler_inst && inst)
                 draw_subtitle(inst->name, CR_GREEN);
         }
@@ -6608,45 +6774,47 @@ static void draw_sel_screen(void)
         eff_rm = rm;
         select_knob("MODEL", frac, mname);
         algo_knob("MODEL", frac, mname);
-        if (dp->sel_viz == 0u) {
-            static uint32_t rings_last_atk, rings_last_ms;
-            static float rings_hit;
-            uint32_t now_r = plat_ms();
-            float dt_r = rings_last_ms ? (float)(now_r - rings_last_ms) * 0.001f : (1.0f / 30.0f);
-            float k[4], env = 0.0f;
-            int live = voice_any_active(voices) || fx.slot[0].env_in > 0.003f;
-            rings_last_ms = now_r;
-            if (dt_r > 0.25f) dt_r = 0.25f;
-            if (voice_attacks != rings_last_atk) {
-                rings_last_atk = voice_attacks;
-                rings_hit = 1.0f;
-            }
-            sel_osc_k_now(k);
-            for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
-            sel_preview_dirty = 0;
-            sel_prev_at = now_r;
-            for (i = 0; i < POLY; i++) {
-                if (voices[i].note != NOTE_NONE) {
-                    float e = (dp->env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
-                    if (e > env) env = e;
+        if (!lui_cap) {
+            if (dp->sel_viz == 0u) {
+                static uint32_t rings_last_atk, rings_last_ms;
+                static float rings_hit;
+                uint32_t now_r = plat_ms();
+                float dt_r = rings_last_ms ? (float)(now_r - rings_last_ms) * 0.001f : (1.0f / 30.0f);
+                float k[4], env = 0.0f;
+                int live = voice_any_active(voices) || fx.slot[0].env_in > 0.003f;
+                rings_last_ms = now_r;
+                if (dt_r > 0.25f) dt_r = 0.25f;
+                if (voice_attacks != rings_last_atk) {
+                    rings_last_atk = voice_attacks;
+                    rings_hit = 1.0f;
                 }
+                sel_osc_k_now(k);
+                for (i = 0; i < 4; i++) sel_prev_k[i] = k[i];
+                sel_preview_dirty = 0;
+                sel_prev_at = now_r;
+                for (i = 0; i < POLY; i++) {
+                    if (voices[i].note != NOTE_NONE) {
+                        float e = (dp->env_mode == ENVMODE_GATE) ? voices[i].gate_vca : voices[i].env.value;
+                        if (e > env) env = e;
+                    }
+                }
+                if (fx.slot[0].env_in > 0.002f) {
+                    float fe = fm_sqrtf(fm_clampf(fx.slot[0].env_in * 6.5f, 0.0f, 1.0f));
+                    if (fe > env) env = fe;
+                }
+                if (rings_hit > env) env = rings_hit;
+                if (rings_hit > 0.02f) live = 1;
+                draw_rings_viz(rm, k[0], k[1], k[2], k[3], env, live, pv_anim_t, 2);
+                {
+                    float ring_open = (rm == RINGS_MODEL_SYMPATHETIC || rm == RINGS_MODEL_STRING) ? (1.0f - k[2]) : k[2];
+                    rings_hit *= fm_exp2f(-(11.9f - 9.6f * ring_open) * dt_r); /* decay rate follows DAMP (K3) in real time */
+                }
+                if (rings_hit < 0.01f) rings_hit = 0.0f;
+                pv_anim_t += dt_r * 1.65f;
+                if (pv_anim_t > 3600.0f) pv_anim_t -= 3600.0f;
+            } else {
+                draw_sel_waveform();
             }
-            if (fx.slot[0].env_in > 0.002f) {
-                float fe = fm_sqrtf(fm_clampf(fx.slot[0].env_in * 6.5f, 0.0f, 1.0f));
-                if (fe > env) env = fe;
-            }
-            if (rings_hit > env) env = rings_hit;
-            if (rings_hit > 0.02f) live = 1;
-            draw_rings_viz(rm, k[0], k[1], k[2], k[3], env, live, pv_anim_t, 2);
-            {
-                float ring_open = (rm == RINGS_MODEL_SYMPATHETIC || rm == RINGS_MODEL_STRING) ? (1.0f - k[2]) : k[2];
-                rings_hit *= fm_exp2f(-(11.9f - 9.6f * ring_open) * dt_r); /* decay rate follows DAMP (K3) in real time */
-            }
-            if (rings_hit < 0.01f) rings_hit = 0.0f;
-            pv_anim_t += dt_r * 1.65f;
-            if (pv_anim_t > 3600.0f) pv_anim_t -= 3600.0f;
-        } else {
-            draw_sel_waveform();
         }
         draw_subtitle(mname, rm != patch.rings_model ? CR_GREEN : CR_WHITE);
     } else if (dp->osc_algo == OSC_RIFTIA) {
@@ -6658,8 +6826,10 @@ static void draw_sel_screen(void)
         sel_pfx_int(tt, 0, (int32_t)dp->riftia_twist, "%");
         select_knob("CARVE", dp->osc_aux_mix, tb);
         algo_knob("TWIST", base_t, tt);
-        if (dp->sel_viz == 0u) draw_riftia_viz(eb, et);
-        else draw_sel_waveform();
+        if (!lui_cap) {
+            if (dp->sel_viz == 0u) draw_riftia_viz(eb, et);
+            else draw_sel_waveform();
+        }
     } else if (osc_is_rains(dp->osc_algo)) {
         char ta[8];
         float ea = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
@@ -6668,8 +6838,10 @@ static void draw_sel_screen(void)
         sel_pfx_int(ta, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
         select_knob("ENV", dp->osc_aux_mix, ta);
         algo_knob("BODY", base_b, rains_body_label(eb));
-        if (dp->sel_viz == 0u) draw_rains_viz(ea, eb);
-        else draw_sel_waveform();
+        if (!lui_cap) {
+            if (dp->sel_viz == 0u) draw_rains_viz(ea, eb);
+            else draw_sel_waveform();
+        }
     } else if (dp->osc_algo == OSC_DRYAD || dp->osc_algo == OSC_TRYAD) {
         int is_try = (dp->osc_algo == OSC_TRYAD);
         char tc[8];
@@ -6681,30 +6853,37 @@ static void draw_sel_screen(void)
         sel_pfx_int(tc, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
         select_knob("CYCLE", dp->osc_aux_mix, tc);
         algo_knob("MORPH", base_m, mlbl);
-        if (dp->sel_viz == 0u) {
-            (void)pv_begin_frame(k, 1, 0);
-            if (is_try)
-                draw_tryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
-            else
-                draw_dryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
-        } else {
-            draw_sel_waveform();
+        if (!lui_cap) {
+            if (dp->sel_viz == 0u) {
+                (void)pv_begin_frame(k, 1, 0);
+                if (is_try)
+                    draw_tryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
+                else
+                    draw_dryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
+            } else {
+                draw_sel_waveform();
+            }
         }
         draw_subtitle(mlbl, em != ((float)(is_try ? patch.tryad_morph : patch.dryad_morph) * 0.01f) ? CR_GREEN : CR_WHITE);
-    } else if (dp->sel_viz == 0u && osc_is_plaits(dp->osc_algo)) {
-        draw_plaity_viz(eff_plaits);
-    } else {
-        draw_sel_waveform();
+    } else if (!lui_cap) {
+        if (dp->sel_viz == 0u && osc_is_plaits(dp->osc_algo))
+            draw_plaity_viz(eff_plaits);
+        else
+            draw_sel_waveform();
     }
     if (algo_shifted && !(msg_until && plat_ms() < msg_until)) {
         const char *nm = OSC_NAMES[eff_plaits];
-        const felucca_font_t *f = text_w(&FONT_B, nm) > 224 ? &FONT_S : &FONT_B;
-        cv_text(232 - text_w(f, nm), 6, f, nm, CR_GREEN);
+        if (lui_cap) {
+            title(nm);
+        } else {
+            const felucca_font_t *f = text_w(&FONT_B, nm) > 224 ? &FONT_S : &FONT_B;
+            cv_text(232 - text_w(f, nm), 6, f, nm, CR_GREEN);
+        }
     } else {
         title(OSC_NAMES[dp->osc_algo]);
     }
     /* SIX-OP 1/2/3: display the real 10-char DX7 patch name under the title & active constellation at top-left */
-    if (eff_plaits >= OSC_PLAITS_SIX_OP_1 && eff_plaits <= OSC_PLAITS_SIX_OP_3 && osc_is_plaits(dp->osc_algo)) {
+    if (!lui_cap && eff_plaits >= OSC_PLAITS_SIX_OP_1 && eff_plaits <= OSC_PLAITS_SIX_OP_3 && osc_is_plaits(dp->osc_algo)) {
         char dx[12];
         int bank = eff_plaits - OSC_PLAITS_SIX_OP_1;
         float eff_h = fm_clampf(dp->osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
@@ -6713,7 +6892,7 @@ static void draw_sel_screen(void)
         draw_subtitle(dx, CR_WHITE);
         if (dp->sel_viz == 0u && !ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms))
             cv_text(8, 6, &FONT_XS, pv_sixop_const_name(bank, eff_h), C_DIM);
-    } else if (eff_plaits == OSC_PLAITS_SPEECH && osc_is_plaits(dp->osc_algo)) {
+    } else if (!lui_cap && eff_plaits == OSC_PLAITS_SPEECH && osc_is_plaits(dp->osc_algo)) {
         char sw[16];
         float eff_m = fm_clampf(dp->osc_k[1] + mod_now(LFODEST_OSCK2), 0.0f, 1.0f);
         float eff_h = fm_clampf(dp->osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
@@ -6912,7 +7091,7 @@ static void draw_gate_shape(void)
     }
 }
 
-static void draw_env_screen(void)
+static APP_MINSIZE void draw_env_screen(void)
 {
     const patch_t *dp = ui_patch();
     char t[16];
@@ -6922,7 +7101,7 @@ static void draw_env_screen(void)
         str_set(t, "OFF");
     } else {
         fmt_time(t, voice_porta_time_s(dp->portamento));
-        if (!(msg_until && plat_ms() < msg_until)) {
+        if (!lui_cap && !(msg_until && plat_ms() < msg_until)) {
             char hdr[20];
             int32_t tw = text_w(&FONT_B, mode_name);
             str_set(hdr, "PORTA ");
@@ -6936,7 +7115,7 @@ static void draw_env_screen(void)
         float rn = fm_clampf((fm_log2f(dp->gate_rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
         float fn = fm_clampf((fm_log2f(dp->gate_fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
         select_bipolar_pct("AMT", dp->filter_env_amt);
-        draw_gate_shape();
+        if (!lui_cap) draw_gate_shape();
         fmt_time(t, dp->gate_rise);
         knob(0, "RISE", rn, t);
         mod_dot_s(0, LFODEST_ENV_ATK, rn, 0.5f);
@@ -6953,7 +7132,7 @@ static void draw_env_screen(void)
     gate_vis_active = 0;
     env_shape_text(dp->env_shape, t);
     select_knob("SHAPE", dp->env_shape, t);
-    draw_env_shape();
+    if (!lui_cap) draw_env_shape();
     fmt_time(t, dp->env_a);
     knob(0, "ATK", dp->env_a / 4.0f, t);
     mod_dot_s(0, LFODEST_ENV_ATK, dp->env_a / 4.0f, 0.5f);
@@ -7282,14 +7461,14 @@ static void draw_edit_spectrum(int live)
 }
 
 static void fmt_hz_short(char *t, float hz);
-static void draw_edit_screen(void)
+static APP_MINSIZE void draw_edit_screen(void)
 {
     const patch_t *dp = ui_patch();
     char t[16];
     float cutoff01 = (fm_log2f(dp->filter_cutoff_hz) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f));
     title(FILTER_NAMES[dp->filter_type]);
     select_bipolar_pct("AMT", dp->filter_env_amt);
-    {
+    if (!lui_cap) {
         int live;
         float cut = edit_live_cutoff_hz(&live);
         draw_edit_spectrum(live);
@@ -7476,7 +7655,7 @@ static void draw_lfo_waveform(void)
     cv_pset(cursor_x - 1, cursor_y - 1, CR_WHITE);
 }
 
-static void draw_lfo_screen(void)
+static APP_MINSIZE void draw_lfo_screen(void)
 {
     const patch_t *dp = ui_patch();
     char t[16];
@@ -7486,7 +7665,7 @@ static void draw_lfo_screen(void)
     if (sh == LFO_STEPS) {
         int8_t v = dp->lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX];
         float step01_v = dp->lfo_st_length > 1 ? (float)lfo_st_cursor / (float)(dp->lfo_st_length - 1) : 0.0f;
-        draw_lfo_steps();
+        if (!lui_cap) draw_lfo_steps();
         knob(0, "RATE", (float)dp->lfo_div / (float)(N_LFODIV - 1), LFODIV_NAMES[dp->lfo_div % N_LFODIV]);
         mod_dot_s(0, LFODEST_LFOK1, (float)dp->lfo_div / (float)(N_LFODIV - 1), 3.0f / (float)(N_LFODIV - 1));
         t[0] = v > 0 ? '+' : (v < 0 ? '-' : ' ');
@@ -7499,7 +7678,7 @@ static void draw_lfo_screen(void)
         algo_knob("LENGTH", (float)(dp->lfo_st_length - 1) / 15.0f, t);
     } else if (sh == LFO_MARBLES) {
         float wk = mod_rate_k01(dp->lfo_mb_rate, dp->lfo_div);
-        draw_lfo_steps();
+        if (!lui_cap) draw_lfo_steps();
         knob_mod_hybrid_rate(0, wk);
         mod_dot_s(0, LFODEST_LFOK1, wk, 0.5f);
         knob_deja_vu(1, dp->lfo_mb_dejavu);
@@ -7511,7 +7690,7 @@ static void draw_lfo_screen(void)
     } else {
         uint8_t lm = dp->lfo_trig % N_LFOMODE;
         float lm01 = (float)lm / (float)(N_LFOMODE - 1);
-        draw_lfo_waveform();
+        if (!lui_cap) draw_lfo_waveform();
         if (sh == LFO_ASR) {
             const char *mode = LFOMODE_NAMES[lm];
             draw_subtitle(mode, CR_YELLOW_DIM);
@@ -9571,31 +9750,33 @@ static APP_MINSIZE void draw_fx_screen(int slot)
     int32_t i;
 
     if (algo == FX_NONE) {
-        const char *bp = "BYPASS";
-        int32_t cy = (CONTENT_Y0 + CONTENT_Y1) / 2;
-        int32_t tw = text_w(&FONT_S, bp);
         title(FX_NAMES[algo]);
-        cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
-        cv_line(24, cy, 114 - tw / 2, cy, C_LINE);
-        cv_line(126 + tw / 2, cy, 216, cy, C_LINE);
-        cv_text(120 - tw / 2, cy - 8, &FONT_S, bp, C_DIM);
+        if (!lui_cap) {
+            const char *bp = "BYPASS";
+            int32_t cy = (CONTENT_Y0 + CONTENT_Y1) / 2;
+            int32_t tw = text_w(&FONT_S, bp);
+            cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
+            cv_line(24, cy, 114 - tw / 2, cy, C_LINE);
+            cv_line(126 + tw / 2, cy, 216, cy, C_LINE);
+            cv_text(120 - tw / 2, cy - 8, &FONT_S, bp, C_DIM);
+        }
         return;
     }
     switch (algo) {
-    case FX_GRAIN_CLOUD:     draw_fx_cloud(slot);           draw_cloud_knobs(slot);           break;
-    case FX_CLOUDY_STRETCH:  draw_fx_cloudy_stretch(slot);  draw_cloudy_stretch_knobs(slot);  break;
-    case FX_CLOUDY_LOOP:     draw_fx_cloudy_loop(slot);     draw_cloudy_loop_knobs(slot);     break;
-    case FX_CLOUDY_SPECTRAL: draw_fx_cloudy_spectral(slot); draw_cloudy_spectral_knobs(slot); break;
-    case FX_GRAIN_BEADS:     draw_fx_beads(slot);           draw_beads_knobs(slot);           break;
-    case FX_PINGPONG:        draw_fx_pingpong(slot);        draw_pingpong_knobs(slot);        break;
-    case FX_TAPE_DELAY:      draw_fx_tape_delay(slot);      draw_tape_delay_knobs(slot);      break;
-    case FX_RING_MOD:        draw_fx_ring_mod(slot);        draw_ring_mod_knobs(slot);        break;
-    case FX_RINGS:           draw_fx_rings(slot);           draw_rings_knobs(slot);           break;
-    case FX_SAP:             draw_fx_sap(slot);             draw_sap_knobs(slot);             break;
+    case FX_GRAIN_CLOUD:     if (!lui_cap) draw_fx_cloud(slot);           draw_cloud_knobs(slot);           break;
+    case FX_CLOUDY_STRETCH:  if (!lui_cap) draw_fx_cloudy_stretch(slot);  draw_cloudy_stretch_knobs(slot);  break;
+    case FX_CLOUDY_LOOP:     if (!lui_cap) draw_fx_cloudy_loop(slot);     draw_cloudy_loop_knobs(slot);     break;
+    case FX_CLOUDY_SPECTRAL: if (!lui_cap) draw_fx_cloudy_spectral(slot); draw_cloudy_spectral_knobs(slot); break;
+    case FX_GRAIN_BEADS:     if (!lui_cap) draw_fx_beads(slot);           draw_beads_knobs(slot);           break;
+    case FX_PINGPONG:        if (!lui_cap) draw_fx_pingpong(slot);        draw_pingpong_knobs(slot);        break;
+    case FX_TAPE_DELAY:      if (!lui_cap) draw_fx_tape_delay(slot);      draw_tape_delay_knobs(slot);      break;
+    case FX_RING_MOD:        if (!lui_cap) draw_fx_ring_mod(slot);        draw_ring_mod_knobs(slot);        break;
+    case FX_RINGS:           if (!lui_cap) draw_fx_rings(slot);           draw_rings_knobs(slot);           break;
+    case FX_SAP:             if (!lui_cap) draw_fx_sap(slot);             draw_sap_knobs(slot);             break;
     case FX_DRYAD:
-    case FX_TRYAD:           draw_fx_dryad_scope(slot);     draw_dryad_fx_knobs(slot);        break;
-    case FX_REVERB:          draw_fx_reverb(slot);          draw_reverb_knobs(slot);          break;
-    default:                 draw_fx_distort(slot);         if (algo == FX_DISTORT) draw_dist_knobs(slot); break;
+    case FX_TRYAD:           if (!lui_cap) draw_fx_dryad_scope(slot);     draw_dryad_fx_knobs(slot);        break;
+    case FX_REVERB:          if (!lui_cap) draw_fx_reverb(slot);          draw_reverb_knobs(slot);          break;
+    default:                 if (!lui_cap) draw_fx_distort(slot);         if (algo == FX_DISTORT) draw_dist_knobs(slot); break;
     }
     title(FX_NAMES[algo]);
     select_pct("MIX", fx_slot_mix(slot));
@@ -9642,7 +9823,7 @@ static APP_MINSIZE void draw_fx_screen(int slot)
         algo_knob("PITCH", fx_pitch_norm01(pitch), pt);
         if (pitch != 0) draw_subtitle(pt, CR_WHITE);
     }
-    if (!popup_up) {
+    if (!lui_cap && !popup_up) {
         if (fx_has_freeze(algo) && frozen) {
             int is_cyc = (algo == FX_DRYAD || algo == FX_TRYAD);
             const char *lbl = is_cyc ? "CYCLE" : "FREEZE";
@@ -9661,7 +9842,7 @@ static APP_MINSIZE void draw_fx_screen(int slot)
 
 /* GLO: every setting in a list with its value at the right, always on screen; the cursor's row outlined, its
  * value on K4's dial (SELECT edits it too); ABOUT and PERF, under the cursor, take the full screen. */
-#define GLO_ROW_H 15
+#define GLO_ROW_H 14
 static float glo_value(int item, char *t)
 {
     t[0] = 0;
@@ -9676,6 +9857,8 @@ static float glo_value(int item, char *t)
         return (float)(patch.clock_source % N_CLOCKSRC) / (float)(N_CLOCKSRC - 1);
     case GLO_FXROUTE: str_append(t, FXROUTE_NAMES[patch.fx_route % N_FXROUTE]);
         return (float)(patch.fx_route % N_FXROUTE) / (float)(N_FXROUTE - 1);
+    case GLO_LARGE_UI: str_append(t, patch.large_ui ? "ON" : "OFF");
+        return patch.large_ui ? 1.0f : 0.0f;
     case GLO_LEGATO: str_append(t, patch.env_legato ? "ON" : "OFF");
         return patch.env_legato ? 1.0f : 0.0f;
     case GLO_MIDICH: t[0] = 'C'; t[1] = 'H'; t[2] = ' '; itoa_dec(patch.midi_channel + 1, t + 3);
@@ -9764,7 +9947,7 @@ static void draw_glo_perf(void)
     t[8] = 0;
     perf_cell(140, 204, "BUILD", t, CR_WHITE);
 }
-static void draw_glo_screen(void)
+static APP_MINSIZE void draw_glo_screen(void)
 {
     char t[24];
     int i;
@@ -9778,8 +9961,18 @@ static void draw_glo_screen(void)
         draw_glo_perf();
         return;
     }
+    if (patch.large_ui) {
+        int32_t vis, top = lui_win((int32_t)glo_item, N_GLOITEM, LUI_LIST_VIS, &vis);
+        lui_list_hdr("GLOBAL", (int32_t)glo_item, N_GLOITEM);
+        for (i = 0; i < vis; i++) {
+            int idx = (int)(top + i);
+            glo_value(idx, t);
+            lui_list_row(i, idx == glo_item, GLO_NAMES[idx], t, CR_WHITE, CR_YELLOW);
+        }
+        return;
+    }
     for (i = 0; i < N_GLOITEM; i++) {
-        int32_t y = 4 + i * GLO_ROW_H;
+        int32_t y = 3 + i * GLO_ROW_H;
         int on = i == glo_item;
         glo_value(i, t);
         if (on) outline(4, y - 1, 232, GLO_ROW_H, CR_YELLOW);
@@ -9791,7 +9984,7 @@ static void draw_glo_screen(void)
     v = glo_value(glo_item, t);
     knob(3, GLO_NAMES[glo_item], v, t);
     if (glo_item == GLO_CLOCK) { /* the jack, live, whatever the source: what came in, and the tempo it makes */
-        int32_t y = 4 + N_GLOITEM * GLO_ROW_H + 8;
+        int32_t y = 3 + N_GLOITEM * GLO_ROW_H + 6;
         cv_text(66, y, &FONT_XS, "TRS", C_GRAY);
         itoa_dec((int32_t)sync_seen, t);
         cv_text(66, y + 12, &FONT_XS, t, CR_WHITE);
@@ -9829,7 +10022,7 @@ static void draw_home_screen(void)
 
 /* PRESETS: 00 INIT PATCH + 64 user slots, direct knob control (K1 SLOT, K2 LOAD/REV, K3 RENAME, K4 CLEAR,
  * SAVE to Store/Confirm/Commit Rename). */
-static void draw_preset_screen(void)
+static APP_MINSIZE void draw_preset_screen(void)
 {
     char nbuf[4], hdr_r[12];
     preset_hdr_t cur_h;
@@ -9841,7 +10034,7 @@ static void draw_preset_screen(void)
         str_set(hdr_r, nbuf);
         str_append(hdr_r, "/64");
     }
-    title(hdr_r);
+    if (!patch.large_ui || preset_renaming) title(hdr_r);
     if (preset_renaming) {
         int32_t i;
         char cstr[4], pstr[6];
@@ -9885,54 +10078,62 @@ static void draw_preset_screen(void)
         knob(3, "END", 0.0f, "TRIM");
         return;
     }
-    cv_text(8, 6, &FONT_B, "PRESETS", CR_WHITE);
     {
-        const int32_t VIS = 7, ROW_H = 18, Y0 = 28;
+        int lui = patch.large_ui != 0u;
         int32_t total = (int32_t)PRESET_COUNT + 1;
-        int32_t top = (int32_t)preset_cursor - VIS / 2, i;
-        if (top > total - VIS) top = total - VIS;
-        if (top < 0) top = 0;
-        for (i = 0; i < VIS; i++) {
+        int32_t vis, top = lui_win((int32_t)preset_cursor, total, lui ? LUI_LIST_VIS : 7, &vis), i;
+        if (lui) lui_list_hdr("PRESETS", (int32_t)preset_cursor, total);
+        else cv_text(8, 6, &FONT_B, "PRESETS", CR_WHITE);
+        for (i = 0; i < vis; i++) {
             int32_t row = top + i;
-            int32_t ry = Y0 + i * ROW_H;
             int on = (row == (int32_t)preset_cursor);
-            char line[24];
+            char line[24], tag[4];
             uint16_t fg;
+            tag[0] = 0;
             preset_fmt_num(nbuf, (uint8_t)row);
             str_set(line, nbuf);
             str_append(line, " ");
             if (row == 0) {
-                str_append(line, "INIT PATCH");
-                fg = on ? C_BLACK : CR_GREEN;
+                str_append(line, lui ? "INIT" : "INIT PATCH");
+                fg = CR_GREEN;
             } else {
                 preset_hdr_t h;
                 if (preset_slot_read_hdr((uint8_t)(row - 1), &h)) {
                     str_append(line, h.name);
-                    fg = on ? C_BLACK : ((row == (int32_t)active_preset_slot) ? CR_YELLOW : CR_WHITE);
+                    fg = (row == (int32_t)active_preset_slot) ? CR_YELLOW : CR_WHITE;
                 } else {
                     str_append(line, "---");
-                    fg = on ? C_BLACK : C_DIM;
+                    fg = C_DIM;
                 }
             }
-            if (on) cv_rect(6, ry, 228, ROW_H - 2, CR_YELLOW);
-            cv_text(10, ry + 2, &FONT_S, line, fg);
-            if (row == (int32_t)patch.default_preset_slot)
-                cv_text(211, ry + 2, &FONT_S, "D", on ? C_BLACK : CR_YELLOW_DIM);
-            if (row > 0 && row == (int32_t)active_preset_slot)
-                cv_text(222, ry + 2, &FONT_S, "*", on ? C_BLACK : CR_GREEN);
+            if (lui) {
+                if (row == (int32_t)patch.default_preset_slot) str_append(tag, "D");
+                if (row > 0 && row == (int32_t)active_preset_slot) str_append(tag, "*");
+                lui_list_row(i, on, line, tag, fg, CR_GREEN);
+            } else {
+                int32_t ry = 28 + i * 18;
+                if (on) cv_rect(6, ry, 228, 16, CR_YELLOW);
+                cv_text(10, ry + 2, &FONT_S, line, on ? C_BLACK : fg);
+                if (row == (int32_t)patch.default_preset_slot)
+                    cv_text(211, ry + 2, &FONT_S, "D", on ? C_BLACK : CR_YELLOW_DIM);
+                if (row > 0 && row == (int32_t)active_preset_slot)
+                    cv_text(222, ry + 2, &FONT_S, "*", on ? C_BLACK : CR_GREEN);
+            }
         }
     }
     if (preset_confirm != 0u) {
         char pmsg[28];
         uint16_t bc = (preset_confirm == 2u) ? CR_RED : CR_YELLOW;
+        int32_t by = patch.large_ui ? 194 : 132, bh = patch.large_ui ? 40 : 22;
         preset_fmt_num(nbuf, preset_cursor);
         str_set(pmsg, preset_confirm == 2u ? "CLEAR " : "OVERWRITE ");
         str_append(pmsg, nbuf);
         str_append(pmsg, "? SAVE");
-        cv_rect(6, 132, 228, 22, C_BLACK);
-        outline(6, 132, 228, 22, bc);
-        cv_text((240 - text_w(&FONT_S, pmsg)) / 2, 137, &FONT_S, pmsg, bc);
+        cv_rect(6, by, 228, bh, C_BLACK);
+        outline(6, by, 228, bh, bc);
+        lui_fit_text(120, by + (patch.large_ui ? 12 : 5), 220, pmsg, patch.large_ui ? &FONT_B : &FONT_S, &FONT_S, bc);
     }
+    if (patch.large_ui) return;
     if (preset_cursor == 0u) str_set(nbuf, "00");
     else preset_fmt_num(nbuf, preset_cursor);
     knob(0, "SLOT", (float)preset_cursor / (float)PRESET_COUNT, nbuf);
@@ -9983,12 +10184,138 @@ void app_splash(void)
 }
 #endif
 
-static void draw(void)
+#ifdef PLAT_HOST
+static uint32_t ui_draw_count, ui_draw_mark;
+#endif
+
+static APP_MINSIZE __attribute__((noinline)) void draw_large_ui(const large_ui_cap_t *lui, uint32_t now)
+{
+    static const char *const SCR_LBL[N_SCREEN] = {
+        "FX2", "SEQ", "ARP", "OSC", "ENV", "FLT", "LFO", "FX1", "GLO", "PRE"
+    };
+    static const uint8_t ENCS[6] = {EN_K1, EN_K2, EN_K3, EN_K4, EN_SELECT, EN_ALGO};
+    static const char *const BADGE[6] = {"K1", "K2", "K3", "K4", "SEL", "ALG"};
+    int i, best = -1;
+    uint32_t best_t = 0u;
+    const ctl_pending_t *best_p = 0;
+
+    /* K1 Fullscreen Turned-Knob Overlay: most recently turned active knob within LUI_POPUP_MS */
+    for (i = 0; i < 6; i++) {
+        uint32_t t = ui_turned_at[ENCS[i]];
+        const ctl_pending_t *p = (i < 4) ? &lui->k[i] : (i == 4 ? &sel_pending : &alg_pending);
+        if (p->set && t && (now - t < LUI_POPUP_MS) && t >= best_t) {
+            best = i; best_t = t; best_p = p;
+        }
+    }
+    if (best >= 0 && best_p) {
+        const char *ctx = lui->title_txt[0] ? lui->title_txt : SCR_LBL[screen % N_SCREEN];
+        lui_text_2x(120, 90, best_p->val, CR_WHITE);
+        cv_rect(10, 10, 48, 24, CR_YELLOW);
+        cv_text(34 - text_w(&FONT_B, BADGE[best]) / 2, 14, &FONT_B, BADGE[best], C_BLACK);
+        {
+            const felucca_font_t *cf = text_w(&FONT_B, ctx) > 162 ? &FONT_S : &FONT_B;
+            cv_text(228 - text_w(cf, ctx), 14, cf, ctx, CR_YELLOW);
+        }
+        lui_fit_text(120, 50, 216, best_p->label, &FONT_M, &FONT_B, CR_YELLOW);
+        lui_bar(16, 152, 208, 24, best_p->v, best_p->bipolar, CR_YELLOW);
+        if (best_p->bipolar) {
+            cv_text(16, 184, &FONT_S, "-", C_GRAY);
+            cv_text(116, 184, &FONT_S, "0", C_GRAY);
+            cv_text(215, 184, &FONT_S, "+", C_GRAY);
+        } else {
+            cv_text(16, 184, &FONT_S, "0%", C_GRAY);
+            cv_text(224 - text_w(&FONT_S, "100%"), 184, &FONT_S, "100%", C_GRAY);
+        }
+        outline(2, 2, 236, 236, CR_YELLOW);
+        outline(3, 3, 234, 234, CR_YELLOW);
+        return;
+    }
+
+    /* R1 Resting Screen: clean top header + 2x2 high-contrast text grid */
+    if (!(msg_until && now < msg_until)) {
+        int mode = batt_title_mode(0);
+        int32_t left_end = 44;
+        cv_text(6, 7, &FONT_B, SCR_LBL[screen % N_SCREEN], CR_WHITE);
+        if (screen == SCR_SEQ && seq.recording) {
+            cv_rect(46, 6, 36, 18, seq.mode == SEQ_TAPE ? CR_RED : CR_GREEN);
+            cv_text(51, 9, &FONT_XS, "REC", C_BLACK);
+            left_end = 86;
+        } else if (screen == SCR_FX || screen == SCR_HOME) {
+            int sl = (screen == SCR_HOME) ? 1 : 0;
+            uint8_t al = fx_slot_algo(sl);
+            if (fx_has_freeze(al) && fx_slot_freeze(sl)) {
+                const char *fl = (al == FX_DRYAD || al == FX_TRYAD) ? "CYC" : "FRZ";
+                cv_rect(46, 6, 36, 18, CR_GREEN);
+                cv_text(51, 9, &FONT_XS, fl, C_BLACK);
+                left_end = 86;
+            }
+        }
+        if (lui->title_txt[0]) {
+            int32_t avail = 234 - left_end - (mode ? 22 : 0);
+            const felucca_font_t *tf = &FONT_M;
+            int32_t tw, tx;
+            if (text_w(tf, lui->title_txt) > avail) tf = &FONT_B;
+            if (tf == &FONT_B && text_w(tf, lui->title_txt) > avail) tf = &FONT_S;
+            tw = text_w(tf, lui->title_txt);
+            tx = 234 - tw;
+            cv_text(tx, tf == &FONT_M ? 3 : 7, tf, lui->title_txt, CR_YELLOW);
+            if (mode) draw_title_battery(tx - 21 < left_end ? left_end : tx - 21, mode);
+        } else if (mode) {
+            draw_title_battery(215, mode);
+        }
+    }
+    cv_line(4, 32, 235, 32, C_LINE);
+
+    {
+        int any = 0;
+        int sel_hold = sel_pending.set && ui_turned_at[EN_SELECT] &&
+                       (now - ui_turned_at[EN_SELECT] < LUI_KSKA_HOLD_MS) &&
+                       ui_turned_at[EN_SELECT] >= ui_turned_at[EN_K1];
+        int alg_hold = alg_pending.set && ui_turned_at[EN_ALGO] &&
+                       (now - ui_turned_at[EN_ALGO] < LUI_KSKA_HOLD_MS) &&
+                       ui_turned_at[EN_ALGO] >= ui_turned_at[EN_K3];
+        for (i = 0; i < 4; i++) if (lui->k[i].set) any = 1;
+        if (!any && !sel_hold && !alg_hold) {
+            const char *empty = (screen == SCR_FX || screen == SCR_HOME) ? "BYPASS" : "OFF";
+            lui_fit_text(120, 118, 220, empty, &FONT_M, &FONT_B, C_GRAY);
+            return;
+        }
+        for (i = 0; i < 4; i++) {
+            int32_t cx = (i & 1) ? 123 : 5;
+            int32_t cy = (i & 2) ? 140 : 38;
+            const ctl_pending_t *p = &lui->k[i];
+            const char *tag = 0;
+            if (i == 0 && sel_hold) { p = &sel_pending; tag = "SEL"; }
+            else if (i == 2 && alg_hold) { p = &alg_pending; tag = "ALG"; }
+            if (!p->set) {
+                outline(cx, cy, 112, 96, C_LINE);
+                continue;
+            }
+            outline(cx, cy, 112, 96, tag ? CR_YELLOW : C_GRAY);
+            if (tag) {
+                outline(cx + 1, cy + 1, 110, 94, CR_YELLOW);
+                cv_rect(cx + 5, cy + 6, 28, 15, CR_YELLOW);
+                cv_text(cx + 8, cy + 8, &FONT_XS, tag, C_BLACK);
+                lui_fit_text(cx + 72, cy + 6, 70, p->label, &FONT_B, &FONT_S, CR_YELLOW);
+            } else {
+                lui_fit_text(cx + 56, cy + 6, 102, p->label, &FONT_B, &FONT_S, CR_YELLOW);
+            }
+            lui_fit_text(cx + 56, cy + 32, 102, p->val, &FONT_M, &FONT_B, CR_WHITE);
+            lui_bar(cx + 8, cy + 73, 96, 14, p->v, p->bipolar, CR_YELLOW);
+        }
+    }
+}
+
+static APP_MINSIZE void draw(void)
 {
     patch_t ui_p_buf;
-    char t[24];
+    large_ui_cap_t lui;
     uint32_t now = plat_ms();
-    int list_hot = touch_is_list && last_param_at && now - last_param_at < PARAM_POPUP_MS;
+    int list_hot = touch_is_list && last_param_at && now - last_param_at < param_popup_ms();
+    int use_lui = patch.large_ui && !list_hot && screen != SCR_GLO && screen != SCR_PRESET;
+#ifdef PLAT_HOST
+    ui_draw_count++;
+#endif
     if (tape_ui_active()) {
         ui_p_buf = patch;
         plock_apply_patch(&ui_p_buf, &seq);
@@ -10001,9 +10328,15 @@ static void draw(void)
         draw_boot_splash();
     } else {
         if (list_hot) {
-            title(0);
+            if (!patch.large_ui) title(0);
             draw_hot_list();
         } else {
+            if (use_lui) {
+                int j;
+                lui.title_txt[0] = 0;
+                for (j = 0; j < 4; j++) lui.k[j].set = 0;
+                lui_cap = &lui;
+            }
             switch (screen) {
             case SCR_SEQ: draw_seq_screen(); break;
             case SCR_ARP: draw_arp_screen(); break;
@@ -10016,7 +10349,12 @@ static void draw(void)
             case SCR_PRESET: draw_preset_screen(); break;
             default: draw_home_screen(); break;
             }
-            draw_ctl_popup(now);
+            if (use_lui) {
+                lui_cap = 0;
+                draw_large_ui(&lui, now);
+            } else {
+                draw_ctl_popup(now);
+            }
         }
         if (msg_until && now < msg_until) {
             const felucca_font_t *mf = &FONT_B;
@@ -10047,9 +10385,9 @@ static void draw(void)
         }
     }
     ui_p = 0;
+    lui_cap = 0;
     sel_pending.set = 0;
     alg_pending.set = 0;
-    (void)t;
     cv_blit(0, 0);
 }
 
@@ -10090,7 +10428,7 @@ static int screen_has_mod(uint8_t sc)
     return 0;
 }
 
-void app_frame(void)
+APP_MINSIZE void app_frame(void)
 {
     uint32_t now, cpu_now = plat_cpu_pct();
     uint32_t c1_now = prof_voice_q8 >> 8, c2_now = prof_fx_q8 >> 8;
@@ -10116,9 +10454,9 @@ void app_frame(void)
     sync_poll();
     now = plat_ms();
     perf_cap_flush(now);
-    param_popup_expired = last_param_at && now - last_param_at >= PARAM_POPUP_MS;
+    param_popup_expired = last_param_at && now - last_param_at >= param_popup_ms();
     splash_done = boot_splash_until && now >= boot_splash_until;
-    if (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER &&
+    if (!patch.large_ui && screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER &&
         (patch.sel_viz != 0u || (osc_is_plaits(patch.osc_algo) && osc_to_plaits_engine(patch.osc_algo) == PLAITS_CHORD)))
         sel_preview_follow_mod(now); /* waveform preview follows modulation only when displayed */
     /* A handful of screens keep redrawing on their own while shown, the deliberate exceptions to this alpha's
@@ -10127,7 +10465,7 @@ void app_frame(void)
      * live phase cursor sweeping its waveform. Also covers a hot list's own countdown: param_popup_expired
      * below fires the one redraw that collapses it back to the small label once PARAM_POPUP_MS elapses, same
      * as the title popup. */
-    {
+    if (!patch.large_ui) {
         uint32_t dt_ms = fx_anim_ms ? (now - fx_anim_ms) : 0u;
         float dt_s;
         int sl;
@@ -10145,7 +10483,7 @@ void app_frame(void)
             }
         }
     }
-    {   /* Entering Raintree (from another screen, mode, or fullscreen menu): clear stale branch highlights
+    if (!patch.large_ui) {   /* Entering Raintree (from another screen, mode, or fullscreen menu): clear stale branch highlights
          * that accumulated while draw_raintree() was off-screen so the first frame doesn't flash past hits. */
         static uint8_t rt_was_shown;
         int list_hot = touch_is_list && last_param_at && now - last_param_at < PARAM_POPUP_MS;
@@ -10163,7 +10501,7 @@ void app_frame(void)
         static uint64_t last_tm_reg = ~0ULL;
         static int8_t last_arp_note = -2, last_keys_note = -2, last_dr_notes[POLY] = {-2, -2, -2, -2};
         static uint8_t last_arp_held_nz = 2u;
-        static uint32_t last_glo_ms;
+        static uint32_t last_glo_ms, last_lui_tape_ms;
         int v_live = voice_any_active(voices);
         int fx1_live = fx_slot_audio_active(0) || v_live;
         int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
@@ -10176,39 +10514,6 @@ void app_frame(void)
         int sel_needs_prev = (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER &&
             (patch.sel_viz != 0u || (osc_is_plaits(patch.osc_algo) && osc_to_plaits_engine(patch.osc_algo) == PLAITS_CHORD)));
 
-        if (screen == SCR_ARP) {
-            uint8_t held_nz = (uint8_t)(arp.held_n > 0);
-            if (held_nz != last_arp_held_nz) { last_arp_held_nz = held_nz; event_anim = 1; }
-            if (arp.mode == ARP_TURING) {
-                uint8_t pos = arp.tm_pos;
-                uint64_t reg = arp.tm.shift_register;
-                if (pos != last_tm_pos || reg != last_tm_reg) {
-                    last_tm_pos = pos; last_tm_reg = reg; event_anim = 1;
-                }
-            } else if (arp.mode == ARP_ARPEGGIATE) {
-                int8_t sn = arp.sounding_note;
-                uint8_t ps = arp.pat_step;
-                if (sn != last_arp_note || ps != last_arp_ps) {
-                    last_arp_note = sn; last_arp_ps = ps; event_anim = 1;
-                }
-            } else if (arp.mode == ARP_DRONE) {
-                int di, changed = (dr_beat != last_dr_beat);
-                for (di = 0; di < POLY; di++)
-                    if (arp.dr_notes[di] != last_dr_notes[di]) changed = 1;
-                if (changed) {
-                    last_dr_beat = dr_beat;
-                    for (di = 0; di < POLY; di++) last_dr_notes[di] = arp.dr_notes[di];
-                    event_anim = 1;
-                }
-            } else if (arp.mode == ARP_MARBLES) {
-                arp_anim = (arp.mb.started != 0 && arp.held_n > 0);
-            } else if (arp.mode == ARP_RAINTREE) {
-                int bi;
-                arp_anim = arp.rt_n_live < arp.rt_n_branches || rt_sway_active;
-                for (bi = 0; !arp_anim && bi < arp.rt_n_live && bi < arp.rt_n_branches; bi++)
-                    if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
-            }
-        }
         {
             static uint32_t last_tape_ms;
             if (seq.mode == SEQ_TAPE && now - last_tape_ms >= 20u) {
@@ -10227,8 +10532,64 @@ void app_frame(void)
             }
             tape_ui_was = tape_now;
         }
+        if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
+            if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }
+        }
         {
+            static int8_t last_bm = -1, last_bp = -2;
+            int bp = -1, bm = batt_title_mode(&bp);
+            if (bm != (int)last_bm || (screen == SCR_GLO && bp != (int)last_bp)) {
+                last_bm = (int8_t)bm;
+                last_bp = (int8_t)bp;
+                event_anim = 1;
+            }
+        }
+
+        if (patch.large_ui) {
+            /* Zero animations in Large UI: only GLO diagnostics, battery changes, popup/KS-KA expiry,
+             * and a gentle 5 Hz refresh if PARCH automation is modulating a parameter on this screen. */
+            if (!(boot_splash_until && now < boot_splash_until)) {
+                if (event_anim || glo_anim) ui_redraw = 1;
+                if (tape_ui_active() && screen_has_mod(screen) && now - last_lui_tape_ms >= 200u) {
+                    last_lui_tape_ms = now;
+                    ui_redraw = 1;
+                }
+            }
+        } else {
             int tape_anim = 0;
+            if (screen == SCR_ARP) {
+                uint8_t held_nz = (uint8_t)(arp.held_n > 0);
+                if (held_nz != last_arp_held_nz) { last_arp_held_nz = held_nz; event_anim = 1; }
+                if (arp.mode == ARP_TURING) {
+                    uint8_t pos = arp.tm_pos;
+                    uint64_t reg = arp.tm.shift_register;
+                    if (pos != last_tm_pos || reg != last_tm_reg) {
+                        last_tm_pos = pos; last_tm_reg = reg; event_anim = 1;
+                    }
+                } else if (arp.mode == ARP_ARPEGGIATE) {
+                    int8_t sn = arp.sounding_note;
+                    uint8_t ps = arp.pat_step;
+                    if (sn != last_arp_note || ps != last_arp_ps) {
+                        last_arp_note = sn; last_arp_ps = ps; event_anim = 1;
+                    }
+                } else if (arp.mode == ARP_DRONE) {
+                    int di, changed = (dr_beat != last_dr_beat);
+                    for (di = 0; di < POLY; di++)
+                        if (arp.dr_notes[di] != last_dr_notes[di]) changed = 1;
+                    if (changed) {
+                        last_dr_beat = dr_beat;
+                        for (di = 0; di < POLY; di++) last_dr_notes[di] = arp.dr_notes[di];
+                        event_anim = 1;
+                    }
+                } else if (arp.mode == ARP_MARBLES) {
+                    arp_anim = (arp.mb.started != 0 && arp.held_n > 0);
+                } else if (arp.mode == ARP_RAINTREE) {
+                    int bi;
+                    arp_anim = arp.rt_n_live < arp.rt_n_branches || rt_sway_active;
+                    for (bi = 0; !arp_anim && bi < arp.rt_n_live && bi < arp.rt_n_branches; bi++)
+                        if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
+                }
+            }
             if (screen == SCR_SEQ) {
                 if (seq.mode == SEQ_STEP && seq.running) {
                     if (seq.playhead != last_seq_head) { last_seq_head = seq.playhead; seq_anim = 1; }
@@ -10249,19 +10610,6 @@ void app_frame(void)
                     lfo_anim = 1; /* TRIANGLE / SQUARE / WARBLY / ASR: continuous live sweep & step warble */
                 }
             }
-            if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
-                if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }
-            }
-            {
-                static int8_t last_bm = -1, last_bp = -2;
-                int bp = -1, bm = batt_title_mode(&bp);
-                if (bm != (int)last_bm || (screen == SCR_GLO && bp != (int)last_bp)) {
-                    last_bm = (int8_t)bm;
-                    last_bp = (int8_t)bp;
-                    event_anim = 1;
-                }
-            }
-
             if (!(boot_splash_until && now < boot_splash_until)) {
                 if (event_anim || seq_anim || glo_anim)
                     ui_redraw = 1;
@@ -10274,24 +10622,39 @@ void app_frame(void)
             }
         }
     }
-    {   /* SELECT's / ALGORITHM's dial: one redraw once it goes, back to the full picture */
-        static uint8_t ctl_was;
-        uint8_t ctl = (uint8_t)(ctl_shown(EN_SELECT, now) || ctl_shown(EN_ALGO, now));
-        if (ctl_was && !ctl) ui_redraw = 1;
-        ctl_was = ctl;
-    }
-    {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
-        static uint8_t live_was_active;
-        int v_live = voice_any_active(voices);
-        int fx1_live = fx_slot_audio_active(0) || v_live;
-        int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
-        uint8_t live = (screen == SCR_EDIT && (v_live || edit_spec_active))
-                    || (screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live
-                        && (patch.fx_algo != FX_REVERB || fx_slot_mix_eff(0) > 0.001f))
-                    || (screen == SCR_HOME && patch.fx2_algo != FX_NONE && fx2_live
-                        && (patch.fx2_algo != FX_REVERB || fx_slot_mix_eff(1) > 0.001f));
-        if (live_was_active && !live) ui_redraw = 1;
-        live_was_active = live;
+    if (patch.large_ui) {
+        /* Large UI: one redraw when K1 fullscreen popup expires (1.2 s) or KS/KA left-column slot expires (4 s) */
+        static uint8_t lui_pop_was, lui_kska_was;
+        static const uint8_t LUI_E[6] = {EN_K1, EN_K2, EN_K3, EN_K4, EN_SELECT, EN_ALGO};
+        uint8_t pop = 0u, kska = 0u;
+        int i;
+        for (i = 0; i < 6; i++)
+            if (ui_turned_at[LUI_E[i]] && now - ui_turned_at[LUI_E[i]] < LUI_POPUP_MS) pop = 1u;
+        if (ui_turned_at[EN_SELECT] && now - ui_turned_at[EN_SELECT] < LUI_KSKA_HOLD_MS) kska |= 1u;
+        if (ui_turned_at[EN_ALGO] && now - ui_turned_at[EN_ALGO] < LUI_KSKA_HOLD_MS) kska |= 2u;
+        if ((lui_pop_was && !pop) || (lui_kska_was & ~kska)) ui_redraw = 1;
+        lui_pop_was = pop;
+        lui_kska_was = kska;
+    } else {
+        {   /* SELECT's / ALGORITHM's dial: one redraw once it goes, back to the full picture */
+            static uint8_t ctl_was;
+            uint8_t ctl = (uint8_t)(ctl_shown(EN_SELECT, now) || ctl_shown(EN_ALGO, now));
+            if (ctl_was && !ctl) ui_redraw = 1;
+            ctl_was = ctl;
+        }
+        {   /* ...and one redraw more once the last note/tail has gone quiet: settle back to idle picture */
+            static uint8_t live_was_active;
+            int v_live = voice_any_active(voices);
+            int fx1_live = fx_slot_audio_active(0) || v_live;
+            int fx2_live = fx_slot_audio_active(1) || fx_slot_audio_active(0) || v_live;
+            uint8_t live = (screen == SCR_EDIT && (v_live || edit_spec_active))
+                        || (screen == SCR_FX && patch.fx_algo != FX_NONE && fx1_live
+                            && (patch.fx_algo != FX_REVERB || fx_slot_mix_eff(0) > 0.001f))
+                        || (screen == SCR_HOME && patch.fx2_algo != FX_NONE && fx2_live
+                            && (patch.fx2_algo != FX_REVERB || fx_slot_mix_eff(1) > 0.001f));
+            if (live_was_active && !live) ui_redraw = 1;
+            live_was_active = live;
+        }
     }
     if (preset_confirm && now - preset_confirm_at >= PRESET_CONFIRM_MS) {
         preset_confirm = 0u;
@@ -10549,6 +10912,11 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "tm_accent_pct")) *got = (int)(arp.tm_accent * 100.0f + 0.5f);
     else if (!strcmp(what, "tempo")) *got = (int)(patch.tempo_bpm + 0.5f);
     else if (!strcmp(what, "sel_viz")) *got = patch.sel_viz;
+    else if (!strcmp(what, "large_ui")) *got = patch.large_ui;
+#ifdef PLAT_HOST
+    else if (!strcmp(what, "ui_draws_mark")) { ui_draw_mark = ui_draw_count; *got = 0; }
+    else if (!strcmp(what, "ui_draws_since")) *got = (int)(ui_draw_count - ui_draw_mark);
+#endif
     else if (!strcmp(what, "sel_prev_mod_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - patch.osc_k[0]) * 1000.0f + 0.5f);
     else if (!strcmp(what, "sel_prev_mark")) { lfo_mark = sel_prev_k[0]; *got = 0; }
     else if (!strcmp(what, "sel_prev_moved_pmil")) *got = (int)(fm_fabsf(sel_prev_k[0] - lfo_mark) * 1000.0f + 0.5f);

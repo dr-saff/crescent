@@ -71,6 +71,7 @@ enum {
     PTAG_ACTIVE_SLOT    = 0x3A,
     PTAG_SEL_VIZ        = 0x3B,
     PTAG_DEF_PRESET     = 0x3C,
+    PTAG_LARGE_UI       = 0x3D,
 
     /* f32 preset parameters (0x40..0xB7) */
     PTAG_OSC_K0         = 0x40,
@@ -394,6 +395,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),
     PD_PG(PTAG_DEF_PRESET,   default_preset_slot),
+    PD_PG(PTAG_LARGE_UI,     large_ui),
 
     /* f32 params (0x40..0xBF) */
     PD_P(PTAG_OSC_K0,        osc_k[0]),
@@ -622,6 +624,7 @@ static void preset_copy_globals(patch_t *dst, const patch_t *src)
     dst->midi_channel = src->midi_channel;
     dst->sel_viz = src->sel_viz;
     dst->default_preset_slot = src->default_preset_slot;
+    dst->large_ui = src->large_ui;
 }
 
 static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as, seq_t *sq,

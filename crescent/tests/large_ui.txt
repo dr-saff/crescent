@@ -1,0 +1,81 @@
+# GLO -> LARGE UI: high-contrast R1 (2x2 grid) + K1 (fullscreen turned knob) + L1 (5-row FONT_M lists)
+# + KS (top-left K1 slot) / KA (bottom-left K3 slot) + zero animations + reboot persistence.
+wait 2200
+expect large_ui 0
+
+# Navigate GLO from TEMPO (8) -> LARGE UI (3): -5 clicks
+tap GLO
+wait 30
+expect glo_item 8
+turn PRESET -5
+wait 30
+expect glo_item 3
+turn SELECT 1
+wait 60
+expect large_ui 1
+shot lui_glo.png
+
+# Quick-Save and reboot: verify global large_ui persists across power cycles
+tap SAVE
+wait 100
+reboot
+wait 2200
+expect large_ui 1
+
+# R1 2x2 resting screen on EDIT (Filter)
+tap EDIT
+wait 60
+shot lui_edit_r1.png
+
+# K1 Fullscreen turned-knob overlay on K1 (CUT)
+turn K1 -25
+wait 60
+shot lui_edit_k1_popup.png
+# After 1.2 s, fullscreen card collapses back to R1 resting grid
+wait 1300
+shot lui_edit_r1_after.png
+
+# KS (SELECT) takes top-left K1 slot, KA (ALGO) takes bottom-left K3 slot after 1.2 s popup expires
+tap FX
+wait 60
+turn SELECT 6
+wait 60
+shot lui_fx_sel_popup.png
+turn ALGO 2
+wait 60
+shot lui_fx_alg_popup.png
+wait 1300
+shot lui_fx_kska_slots.png
+# After 4.0 s total, KS/KA slots revert to K1/K3
+wait 3000
+shot lui_fx_kska_reverted.png
+
+# L1 5-row FONT_M menu list (OSC family selector)
+tap SEL
+wait 60
+turn PRESET 1
+wait 60
+shot lui_list_osc.png
+# Stays open for 1.8 s in Large UI, then collapses back to R1
+wait 1900
+shot lui_sel_r1.png
+
+# Zero animations while idle on SEL (normally 30 fps live Plaity viz -> must be 0 redraws over 1 s)
+expect ui_draws_mark 0
+wait 1000
+expect ui_draws_since 0
+
+# Playing a note on SEL still produces clean finite audio with zero animation redraws
+key 7 down
+wait 250
+key 7 up
+wait 150
+expect peak_db_min -40
+
+# Toggle LARGE UI back OFF and verify (glo_item remained on 3 across reboot)
+tap GLO
+wait 30
+expect glo_item 3
+turn SELECT 1
+wait 60
+expect large_ui 0
