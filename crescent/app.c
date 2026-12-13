@@ -10283,7 +10283,8 @@ void app_frame(void)
     {
         static uint32_t last_anim_ms;
         int immediate = ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done;
-        int anim_due = screen_animating && (now - last_anim_ms >= 33u);
+        uint32_t anim_iv = (cpu_now >= 75u) ? 75u : (cpu_now >= 55u ? 50u : 33u);
+        int anim_due = screen_animating && (now - last_anim_ms >= anim_iv);
         if (immediate || anim_due) {
             if (msg_until && now >= msg_until) {
                 if (msg_next_dur) {

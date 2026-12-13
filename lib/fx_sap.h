@@ -26,14 +26,9 @@ typedef struct {
     float delay_a;
 } sap_hilb_t;
 
-/* Lives inside fx_slot_t.mem.grain_buf (96,000 B); sizeof(sap_state_t) is ~42 KiB. */
+/* Lives inside fx_slot_t.mem.grain_buf (96,000 B); sizeof(sap_state_t) is ~42 KiB.
+ * Hot scalars, all-pass, and Hilbert state live at offset 0 for single-instruction PI32V2 addressing. */
 typedef struct {
-    float buf_l[SAP_BUF_LEN];     /* 16,384 B */
-    float buf_r[SAP_BUF_LEN];     /* 16,384 B */
-    float ref_buf[SAP_REF_LEN];   /*  8,192 B (LATEX through-zero reference tap) */
-    float z_l[SAP_AP_STAGES];
-    float z_r[SAP_AP_STAGES];
-    sap_hilb_t hl, hr;
     uint32_t w;
     uint32_t rng;
     float y_l, y_r;
@@ -50,18 +45,26 @@ typedef struct {
     float clk_l, clk_r;           /* SLICE variable BBD sample-hold clocks */
     float hold_l, hold_r;         /* SLICE held BBD samples */
     float dc_x[2], dc_y[2];       /* per-slot stereo DC blocker */
-    /* Live 3D Lorenz trail snapshot read by Core 1's SLICE visualizer (zero extra static SRAM). */
-    int8_t   lor_x[SAP_LOR_LEN];  /* quantized lx * 4 (-127..127) */
-    int8_t   lor_z[SAP_LOR_LEN];  /* quantized (lz - 25) * 4 (-127..127) */
     uint16_t lor_head;
     uint16_t lor_div;
     uint8_t  last_mode;
+    float z_l[SAP_AP_STAGES];
+    float z_r[SAP_AP_STAGES];
+    sap_hilb_t hl, hr;
+    /* Large delay lines & Lorenz trail placed at the END so all hot state stays within small immediate offsets */
+    int8_t   lor_x[SAP_LOR_LEN];  /* quantized lx * 4 (-127..127) */
+    int8_t   lor_z[SAP_LOR_LEN];  /* quantized (lz - 25) * 4 (-127..127) */
+    float buf_l[SAP_BUF_LEN];     /* 16,384 B */
+    float buf_r[SAP_BUF_LEN];     /* 16,384 B */
+    float ref_buf[SAP_REF_LEN];   /*  8,192 B (LATEX through-zero reference tap) */
 } sap_state_t;
 
 #if defined(__GNUC__) || defined(__clang__)
 #define SAP_NOINLINE __attribute__((noinline))
+#define SAP_INLINE   static inline __attribute__((always_inline))
 #else
 #define SAP_NOINLINE
+#define SAP_INLINE   static inline
 #endif
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(minsize)
@@ -72,46 +75,43 @@ typedef struct {
 #define SAP_MINSIZE
 #endif
 
-static inline float sap_tanh(float x)
+/* Division-free C1-continuous cubic soft-clipper in [-1, +1] (NaN-safe, unity slope at 0, 0 fdiv). */
+SAP_INLINE float sap_tanh(float x)
 {
-    if (x > 4.5f) return 1.0f;
-    if (x < -4.5f) return -1.0f;
-    {
-        float x2 = x * x;
-        return x * (27.0f + x2) / (27.0f + 9.0f * x2);
-    }
+    if (fm_fabsf(x) < 1.5f)
+        return x * (1.0f - (4.0f / 27.0f) * x * x);
+    return (x >= 1.5f) ? 1.0f : ((x <= -1.5f) ? -1.0f : 0.0f);
 }
 
-static inline float sap_fold_tri(float x)
+SAP_INLINE float sap_fold_tri(float x)
 {
     float t = (x + 1.0f) * 0.25f;
     t -= fm_floorf(t);
     return 1.0f - 4.0f * fm_fabsf(t - 0.5f);
 }
 
-static inline float sap_rand(uint32_t *rng)
+SAP_INLINE float sap_rand(uint32_t *rng)
 {
     uint32_t s = (*rng) * 1664525u + 1013904223u;
     *rng = s;
     return (float)(int32_t)(s >> 8) * (1.0f / 8388608.0f);
 }
 
-static inline float sap_read_delay(const float *buf, uint32_t mask, uint32_t w, float d)
+SAP_INLINE float sap_read_delay(const float *buf, uint32_t mask, uint32_t w, float d)
 {
     float max_d = (float)(mask - 2u);
-    float r, f;
-    uint32_t i0, i1;
+    uint32_t di, i0, i1;
+    float f;
     if (d < 1.0f) d = 1.0f;
     if (d > max_d) d = max_d;
-    r = (float)w - d;
-    if (r < 0.0f) r += (float)(mask + 1u);
-    i0 = (uint32_t)r & mask;
-    i1 = (i0 + 1u) & mask;
-    f = r - (float)(uint32_t)r;
+    di = (uint32_t)d;
+    f = d - (float)di;
+    i0 = (w - di) & mask;
+    i1 = (i0 - 1u) & mask;
     return buf[i0] + f * (buf[i1] - buf[i0]);
 }
 
-static inline void sap_dc_block(sap_state_t *st, float in_l, float in_r, float *out_l, float *out_r)
+SAP_INLINE void sap_dc_block(sap_state_t *st, float in_l, float in_r, float *out_l, float *out_r)
 {
     float nl = in_l - st->dc_x[0] + 0.996f * st->dc_y[0];
     float nr = in_r - st->dc_x[1] + 0.996f * st->dc_y[1];
@@ -130,7 +130,7 @@ static const float SAP_HILB_B[4] = {
     0.1617584983f, 0.7330289323f, 0.9453497003f, 0.9905991567f
 };
 
-static inline void sap_hilb_step(sap_hilb_t *h, float x, float *out_i, float *out_q)
+SAP_INLINE void sap_hilb_step(sap_hilb_t *h, float x, float *out_i, float *out_q)
 {
     float a = x, b = x;
     int s;
@@ -308,6 +308,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *st, const float
     float pc = st->ph_c, ps = st->ph_s;
     float fb_l = st->y_l, fb_r = st->y_r, env = st->env;
     float a_l = st->a_l, a_r = st->a_r;
+    float norm_g = 3.5f / (0.14f + env * 1.5f);
     uint32_t i;
 
     for (i = 0; i < n; i++) {
@@ -315,12 +316,12 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *st, const float
         float ax = in_r ? 0.5f * (fm_fabsf(xl) + fm_fabsf(xr)) : fm_fabsf(xl);
         float nc = pc * rc - ps * rs;
         float ns = ps * rc + pc * rs;
-        float u_l, u_r, norm_g, add_l, add_r, mul_l, mul_r, wl, wr;
+        float u_l, u_r, add_l, add_r, mul_l, mul_r, wl, wr;
         int s;
         pc = nc; ps = ns;
         env += (ax > env ? 0.012f : 0.0006f) * (ax - env);
 
-        if ((i & 7u) == 0u) {
+        if ((i & 15u) == 0u) {
             float fl = fm_clampf(base_hz * fm_exp2f(1.45f * ps), 50.0f, 14000.0f);
             float fr = fm_clampf(base_hz * 1.38f * fm_exp2f(1.45f * pc), 50.0f, 14500.0f);
             float wl_a = FM_PI * fl * (1.0f / 44100.0f);
@@ -329,6 +330,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *st, const float
             float sr = fm_sinf(wr_a), cr = fm_cosf(wr_a);
             a_l = (sl - cl) / (sl + cl);
             a_r = (sr - cr) / (sr + cr);
+            norm_g = 3.5f / (0.14f + env * 1.5f);
         }
         u_l = sap_tanh(xl + fb * fb_l);
         u_r = sap_tanh(xr + fb * fb_r);
@@ -344,7 +346,6 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *st, const float
         }
         fb_l = u_l; fb_r = u_r;
 
-        norm_g = 3.5f / (0.14f + env * 1.5f);
         add_l = (xl + u_l) * 0.65f;
         add_r = (xr + u_r) * 0.65f;
         mul_l = sap_tanh(xl * u_l * norm_g);
@@ -516,6 +517,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_burl(sap_state_t *st, const float 
     float c_l = st->burl_cl, s_l = st->burl_sl;
     float c_r = st->burl_cr, s_r = st->burl_sr;
     float rc_l = 1.0f, rs_l = 0.0f, rc_r = 1.0f, rs_r = 0.0f;
+    float norm = 2.0f / (0.20f + env * 1.4f);
 
     for (i = 0; i < n; i++) {
         float xl = in_l[i], xr = in_r ? in_r[i] : xl;
@@ -523,17 +525,13 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_burl(sap_state_t *st, const float 
         float il, ql, ir, qr, ssb_l, ssb_r, fold_l, fold_r, proc_l, proc_r, wl, wr;
         env += (ax > env ? 0.012f : 0.0004f) * (ax - env);
 
-        if ((i & 7u) == 0u) {
+        if ((i & 15u) == 0u) {
             float dyn_shift = base_shift + env_bend * env * 2.2f;
             float dpl = FM_TWO_PI * dyn_shift * (1.0f / 44100.0f);
             float dpr = FM_TWO_PI * (-dyn_shift * 1.07f) * (1.0f / 44100.0f);
             rc_l = fm_cosf(dpl); rs_l = fm_sinf(dpl);
             rc_r = fm_cosf(dpr); rs_r = fm_sinf(dpr);
-            {
-                float iln = 1.0f / fm_sqrtf(c_l * c_l + s_l * s_l + 1e-12f);
-                float irn = 1.0f / fm_sqrtf(c_r * c_r + s_r * s_r + 1e-12f);
-                c_l *= iln; s_l *= iln; c_r *= irn; s_r *= irn;
-            }
+            norm = 2.0f / (0.20f + env * 1.4f);
         }
         {
             float ncl = c_l * rc_l - s_l * rs_l, nsl = s_l * rc_l + c_l * rs_l;
@@ -556,7 +554,6 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_burl(sap_state_t *st, const float 
             proc_r = ssb_r + (fold_r - ssb_r) * u;
         } else {
             float u = (morph - 0.5f) * 2.0f;
-            float norm = 2.0f / (0.20f + env * 1.4f);
             float xrm_l = sap_tanh((ssb_l * ssb_r * norm) + ssb_l * 0.45f);
             float xrm_r = sap_tanh((ssb_r * (xr - ssb_l) * norm) + ssb_r * 0.45f);
             proc_l = fold_l + (xrm_l - fold_l) * u;
@@ -565,16 +562,21 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_burl(sap_state_t *st, const float 
 
         st->buf_l[w] = proc_l;
         st->buf_r[w] = proc_r;
-        lp_l += 0.35f * (sap_read_delay(st->buf_l, SAP_BUF_MASK, w, 320.0f) - lp_l);
-        lp_r += 0.35f * (sap_read_delay(st->buf_r, SAP_BUF_MASK, w, 415.0f) - lp_r);
+        lp_l += 0.35f * (st->buf_l[(w - 320u) & SAP_BUF_MASK] - lp_l);
+        lp_r += 0.35f * (st->buf_r[(w - 415u) & SAP_BUF_MASK] - lp_r);
 
         sap_dc_block(st, proc_l * 0.88f, proc_r * 0.88f, &wl, &wr);
         wet_l[i] = sap_tanh(wl);
         wet_r[i] = sap_tanh(wr);
         w = (w + 1u) & SAP_BUF_MASK;
     }
-    st->burl_cl = c_l; st->burl_sl = s_l;
-    st->burl_cr = c_r; st->burl_sr = s_r;
+    /* Renormalize counter-rotating SSB carrier phasors once per block (replaces 32x per-block 1/sqrt!) */
+    {
+        float iln = 1.0f / fm_sqrtf(c_l * c_l + s_l * s_l + 1e-12f);
+        float irn = 1.0f / fm_sqrtf(c_r * c_r + s_r * s_r + 1e-12f);
+        st->burl_cl = c_l * iln; st->burl_sl = s_l * iln;
+        st->burl_cr = c_r * irn; st->burl_sr = s_r * irn;
+    }
     st->lp_l = lp_l; st->lp_r = lp_r; st->env = env; st->w = w;
 }
 
