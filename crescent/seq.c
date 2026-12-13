@@ -412,7 +412,7 @@ static SEQ_MINSIZE void seq_latch_replace(seq_t *s, arp_t *a, voice_t v[POLY], c
 SEQ_MINSIZE void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
     if (s->mode == SEQ_COSTER) {
-        seq_coster_release_all(s, v);
+        seq_coster_release_all(s, a, v);
         return;
     }
     seq_latch_replace(s, a, v, 0, 0, now_ms);
@@ -449,18 +449,29 @@ SEQ_MINSIZE void seq_sync_arp_mode(seq_t *s, arp_t *a, voice_t v[POLY], uint8_t 
 {
     uint8_t prev = a->mode;
     const int8_t *src;
+    int8_t cs_notes[POLY];
     int cnt, i;
     next_mode %= N_ARPMODE;
     if (next_mode == prev) return;
-    if (prev == ARP_DISABLED) {
+    if (s->mode == SEQ_COSTER) {
+        cnt = 0;
+        if (s->store_kind == 2u && s->cs.init_done) {
+            for (i = 0; i < POLY; i++) {
+                int8_t n = s->cs.blobs[i].note;
+                if (n != NOTE_NONE && s->cs.blobs[i].n_cells > 0u)
+                    cs_notes[cnt++] = n;
+            }
+        }
+        src = cs_notes;
+    } else {
         src = (s->mode == SEQ_STEP && s->running) ? s->playing : s->chord_notes;
         cnt = (s->mode == SEQ_STEP && s->running) ? STEP_NOTES : ARP_MAX_HELD;
+    }
+    if (prev == ARP_DISABLED) {
         for (i = 0; i < cnt; i++)
             if (src[i] != NOTE_NONE) voice_note_off(v, src[i]);
     }
     arp_set_mode(a, v, next_mode);
-    src = (s->mode == SEQ_STEP && s->running) ? s->playing : s->chord_notes;
-    cnt = (s->mode == SEQ_STEP && s->running) ? STEP_NOTES : ARP_MAX_HELD;
     if (next_mode != ARP_DISABLED) {
         arp_held_set(a, v, src, cnt);
     } else {
@@ -562,7 +573,7 @@ static inline uint16_t tape_add_mod(uint16_t pos, uint32_t delta, uint32_t loop_
     return (uint16_t)(((uint32_t)pos + delta) % loop_ticks);
 }
 
-static SEQ_MINSIZE int tape_in_arc(uint16_t p, uint16_t prev, uint16_t cur, uint32_t loop_ticks)
+static inline int tape_in_arc(uint16_t p, uint16_t prev, uint16_t cur, uint32_t loop_ticks)
 {
     if ((uint32_t)p >= loop_ticks) return 0;
     if (cur >= prev) return (p > prev && p <= cur);
@@ -1302,46 +1313,51 @@ SEQ_MINSIZE void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patc
         if (tp->erase_n_on || tp->erase_p_on) {
             tape_erase_window(s, a, v, prev, cur, tp->erase_n_on != 0u, tp->erase_p_on != 0u);
         }
-        for (i = 0u; i < tp->n_ev; i++) {
-            tape_ev_t *e = &tp->ev[i];
-            if ((e->flags & TAPE_FLAG_LIVE) != 0u) continue;
-            if (!tape_in_arc(e->pos, prev, cur, lt)) continue;
-            if (e->type == TAPE_EV_NOTE_ON) {
-                int8_t note = (int8_t)e->a;
-                tape_playing_add_cap(s, a, v, note);
-                if (a->mode != ARP_DISABLED) arp_held_add(a, note);
-                else voice_note_on(v, note, (float)e->b * (1.0f / 127.0f), now_ms);
-                e->flags = (uint8_t)((e->flags & TAPE_FLAG_FRESH) | 16u);
-            } else if (e->type == TAPE_EV_NOTE_OFF) {
-                int8_t note = (int8_t)e->a;
-                playing_remove(s, note);
-                if (!phys_has(s, note)) {
-                    if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
-                    else voice_note_off(v, note);
+        {
+            int any_live = 0;
+            for (i = 0u; i < tp->n_ev; i++) {
+                tape_ev_t *e = &tp->ev[i];
+                if ((e->flags & TAPE_FLAG_LIVE) != 0u) { any_live = 1; continue; }
+                if (!tape_in_arc(e->pos, prev, cur, lt)) continue;
+                if (e->type == TAPE_EV_NOTE_ON) {
+                    int8_t note = (int8_t)e->a;
+                    tape_playing_add_cap(s, a, v, note);
+                    if (a->mode != ARP_DISABLED) arp_held_add(a, note);
+                    else voice_note_on(v, note, (float)e->b * (1.0f / 127.0f), now_ms);
+                    e->flags = (uint8_t)((e->flags & TAPE_FLAG_FRESH) | 16u);
+                } else if (e->type == TAPE_EV_NOTE_OFF) {
+                    int8_t note = (int8_t)e->a;
+                    playing_remove(s, note);
+                    if (!phys_has(s, note)) {
+                        if (a->mode != ARP_DISABLED) arp_held_remove_note(a, v, note);
+                        else voice_note_off(v, note);
+                    }
+                } else if (e->type == TAPE_EV_PARAM && e->a > 0u && e->a < N_LFODEST) {
+                    uint8_t d = e->a;
+                    uint8_t val = e->b <= PLOCK_VAL_MAX ? e->b : (uint8_t)PLOCK_VAL_MAX;
+                    int was_active = (tp->param_mask[d >> 5] & (1u << (d & 31u))) != 0u;
+                    tp->param_val[d] = val;
+                    if (!was_active || tape_dest_is_discrete(d))
+                        tp->param_smooth[d] = (uint16_t)((uint16_t)val << 8);
+                    tape_mask_set(tp, d);
+                    tp->param_dirty = 1u;
+                    e->flags = (uint8_t)((e->flags & TAPE_FLAG_FRESH) | 16u);
                 }
-            } else if (e->type == TAPE_EV_PARAM && e->a > 0u && e->a < N_LFODEST) {
-                uint8_t d = e->a;
-                uint8_t val = e->b <= PLOCK_VAL_MAX ? e->b : (uint8_t)PLOCK_VAL_MAX;
-                int was_active = (tp->param_mask[d >> 5] & (1u << (d & 31u))) != 0u;
-                tp->param_val[d] = val;
-                if (!was_active || tape_dest_is_discrete(d))
-                    tp->param_smooth[d] = (uint16_t)((uint16_t)val << 8);
-                tape_mask_set(tp, d);
-                tp->param_dirty = 1u;
-                e->flags = (uint8_t)((e->flags & TAPE_FLAG_FRESH) | 16u);
             }
-        }
-        /* Retire TAPE_FLAG_LIVE once playhead cleanly moves past newly recorded events (so they play on next loop) */
-        for (i = 0u; i < tp->n_ev; i++) {
-            tape_ev_t *e = &tp->ev[i];
-            if ((e->flags & TAPE_FLAG_LIVE) == 0u) continue;
-            if (e->type == TAPE_EV_NOTE_ON) {
-                if (!phys_has(s, (int8_t)e->a) && tape_find_matching_off(tp, i) >= 0 &&
-                    !tape_note_covers_pos(tp, i, cur) && e->pos != cur)
-                    e->flags &= (uint8_t)~TAPE_FLAG_LIVE;
-            } else {
-                if (e->pos != cur && !tape_in_arc(e->pos, prev, cur, lt))
-                    e->flags &= (uint8_t)~TAPE_FLAG_LIVE;
+            /* Retire TAPE_FLAG_LIVE once playhead cleanly moves past newly recorded events (so they play on next loop) */
+            if (any_live) {
+                for (i = 0u; i < tp->n_ev; i++) {
+                    tape_ev_t *e = &tp->ev[i];
+                    if ((e->flags & TAPE_FLAG_LIVE) == 0u) continue;
+                    if (e->type == TAPE_EV_NOTE_ON) {
+                        if (!phys_has(s, (int8_t)e->a) && tape_find_matching_off(tp, i) >= 0 &&
+                            !tape_note_covers_pos(tp, i, cur) && e->pos != cur)
+                            e->flags &= (uint8_t)~TAPE_FLAG_LIVE;
+                    } else {
+                        if (e->pos != cur && !tape_in_arc(e->pos, prev, cur, lt))
+                            e->flags &= (uint8_t)~TAPE_FLAG_LIVE;
+                    }
+                }
             }
         }
     }
@@ -1369,14 +1385,10 @@ SEQ_MINSIZE void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patc
     }
 }
 
-SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
+static SEQ_MINSIZE int seq_eff_rate_idx(const seq_t *s, const mod_t *m)
 {
-    int rate_i, pv;
-    if (!s->running || s->mode != SEQ_STEP)
-        return;
-
-    pv = seq_active_lock_val(s, LFODEST_SEQ_RATE);
-    rate_i = pv >= 0 ? ((pv * (N_SEQRATE - 1) + (int)(PLOCK_VAL_MAX / 2u)) / (int)PLOCK_VAL_MAX) : (int)s->rate;
+    int pv = seq_active_lock_val(s, LFODEST_SEQ_RATE);
+    int rate_i = pv >= 0 ? ((pv * (N_SEQRATE - 1) + (int)(PLOCK_VAL_MAX / 2u)) / (int)PLOCK_VAL_MAX) : (int)s->rate;
     if (m) {
         float mr = mod_at(m, LFODEST_SEQ_RATE);
         if (mr != 0.0f) {
@@ -1385,8 +1397,27 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
             if (rate_i >= N_SEQRATE) rate_i = N_SEQRATE - 1;
         }
     }
+    return rate_i % N_SEQRATE;
+}
 
-    s->clock_phase += p->tempo_bpm * SEQ_RATE_INV_S[rate_i % N_SEQRATE];
+SEQ_MINSIZE int seq_try_advance_block(seq_t *s, const patch_t *p, const mod_t *m, uint32_t n_samples)
+{
+    float next_ph;
+    if (!s->running || s->mode != SEQ_STEP) return 1;
+    next_ph = s->clock_phase + p->tempo_bpm * SEQ_RATE_INV_S[seq_eff_rate_idx(s, m)] * (float)n_samples;
+    if (next_ph >= 1.0f) return 0;
+    s->clock_phase = next_ph;
+    return 1;
+}
+
+SEQ_MINSIZE void seq_tick_n(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples)
+{
+    int rate_i;
+    if (!s->running || s->mode != SEQ_STEP)
+        return;
+
+    rate_i = seq_eff_rate_idx(s, m);
+    s->clock_phase += p->tempo_bpm * SEQ_RATE_INV_S[rate_i] * (float)n_samples;
     if (s->clock_phase >= 1.0f) {
         int eff_len, lv;
         int i, has_note, has_lock, fire;
@@ -1455,6 +1486,11 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
             }
         }
     }
+}
+
+SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m)
+{
+    seq_tick_n(s, a, v, p, now_ms, m, 1u);
 }
 
 /* ========================================================= COSTER'S DREAM === */
@@ -1589,12 +1625,13 @@ static SEQ_MINSIZE void cs_clear_blob_cells(coster_work_t *cs, int slot)
     b->min_y = CS_H - 1; b->max_y = 0u;
 }
 
-static SEQ_MINSIZE void cs_kill_slot_now(seq_t *s, voice_t v[POLY], int slot)
+static SEQ_MINSIZE void cs_kill_slot_now(seq_t *s, arp_t *a, voice_t v[POLY], int slot)
 {
     coster_blob_t *b = &s->cs.blobs[slot];
     if (b->note != NOTE_NONE) {
         int8_t n = b->note;
-        voice_note_off(v, n);
+        if (a && a->mode != ARP_DISABLED) arp_held_remove_note(a, v, n);
+        else voice_note_off(v, n);
         chord_remove(s, n);
         b->note = NOTE_NONE;
     }
@@ -1604,13 +1641,15 @@ static SEQ_MINSIZE void cs_kill_slot_now(seq_t *s, voice_t v[POLY], int slot)
     cs_fix_sel(&s->cs);
 }
 
-SEQ_MINSIZE void seq_coster_release_all(seq_t *s, voice_t v[POLY])
+SEQ_MINSIZE void seq_coster_release_all(seq_t *s, arp_t *a, voice_t v[POLY])
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
-    if (s->store_kind != 2u || !s->cs.init_done) return;
-    for (i = 0; i < POLY; i++) cs_kill_slot_now(s, v, i);
-    s->cs.sel_slot = -1;
+    if (s->store_kind == 2u && s->cs.init_done) {
+        for (i = 0; i < POLY; i++) cs_kill_slot_now(s, a, v, i);
+        s->cs.sel_slot = -1;
+    }
+    if (a && a->mode != ARP_DISABLED) arp_panic(a, v);
 }
 
 /* Inline 8-neighbor inspection: returns count of neighbors owned by `bid`,
@@ -1714,7 +1753,7 @@ static SEQ_MINSIZE int cs_grow_one(coster_work_t *cs, int slot, int bias, float 
 }
 
 /* Lyse 1 perimeter cell via O(1) bounded probes (<= 28 probes, zero divides, guaranteed fallback). */
-static SEQ_MINSIZE int cs_shrink_one(seq_t *s, voice_t v[POLY], int slot, int bias, float dx, float dy)
+static SEQ_MINSIZE int cs_shrink_one(seq_t *s, arp_t *a, voice_t v[POLY], int slot, int bias, float dx, float dy)
 {
     static const uint8_t SW[4] = {14u, 14u, 5u, 2u};
     coster_work_t *cs = &s->cs;
@@ -1770,7 +1809,11 @@ static SEQ_MINSIZE int cs_shrink_one(seq_t *s, voice_t v[POLY], int slot, int bi
     else { cs->grid[best_y * CS_W + best_x] = 0u; b->n_cells--; }
     if (b->n_cells == 0u) {
         int8_t dead = b->note;
-        if (dead != NOTE_NONE) { voice_note_off(v, dead); chord_remove(s, dead); }
+        if (dead != NOTE_NONE) {
+            if (a && a->mode != ARP_DISABLED) arp_held_remove_note(a, v, dead);
+            else voice_note_off(v, dead);
+            chord_remove(s, dead);
+        }
         b->note = NOTE_NONE; b->samp_flash = 0.0f; b->act_acc = 0.0f;
         b->min_x = CS_W - 1; b->max_x = 0u; b->min_y = CS_H - 1; b->max_y = 0u;
         cs_fix_sel(cs);
@@ -1816,7 +1859,7 @@ static SEQ_MINSIZE void cs_sample_blob(coster_work_t *cs, int slot)
     }
 }
 
-static SEQ_MINSIZE void cs_seed_blob(seq_t *s, voice_t v[POLY], int slot, int8_t note, uint32_t now_ms)
+static SEQ_MINSIZE void cs_seed_blob(seq_t *s, arp_t *a, voice_t v[POLY], int slot, int8_t note, uint32_t now_ms)
 {
     coster_work_t *cs = &s->cs;
     coster_blob_t *b = &cs->blobs[slot];
@@ -1881,7 +1924,8 @@ static SEQ_MINSIZE void cs_seed_blob(seq_t *s, voice_t v[POLY], int slot, int8_t
         }
     }
     cs->sel_slot = (int8_t)slot;
-    voice_note_on(v, note, 1.0f, now_ms);
+    if (a && a->mode != ARP_DISABLED) arp_held_add(a, note);
+    else voice_note_on(v, note, 1.0f, now_ms);
 }
 
 /* Organic Cox/Poisson + bacterial run-and-tumble burst inter-sample interval (seconds). */
@@ -1903,7 +1947,7 @@ static SEQ_MINSIZE float cs_next_wait(coster_work_t *cs, coster_blob_t *b, float
     }
 }
 
-SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
+SEQ_MINSIZE void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
 {
     static const float COS16[16] = {
         1.0f, 0.924f, 0.707f, 0.383f, 0.0f, -0.383f, -0.707f, -0.924f,
@@ -1922,12 +1966,12 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
 
     if (cs->last_vmode != p->voice_mode) {
         if (cs->last_vmode != 0xFFu)
-            for (i = 0; i < POLY; i++) cs_kill_slot_now(s, v, i);
+            for (i = 0; i < POLY; i++) cs_kill_slot_now(s, a, v, i);
         cs->last_vmode = p->voice_mode;
     }
     for (i = max_blobs; i < POLY; i++) {
         if (cs->blobs[i].note != NOTE_NONE || cs->blobs[i].n_cells > 0u)
-            cs_kill_slot_now(s, v, i);
+            cs_kill_slot_now(s, a, v, i);
     }
 
     /* Seed newly pressed notes into free slots only; once max_blobs are active, extra notes fail cleanly. */
@@ -1940,7 +1984,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
             if ((cs->blobs[j].note == NOTE_NONE || cs->blobs[j].n_cells == 0u) && free_s < 0) free_s = j;
         }
         if (found >= 0) continue;
-        if (free_s >= 0) cs_seed_blob(s, v, free_s, hn, now_ms);
+        if (free_s >= 0) cs_seed_blob(s, a, v, free_s, hn, now_ms);
         else s->chord_notes[i] = NOTE_NONE; /* all slots full: reject new note until an old blob shrinks to death */
     }
 
@@ -1974,7 +2018,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
                 b->act_acc -= 1.0f;
                 mut_budget--;
                 if (zone == 0) {
-                    cs_shrink_one(s, v, slot, 0, 0.0f, 0.0f);
+                    cs_shrink_one(s, a, v, slot, 0, 0.0f, 0.0f);
                 } else if (zone == 2) {
                     int ai;
                     float dx, dy;
@@ -1982,7 +2026,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
                     ai = (int)(b->drift_ang * 2.546479f) & 15;
                     dx = COS16[ai]; dy = COS16[(ai + 12) & 15];
                     if (cs_grow_one(cs, slot, 1, dx, dy)) {
-                        if (b->n_cells > 3u) cs_shrink_one(s, v, slot, 1, -dx, -dy);
+                        if (b->n_cells > 3u) cs_shrink_one(s, a, v, slot, 1, -dx, -dy);
                     } else {
                         b->drift_ang += 1.57f + (cs_rand01(&cs->rng) - 0.5f) * 1.2f;
                     }
@@ -2006,7 +2050,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, voice_t v[POLY], const patch_t *p, ui
         }
         b->cur_x += (b->tgt_x - b->cur_x) * slew_a;
         b->cur_y += (b->tgt_y - b->cur_y) * slew_a;
-        if (b->dest_y == LFODEST_NONE) {
+        if (b->dest_y == LFODEST_NONE && !(a && a->mode != ARP_DISABLED)) {
             float dy_cells = b->cur_y * (float)CS_H - ((float)b->seed_y + 0.5f);
             voice_set_pitch_live(v, b->note, fm_clampf((float)b->note + dy_cells * 1.5f, 12.0f, 115.0f));
         }

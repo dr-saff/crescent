@@ -48,17 +48,9 @@ typedef struct {
 
 static inline float filter_fast_tanh(float x)
 {
-    float ax = fm_fabsf(x);
-    if (ax <= 0.65f) {
-        /* 5th-order Maclaurin polynomial: < 0.0026 max error vs tanh(x), zero float divisions (covers >95% of SVF/ladder calls) */
-        float x2 = x * x;
-        return x * (1.0f - x2 * (0.33333334f - 0.13333334f * x2));
-    }
-    if (ax >= 3.0f) return x < 0.0f ? -1.0f : 1.0f;
-    {
-        float x2 = x * x;
-        return x * (27.0f + x2) / (27.0f + 9.0f * x2);
-    }
+    if (fm_fabsf(x) < 1.5f)
+        return x * (1.0f - (4.0f / 27.0f) * x * x);
+    return x < 0.0f ? -1.0f : 1.0f;
 }
 
 static inline void filter_multi_reset(filter_multi_t *f)
@@ -179,95 +171,127 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
     }
 }
 
-static inline float filter_multi_process(filter_multi_t *f, float in)
+/* Block-wise filter processing: dispatches f->type once per block and keeps filter states in local registers
+ * across all n samples (8x fewer calls & branches when driven by voice.c's 8-sample sub-block loop). */
+static inline void filter_multi_process_block(filter_multi_t *f, float *buf, uint32_t n)
 {
-    if (f->type == FILTER_COMB && !f->comb_buf)
-        return in;
-    if (f->type == FILTER_COMB) {
-        float rpos = (float)f->comb_write - f->comb_delay;
-        uint16_t i0, i1;
-        float frac, d0, d1, delayed, y, stored;
-        int32_t q15;
-        if (rpos < 0.0f) rpos += (float)FILTER_COMB_LEN;
-        i0 = (uint16_t)rpos & FILTER_COMB_MASK;
-        i1 = (uint16_t)((i0 + 1u) & FILTER_COMB_MASK);
-        frac = rpos - (float)(int32_t)rpos;
-        d0 = (float)f->comb_buf[i0] * (1.0f / 16384.0f);
-        d1 = (float)f->comb_buf[i1] * (1.0f / 16384.0f);
-        delayed = d0 + (d1 - d0) * frac;
-        f->comb_lp = fm_flush(f->comb_lp + FILTER_COMB_LP_ALPHA * (delayed - f->comb_lp));
-        y = in + f->comb_fb * f->comb_lp;
-        stored = 2.0f * filter_fast_tanh(y * 0.5f); /* soft-limits feedback cleanly within (-2, 2) */
-        q15 = (int32_t)(stored * 16384.0f);
-        if (q15 > 32767) q15 = 32767;
-        if (q15 < -32768) q15 = -32768;
-        f->comb_buf[f->comb_write] = (int16_t)q15;
-        f->comb_write = (uint16_t)((f->comb_write + 1u) & FILTER_COMB_MASK);
-        return fm_flush(stored * f->comb_out_gain);
+    uint32_t i;
+    uint8_t type = f->type;
+    if (type == FILTER_COMB) {
+        int16_t *cbuf = f->comb_buf;
+        float delay = f->comb_delay, fb = f->comb_fb, og = f->comb_out_gain, lp = f->comb_lp;
+        uint16_t wr = f->comb_write;
+        if (!cbuf) return;
+        for (i = 0u; i < n; i++) {
+            float rpos = (float)wr - delay;
+            uint16_t i0, i1;
+            float frac, d0, d1, delayed, y, stored;
+            int32_t q15;
+            if (rpos < 0.0f) rpos += (float)FILTER_COMB_LEN;
+            i0 = (uint16_t)rpos & FILTER_COMB_MASK;
+            i1 = (uint16_t)((i0 + 1u) & FILTER_COMB_MASK);
+            frac = rpos - (float)(int32_t)rpos;
+            d0 = (float)cbuf[i0] * (1.0f / 16384.0f);
+            d1 = (float)cbuf[i1] * (1.0f / 16384.0f);
+            delayed = d0 + (d1 - d0) * frac;
+            lp = fm_flush(lp + FILTER_COMB_LP_ALPHA * (delayed - lp));
+            y = buf[i] + fb * lp;
+            stored = 2.0f * filter_fast_tanh(y * 0.5f);
+            q15 = (int32_t)(stored * 16384.0f);
+            if (q15 > 32767) q15 = 32767;
+            if (q15 < -32768) q15 = -32768;
+            cbuf[wr] = (int16_t)q15;
+            wr = (uint16_t)((wr + 1u) & FILTER_COMB_MASK);
+            buf[i] = fm_flush(stored * og);
+        }
+        f->comb_lp = lp;
+        f->comb_write = wr;
+        return;
     }
 
-    if (f->type == FILTER_LP24) {
-        float G = f->lad_G;
-        float S = f->lad_h * (f->lad_G3 * f->s1 + f->lad_G2 * f->s2 + G * f->s3 + f->s4);
-        float u = (in * f->lad_comp - f->lad_k * S) * f->lad_inv_den;
-        float v1, y1, v2, y2, v3, y3, v4, y4;
-        if (f->lad_k > 3.85f) {
-            f->noise_state = f->noise_state * 1664525u + 1013904223u;
-            u += ((float)((int32_t)(f->noise_state >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
+    if (type == FILTER_LP24) {
+        float G = f->lad_G, h = f->lad_h, G2 = f->lad_G2, G3 = f->lad_G3;
+        float lk = f->lad_k, comp = f->lad_comp, inv_den = f->lad_inv_den;
+        float s1 = f->s1, s2 = f->s2, s3 = f->s3, s4 = f->s4;
+        uint32_t ns = f->noise_state;
+        int do_noise = (lk > 3.85f);
+        for (i = 0u; i < n; i++) {
+            float S = h * (G3 * s1 + G2 * s2 + G * s3 + s4);
+            float u = (buf[i] * comp - lk * S) * inv_den;
+            float v1, y1, v2, y2, v3, y3, v4, y4;
+            if (do_noise) {
+                ns = ns * 1664525u + 1013904223u;
+                u += ((float)((int32_t)(ns >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
+            }
+            u = 2.6f * filter_fast_tanh(u * (1.0f / 2.6f) + 0.04f) - 0.103951f;
+            v1 = (u - s1) * G;  y1 = v1 + s1; s1 = y1 + v1;
+            v2 = (y1 - s2) * G; y2 = v2 + s2; s2 = 2.6f * filter_fast_tanh((y2 + v2) * (1.0f / 2.6f));
+            v3 = (y2 - s3) * G; y3 = v3 + s3; s3 = y3 + v3;
+            v4 = (y3 - s4) * G; y4 = v4 + s4; s4 = 2.6f * filter_fast_tanh((y4 + v4) * (1.0f / 2.6f));
+            buf[i] = fm_flush(y4);
         }
-        /* Analogue transistor-ladder core saturation: generous summing headroom (+/-2.6) keeps
-         * self-oscillation singing over driven basslines and feeding straight into post-filter grit. */
-        u = 2.6f * filter_fast_tanh(u * (1.0f / 2.6f) + 0.04f) - 0.103951f;
-        v1 = (u - f->s1) * G;  y1 = v1 + f->s1; f->s1 = y1 + v1;
-        v2 = (y1 - f->s2) * G; y2 = v2 + f->s2; f->s2 = 2.6f * filter_fast_tanh((y2 + v2) * (1.0f / 2.6f));
-        v3 = (y2 - f->s3) * G; y3 = v3 + f->s3; f->s3 = y3 + v3;
-        v4 = (y3 - f->s4) * G; y4 = v4 + f->s4; f->s4 = 2.6f * filter_fast_tanh((y4 + v4) * (1.0f / 2.6f));
-        return fm_flush(y4);
+        f->s1 = s1; f->s2 = s2; f->s3 = s3; f->s4 = s4;
+        f->noise_state = ns;
+        return;
     }
 
     /* Analogue nonlinear Cytomic TPT SVF: LP12, BP12, HP12, NOTCH */
     {
-        float g = f->g;
-        float bp_sq = f->ic1eq * f->ic1eq;
-        float k_nl = f->k + 0.07f * bp_sq; /* OTA/diode resonance saturation with wide headroom */
-        float v3, v1, v2;
-        if (k_nl > 4.0f) k_nl = 4.0f;
-        in *= f->svf_in_gain;
-        if (f->k < 0.01f) {
-            f->noise_state = f->noise_state * 1664525u + 1013904223u;
-            in += ((float)((int32_t)(f->noise_state >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
-        }
-        v3 = in - f->ic2eq;
-        if (bp_sq > 0.002f || f->k < 0.02f) {
-            float e = f->a1 * g * (k_nl - f->k);
-            float a1 = (e >= -0.15f && e <= 0.15f) ? (f->a1 * (1.0f - e + e * e))
-                                                  : (1.0f / (1.0f + g * (g + k_nl)));
-            v1 = a1 * (f->ic1eq + g * v3);
-            v2 = f->ic2eq + g * v1;
-        } else {
-            v1 = f->a1 * f->ic1eq + f->a2 * v3;
-            v2 = f->ic2eq + f->a2 * f->ic1eq + f->a3 * v3;
-        }
-        f->ic1eq = 3.0f * filter_fast_tanh((2.0f * v1 - f->ic1eq) * (1.0f / 3.0f));
-        f->ic2eq = 3.0f * filter_fast_tanh((2.0f * v2 - f->ic2eq) * (1.0f / 3.0f));
-        if (f->type == FILTER_BP12) {
-            float bp_g = f->k > 0.36f ? f->k : 0.36f;
-            return fm_flush(bp_g * v1);              /* constant 0 dB peak at low res; screams into overdrive at high res */
-        }
-        if (f->type == FILTER_HP12) {
-            float hk = k_nl > 0.0f ? k_nl : 0.0f;
-            return fm_flush(in - hk * v1 - v2);
-        }
-        if (f->type == FILTER_NOTCH) {
-            if (f->notch_c >= 0.0f)
-                return fm_flush(in + f->notch_c * v1); /* negative RES: inverted resonant peak */
-            {
-                float nk = k_nl > 0.0f ? k_nl : 0.0f;
-                return fm_flush(in - nk * v1);
+        float g = f->g, k = f->k, a1_b = f->a1, a2 = f->a2, a3 = f->a3;
+        float ig = f->svf_in_gain, ic1 = f->ic1eq, ic2 = f->ic2eq;
+        float bp_g = k > 0.36f ? k : 0.36f;
+        float notch_c = f->notch_c;
+        uint32_t ns = f->noise_state;
+        int do_noise = (k < 0.01f);
+        int low_k = (k < 0.02f);
+        for (i = 0u; i < n; i++) {
+            float in = buf[i] * ig;
+            float bp_sq = ic1 * ic1;
+            float k_nl = k + 0.07f * bp_sq;
+            float v3, v1, v2;
+            if (k_nl > 4.0f) k_nl = 4.0f;
+            if (do_noise) {
+                ns = ns * 1664525u + 1013904223u;
+                in += ((float)((int32_t)(ns >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
+            }
+            v3 = in - ic2;
+            if (bp_sq > 0.002f || low_k) {
+                float e = a1_b * g * (k_nl - k);
+                float a1 = (e >= -0.15f && e <= 0.15f) ? (a1_b * (1.0f - e + e * e))
+                                                      : (1.0f / (1.0f + g * (g + k_nl)));
+                v1 = a1 * (ic1 + g * v3);
+                v2 = ic2 + g * v1;
+            } else {
+                v1 = a1_b * ic1 + a2 * v3;
+                v2 = ic2 + a2 * ic1 + a3 * v3;
+            }
+            ic1 = 3.0f * filter_fast_tanh((2.0f * v1 - ic1) * (1.0f / 3.0f));
+            ic2 = 3.0f * filter_fast_tanh((2.0f * v2 - ic2) * (1.0f / 3.0f));
+            if (type == FILTER_LP12) {
+                buf[i] = fm_flush(v2);
+            } else if (type == FILTER_BP12) {
+                buf[i] = fm_flush(bp_g * v1);
+            } else if (type == FILTER_HP12) {
+                float hk = k_nl > 0.0f ? k_nl : 0.0f;
+                buf[i] = fm_flush(in - hk * v1 - v2);
+            } else {
+                if (notch_c >= 0.0f) buf[i] = fm_flush(in + notch_c * v1);
+                else {
+                    float nk = k_nl > 0.0f ? k_nl : 0.0f;
+                    buf[i] = fm_flush(in - nk * v1);
+                }
             }
         }
-        return fm_flush(v2);                         /* FILTER_LP12 */
+        f->ic1eq = ic1;
+        f->ic2eq = ic2;
+        f->noise_state = ns;
     }
+}
+
+static inline float filter_multi_process(filter_multi_t *f, float in)
+{
+    filter_multi_process_block(f, &in, 1u);
+    return in;
 }
 
 /* Exact steady-state linear magnitude |H(freq_hz)| for FILTER_COMB (signed resonance -1..+1), used by the EDIT

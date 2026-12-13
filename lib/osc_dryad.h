@@ -203,6 +203,14 @@ void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
 #else
 #define DRYAD_SHARED_ATTR static __attribute__((noinline))
 #endif
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define DRYAD_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef DRYAD_MINSIZE
+#define DRYAD_MINSIZE
+#endif
 
 /* Block post-resonator analog triode + West-Coast wavefold coloring stage (1 call per block instead of 256-512!). */
 DRYAD_SHARED_ATTR void dryad_drive_block(float *buf, uint32_t n, float out_pre, float out_bias,
@@ -404,7 +412,7 @@ DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *b
     *sub->rng     = rng;
 }
 
-DRYAD_SHARED_ATTR void dryad_clear_bodies(dryad_body_t *b, float (*d)[DRYAD_DLEN], int nb)
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_clear_bodies(dryad_body_t *b, float (*d)[DRYAD_DLEN], int nb)
 {
     uint32_t i;
     int k;
@@ -490,10 +498,9 @@ static const float DRYAD_C_KNOTS[5][2] = {
 };
 
 #if !defined(OSC_DRYAD_EXTERN) || defined(OSC_DRYAD_IMPL)
-DRYAD_SHARED_ATTR void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
                                          float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
 {
-    static const float SAG_STAG[2] = { 0.72f, 1.44f };
     float inv_sr = sr > 1.0f ? (1.0f / sr) : (1.0f / 44100.0f);
     float w[2][5], f[2], target_len[2], target_g[2], c_tgt[2];
     float duff[2], wg_lp[2], ret_base[2], sv_k_base[2];
@@ -645,6 +652,10 @@ DRYAD_SHARED_ATTR void dryad_render_core(dryad_t *d, const float *in_l, const fl
     sub.rng         = &d->rng;
     sub.is_fx       = is_fx;
 
+    static const float INV_SAG_STAG[2] = { 1.0f / 0.72f, 1.0f / 1.44f };
+    float inv_t1a = 1.0f / t1a, inv_t1r = 1.0f / t1r;
+    float inv_t2a = 1.0f / t2a, inv_t2r = 1.0f / t2r;
+
     /* Sub-block loop (<=32 samples = 0.72 ms) */
     uint32_t off = 0u;
     while (off < n) {
@@ -678,14 +689,14 @@ DRYAD_SHARED_ATTR void dryad_render_core(dryad_t *d, const float *in_l, const fl
         for (b = 0; b < 2; b++) {
             float e_drv = 0.62f * d->b[b].env + 0.38f * d->b[b ^ 1].env;
             float led = fm_clampf((e_drv - 0.10f) * 4.8f, 0.0f, 1.0f);
-            float sc = SAG_STAG[b];
-            float c1 = fm_clampf(dt_blk / ((led > d->sag1[b] ? t1a : t1r) * sc), 0.001f, 0.65f);
+            float inv_sc = dt_blk * INV_SAG_STAG[b];
+            float c1 = fm_clampf(inv_sc * (led > d->sag1[b] ? inv_t1a : inv_t1r), 0.001f, 0.65f);
             float c2;
             d->sm_len[b] += a_len * (target_len[b] - d->sm_len[b]);
             d->sm_g[b]   += a_g   * (target_g[b]   - d->sm_g[b]);
             d->sm_c[b]   += a_c   * (c_tgt[b]      - d->sm_c[b]);
             d->sag1[b]   += c1 * (led - d->sag1[b]);
-            c2 = fm_clampf(dt_blk / ((d->sag1[b] > d->sag2[b] ? t2a : t2r) * sc), 0.001f, 0.55f);
+            c2 = fm_clampf(inv_sc * (d->sag1[b] > d->sag2[b] ? inv_t2a : inv_t2r), 0.001f, 0.55f);
             d->sag2[b]   += c2 * (d->sag1[b] - d->sag2[b]);
             choke[b] = sag_depth * fm_clampf(d->sag2[b] * 1.90f - 0.04f, 0.0f, 1.0f);
             if (choke[b] > 1.0f) choke[b] = 1.0f;

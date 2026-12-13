@@ -892,13 +892,13 @@ static ARP_MINSIZE void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step
     m->gate_samples_left = gate_samples;
 }
 
-static ARP_NOINLINE ARP_MINSIZE void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
+static ARP_NOINLINE ARP_MINSIZE void arp_marbles_tick(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
 {
     static const float MB_INV_STEP = 1.0f / (0.5f * 60.0f * 44100.0f); /* 1/8-note step reciprocal */
     marbles_t *m = &a->mb;
 
     if (a->gate_open) {
-        m->gate_samples_left -= 1.0f;
+        m->gate_samples_left -= (float)n_samples;
         if (m->gate_samples_left <= 0.0f) {
             if (a->sounding_note != NOTE_NONE) {
                 voice_note_off(v, a->sounding_note);
@@ -933,7 +933,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_marbles_tick(arp_t *a, voice_t v[POLY],
         m->beat = (uint8_t)(m->length - 1); /* so the first step is the downbeat */
         a->clock_phase = 1.0f;
     } else {
-        a->clock_phase += p->tempo_bpm * MB_INV_STEP;
+        a->clock_phase += p->tempo_bpm * MB_INV_STEP * (float)n_samples;
     }
 
     if (a->clock_phase >= 1.0f) {
@@ -1110,14 +1110,57 @@ ARP_MINSIZE void arp_tick_block(arp_t *a, voice_t v[POLY], const patch_t *p, uin
     if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
 }
 
-ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
+ARP_MINSIZE int arp_try_advance_block(arp_t *a, const patch_t *p, const mod_t *mod, uint32_t n_samples)
+{
+    if (a->mode == ARP_DISABLED || a->mode == ARP_RAINTREE || a->mode == ARP_DRONE)
+        return 1;
+    if (a->held_n == 0) {
+        if (a->sounding_note == NOTE_NONE && !a->gate_open) {
+            if (a->mode == ARP_MARBLES && a->mb.started) return 0;
+            a->tm_tie = 0;
+            a->pat_step = 0;
+            a->step_idx = 0;
+            a->clock_phase = 1.0f;
+            return 1;
+        }
+        return 0;
+    }
+    if (a->mode == ARP_MARBLES) {
+        static const float MB_INV_STEP = 1.0f / (0.5f * 60.0f * 44100.0f);
+        marbles_t *m = &a->mb;
+        float next_ph;
+        if (!m->started) return 0;
+        if (a->gate_open && m->gate_samples_left <= (float)n_samples) return 0;
+        next_ph = a->clock_phase + p->tempo_bpm * MB_INV_STEP * (float)n_samples;
+        if (next_ph >= 1.0f) return 0;
+        if (m->cur_subdiv > 1 && m->cur_sub_idx < m->cur_subdiv) {
+            if (next_ph >= (float)m->cur_sub_idx / (float)m->cur_subdiv) return 0;
+        }
+        if (a->gate_open) m->gate_samples_left -= (float)n_samples;
+        a->clock_phase = next_ph;
+        return 1;
+    }
+    {
+        float eff_gate = a->mode == ARP_TURING ? 0.5f
+            : fm_clampf(a->gate_len + (mod ? mod_at(mod, LFODEST_ARPK3) : 0.0f), 0.05f, 0.98f);
+        int eff_subdiv = a->mode == ARP_TURING ? 2
+            : arp_mod_step((int)a->subdiv, mod ? mod_at(mod, LFODEST_ARPK1) : 0.0f, 2.0f, 0, N_ARPSUBDIV - 1);
+        float next_ph = a->clock_phase + p->tempo_bpm * SUBDIV_INV_S[eff_subdiv % N_ARPSUBDIV] * (float)n_samples;
+        if (next_ph >= 1.0f) return 0;
+        if (a->gate_open && !a->tm_tie && next_ph >= eff_gate) return 0;
+        a->clock_phase = next_ph;
+        return 1;
+    }
+}
+
+ARP_MINSIZE void arp_tick_n(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
 {
     float eff_gate;
     int eff_subdiv;
     if (a->mode == ARP_DISABLED)
         return;
-    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms, mod, 1u); return; }
-    if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms, mod); return; }
+    if (a->mode == ARP_RAINTREE) { arp_raintree_tick(a, v, now_ms, mod, n_samples); return; }
+    if (a->mode == ARP_MARBLES) { arp_marbles_tick(a, v, p, now_ms, mod, n_samples); return; }
     if (a->mode == ARP_DRONE) { arp_drone_tick(a, v, p, now_ms); return; }
 
     if (a->held_n == 0) {
@@ -1142,7 +1185,7 @@ ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, ui
     /* TURING: fixed 1/16 and half-step gates, not ARP's SUBDIV/GATE (set on another sub-mode's screen) */
     eff_subdiv = a->mode == ARP_TURING ? 2
         : arp_mod_step((int)a->subdiv, mod ? mod_at(mod, LFODEST_ARPK1) : 0.0f, 2.0f, 0, N_ARPSUBDIV - 1);
-    a->clock_phase += p->tempo_bpm * SUBDIV_INV_S[eff_subdiv % N_ARPSUBDIV];
+    a->clock_phase += p->tempo_bpm * SUBDIV_INV_S[eff_subdiv % N_ARPSUBDIV] * (float)n_samples;
     if (a->clock_phase >= 1.0f) {
         a->clock_phase -= 1.0f;
         if (a->mode == ARP_TURING) { arp_turing_tick(a, v, now_ms, mod); return; }
@@ -1166,4 +1209,9 @@ ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, ui
             }
         }
     }
+}
+
+ARP_MINSIZE void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod)
+{
+    arp_tick_n(a, v, p, now_ms, mod, 1u);
 }

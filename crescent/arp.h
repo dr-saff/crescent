@@ -25,9 +25,12 @@ extern const char *const ARP_PAT_NAMES[N_ARPPAT];
 uint8_t arp_pat_len(uint8_t pat);
 uint8_t arp_pat_bit(uint8_t pat, uint8_t step);
 
-/* Advances the arp/Turing/Marbles/Raintree clock by one sample; plays or releases notes on v as needed.
- * Call once per sample, every sample, regardless of mode (a no-op in DISABLED). */
+/* Advances the arp/Turing/Marbles/Raintree clock by n_samples (or 1 sample); plays or releases notes on v. */
+void arp_tick_n(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
 void arp_tick_sample(arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m);
+
+/* Fast-path check: if no gate/note/step edge occurs within n_samples, advances clock/gate by n_samples and returns 1. */
+int arp_try_advance_block(arp_t *a, const patch_t *p, const mod_t *m, uint32_t n_samples);
 
 /* Block-rate tick for stochastic/latched modes (ARP_RAINTREE, ARP_DRONE): advances n_samples in one call
  * at block start so Core 1 avoids 256 per-sample calls and Core 2 can offload a voice in parallel. */

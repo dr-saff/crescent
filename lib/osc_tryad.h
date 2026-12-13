@@ -194,10 +194,9 @@ static const float TRYAD_F_KNOTS[5][3] = {
 void tryad_render_core(tryad_t *t, const float *in_l, const float *in_r,
                        float *out_l, float *out_r, uint32_t n, float sr, int is_fx);
 #else
-DRYAD_SHARED_ATTR void tryad_render_core(tryad_t *t, const float *in_l, const float *in_r,
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void tryad_render_core(tryad_t *t, const float *in_l, const float *in_r,
                                          float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
 {
-    static const float SAG_STAG[3] = { 1.00f, 1.24f, 0.80f };
     static const float STRIKE_G[3] = { 1.05f, 0.72f, 0.54f };
     static const float WHISP_SGN[3] = { 1.0f, -1.0f, 0.65f };
     static const uint8_t FWD_IDX[3] = { 2u, 0u, 1u };
@@ -372,6 +371,10 @@ DRYAD_SHARED_ATTR void tryad_render_core(tryad_t *t, const float *in_l, const fl
     sub.rng         = &t->rng;
     sub.is_fx       = is_fx;
 
+    static const float INV_SAG_STAG[3] = { 1.0f, 1.0f / 1.24f, 1.0f / 0.80f };
+    float inv_t1a = 1.0f / t1a, inv_t1r = 1.0f / t1r;
+    float inv_t2a = 1.0f / t2a, inv_t2r = 1.0f / t2r;
+
     /* Sub-block loop (<=32 samples = 0.72 ms) */
     uint32_t off = 0u;
     while (off < n) {
@@ -407,16 +410,16 @@ DRYAD_SHARED_ATTR void tryad_render_core(tryad_t *t, const float *in_l, const fl
         float duck_c = 1.0f - 0.35f * duck;
         float max_dlen = 0.45f * (float)blk;
         for (b = 0; b < 3; b++) {
-            float sc = SAG_STAG[b];
+            float inv_sc = dt_blk * INV_SAG_STAG[b];
             float e_drv = 0.68f * avg_env + 0.32f * t->b[b].env;
             float led = fm_clampf((e_drv - 0.11f) * 4.6f, 0.0f, 1.0f);
-            float c1 = fm_clampf(dt_blk / ((led > t->sag1[b] ? t1a : t1r) * sc), 0.001f, 0.65f);
+            float c1 = fm_clampf(inv_sc * (led > t->sag1[b] ? inv_t1a : inv_t1r), 0.001f, 0.65f);
             float c2, ch, c_eff, eb, len_tgt, ce_abs;
             t->sm_len[b] += a_len * (target_len[b] - t->sm_len[b]);
             t->sm_g[b]   += a_g   * (target_g[b]   - t->sm_g[b]);
             t->sm_ce[b]  += a_c   * (ce_tgt[b]     - t->sm_ce[b]);
             t->sag1[b]   += c1 * (led - t->sag1[b]);
-            c2 = fm_clampf(dt_blk / ((t->sag1[b] > t->sag2[b] ? t2a : t2r) * sc), 0.001f, 0.55f);
+            c2 = fm_clampf(inv_sc * (t->sag1[b] > t->sag2[b] ? inv_t2a : inv_t2r), 0.001f, 0.55f);
             t->sag2[b]   += c2 * (t->sag1[b] - t->sag2[b]);
             ch = sag_depth * fm_clampf(t->sag2[b] * 1.85f - 0.05f, 0.0f, 1.0f);
             if (ch > 1.0f) ch = 1.0f;

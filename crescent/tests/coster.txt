@@ -5,6 +5,12 @@
 # freeing a slot for a new note, and Mono 1-blob cap with 2nd-note rejection.
 wait 2200
 
+# Switch ARP to DISABLED so sections 1-8 test direct sustained Coster voices (Section 9 tests Coster -> Marbly)
+tap ARP
+turn PRESET -4
+wait 1600
+expect arp_mode 0
+
 # Switch to SEQ -> COSTER'S DREAM (SEQ_ORDER: COSTER'S DREAM=0, KEYS=1, PARCH=2, STEP=3)
 tap SEQ
 turn PRESET -2
@@ -117,3 +123,22 @@ turn ALGO 2
 wait 1600
 expect coster_dest_y >0
 expect coster_blobs 1
+
+# --- 9. Coster's Dream -> Marbly routing: active colonies feed ARP/MARBLY and trigger notes ---
+tap ARP
+turn PRESET 4
+wait 1600
+expect arp_mode 4
+tap SEQ
+wait 60
+expect arp_held_n 1
+expect mb_started 1
+expect attacks_mark 0
+wait 900
+expect attacks_since >0
+# Shrink the sole colony to death -> releases held note from Marbly cleanly
+turn K1 25
+turn K2 -45
+wait 3000
+expect coster_blobs 0
+expect arp_held_n 0

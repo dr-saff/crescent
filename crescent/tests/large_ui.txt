@@ -72,8 +72,41 @@ key 7 up
 wait 150
 expect peak_db_min -40
 
-# Toggle LARGE UI back OFF and verify (glo_item remained on 3 across reboot)
+# Large UI PERF and ABOUT screens (from GLO_LARGE_UI=3 -> PERF=7 -> ABOUT=0)
 tap GLO
+wait 30
+expect glo_item 3
+turn PRESET 4
+wait 60
+expect glo_item 7
+shot lui_perf.png
+turn PRESET -7
+wait 60
+expect glo_item 0
+shot lui_about.png
+
+# Large UI SAVE (PRESETS) screen with knob footer + RENAME full-screen 4-knob layout
+press SAVE
+wait 550
+release SAVE
+wait 60
+turn K1 1
+wait 30
+tap SAVE
+wait 60
+shot lui_save.png
+turn K3 1
+wait 60
+expect preset_renaming 1
+shot lui_rename.png
+tap SAVE
+wait 60
+expect preset_renaming 0
+
+# Toggle LARGE UI back OFF and verify (navigate GLO_ABOUT=0 -> GLO_LARGE_UI=3)
+tap GLO
+wait 30
+turn PRESET 3
 wait 30
 expect glo_item 3
 turn SELECT 1

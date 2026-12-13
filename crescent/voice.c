@@ -539,7 +539,7 @@ V_MINSIZE void voice_set_filter_type(voice_t v[POLY], uint8_t type)
     for (i = 0; i < POLY; i++) filter_multi_set_type(&v[i].filter, type);
 }
 
-static void voice_freq(voice_t *vv, float note_f, float sample_rate)
+static V_MINSIZE void voice_freq(voice_t *vv, float note_f, float sample_rate)
 {
     osc_sampler_set_pitch(&vv->sampler, note_f, sample_rate);
 }
@@ -820,7 +820,7 @@ int voice_any_active(const voice_t v[POLY])
     return 0;
 }
 
-static V_NOINLINE void voice_osc_block(voice_t *vv, int algo, float aux_mix, float r_twist, float sr, const float *mk)
+static V_NOINLINE V_MINSIZE void voice_osc_block(voice_t *vv, int algo, float aux_mix, float r_twist, float sr, const float *mk)
 {
     if (algo == OSC_RINGS) {
         if (mk) rings_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2], mk[3]);
@@ -833,14 +833,6 @@ static V_NOINLINE void voice_osc_block(voice_t *vv, int algo, float aux_mix, flo
         osc_rains_t *rn = (osc_rains_t *)(void *)vv->plaits_storage.bytes;
         if (mk) osc_rains_set_params(rn, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
         osc_rains_render(rn, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
-    } else if (algo == OSC_DRYAD) {
-        dryad_t *dr = (dryad_t *)(void *)vv->plaits_storage.bytes;
-        if (mk) dryad_set_params(dr, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
-        dryad_render_osc(dr, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
-    } else if (algo == OSC_TRYAD) {
-        tryad_t *tr = (tryad_t *)(void *)vv->plaits_storage.bytes;
-        if (mk) tryad_set_params(tr, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
-        tryad_render_osc(tr, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
     } else {
         if (mk) plaits_voice_set_params(vv->plaits_storage.bytes, mk[0], mk[1], mk[2]); /* the LFO on OSC K1-3,
             once a Plaits block (24 samples); voice_apply_osc_k puts the knobs back when it leaves */
@@ -849,13 +841,48 @@ static V_NOINLINE void voice_osc_block(voice_t *vv, int algo, float aux_mix, flo
     vv->plaits_block_pos = 0;
 }
 
-static inline float voice_osc_sample(voice_t *vv, int algo, float aux_mix, float r_twist, float sr, const float *mk, int stor_ok)
+static V_NOINLINE V_MINSIZE void voice_osc_render_direct(voice_t *vv, int algo, float aux_mix, float r_twist, float sr,
+                                                         const float *mk, float *dst, uint32_t len)
 {
-    if (algo == OSC_SAMPLER) return osc_sampler_process(&vv->sampler);
-    if (vv->engine_busy || !stor_ok) return 0.0f;
-    if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK)
-        voice_osc_block(vv, algo, aux_mix, r_twist, sr, mk);
-    return vv->plaits_block[vv->plaits_block_pos++];
+    if (algo == OSC_DRYAD) {
+        dryad_t *dr = (dryad_t *)(void *)vv->plaits_storage.bytes;
+        if (mk) dryad_set_params(dr, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
+        dryad_render_osc(dr, dst, len, sr);
+    } else {
+        tryad_t *tr = (tryad_t *)(void *)vv->plaits_storage.bytes;
+        if (mk) tryad_set_params(tr, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
+        tryad_render_osc(tr, dst, len, sr);
+    }
+}
+
+static inline int voice_algo_is_direct(int algo)
+{
+    return algo == OSC_DRYAD || algo == OSC_TRYAD;
+}
+
+static inline void voice_osc_fill_sub(voice_t *vv, int algo, float aux_mix, float r_twist, float sr,
+                                      const float *mk, int stor_ok, float *dst, uint32_t sub)
+{
+    uint32_t k;
+    if (algo == OSC_SAMPLER) {
+        for (k = 0u; k < sub; k++) dst[k] = osc_sampler_process(&vv->sampler);
+        return;
+    }
+    if (vv->engine_busy || !stor_ok) {
+        for (k = 0u; k < sub; k++) dst[k] = 0.0f;
+        return;
+    }
+    if (vv->plaits_block_pos + sub <= PLAITS_RENDER_BLOCK) {
+        uint8_t pos = vv->plaits_block_pos;
+        for (k = 0u; k < sub; k++) dst[k] = vv->plaits_block[pos + k];
+        vv->plaits_block_pos = (uint8_t)(pos + sub);
+        return;
+    }
+    for (k = 0u; k < sub; k++) {
+        if (vv->plaits_block_pos >= PLAITS_RENDER_BLOCK)
+            voice_osc_block(vv, algo, aux_mix, r_twist, sr, mk);
+        dst[k] = vv->plaits_block[vv->plaits_block_pos++];
+    }
 }
 
 static V_NOINLINE V_MINSIZE void voice_filter_set_wrap(filter_multi_t *f, uint8_t type, float cutoff, float reso, float sr)
@@ -863,9 +890,9 @@ static V_NOINLINE V_MINSIZE void voice_filter_set_wrap(filter_multi_t *f, uint8_
     filter_multi_set(f, type, cutoff, reso, sr);
 }
 
-static V_NOINLINE float voice_filter_proc(filter_multi_t *f, float x)
+static V_NOINLINE void voice_filter_proc_block(filter_multi_t *f, float *buf, uint32_t n)
 {
-    return filter_multi_process(f, x);
+    filter_multi_process_block(f, buf, n);
 }
 
 static inline float voice_tanh(float x)
@@ -1194,8 +1221,71 @@ static V_NOINLINE V_MINSIZE void voice_env_mod_update(voice_t *vv, const patch_t
     vv->env_was_mod = 1;
 }
 
-void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float sample_rate, float *out, uint32_t n,
-                        const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
+static V_NOINLINE void voice_render_sub(voice_t *vv, const patch_t *p, const voice_smod_t *sm,
+                                        int algo, int plaits, int env_mod, int is_gate, uint8_t ftype,
+                                        float porta_alpha, float sr, float *vb, float *dst, uint32_t sub)
+{
+    float env_buf[8], flt_env = 0.0f;
+    float vgain = vv->vel * 0.5f;
+    int do_filter = (vv->filter_div == 0u);
+    uint32_t k;
+
+    vv->filter_div = (uint8_t)((vv->filter_div + sub) & 7u);
+    if (do_filter && vv->pitch_cur != vv->pitch_target)
+        voice_glide_step(vv, algo, plaits, porta_alpha, sr);
+    if (do_filter && env_mod && !is_gate)
+        voice_env_mod_update(vv, p, &sm->m, sr);
+
+    if (is_gate) {
+        for (k = 0u; k < sub; k++) {
+            float ev, fe;
+            voice_gate_step(vv, sm->eff_a_rise, sm->eff_a_fall, sm->eff_g_hold, sm->eff_g_ring, sm->eff_g_rise, &ev, &fe);
+            env_buf[k] = ev;
+            if (k == 0u) flt_env = fe;
+        }
+        if (!vv->gate_on && vv->gate_stage == 0u) vv->note = NOTE_NONE;
+    } else {
+        for (k = 0u; k < sub; k++) {
+            float ev = envelope_adsr_process(&vv->env);
+            env_buf[k] = ev;
+            if (k == 0u) flt_env = ev;
+        }
+        if (!vv->gate_on && !envelope_adsr_active(&vv->env)) vv->note = NOTE_NONE;
+    }
+
+    if (sm->eff_drive > 0.0f || vv->accent > 0.0f) {
+        float pre_g = sm->dc.pre_g + 2.5f * vv->accent;
+        float pre_a = sm->dc.pre_a + 0.08f * vv->accent;
+        float pre_dc = vv->accent > 0.0f ? voice_tanh(pre_a) : sm->dc.pre_dc;
+        for (k = 0u; k < sub; k++)
+            vb[k] = 0.58f * (voice_tanh(vb[k] * pre_g + pre_a) - pre_dc);
+    }
+
+    if (do_filter)
+        voice_filter_update(vv, p, sm->eff_reso, sm->eff_keytrack, sm->eff_env_amt, flt_env, sm->lfo_cutoff_hz,
+                            is_gate, sm->eff_g_ring, ftype, sr);
+    voice_filter_proc_block(&vv->filter, vb, sub);
+
+    if (sm->eff_drive > 0.0f || vv->accent > 0.0f) {
+        float post_g = sm->dc.post_g * (1.0f + 1.5f * vv->accent);
+        float post_a = sm->dc.post_a + 0.12f * vv->accent;
+        float post_dc = vv->accent > 0.0f ? voice_tanh(post_a) : sm->dc.post_dc;
+        float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * sm->eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : sm->dc.post_norm;
+        float pg = post_norm * vgain;
+        for (k = 0u; k < sub; k++)
+            dst[k] += (voice_tanh(vb[k] * post_g + post_a) - post_dc) * pg * env_buf[k];
+    } else if (fm_fabsf(sm->eff_reso) > 0.70f) {
+        float rg = 1.25f * vgain;
+        for (k = 0u; k < sub; k++)
+            dst[k] += voice_tanh(vb[k] * 0.8f) * rg * env_buf[k];
+    } else {
+        for (k = 0u; k < sub; k++)
+            dst[k] += vb[k] * vgain * env_buf[k];
+    }
+}
+
+V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float sample_rate, float *out, uint32_t n,
+                                  const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
 {
     int i;
     int plaits = osc_is_plaits(p->osc_algo);
@@ -1262,11 +1352,53 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
         return;
     }
 
-    sm = base_sm;
-    for (s = 0; s < n; s++) {
-        float sum = 0.0f;
+    for (s = 0u; s < n; s++) out[s] = 0.0f;
 
-        if (any_vmod && (s & 7u) == 0u) {
+    if (voice_algo_is_direct(algo) && stor_ok) {
+        float osc_buf[64];
+        for (i = v0; i < v1; i++) {
+            voice_t *vv = &v[i];
+            uint32_t blk_off;
+            if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) continue;
+            for (blk_off = 0u; blk_off < n; blk_off += 64u) {
+                uint32_t blk_len = n - blk_off;
+                uint32_t sub_off;
+                if (blk_len > 64u) blk_len = 64u;
+                if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) break;
+                sm = base_sm;
+                if (any_vmod)
+                    voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
+                                   lfo_dest, lfo_buf ? lfo_buf[blk_off] : 0.0f, dr_dest, dr0 + dd * (float)blk_off, &sm);
+                if (vv->engine_busy) {
+                    uint32_t z;
+                    for (z = 0u; z < blk_len; z++) osc_buf[z] = 0.0f;
+                } else {
+                    voice_osc_render_direct(vv, algo, sm.aux_mix, sm.r_twist, sr, sm.pmk, osc_buf, blk_len);
+                }
+                for (sub_off = 0u; sub_off < blk_len; sub_off += 8u) {
+                    uint32_t sub = blk_len - sub_off;
+                    uint32_t g_off = blk_off + sub_off;
+                    if (sub > 8u) sub = 8u;
+                    if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) break;
+                    if (any_vmod && sub_off > 0u) {
+                        sm = base_sm;
+                        voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
+                                       lfo_dest, lfo_buf ? lfo_buf[g_off] : 0.0f, dr_dest, dr0 + dd * (float)g_off, &sm);
+                    }
+                    voice_render_sub(vv, p, &sm, algo, plaits, env_mod, is_gate, ftype, porta_alpha, sr,
+                                     osc_buf + sub_off, out + g_off, sub);
+                }
+            }
+        }
+        return;
+    }
+
+    sm = base_sm;
+    for (s = 0u; s < n; s += 8u) {
+        uint32_t sub = n - s;
+        if (sub > 8u) sub = 8u;
+
+        if (any_vmod) {
             sm = base_sm;
             voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
                            lfo_dest, lfo_buf ? lfo_buf[s] : 0.0f, dr_dest, dr0 + dd * (float)s, &sm);
@@ -1274,80 +1406,31 @@ void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t *p, float
 
         for (i = v0; i < v1; i++) {
             voice_t *vv = &v[i];
-            float raw, env_val, flt_env, filtered;
-            int do_filter;
+            float vb[8];
             if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED)
                 continue;
-
-            do_filter = (vv->filter_div == 0u);
-            if (++vv->filter_div >= 8u) vv->filter_div = 0u;
-
-            if (do_filter && vv->pitch_cur != vv->pitch_target)
-                voice_glide_step(vv, algo, plaits, porta_alpha, sr);
-
-            if (do_filter && env_mod && !is_gate)
-                voice_env_mod_update(vv, p, &sm.m, sr);
-
             if (!plaits && osc_mod && algo == OSC_SAMPLER) {
                 vv->osc_was_mod = 1;
-                if (++vv->sampler_mod_div >= 32u) {
+                vv->sampler_mod_div = (uint8_t)(vv->sampler_mod_div + sub);
+                if (vv->sampler_mod_div >= 32u) {
                     vv->sampler_mod_div = 0;
                     osc_sampler_set_params(&vv->sampler, want_inst, sm.mk[0], sm.mk[1], sm.mk[2], sm.mk[3]);
                 }
             }
-
-            raw = voice_osc_sample(vv, algo, sm.aux_mix, sm.r_twist, sr, sm.pmk, stor_ok);
-
-            if (is_gate) {
-                voice_gate_step(vv, sm.eff_a_rise, sm.eff_a_fall, sm.eff_g_hold, sm.eff_g_ring, sm.eff_g_rise, &env_val, &flt_env);
-                if (!vv->gate_on && vv->gate_stage == 0u)
-                    vv->note = NOTE_NONE; /* vactrol settled: free for the next steal */
-            } else {
-                env_val = envelope_adsr_process(&vv->env);
-                flt_env = env_val;
-                if (!vv->gate_on && !envelope_adsr_active(&vv->env))
-                    vv->note = NOTE_NONE; /* released and settled: free for the next steal */
-            }
-
-            if (sm.eff_drive > 0.0f || vv->accent > 0.0f) {
-                /* Pre-filter analogue input stage (bounded ceiling ~0.58): enriches oscillator harmonics
-                 * entering the filter without starving self-oscillation at high resonance. */
-                float pre_g = sm.dc.pre_g + 2.5f * vv->accent;
-                float pre_a = sm.dc.pre_a + 0.08f * vv->accent;
-                float pre_dc = vv->accent > 0.0f ? voice_tanh(pre_a) : sm.dc.pre_dc;
-                raw = 0.58f * (voice_tanh(raw * pre_g + pre_a) - pre_dc);
-            }
-
-            if (do_filter)
-                voice_filter_update(vv, p, sm.eff_reso, sm.eff_keytrack, sm.eff_env_amt, flt_env, sm.lfo_cutoff_hz,
-                                    is_gate, sm.eff_g_ring, ftype, sr);
-            filtered = voice_filter_proc(&vv->filter, raw);
-            if (sm.eff_drive > 0.0f || vv->accent > 0.0f) {
-                /* Post-filter asymmetric analogue overdrive (Sub 37 Multidrive / MS-20 / 303-into-overdrive):
-                 * feeds both the bassline AND screaming filter resonance straight into heavy grit (1x..22.6x,
-                 * up to 56x with accent), producing singing intermodulated acid overdrive. */
-                float post_g = sm.dc.post_g * (1.0f + 1.5f * vv->accent);
-                float post_a = sm.dc.post_a + 0.12f * vv->accent;
-                float post_dc = vv->accent > 0.0f ? voice_tanh(post_a) : sm.dc.post_dc;
-                float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * sm.eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : sm.dc.post_norm;
-                filtered = (voice_tanh(filtered * post_g + post_a) - post_dc) * post_norm;
-            } else if (fm_fabsf(sm.eff_reso) > 0.70f) {
-                filtered = 1.25f * voice_tanh(filtered * 0.8f); /* clean VCA soft-limiter for 0%-drive self-osc */
-            }
-            sum += filtered * env_val * vv->vel;
+            voice_osc_fill_sub(vv, algo, sm.aux_mix, sm.r_twist, sr, sm.pmk, stor_ok, vb, sub);
+            voice_render_sub(vv, p, &sm, algo, plaits, env_mod, is_gate, ftype, porta_alpha, sr, vb, out + s, sub);
         }
-        out[s] = sum * 0.5f; /* headroom across up to POLY voices */
     }
 }
 
-void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, float *out, uint32_t n,
-                        const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
+V_MINSIZE void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, float *out, uint32_t n,
+                                  const float *lfo_buf, uint8_t lfo_dest, float dr0, float dr1, uint8_t dr_dest)
 {
     voice_render_range(v, 0, POLY, p, sample_rate, out, n, lfo_buf, lfo_dest, dr0, dr1, dr_dest);
 }
 
 /* m: this sample's modulation (the LFO, DRONE's modulator), depth in (app.c); each adds to its destination */
-float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, const mod_t *m)
+V_MINSIZE float voice_render_sample(voice_t v[POLY], const patch_t *p, float sample_rate, const mod_t *m)
 {
     float s = 0.0f, lv = m ? m->v[0] : 0.0f;
     voice_render_block(v, p, sample_rate, &s, 1u, &lv, m ? m->dest[0] : LFODEST_NONE,

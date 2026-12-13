@@ -18,7 +18,7 @@ credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / H
 
 # The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2
 # mechanism), not folded into app.c's unity build like the template does, since there are several of them.
-o2 = ["voice.c", "seq.c", "fx.c"]
+o2 = ["voice.c", "fx.c"]
 unity_opt = "z"                # compile UI/control unity build at -Oz for Flash headroom (all o2 DSP stays -O2)
 cxx_opt = "z"                  # default C++ DSP at -Oz; hot per-sample FX/OSC DSP promoted to -Os via cxx_os (inlines templates without unroll bloat)
 cxx_os = [
@@ -28,6 +28,7 @@ cxx_os = [
     "third_party/vendor/mutable-instruments/rings/dsp/resonator.cc",
     "third_party/vendor/mutable-instruments/rings/dsp/string.cc",
     "third_party/vendor/mutable-instruments/clouds/dsp/pvoc/frame_transformation.cc",
+    "third_party/vendor/mutable-instruments/plaits/dsp/engine/virtual_analog_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/particle_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/modal_voice.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/resonator.cc",

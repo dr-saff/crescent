@@ -121,20 +121,30 @@ static inline float envelope_adsr_shape(float t, float shape01)
     return fm_powf(t, p);
 }
 
-/* Fast stage-curve evaluator: linear shape needs zero transcendentals; nonlinear shapes evaluate t^shape_p
- * every 8 samples (0.18 ms) and interpolate linearly in between, cutting fm_powf cost by 8x. */
-static __attribute__((noinline)) float envelope_adsr_eval_shape(envelope_adsr_t *e, float inc)
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define ENV_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef ENV_MINSIZE
+#define ENV_MINSIZE
+#endif
+
+static __attribute__((noinline)) ENV_MINSIZE float envelope_adsr_eval_shape_slow(envelope_adsr_t *e, float inc)
+{
+    float s0 = e->t <= 0.0f ? 0.0f : (e->t >= 1.0f ? 1.0f : fm_powf(e->t, e->shape_p));
+    float t1 = e->t + inc * 8.0f;
+    float s1 = t1 >= 1.0f ? 1.0f : fm_powf(t1, e->shape_p);
+    e->sh_val = s0;
+    e->sh_inc = (s1 - s0) * 0.125f;
+    e->sh_rem = 7u;
+    return s0;
+}
+
+static inline float envelope_adsr_eval_shape(envelope_adsr_t *e, float inc)
 {
     if (e->shape_linear) return e->t;
-    if (e->sh_rem == 0u) {
-        float s0 = e->t <= 0.0f ? 0.0f : (e->t >= 1.0f ? 1.0f : fm_powf(e->t, e->shape_p));
-        float t1 = e->t + inc * 8.0f;
-        float s1 = t1 >= 1.0f ? 1.0f : fm_powf(t1, e->shape_p);
-        e->sh_val = s0;
-        e->sh_inc = (s1 - s0) * 0.125f;
-        e->sh_rem = 7u;
-        return s0;
-    }
+    if (e->sh_rem == 0u) return envelope_adsr_eval_shape_slow(e, inc);
     e->sh_rem--;
     e->sh_val += e->sh_inc;
     return fm_clampf(e->sh_val, 0.0f, 1.0f);

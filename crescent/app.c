@@ -48,6 +48,7 @@ static __attribute__((noinline)) float app_clamp01(float x)
 #define fm_exp2f cr_exp2f
 #define fm_log2f cr_log2f
 #include "arp.c"
+#include "seq.c"
 static __attribute__((noinline)) int32_t clampi(int32_t v, int32_t lo, int32_t hi);
 
 /* ------------------------------------------------------------------- patch --- */
@@ -1425,7 +1426,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 108: {
         uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_SEQMODE - 1);
         if (next != seq.mode) {
-            if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, voices);
+            if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, &arp, voices);
             else if (next == SEQ_COSTER) { seq_chord_release(&seq, &arp, voices, now_ms); arp_panic(&arp, voices); }
             seq_set_mode(&seq, next);
         }
@@ -1582,7 +1583,7 @@ static int input_seq(uint32_t k, int32_t e)
             uint32_t f = plat_lock();
             if (next != seq.mode) {
                 if (seq.running) seq_play(&seq, &arp, voices, 0);
-                if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, voices);
+                if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, &arp, voices);
                 else if (next == SEQ_COSTER) {
                     seq_chord_release(&seq, &arp, voices, plat_ms());
                     arp_panic(&arp, voices);
@@ -2871,7 +2872,7 @@ static void input(void)
         int editing_other_step = (seq.mode == SEQ_STEP && seq.recording) && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
         int hold_leds = (seq.mode == SEQ_STEP) || (seq.mode == SEQ_COSTER) || (seq.mode == SEQ_KEYS && seq.hold_mode != HOLD_OFF);
         uint32_t base_keys = hold_leds ? latched_keys() : (keys | latched_keys());
-        uint32_t arp_keys = (seq.mode == SEQ_COSTER || editing_other_step || (seq.mode == SEQ_STEP && seq.recording && !seq.running)) ? 0u : arp_playing_keys();
+        uint32_t arp_keys = (editing_other_step || (seq.mode == SEQ_STEP && seq.recording && !seq.running)) ? 0u : arp_playing_keys();
         uint32_t arp_mid = 0u, arp_lit = 0u;
         uint32_t rec_bit = 1u << B_REC;
         uint32_t play_bit = 1u << B_PLAY;
@@ -3031,28 +3032,29 @@ static void lfo_step(const lfo_eff_t *e)
     }
 }
 
-/* The LFO's output for this sample, depth applied: what the destinations add (voice.c, the FX in app_render). */
-static float lfo_process(const lfo_eff_t *e)
+/* The LFO's output advanced by step_n samples (typically 8 = 5.5 kHz control rate), depth applied. */
+static float lfo_process_n(const lfo_eff_t *e, uint32_t step_n)
 {
-    float v;
+    float v, sn = (float)step_n;
     int oneshot = lfo_is_oneshot(patch.lfo_trig);
     if (patch.lfo_shape == LFO_ASR) {
         if (oneshot) {
             if (lfo_oneshot_done) return 0.0f;
             v = lfo_asr_at_ex(lfo_asr_t, e->asr_a, e->asr_s, e->asr_r);
-            lfo_asr_t += 1.0f / 44100.0f;
+            lfo_asr_t += sn * (1.0f / 44100.0f);
             if (lfo_asr_t >= e->asr_per) { lfo_asr_t = e->asr_per; lfo_oneshot_done = 1; }
             return v * e->depth; /* unipolar one-shot: rests cleanly at 0 between notes */
         }
-        lfo_asr_t += 1.0f / 44100.0f;
+        lfo_asr_t += sn * (1.0f / 44100.0f);
         if (lfo_asr_t >= e->asr_per) lfo_asr_t -= e->asr_per;
         if (lfo_asr_t >= e->asr_per || lfo_asr_t < 0.0f) lfo_asr_t = 0.0f; /* the times just shrank under it */
         return (lfo_asr_at_ex(lfo_asr_t, e->asr_a, e->asr_s, e->asr_r) * 2.0f - 1.0f) * e->depth;
     }
     if (patch.lfo_shape == LFO_MARBLES || patch.lfo_shape == LFO_STEPS) {
-        lfo_step_phase += e->step_inc;
+        float alpha = (step_n == 8u) ? 0.062244f : fm_clampf(0.008f * sn, 0.0f, 1.0f);
+        lfo_step_phase += e->step_inc * sn;
         if (lfo_step_phase >= 1.0f) { lfo_step_phase -= 1.0f; lfo_step(e); }
-        lfo_step_out += (lfo_step_target - lfo_step_out) * 0.008f; /* ~3 ms: steps, without clicks */
+        lfo_step_out += (lfo_step_target - lfo_step_out) * alpha; /* ~3 ms: steps, without clicks */
         /* WARBLY: SPREAD is the depth (0% holds still), as on the module */
         return lfo_step_out * (patch.lfo_shape == LFO_MARBLES ? 1.0f : e->depth);
     }
@@ -3062,18 +3064,18 @@ static float lfo_process(const lfo_eff_t *e)
             ? (lfo_phase < 0.5f ? 1.0f : -1.0f)
             : (lfo_phase < 0.25f ? (4.0f * lfo_phase)
                : (lfo_phase < 0.75f ? (2.0f - 4.0f * lfo_phase) : (4.0f * lfo_phase - 4.0f)));
-        lfo_phase += e->rate_inc;
+        lfo_phase += e->rate_inc * sn;
         if (lfo_phase >= 1.0f) { lfo_phase = 1.0f; lfo_oneshot_done = 1; }
     } else {
-        lfo_phase += e->rate_inc;
+        lfo_phase += e->rate_inc * sn;
         if (lfo_phase >= 1.0f) lfo_phase -= 1.0f;
         v = patch.lfo_shape == LFO_SQUARE ? (lfo_phase < 0.5f ? 1.0f : -1.0f) : 4.0f * fm_fabsf(lfo_phase - 0.5f) - 1.0f;
     }
     if (e->fade_inc > 0.0f) {
-        lfo_fade_env += e->fade_inc;
+        lfo_fade_env += e->fade_inc * sn;
         if (lfo_fade_env > 1.0f) lfo_fade_env = 1.0f;
     } else if (e->fade_inc < 0.0f) {
-        lfo_fade_env += e->fade_inc;
+        lfo_fade_env += e->fade_inc * sn;
         if (lfo_fade_env < 0.0f) lfo_fade_env = 0.0f;
     } else {
         lfo_fade_env = 1.0f;
@@ -3095,9 +3097,11 @@ static int dr_mod_step(int base, float mv, float scale, int lo, int hi)
     return v;
 }
 
-static float drone_process(float dr_inc, float lfo_v, uint8_t lfo_dest)
+static float drone_process_n(float dr_inc, float lfo_v, uint8_t lfo_dest, uint32_t step_n)
 {
-    dr_phase += dr_inc;
+    float sn = (float)step_n;
+    float alpha = (step_n == 8u) ? 0.062244f : fm_clampf(0.008f * sn, 0.0f, 1.0f);
+    dr_phase += dr_inc * sn;
     if (dr_phase >= 1.0f) {
         float u;
         float m_dv   = (lfo_dest == LFODEST_ARPK2 ? lfo_v : 0.0f) + (arp.dr_dest == LFODEST_ARPK2 ? dr_out : 0.0f);
@@ -3114,7 +3118,7 @@ static float drone_process(float dr_inc, float lfo_v, uint8_t lfo_dest)
         dr_beat = (uint8_t)((dr_beat + 1u) % dr_seq.length);
         dr_target = marbles_shape(u, eff_dep, eff_bias) * 2.0f - 1.0f;
     }
-    dr_out += (dr_target - dr_out) * 0.008f;
+    dr_out += (dr_target - dr_out) * alpha;
     return dr_out;
 }
 
@@ -3275,9 +3279,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             (uint32_t)fx_slot_cpu_cost(ep->fx2_algo, ep->reverb_send);
     voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
     lfo_dest = ep->lfo_dest;
-    dr_dest = (!is_coster && arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
+    dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
     lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest, dr_dest != LFODEST_NONE ? dr_out : 0.0f);
-    if (!is_coster && arp.mode == ARP_DRONE && dr_dest != LFODEST_NONE) {
+    if (arp.mode == ARP_DRONE && dr_dest != LFODEST_NONE) {
         arp_plock_snap_t dsn;
         float m_dr, dk;
         plock_arp_push(&arp, &seq, plock_on, &dsn);
@@ -3286,11 +3290,17 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         dr_inc = 1.0f / (mod_hybrid_period_s(dk, ep->tempo_bpm) * 44100.0f);
         plock_arp_pop(&arp, &dsn);
     }
-    arp_active = (arp.mode != ARP_DISABLED) && !is_coster;
+    arp_active = (arp.mode != ARP_DISABLED);
     /* RAINTREE, DRONE, and SEQ COSTER tick cleanly once per block at block start,
      * keeping Core 1 on the full 256-sample fast path AND letting Core 2 offload a voice in parallel. */
     arp_block_mode = (arp_active && (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE));
     fx_dr_dest[fx_cur] = dr_dest;
+
+    if (is_coster) {
+        seq_coster_tick(&seq, &arp, voices, ep, now_ms, &mod_last, n);
+        lfo_check_trigger();
+        coster_apply_mods(&eff_patch, &psig, &vmask);
+    }
 
     if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
         ep->fx_algo == FX_RINGS || ep->fx2_algo == FX_RINGS ||
@@ -3308,99 +3318,106 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         if (best_note != NOTE_NONE) fx_set_track_note(&fx, best_note);
     }
 
-    if (!seq_active && (!arp_active || arp_block_mode)) {
-        float dr_v = 0.0f, lv = 0.0f;
-        int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
-        uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
-        arp_plock_snap_t asn;
-        int has_arp_plock = (!is_coster && (dr_dest != LFODEST_NONE || arp_block_mode));
-        if (has_arp_plock) plock_arp_push(&arp, &seq, plock_on, &asn);
-        for (i = 0; i < n; i++) {
-            lv = lfo_process(&lfo_eff);
-            fx_lfo[fx_cur][i] = lv;
-            if (!is_coster && dr_dest != LFODEST_NONE) {
-                dr_v = drone_process(dr_inc, lv, lfo_dest);
-                if (i == 0u) fx_dr0[fx_cur] = dr_v;
+    {
+        int fast_path = (!seq_active && (!arp_active || arp_block_mode));
+        if (!fast_path) {
+            float saved_seq_ph = seq.clock_phase;
+            if (seq_try_advance_block(&seq, ep, &mod_last, n)) {
+                if (arp_try_advance_block(&arp, ep, &mod_last, n))
+                    fast_path = 1;
+                else
+                    seq.clock_phase = saved_seq_ph;
             }
         }
-        lfo_last = lv;
-        mod_last.dest[0] = lfo_dest;     mod_last.v[0] = lv;
-        mod_last.dest[1] = dr_dest;      mod_last.v[1] = dr_v;
-        mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
-        if (arp_block_mode) {
-            arp_tick_block(&arp, voices, ep, now_ms, &mod_last, n);
-            lfo_check_trigger();
-        }
-        if (has_arp_plock) plock_arp_pop(&arp, &asn);
-        if (is_coster) {
-            seq_coster_tick(&seq, voices, ep, now_ms, &mod_last, n);
-            lfo_check_trigger();
-            coster_apply_mods(&eff_patch, &psig, &vmask);
-            fx_dr0[fx_cur] = 0.0f;
-            fx_dr1[fx_cur] = 0.0f;
-        } else {
-            if (dr_dest == LFODEST_NONE) fx_dr0[fx_cur] = 0.0f;
+        if (fast_path) {
+            float dr_v = dr_out, lv = lfo_last;
+            int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
+            uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
+            arp_plock_snap_t asn;
+            int has_arp_plock = (dr_dest != LFODEST_NONE || arp_block_mode);
+            if (has_arp_plock) plock_arp_push(&arp, &seq, plock_on, &asn);
+            for (i = 0u; i < n; i += 8u) {
+                uint32_t st = n - i;
+                uint32_t k;
+                if (st > 8u) st = 8u;
+                lv = lfo_process_n(&lfo_eff, st);
+                for (k = 0u; k < st; k++) fx_lfo[fx_cur][i + k] = lv;
+                if (dr_dest != LFODEST_NONE) {
+                    dr_v = drone_process_n(dr_inc, lv, lfo_dest, st);
+                    if (i == 0u) fx_dr0[fx_cur] = dr_v;
+                }
+            }
+            if (dr_dest == LFODEST_NONE) { dr_v = 0.0f; fx_dr0[fx_cur] = 0.0f; }
             fx_dr1[fx_cur] = dr_v;
-        }
-        if (psig != plock_last_sig) {
-            plock_last_sig = psig;
-            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
-        }
-        /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
-         * core max(C1, C2) and Core 2 isn't running Cloudy Spectral's 2048-pt FFT. */
-        for (vi = 0; vi < POLY; vi++) {
-            if (voices[vi].engine_busy) any_busy = 1;
-            else if (voices[vi].note >= 0) { n_act++; hi_act = vi; }
-        }
-        c1_loc = (uint32_t)n_act * v_cost;
-        c1_off = (uint32_t)(n_act > 0 ? n_act - 1 : 0) * v_cost;
-        c2_off = c2_fx + v_cost;
-        max_loc = c1_loc > c2_fx ? c1_loc : c2_fx;
-        max_off = c1_off > c2_off ? c1_off : c2_off;
-        c2_can_voice = (ep->fx_algo != FX_CLOUDY_SPECTRAL && ep->fx2_algo != FX_CLOUDY_SPECTRAL &&
-                        max_off < max_loc);
-        fx_job_patch = *ep;
-        fx_job_n = n;
-        cpu2_cur = fx_cur;
-        cpu2_v_idx = (int8_t)((c2_can_voice && !any_busy && n_act >= 2 && hi_act >= 1) ? hi_act : -1);
-        handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
-        if (!handed) cpu2_v_idx = -1;
-        t = plat_ticks24();
-        voice_render_range(voices, 0, cpu2_v_idx >= 0 ? (int)cpu2_v_idx : POLY, ep, 44100.0f, fx_dry[fx_cur], n,
-                           fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
-        tv = plat_ticks24() - t;
-    } else {
-        uint32_t off = 0u;
-        float dr_v = 0.0f, lv = 0.0f;
-        arp_plock_snap_t asn;
-        if (psig != plock_last_sig) {
-            plock_last_sig = psig;
-            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
-        }
-        fx_job_patch = *ep;
-        fx_job_n = n;
-        cpu2_v_idx = -1;
-        handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
-        plock_arp_push(&arp, &seq, plock_on, &asn);
-        while (off < n) {
-            uint32_t sub = n - off;
-            float sub_dr0 = dr_v;
-            if (sub > 32u) sub = 32u;
-            for (i = 0; i < sub; i++) {
+            lfo_last = lv;
+            mod_last.dest[0] = lfo_dest;     mod_last.v[0] = lv;
+            mod_last.dest[1] = dr_dest;      mod_last.v[1] = dr_v;
+            mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
+            if (arp_block_mode) {
+                arp_tick_block(&arp, voices, ep, now_ms, &mod_last, n);
+                lfo_check_trigger();
+            }
+            if (has_arp_plock) plock_arp_pop(&arp, &asn);
+            if (psig != plock_last_sig) {
+                plock_last_sig = psig;
+                voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
+            }
+            /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
+             * core max(C1, C2) and Core 2 isn't running Cloudy Spectral's 2048-pt FFT. */
+            for (vi = 0; vi < POLY; vi++) {
+                if (voices[vi].engine_busy) any_busy = 1;
+                else if (voices[vi].note >= 0) { n_act++; hi_act = vi; }
+            }
+            c1_loc = (uint32_t)n_act * v_cost;
+            c1_off = (uint32_t)(n_act > 0 ? n_act - 1 : 0) * v_cost;
+            c2_off = c2_fx + v_cost;
+            max_loc = c1_loc > c2_fx ? c1_loc : c2_fx;
+            max_off = c1_off > c2_off ? c1_off : c2_off;
+            c2_can_voice = (ep->fx_algo != FX_CLOUDY_SPECTRAL && ep->fx2_algo != FX_CLOUDY_SPECTRAL &&
+                            max_off < max_loc);
+            fx_job_patch = *ep;
+            fx_job_n = n;
+            cpu2_cur = fx_cur;
+            cpu2_v_idx = (int8_t)((c2_can_voice && !any_busy && n_act >= 2 && hi_act >= 1) ? hi_act : -1);
+            handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
+            if (!handed) cpu2_v_idx = -1;
+            t = plat_ticks24();
+            voice_render_range(voices, 0, cpu2_v_idx >= 0 ? (int)cpu2_v_idx : POLY, ep, 44100.0f, fx_dry[fx_cur], n,
+                               fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
+            tv = plat_ticks24() - t;
+        } else {
+            uint32_t off = 0u;
+            float dr_v = dr_dest != LFODEST_NONE ? dr_out : 0.0f, lv = lfo_last;
+            arp_plock_snap_t asn;
+            if (psig != plock_last_sig) {
+                plock_last_sig = psig;
+                voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
+            }
+            fx_job_patch = *ep;
+            fx_job_n = n;
+            cpu2_v_idx = -1;
+            handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
+            plock_arp_push(&arp, &seq, plock_on, &asn);
+            while (off < n) {
+                uint32_t sub = n - off;
+                float sub_dr0 = dr_v;
                 mod_t m;
-                lv = lfo_process(&lfo_eff);
-                fx_lfo[fx_cur][off + i] = lv;
-                if (dr_dest != LFODEST_NONE)
-                    dr_v = drone_process(dr_inc, lv, lfo_dest);
-                else
-                    dr_v = 0.0f;
-                if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
-                if (i == 0u) sub_dr0 = dr_v;
+                if (sub > 32u) sub = 32u;
+                for (i = 0u; i < sub; i += 8u) {
+                    uint32_t st = sub - i, k;
+                    if (st > 8u) st = 8u;
+                    lv = lfo_process_n(&lfo_eff, st);
+                    for (k = 0u; k < st; k++) fx_lfo[fx_cur][off + i + k] = lv;
+                    if (dr_dest != LFODEST_NONE) dr_v = drone_process_n(dr_inc, lv, lfo_dest, st);
+                    else dr_v = 0.0f;
+                    if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
+                    if (i == 0u) sub_dr0 = dr_v;
+                }
                 m.dest[0] = lfo_dest; m.v[0] = lv;
                 m.dest[1] = dr_dest;  m.v[1] = dr_v;
                 m.dest[2] = LFODEST_NONE; m.v[2] = 0.0f;
                 if (seq_active) {
-                    seq_tick_sample(&seq, &arp, voices, ep, now_ms, &m);
+                    seq_tick_n(&seq, &arp, voices, ep, now_ms, &m, sub);
                     if (seq.step_fired) {
                         seq.step_fired = 0u;
                         plock_arp_pop(&arp, &asn);
@@ -3417,28 +3434,23 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                     }
                 }
                 if (arp_active && !arp_block_mode)
-                    arp_tick_sample(&arp, voices, &eff_patch, now_ms, &m);
+                    arp_tick_n(&arp, voices, &eff_patch, now_ms, &m, sub);
+                if (arp_block_mode)
+                    arp_tick_block(&arp, voices, &eff_patch, now_ms, &m, sub);
+                lfo_check_trigger();
+                t = plat_ticks24();
+                voice_render_block(voices, &eff_patch, 44100.0f, fx_dry[fx_cur] + off, sub,
+                                   fx_lfo[fx_cur] + off, lfo_dest, sub_dr0, dr_v, dr_dest);
+                tv += plat_ticks24() - t;
+                off += sub;
             }
-            if (arp_block_mode) {
-                mod_t mb;
-                mb.dest[0] = lfo_dest; mb.v[0] = lv;
-                mb.dest[1] = dr_dest;  mb.v[1] = dr_v;
-                mb.dest[2] = LFODEST_NONE; mb.v[2] = 0.0f;
-                arp_tick_block(&arp, voices, &eff_patch, now_ms, &mb, sub);
-            }
-            lfo_check_trigger();
-            t = plat_ticks24();
-            voice_render_block(voices, &eff_patch, 44100.0f, fx_dry[fx_cur] + off, sub,
-                               fx_lfo[fx_cur] + off, lfo_dest, sub_dr0, dr_v, dr_dest);
-            tv += plat_ticks24() - t;
-            off += sub;
+            plock_arp_pop(&arp, &asn);
+            fx_dr1[fx_cur] = dr_v;
+            lfo_last = lv;
+            mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
+            mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
+            mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
         }
-        plock_arp_pop(&arp, &asn);
-        fx_dr1[fx_cur] = dr_v;
-        lfo_last = lv;
-        mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
-        mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
-        mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
     }
 
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */
@@ -9872,12 +9884,22 @@ static void draw_logo_half(int32_t ox, int32_t oy);
 static void draw_glo_about(void)
 {
     static const char L1[] = "MADE BY DR. SAFF", L2[] = "github.com/Dr-Saff/crescent";
-    int32_t ox = (240 - CRESCENT_LOGO_W) / 2, oy = 4, x, y; /* the logo at full size, the credits at the bottom */
-    for (y = 0; y < CRESCENT_LOGO_H; y++)
-        for (x = 0; x < CRESCENT_LOGO_W; x++) {
-            int32_t idx = y * CRESCENT_LOGO_W + x;
-            if (crescent_logo_bits[idx >> 3] & (0x80 >> (idx & 7))) cv_pset(ox + x, oy + y, CR_YELLOW);
-        }
+    if (patch.large_ui) {
+        draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, 6);
+        cv_text(120 - text_w(&FONT_M, APP_NAME) / 2, 108, &FONT_M, APP_NAME, CR_YELLOW);
+        cv_text(120 - text_w(&FONT_B, L1) / 2, 142, &FONT_B, L1, CR_WHITE);
+        cv_text(120 - text_w(&FONT_B, "github.com/Dr-Saff") / 2, 178, &FONT_B, "github.com/Dr-Saff", CR_YELLOW);
+        cv_text(120 - text_w(&FONT_B, "/crescent") / 2, 200, &FONT_B, "/crescent", CR_YELLOW);
+        return;
+    }
+    {
+        int32_t ox = (240 - CRESCENT_LOGO_W) / 2, oy = 4, x, y; /* the logo at full size, the credits at the bottom */
+        for (y = 0; y < CRESCENT_LOGO_H; y++)
+            for (x = 0; x < CRESCENT_LOGO_W; x++) {
+                int32_t idx = y * CRESCENT_LOGO_W + x;
+                if (crescent_logo_bits[idx >> 3] & (0x80 >> (idx & 7))) cv_pset(ox + x, oy + y, CR_YELLOW);
+            }
+    }
     cv_text(120 - text_w(&FONT_S, L1) / 2, 202, &FONT_S, L1, CR_WHITE);
     cv_text(120 - text_w(&FONT_XS, L2) / 2, 224, &FONT_XS, L2, CR_YELLOW);
 }
@@ -9891,6 +9913,19 @@ static __attribute__((noinline)) void perf_pct(int32_t x, int32_t y, const char 
     char t[12];
     itoa_dec(pct, t); str_append(t, "%");
     perf_cell(x, y, lbl, t, col);
+}
+static __attribute__((noinline)) void lui_perf_cell(int32_t x, int32_t y, int32_t w, const char *lbl, const char *val,
+                                                    const felucca_font_t *vf, uint16_t col)
+{
+    int32_t cx = x + w / 2;
+    cv_text(cx - text_w(&FONT_S, lbl) / 2, y, &FONT_S, lbl, C_GRAY);
+    lui_fit_text(cx, y + 18, w - 4, val, vf, &FONT_B, col);
+}
+static __attribute__((noinline)) void lui_perf_pct(int32_t x, int32_t y, int32_t w, const char *lbl, int32_t pct, uint16_t col)
+{
+    char t[12];
+    itoa_dec(pct, t); str_append(t, "%");
+    lui_perf_cell(x, y, w, lbl, t, &FONT_M, col);
 }
 static void draw_glo_battery(void)
 {
@@ -9917,11 +9952,43 @@ static void draw_glo_battery(void)
 static void draw_glo_perf(void)
 {
     static const char HEX[16] = "0123456789ABCDEF";
-    char t[16];
+    char t[20], bld[10];
     uint32_t c = plat_cpu_pct(), x = plat_xruns(), bi;
     int pct = 0, b = plat_battery();
     batt_title_mode(&pct);
     if (c > perf_cmax) perf_cmax = c;
+    for (bi = 0; bi < 8u; bi++) bld[bi] = HEX[(FM1B_BUILD >> (28u - bi * 4u)) & 0xFu];
+    bld[8] = 0;
+    if (patch.large_ui) {
+        if (APP_VERSION[0] >= '0' && APP_VERSION[0] <= '9') {
+            t[0] = 'v'; t[1] = 0; str_append(t, APP_VERSION);
+        } else {
+            str_set(t, APP_VERSION);
+        }
+        cv_text(6, 6, &FONT_B, "PERF", CR_WHITE);
+        str_append(t, " "); str_append(t, bld);
+        cv_text(234 - text_w(&FONT_S, t), 7, &FONT_S, t, CR_YELLOW);
+        cv_line(4, 28, 235, 28, C_LINE);
+        /* Row 1: CPU / PEAK / LATE (big FONT_M) */
+        lui_perf_pct(4,   36, 76, "CPU",  (int32_t)c,         c > 90u ? CR_RED : CR_YELLOW);
+        lui_perf_pct(82,  36, 76, "PEAK", (int32_t)perf_cmax, perf_cmax > 90u ? CR_RED : CR_YELLOW);
+        itoa_dec((int32_t)x, t);
+        lui_perf_cell(160, 36, 76, "LATE", t, &FONT_M, x ? CR_RED : C_DIM);
+        cv_line(4, 96, 235, 96, C_LINE);
+        /* Row 2: CORE 1 / CORE 2 / BATT (big FONT_M) */
+        lui_perf_pct(4,   104, 76, "CORE 1", (int32_t)(prof_voice_q8 >> 8), CR_YELLOW);
+        lui_perf_pct(82,  104, 76, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX", (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
+        if (pct >= 0) lui_perf_pct(160, 104, 76, "BATT", (int32_t)pct, b == 4 ? CR_GREEN : (pct <= 15 ? CR_RED : CR_YELLOW));
+        else lui_perf_cell(160, 104, 76, "BATT", "--", &FONT_M, C_DIM);
+        cv_line(4, 164, 235, 164, C_LINE);
+        /* Row 3: BPM / OCT / DIRTY */
+        itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
+        lui_perf_cell(4,   172, 76, "BPM", t, &FONT_M, CR_WHITE);
+        itoa_dec((int32_t)octave, t);
+        lui_perf_cell(82,  172, 76, "OCT", t, &FONT_M, CR_WHITE);
+        lui_perf_cell(160, 172, 76, "DIRTY", patch_dirty ? "YES" : "NO", &FONT_M, patch_dirty ? CR_YELLOW : C_DIM);
+        return;
+    }
     title("PERF");
     if (APP_VERSION[0] >= '0' && APP_VERSION[0] <= '9') {
         t[0] = 'v'; t[1] = 0; str_append(t, APP_VERSION);
@@ -9943,9 +10010,7 @@ static void draw_glo_perf(void)
     perf_cell(140, 170, "LATE", t, x ? CR_RED : C_DIM);
     perf_pct(8, 204, "VOICES", (int32_t)(prof_voice_q8 >> 8), CR_YELLOW);
     perf_pct(70, 204, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX (1 CORE)", (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
-    for (bi = 0; bi < 8u; bi++) t[bi] = HEX[(FM1B_BUILD >> (28u - bi * 4u)) & 0xFu];
-    t[8] = 0;
-    perf_cell(140, 204, "BUILD", t, CR_WHITE);
+    perf_cell(140, 204, "BUILD", bld, CR_WHITE);
 }
 static APP_MINSIZE void draw_glo_screen(void)
 {
@@ -9953,7 +10018,7 @@ static APP_MINSIZE void draw_glo_screen(void)
     int i;
     float v;
     if (glo_item == GLO_ABOUT) {
-        title(0);
+        if (!patch.large_ui) title(0);
         draw_glo_about();
         return;
     }
@@ -9979,7 +10044,6 @@ static APP_MINSIZE void draw_glo_screen(void)
         cv_text(10, y, &FONT_S, GLO_NAMES[i], on ? CR_YELLOW : CR_YELLOW_DIM);
         if (t[0]) cv_text(228 - text_w(&FONT_S, t), y, &FONT_S, t, on ? CR_WHITE : C_GRAY);
     }
-    title(0);
     draw_glo_battery();
     v = glo_value(glo_item, t);
     knob(3, GLO_NAMES[glo_item], v, t);
@@ -10034,11 +10098,58 @@ static APP_MINSIZE void draw_preset_screen(void)
         str_set(hdr_r, nbuf);
         str_append(hdr_r, "/64");
     }
-    if (!patch.large_ui || preset_renaming) title(hdr_r);
+    if (!patch.large_ui) title(hdr_r);
     if (preset_renaming) {
         int32_t i;
-        char cstr[4], pstr[6];
+        char cstr[4], pstr[8];
         preset_fmt_num(nbuf, preset_cursor);
+        itoa_dec((int32_t)preset_ren_pos + 1, pstr);
+        if (preset_ren_buf[preset_ren_pos] == ' ') str_set(cstr, "SPC");
+        else { cstr[0] = preset_ren_buf[preset_ren_pos]; cstr[1] = 0; }
+        if (patch.large_ui) {
+            char r_hdr[14];
+            str_set(r_hdr, "REN "); str_append(r_hdr, nbuf);
+            cv_text(6, 5, &FONT_B, r_hdr, CR_WHITE);
+            cv_text(234 - text_w(&FONT_B, "SAVE=OK"), 5, &FONT_B, "SAVE=OK", CR_YELLOW);
+            cv_line(4, 24, 235, 24, C_LINE);
+            /* Full 14-char name strip at top in bold FONT_B with high-contrast inverted cursor */
+            for (i = 0; i < (int32_t)PRESET_NAME_MAX; i++) {
+                int32_t cx = 8 + i * 16, cy = 29;
+                int on = (i == (int32_t)preset_ren_pos);
+                char ch[2];
+                ch[0] = preset_ren_buf[i];
+                ch[1] = 0;
+                if (on) cv_rect(cx, cy, 15, 24, CR_YELLOW);
+                else outline(cx, cy, 15, 24, C_LINE);
+                cv_text(cx + (15 - text_w(&FONT_B, ch)) / 2, cy + 4, &FONT_B, ch, on ? C_BLACK : CR_WHITE);
+                if (on) cv_rect(cx + 1, cy + 26, 13, 3, CR_YELLOW);
+            }
+            /* Full-screen 2x2 Large UI knob grid for K1 POS, K2 CHAR, K3 DEL, K4 END */
+            {
+                static const char *const LBL[4] = {"POS", "CHAR", "DEL", "END"};
+                const char *val[4];
+                float kv[4];
+                str_append(pstr, "/14");
+                val[0] = pstr; val[1] = cstr; val[2] = "BKSP"; val[3] = "TRIM";
+                kv[0] = (float)preset_ren_pos / (float)(PRESET_NAME_MAX - 1u);
+                kv[1] = (float)preset_alpha_idx(preset_ren_buf[preset_ren_pos]) / (float)(PRESET_ALPHA_N - 1);
+                kv[2] = -1.0f; kv[3] = -1.0f;
+                for (i = 0; i < 4; i++) {
+                    int32_t bx = (i & 1) ? 123 : 5;
+                    int32_t by = (i & 2) ? 152 : 64;
+                    outline(bx, by, 112, 82, i == 1 ? CR_YELLOW : C_GRAY);
+                    if (i == 1) outline(bx + 1, by + 1, 110, 80, CR_YELLOW);
+                    lui_fit_text(bx + 56, by + 6, 102, LBL[i], &FONT_B, &FONT_S, CR_YELLOW);
+                    if (i == 1)
+                        lui_text_2x(bx + 56, by + 23, val[i], CR_WHITE);
+                    else
+                        lui_fit_text(bx + 56, by + (kv[i] >= 0.0f ? 29 : 36), 102, val[i], &FONT_M, &FONT_B, CR_WHITE);
+                    if (kv[i] >= 0.0f)
+                        lui_bar(bx + 8, by + 62, 96, 12, kv[i], 0, CR_YELLOW);
+                }
+            }
+            return;
+        }
         cv_text(8, 6, &FONT_B, "RENAME", CR_WHITE);
         cv_text(8, 25, &FONT_XS, "SLOT", C_GRAY);
         cv_text(40, 25, &FONT_XS, nbuf, CR_YELLOW);
@@ -10069,10 +10180,7 @@ static APP_MINSIZE void draw_preset_screen(void)
                         sel ? C_BLACK : (PRESET_ALPHA[i] == ' ' ? C_DIM : C_GRAY));
             }
         }
-        itoa_dec((int32_t)preset_ren_pos + 1, pstr);
         knob(0, "POS", (float)preset_ren_pos / (float)(PRESET_NAME_MAX - 1u), pstr);
-        if (preset_ren_buf[preset_ren_pos] == ' ') str_set(cstr, "SPC");
-        else { cstr[0] = preset_ren_buf[preset_ren_pos]; cstr[1] = 0; }
         knob(1, "CHAR", (float)preset_alpha_idx(preset_ren_buf[preset_ren_pos]) / (float)(PRESET_ALPHA_N - 1), cstr);
         knob(2, "DEL", 0.0f, "BKSP");
         knob(3, "END", 0.0f, "TRIM");
@@ -10081,7 +10189,7 @@ static APP_MINSIZE void draw_preset_screen(void)
     {
         int lui = patch.large_ui != 0u;
         int32_t total = (int32_t)PRESET_COUNT + 1;
-        int32_t vis, top = lui_win((int32_t)preset_cursor, total, lui ? LUI_LIST_VIS : 7, &vis), i;
+        int32_t vis, top = lui_win((int32_t)preset_cursor, total, lui ? 4 : 7, &vis), i;
         if (lui) lui_list_hdr("PRESETS", (int32_t)preset_cursor, total);
         else cv_text(8, 6, &FONT_B, "PRESETS", CR_WHITE);
         for (i = 0; i < vis; i++) {
@@ -10124,18 +10232,35 @@ static APP_MINSIZE void draw_preset_screen(void)
     if (preset_confirm != 0u) {
         char pmsg[28];
         uint16_t bc = (preset_confirm == 2u) ? CR_RED : CR_YELLOW;
-        int32_t by = patch.large_ui ? 194 : 132, bh = patch.large_ui ? 40 : 22;
+        int32_t by = patch.large_ui ? 194 : 132, bh = patch.large_ui ? 42 : 22;
         preset_fmt_num(nbuf, preset_cursor);
         str_set(pmsg, preset_confirm == 2u ? "CLEAR " : "OVERWRITE ");
         str_append(pmsg, nbuf);
         str_append(pmsg, "? SAVE");
-        cv_rect(6, by, 228, bh, C_BLACK);
-        outline(6, by, 228, bh, bc);
-        lui_fit_text(120, by + (patch.large_ui ? 12 : 5), 220, pmsg, patch.large_ui ? &FONT_B : &FONT_S, &FONT_S, bc);
+        cv_rect(4, by, 232, bh, C_BLACK);
+        outline(4, by, 232, bh, bc);
+        lui_fit_text(120, by + (patch.large_ui ? 13 : 5), 224, pmsg, patch.large_ui ? &FONT_B : &FONT_S, &FONT_S, bc);
+        if (patch.large_ui) return;
     }
-    if (patch.large_ui) return;
     if (preset_cursor == 0u) str_set(nbuf, "00");
     else preset_fmt_num(nbuf, preset_cursor);
+    if (patch.large_ui) {
+        const char *lbl[4];
+        const char *val[4];
+        int32_t i;
+        lbl[0] = "SLOT"; val[0] = nbuf;
+        lbl[1] = "LOAD"; val[1] = pb_valid ? "REV" : "TURN>";
+        lbl[2] = "REN";  val[2] = cur_occ ? "EDIT" : "---";
+        if (!cur_occ && preset_cursor >= 1u) { lbl[3] = "NEW"; val[3] = "TURN>"; }
+        else { lbl[3] = "CLR"; val[3] = cur_occ ? "DEL" : "---"; }
+        for (i = 0; i < 4; i++) {
+            int32_t bx = 4 + i * 59;
+            outline(bx, 195, 55, 42, C_GRAY);
+            lui_fit_text(bx + 27, 198, 51, lbl[i], &FONT_S, &FONT_XS, CR_YELLOW);
+            lui_fit_text(bx + 27, 217, 51, val[i], &FONT_B, &FONT_S, val[i][0] == '-' ? C_DIM : CR_WHITE);
+        }
+        return;
+    }
     knob(0, "SLOT", (float)preset_cursor / (float)PRESET_COUNT, nbuf);
     knob_at_ex(knob_col_cx(1), KNOB_CY, KNOB_R, "LOAD", 0.0f, pb_valid ? "REV/LD" : "TURN>", 1);
     knob(2, "RENAME", cur_occ ? 1.0f : 0.0f, cur_occ ? "EDIT" : "---");
@@ -10416,7 +10541,7 @@ static int dest_on_screen(uint8_t d, uint8_t sc)
 static int screen_has_mod(uint8_t sc)
 {
     int i, cn = (int)cs_mod_n;
-    uint8_t dr = (seq.mode != SEQ_COSTER && arp.mode == ARP_DRONE) ? arp.dr_dest : LFODEST_NONE;
+    uint8_t dr = (arp.mode == ARP_DRONE) ? arp.dr_dest : LFODEST_NONE;
     if (dest_on_screen(patch.lfo_dest, sc) || dest_on_screen(dr, sc)) return 1;
     for (i = 0; i < cn && i < CS_MOD_MAX; i++)
         if (dest_on_screen(cs_mod_dest[i], sc)) return 1;
@@ -10516,7 +10641,8 @@ APP_MINSIZE void app_frame(void)
 
         {
             static uint32_t last_tape_ms;
-            if (seq.mode == SEQ_TAPE && now - last_tape_ms >= 20u) {
+            if (seq.mode == SEQ_TAPE && screen == SCR_SEQ && !patch.large_ui &&
+                seq.store_kind == 1u && seq.tape.n_ev > 0u && now - last_tape_ms >= 20u) {
                 uint32_t f = plat_lock();
                 tape_ui_tick(&seq);
                 plat_unlock(f);

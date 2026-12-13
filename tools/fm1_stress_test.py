@@ -101,7 +101,7 @@ LFODEST_REV_DCY = 24
 
 # Crescent SysEx header (crescent/preset.h & crescent/perf_cap.h)
 CR_SX = [0x7D, 0x43, 0x52]
-GLO_PERF_INDEX = 6  # GLO_ABOUT..GLO_PERF..GLO_VOICES
+GLO_PERF_INDEX = 7  # GLO_ABOUT..GLO_LARGE_UI..GLO_PERF..GLO_VOICES
 
 
 def sx_unpack7(src):
