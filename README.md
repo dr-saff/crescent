@@ -6,9 +6,8 @@
 
 **Crescent** is a custom polyphonic synth firmware for the M-VAVE FM-1 built around a simple UI inspired by the OP-1 and Elektron boxes — one page per function, four knobs, no shift layer, no menu dive, and minimalistic live visuals. For sound it leans on Mutable Instruments Plaits (all 24 engines), Mutable Instruments Rings (**Ringy**), and a flash sampler, a self-oscillating filter with overdrive, and two stereo FX slots running Clouds, Ringy, Beads, Tape Delay, Ping Pong, Ring Mod, and Typhon-style distortion. On the sequencing side you get a 64-step chord sequencer feeding some slightly weird generative arps — a 64-step Turing Machine, a 64-step Marbles-style probability wheel, a Drone mode, and Raintree, which grows branching trees that rain down notes. By **Dr. Saff**.
 
-<!-- Replace https://youtube.com/@drsaff with your exact https://youtu.be/VIDEO_ID once uploaded -->
 <p align="center">
-  <a href="https://youtube.com/@drsaff" title="Watch the Crescent Trailer on YouTube">
+  <a href="https://youtu.be/NVEfMg1-6N4" title="Watch the Crescent Trailer on YouTube">
     <img src="docs/img/trailer_thumb.png" width="660" alt="Watch the Crescent 1.0 Trailer on YouTube (0:55)" />
   </a>
 </p>
