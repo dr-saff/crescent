@@ -159,12 +159,12 @@ wait 30
 expect lfo_dest 13
 turn K4 -20
 wait 30
-turn SELECT -16
+turn SELECT -10
 wait 30
 expect lfo_dest 1
 
 # ASR: a free-running, self-looping envelope as a 5th LFO shape: K1-3 Attack/Sustain/Release, K4 DEPTH, SELECT
-# the destination (CUTOFF, set above) as on every shape. Two shots at different settings show the shape.
+# the destination (FLT CUT, set above) as on every shape. Two shots at different settings show the shape.
 turn PRESET -2
 wait 1550
 shot lfo_asr_default.png
@@ -189,7 +189,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 turn K4 -20
 wait 30
-turn SELECT -7
+turn SELECT -13
 wait 30
 turn PRESET -3
 wait 1550

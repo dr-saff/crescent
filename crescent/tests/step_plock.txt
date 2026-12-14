@@ -56,8 +56,8 @@ wait 30
 expect seq_cursor_locks 1
 expect seq_cursor_lock_val 48
 
-# Switch K3 to FLT RES: LFODEST_ORDER pos of CUTOFF is 6, FLT_RESO is 15 -> +9 after 1 opening click = +10
-turn K3 10
+# Switch K3 to FLT RES: LFODEST_ORDER pos of FLT CUT is 12, FLT_RESO is 15 -> +3 after 1 opening click = +4
+turn K3 4
 wait 30
 expect seq_lock_dest 14
 # Lock FLT RES on Step 0 to 80% (base=0, +40 clicks * 4 = 160)
@@ -82,16 +82,16 @@ wait 30
 shot step_plock_dest_list.png
 wait 1100
 
-# --- 2. Step 1: Trigless Lock Trig (0 notes, CUTOFF locked high ~70% -> sustains Step 0's note!) ---
+# --- 2. Step 1: Trigless Lock Trig (0 notes, FLT CUT locked high ~70% -> sustains Step 0's note!) ---
 turn K1 1
 wait 30
 expect seq_edit_step 1
 expect seq_cursor_note -1
-# Move K3 back from FXKS (pos 22) to CUTOFF (pos 6): -16 after opening click = -17
-turn K3 -17
+# Move K3 back from FXKS (pos 22) to FLT CUT (pos 12): -10 after opening click = -11
+turn K3 -11
 wait 1100
 expect seq_lock_dest 1
-# Lock CUTOFF on Step 1 to val=140 (~3.1 kHz): base=200, -15 clicks * 4 = 140
+# Lock FLT CUT on Step 1 to val=140 (~3.1 kHz): base=200, -15 clicks * 4 = 140
 turn K4 -15
 wait 30
 expect seq_cursor_locks 1
@@ -101,8 +101,8 @@ expect seq_cursor_lock_val 140
 turn K1 1
 wait 30
 expect seq_edit_step 2
-# Move K3 from CUTOFF (pos 6) to OSC K1 (pos 35): +29 after opening click = +30
-turn K3 30
+# Move K3 from FLT CUT (pos 12) to OSC K1 (pos 35): +23 after opening click = +24
+turn K3 24
 wait 1100
 expect seq_lock_dest 2
 # Lock OSC K1 on Step 2 to val=40 (20%): base=100 (0.5f), -15 clicks * 4 = 40
@@ -117,8 +117,8 @@ expect seq_cursor_prob 75
 shot step_plock_prob.png
 wait 1600
 
-# Return K3 to CUTOFF and capture main STEP grid screenshot
-turn K3 -30
+# Return K3 to FLT CUT and capture main STEP grid screenshot
+turn K3 -24
 wait 1100
 expect seq_lock_dest 1
 turn K1 -2

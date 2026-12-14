@@ -64,8 +64,8 @@ expect lfo_trig 0
 turn PRESET 2
 wait 1200
 expect lfo_shape 3
-# NONE (pos 0) -> CUTOFF (enum 1, pos 6) is +6 steps (+7 from closed)
-turn SELECT 7
+# NONE (pos 0) -> FLT CUT (enum 1, pos 12) is +12 steps (+13 from closed)
+turn SELECT 13
 wait 1000
 shot lfo_marbles.png
 turn K4 -35
@@ -106,13 +106,13 @@ wait 30
 expect lfo_trig 0
 
 # Expanded LFO destinations: Filter (14..17), Env (18..22), Reverb (23..27), Arp (28..32), Seq (33..34)
-# Currently on CUTOFF (pos 5), ASR shape (pos 0), DEPTH 30%. Switch to TRI (pos 3: -2 steps -> -3 from closed).
+# Currently on FLT CUT (pos 12), ASR shape (pos 0), DEPTH 30%. Switch to TRI (pos 3: -2 steps -> -3 from closed).
 turn PRESET -3
 wait 50
 expect lfo_shape 0
 turn K4 10
-# CUTOFF (pos 5) -> FLT RES (14, pos 14) is +9 steps (+10 from closed)
-turn SELECT 10
+# FLT CUT (pos 12) -> FLT RES (14, pos 15) is +3 steps (+4 from closed)
+turn SELECT 4
 wait 50
 expect lfo_dest 14
 peakreset
@@ -122,8 +122,8 @@ key 7 up
 wait 150
 expect peak_db_max -0.3
 expect peak_db_min -40
-# FLT RES (pos 14) -> ENV ATK (18, pos 6) is -8 steps while open
-turn SELECT -8
+# FLT RES (pos 15) -> ENV ATK (18, pos 6) is -9 steps while open
+turn SELECT -9
 wait 50
 expect lfo_dest 18
 peakreset
@@ -133,8 +133,8 @@ key 7 up
 wait 150
 expect peak_db_max -0.3
 expect peak_db_min -40
-# ENV ATK (pos 6) -> FX2 KS (23, pos 28) is +22 steps while open
-turn SELECT 22
+# ENV ATK (pos 6) -> FX2 KS (23, pos 29) is +23 steps while open
+turn SELECT 23
 wait 50
 expect lfo_dest 23
 peakreset
