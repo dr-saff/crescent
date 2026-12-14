@@ -220,6 +220,8 @@ def push_hil_result(job_id, result_obj, summary_text="", report_obj=None, crashe
     latest = {
         "job_id": job_id,
         "status": result_obj.get("status"),
+        "all_clean": bool(result_obj.get("all_clean", False)),
+        "issues": result_obj.get("issues") or [],
         "finished_at": result_obj.get("finished_at"),
         "target_build": result_obj.get("target_build"),
         "device_build_after": result_obj.get("device_build_after"),
@@ -502,6 +504,63 @@ def read_crashes_text(port=None):
     return count, text.strip()
 
 
+# ------------------------------------------------------------------- Cleanliness Gate ---
+
+def assess_clean_pass(result, report_obj, max_cpu_pct=95):
+    """Return (all_clean: bool, issues: list[str]).
+    A run is clean iff status == 'ok', 0 crashes, every CR1 check has 0 xruns & CPU < max_cpu_pct,
+    and every stress scenario has wav_relevance_score == 0 (0 LATE, 0 dropouts/clicks/clipping) & CPU < max_cpu_pct.
+    """
+    issues = []
+    if result.get("status") != "ok":
+        issues.append(f"job status={result.get('status')}: {result.get('error') or 'failed'}")
+    if (result.get("crashes_count") or 0) > 0:
+        issues.append(f"flash crash log has {result['crashes_count']} record(s)")
+    if result.get("stress_rc") not in (None, 0):
+        issues.append(f"stress suite exited with rc={result['stress_rc']}")
+
+    for c in (result.get("cr1_results") or []):
+        nm = c.get("name") or "cr1"
+        if not c.get("ok"):
+            issues.append(f"CR1 {nm}: {c.get('error') or 'failed'}")
+            continue
+        xd = c.get("xruns_delta")
+        cpu = c.get("peak_cpu_pct") or 0
+        if xd is not None and xd > 0:
+            issues.append(f"CR1 {nm}: +{xd} LATE xruns (CPU {cpu}%)")
+        elif cpu >= max_cpu_pct:
+            issues.append(f"CR1 {nm}: peak CPU {cpu}% >= {max_cpu_pct}% (C1 {c.get('c1_cpu_pct')}%, C2 {c.get('c2_cpu_pct')}%)")
+
+    if isinstance(report_obj, dict):
+        if (report_obj.get("new_crashes") or 0) > 0:
+            issues.append(f"stress run logged {report_obj['new_crashes']} new crash(es)")
+        for name, entry in sorted((report_obj.get("scenarios") or {}).items()):
+            cpu = entry.get("peak_cpu_pct") or 0
+            late = entry.get("audio_late") or 0
+            t5l = entry.get("t5_late") or 0
+            aud = entry.get("audio") or {}
+            rel = st.wav_relevance_score(name, entry)
+            if rel > 0 or cpu >= max_cpu_pct:
+                parts = [f"CPU {cpu}%"]
+                if entry.get("c1_cpu_pct") is not None:
+                    parts.append(f"C1 {entry['c1_cpu_pct']}%/C2 {entry.get('c2_cpu_pct')}%")
+                if late > 0:
+                    parts.append(f"LATE {late}")
+                if t5l > 0:
+                    parts.append(f"T5LT {t5l}")
+                if aud.get("dropouts"):
+                    parts.append(f"drop={aud['dropouts']}")
+                if aud.get("clicks"):
+                    parts.append(f"clk={aud['clicks']}")
+                if aud.get("crackles"):
+                    parts.append(f"crk={aud['crackles']}")
+                if aud.get("warnings"):
+                    parts.append(" ".join(aud["warnings"]))
+                issues.append(f"{name}: " + ", ".join(parts))
+
+    return (len(issues) == 0), issues
+
+
 # ------------------------------------------------------------------- Job Execution ---
 
 def execute_job(job, args):
@@ -513,6 +572,7 @@ def execute_job(job, args):
     suite = job.get("suite")
     no_audio = bool(job.get("no_audio", False)) or args.no_audio
     cr1_checks = job.get("cr1_checks") or []
+    max_cpu_pct = int(job.get("max_cpu_pct") or args.max_cpu)
 
     log(f"=== Starting HIL job {job_id} (target_build={target_build or 'any'}, flash={want_flash}, suite={suite}) ===")
     started_at = utc_now()
@@ -522,6 +582,9 @@ def execute_job(job, args):
         "started_at": started_at,
         "finished_at": None,
         "status": "running",
+        "all_clean": False,
+        "issues": [],
+        "max_cpu_pct": max_cpu_pct,
         "target_build": target_build,
         "device_build_before": None,
         "device_build_after": None,
@@ -559,10 +622,11 @@ def execute_job(job, args):
         except Exception as e:
             result["status"] = "flash_failed"
             result["error"] = str(e)
+            result["issues"] = [f"flash_failed: {e}"]
             result["finished_at"] = utc_now()
             log(f"CRITICAL: Flash/verify failed — HALTING to protect FM-1: {e}")
             push_hil_result(job_id, result)
-            return False  # Halt daemon!
+            return "halt_error"
     else:
         if want_flash and dev_before == target_build:
             log(f"FM-1 already running target build {target_build} — skipping flash.")
@@ -595,23 +659,34 @@ def execute_job(job, args):
         crashes_text = ""
         log(f"Test phase error: {e}")
     finally:
+        all_clean, issues = assess_clean_pass(result, report_obj, max_cpu_pct=max_cpu_pct)
+        result["all_clean"] = all_clean
+        result["issues"] = issues
         result["finished_at"] = utc_now()
-        write_state("idle", {"last_job_id": job_id, "last_status": result["status"]})
+        write_state("idle", {"last_job_id": job_id, "last_status": result["status"], "all_clean": all_clean})
 
     push_hil_result(job_id, result, summary_text=summary_text, report_obj=report_obj, crashes_text=crashes_text)
-    log(f"=== Finished HIL job {job_id}: status={result['status']} ===")
-    return True
+    if result["all_clean"]:
+        log(f"=== Finished HIL job {job_id}: ALL CLEAN (0 issues, 0 xruns, 0 crashes, CPU < {max_cpu_pct}%) ===")
+        return "clean"
+    log(f"=== Finished HIL job {job_id}: status={result['status']} ({len(result['issues'])} issue(s)) ===")
+    for iss in result["issues"][:10]:
+        log(f"  ISSUE: {iss}")
+    return "issues"
 
 
 def next_pending_job(args):
     has_hil = fetch_hil_and_pages()
     if has_hil:
         job = git_show_json("origin/hil:job.json")
-        if isinstance(job, dict) and job.get("job_id"):
-            jid = str(job["job_id"])
-            done = git_show_json(f"origin/hil:results/{jid}/result.json")
-            if done is None:
-                return job
+        if isinstance(job, dict):
+            if job.get("halt"):
+                return {"_halt": True, "reason": job.get("reason") or "remote halt requested in job.json"}
+            if job.get("job_id"):
+                jid = str(job["job_id"])
+                done = git_show_json(f"origin/hil:results/{jid}/result.json")
+                if done is None:
+                    return job
 
     if args.watch_unstable:
         rel = read_unstable_release()
@@ -634,8 +709,14 @@ def next_pending_job(args):
 
 def main():
     ap = argparse.ArgumentParser(description="Safe unattended Crescent FM-1 Hardware-in-the-Loop runner")
-    ap.add_argument("--watch", action="store_true", help="Continuously poll origin/hil for new jobs")
+    ap.add_argument("--watch", action="store_true", help="Poll origin/hil until all tests pass cleanly or --max-jobs is reached")
     ap.add_argument("--once", action="store_true", help="Run at most one pending job and exit")
+    ap.add_argument("--max-jobs", type=int, default=10,
+                    help="Stop cleanly after executing N jobs in --watch mode (default 10; 0 = unlimited)")
+    ap.add_argument("--max-cpu", type=int, default=95,
+                    help="Peak CPU %% threshold for a clean pass (default 95; must be strictly below this)")
+    ap.add_argument("--keep-watching", action="store_true",
+                    help="Keep polling even after a job passes with zero issues (disables default stop-on-clean)")
     ap.add_argument("--watch-unstable", action="store_true",
                     help="Also auto-flash & run `heavy` suite whenever a new unstable FM1B_BUILD lands on gh-pages")
     ap.add_argument("--poll-sec", type=int, default=15, help="Poll interval in seconds (default 15)")
@@ -648,21 +729,38 @@ def main():
     if not args.watch and not args.once:
         args.once = True
 
+    stop_on_clean = not args.keep_watching
+    jobs_done = 0
+
     lock_fp = acquire_lock()
     try:
         remote_url = args.remote or detect_remote_url()
         ensure_hil_repo(remote_url)
         write_state("idle")
-        log(f"Ready (remote={remote_url}, mode={'watch' if args.watch else 'once'}, no_flash={args.no_flash})")
+        log(
+            f"Ready (remote={remote_url}, mode={'watch' if args.watch else 'once'}, "
+            f"max_jobs={args.max_jobs or 'unlimited'}, stop_on_clean={stop_on_clean}, "
+            f"max_cpu={args.max_cpu}%, no_flash={args.no_flash})"
+        )
 
         while True:
             job = next_pending_job(args)
+            if job and job.get("_halt"):
+                log(f"Remote halt received: {job.get('reason')} — stopping cleanly.")
+                break
             if job:
-                ok = execute_job(job, args)
-                if not ok:
+                outcome = execute_job(job, args)
+                if outcome == "halt_error":
                     log("Runner HALTED due to flash/reboot verification error. Fix/inspect FM-1 before restarting.")
                     sys.exit(1)
+                jobs_done += 1
                 if args.once:
+                    break
+                if outcome == "clean" and stop_on_clean:
+                    log("ALL TESTS PASSED WITH ZERO ISSUES — stopping watch loop cleanly!")
+                    break
+                if args.max_jobs > 0 and jobs_done >= args.max_jobs:
+                    log(f"Reached --max-jobs {args.max_jobs} ({jobs_done} job(s) completed) — stopping cleanly.")
                     break
             else:
                 if args.once:
