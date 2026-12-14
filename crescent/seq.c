@@ -1400,16 +1400,6 @@ static SEQ_MINSIZE int seq_eff_rate_idx(const seq_t *s, const mod_t *m)
     return rate_i % N_SEQRATE;
 }
 
-SEQ_MINSIZE int seq_try_advance_block(seq_t *s, const patch_t *p, const mod_t *m, uint32_t n_samples)
-{
-    float next_ph;
-    if (!s->running || s->mode != SEQ_STEP) return 1;
-    next_ph = s->clock_phase + p->tempo_bpm * SEQ_RATE_INV_S[seq_eff_rate_idx(s, m)] * (float)n_samples;
-    if (next_ph >= 1.0f) return 0;
-    s->clock_phase = next_ph;
-    return 1;
-}
-
 SEQ_MINSIZE void seq_tick_n(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples)
 {
     int rate_i;

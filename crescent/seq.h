@@ -63,10 +63,9 @@ int  seq_coster_selected_blob(const seq_t *s); /* currently selected living slot
 void seq_coster_release_all(seq_t *s, arp_t *a, voice_t v[POLY]);
 void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
 
-/* Advances the STEP playhead by n_samples (or 1 sample); seq_try_advance_block fast-forwards quiet blocks. */
+/* Advances the STEP playhead by n_samples (or 1 sample). */
 extern const float SEQ_RATE_QN[N_SEQRATE];
 extern const char *const SEQ_RATE_NAMES[N_SEQRATE];
 int step_first(const step_t *st);
-int seq_try_advance_block(seq_t *s, const patch_t *p, const mod_t *m, uint32_t n_samples);
 void seq_tick_n(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
 void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m);

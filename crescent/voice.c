@@ -498,7 +498,8 @@ V_MINSIZE void voice_apply_plock_sync(voice_t v[POLY], const patch_t *p, float s
                 }
             }
         } else if (p->osc_algo == OSC_RINGS && storage_kind == STOR_RINGS) {
-            voice_set_rings_model(v, p->rings_model);
+            if (p->rings_model != cur_rings_model)
+                voice_set_rings_model(v, p->rings_model);
         }
         voice_apply_osc_k(v, p);
     }

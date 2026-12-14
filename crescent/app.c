@@ -3256,7 +3256,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
     uint8_t lfo_dest, dr_dest, vmask = 0u;
-    int seq_active, arp_active, arp_block_mode, handed, plock_on, is_coster;
+    int seq_active, arp_active, handed, plock_on, is_coster;
     uint32_t psig;
     const patch_t *ep;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
@@ -3271,12 +3271,27 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             || (seq.mode == SEQ_TAPE && seq.running && tape_has_active_params(&seq));
     eff_patch = patch;
     if (plock_on) plock_apply_patch(&eff_patch, &seq);
+    if (seq_active) {
+        seq_tick_n(&seq, &arp, voices, &eff_patch, now_ms, &mod_last, n);
+        lfo_check_trigger();
+        if (seq.step_fired) {
+            seq.step_fired = 0u;
+            plock_on = (seq.active_n > 0u);
+            eff_patch = patch;
+            if (plock_on) plock_apply_patch(&eff_patch, &seq);
+        }
+    }
     psig = plock_compute_voice_sig(&seq, plock_on, &vmask);
     ep = &eff_patch;
     v_cost = osc_voice_cpu_cost(ep->osc_algo);
     c2_fx = (uint32_t)fx_slot_cpu_cost(ep->fx_algo, ep->fx_mix) +
             (uint32_t)fx_slot_cpu_cost(ep->fx2_algo, ep->reverb_send);
     voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
+    if (is_coster) {
+        seq_coster_tick(&seq, &arp, voices, ep, now_ms, &mod_last, n);
+        lfo_check_trigger();
+        coster_apply_mods(&eff_patch, &psig, &vmask);
+    }
     lfo_dest = ep->lfo_dest;
     dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
     lfo_eval_eff(&lfo_eff, ep, lfo_dest, lfo_last, dr_dest, dr_dest != LFODEST_NONE ? dr_out : 0.0f);
@@ -3290,166 +3305,82 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         plock_arp_pop(&arp, &dsn);
     }
     arp_active = (arp.mode != ARP_DISABLED);
-    /* RAINTREE, DRONE, and SEQ COSTER tick cleanly once per block at block start,
-     * keeping Core 1 on the full 256-sample fast path AND letting Core 2 offload a voice in parallel. */
-    arp_block_mode = (arp_active && (arp.mode == ARP_RAINTREE || arp.mode == ARP_DRONE));
     fx_dr_dest[fx_cur] = dr_dest;
 
-    if (is_coster) {
-        seq_coster_tick(&seq, &arp, voices, ep, now_ms, &mod_last, n);
-        lfo_check_trigger();
-        coster_apply_mods(&eff_patch, &psig, &vmask);
-    }
-
-    if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
-        ep->fx_algo == FX_RINGS || ep->fx2_algo == FX_RINGS ||
-        ep->fx_algo == FX_DRYAD || ep->fx2_algo == FX_DRYAD ||
-        ep->fx_algo == FX_TRYAD || ep->fx2_algo == FX_TRYAD) {
-        int vi, best_note = NOTE_NONE;
-        uint32_t best_age = 0u;
-        for (vi = 0; vi < POLY; vi++) {
-            if (voices[vi].note != NOTE_NONE && voices[vi].gate_on &&
-                (best_note == NOTE_NONE || voices[vi].age >= best_age)) {
-                best_note = voices[vi].note;
-                best_age = voices[vi].age;
-            }
-        }
-        if (best_note != NOTE_NONE) fx_set_track_note(&fx, best_note);
-    }
-
+    /* Single unified 256-sample dual-core path: STEP/PARCH/COSTER and ARP/TURING/MARBLY/RAINTREE/DRONE
+     * all tick cleanly at block start (sample-accurate accumulators, 0.0 ms long-term drift) so Core 2
+     * voice offload stays active on 100% of blocks — never spiking Core 1 on step or gate-off edges. */
     {
-        int fast_path = (!seq_active && (!arp_active || arp_block_mode));
-        if (!fast_path) {
-            float saved_seq_ph = seq.clock_phase;
-            if (seq_try_advance_block(&seq, ep, &mod_last, n)) {
-                if (arp_try_advance_block(&arp, ep, &mod_last, n))
-                    fast_path = 1;
-                else
-                    seq.clock_phase = saved_seq_ph;
+        float dr_v = dr_out, lv = lfo_last;
+        int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
+        uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
+        arp_plock_snap_t asn;
+        int has_arp_plock = (dr_dest != LFODEST_NONE || arp_active);
+        if (has_arp_plock) plock_arp_push(&arp, &seq, plock_on, &asn);
+        for (i = 0u; i < n; i += 8u) {
+            uint32_t st = n - i;
+            uint32_t k;
+            if (st > 8u) st = 8u;
+            lv = lfo_process_n(&lfo_eff, st);
+            for (k = 0u; k < st; k++) fx_lfo[fx_cur][i + k] = lv;
+            if (dr_dest != LFODEST_NONE) {
+                dr_v = drone_process_n(dr_inc, lv, lfo_dest, st);
+                if (i == 0u) fx_dr0[fx_cur] = dr_v;
             }
         }
-        if (fast_path) {
-            float dr_v = dr_out, lv = lfo_last;
-            int vi, n_act = 0, hi_act = -1, any_busy = 0, c2_can_voice;
-            uint32_t c1_loc, c1_off, c2_off, max_loc, max_off;
-            arp_plock_snap_t asn;
-            int has_arp_plock = (dr_dest != LFODEST_NONE || arp_block_mode);
-            if (has_arp_plock) plock_arp_push(&arp, &seq, plock_on, &asn);
-            for (i = 0u; i < n; i += 8u) {
-                uint32_t st = n - i;
-                uint32_t k;
-                if (st > 8u) st = 8u;
-                lv = lfo_process_n(&lfo_eff, st);
-                for (k = 0u; k < st; k++) fx_lfo[fx_cur][i + k] = lv;
-                if (dr_dest != LFODEST_NONE) {
-                    dr_v = drone_process_n(dr_inc, lv, lfo_dest, st);
-                    if (i == 0u) fx_dr0[fx_cur] = dr_v;
-                }
-            }
-            if (dr_dest == LFODEST_NONE) { dr_v = 0.0f; fx_dr0[fx_cur] = 0.0f; }
-            fx_dr1[fx_cur] = dr_v;
-            lfo_last = lv;
-            mod_last.dest[0] = lfo_dest;     mod_last.v[0] = lv;
-            mod_last.dest[1] = dr_dest;      mod_last.v[1] = dr_v;
-            mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
-            if (arp_block_mode) {
-                arp_tick_block(&arp, voices, ep, now_ms, &mod_last, n);
-                lfo_check_trigger();
-            }
-            if (has_arp_plock) plock_arp_pop(&arp, &asn);
-            if (psig != plock_last_sig) {
-                plock_last_sig = psig;
-                voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
-            }
-            /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
-             * core max(C1, C2) and Core 2 isn't running Cloudy Spectral's 2048-pt FFT. */
+        if (dr_dest == LFODEST_NONE) { dr_v = 0.0f; fx_dr0[fx_cur] = 0.0f; }
+        fx_dr1[fx_cur] = dr_v;
+        lfo_last = lv;
+        mod_last.dest[0] = lfo_dest;     mod_last.v[0] = lv;
+        mod_last.dest[1] = dr_dest;      mod_last.v[1] = dr_v;
+        mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
+        if (arp_active) {
+            arp_tick_n(&arp, voices, ep, now_ms, &mod_last, n);
+            lfo_check_trigger();
+        }
+        if (has_arp_plock) plock_arp_pop(&arp, &asn);
+        if (psig != plock_last_sig) {
+            plock_last_sig = psig;
+            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
+        }
+        if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
+            ep->fx_algo == FX_RINGS || ep->fx2_algo == FX_RINGS ||
+            ep->fx_algo == FX_DRYAD || ep->fx2_algo == FX_DRYAD ||
+            ep->fx_algo == FX_TRYAD || ep->fx2_algo == FX_TRYAD) {
+            int best_note = NOTE_NONE;
+            uint32_t best_age = 0u;
             for (vi = 0; vi < POLY; vi++) {
-                if (voices[vi].engine_busy) any_busy = 1;
-                else if (voices[vi].note >= 0) { n_act++; hi_act = vi; }
-            }
-            c1_loc = (uint32_t)n_act * v_cost;
-            c1_off = (uint32_t)(n_act > 0 ? n_act - 1 : 0) * v_cost;
-            c2_off = c2_fx + v_cost;
-            max_loc = c1_loc > c2_fx ? c1_loc : c2_fx;
-            max_off = c1_off > c2_off ? c1_off : c2_off;
-            c2_can_voice = (ep->fx_algo != FX_CLOUDY_SPECTRAL && ep->fx2_algo != FX_CLOUDY_SPECTRAL &&
-                            max_off < max_loc);
-            fx_job_patch = *ep;
-            fx_job_n = n;
-            cpu2_cur = fx_cur;
-            cpu2_v_idx = (int8_t)((c2_can_voice && !any_busy && n_act >= 2 && hi_act >= 1) ? hi_act : -1);
-            handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
-            if (!handed) cpu2_v_idx = -1;
-            t = plat_ticks24();
-            voice_render_range(voices, 0, cpu2_v_idx >= 0 ? (int)cpu2_v_idx : POLY, ep, 44100.0f, fx_dry[fx_cur], n,
-                               fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
-            tv = plat_ticks24() - t;
-        } else {
-            uint32_t off = 0u;
-            float dr_v = dr_dest != LFODEST_NONE ? dr_out : 0.0f, lv = lfo_last;
-            arp_plock_snap_t asn;
-            if (psig != plock_last_sig) {
-                plock_last_sig = psig;
-                voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
-            }
-            fx_job_patch = *ep;
-            fx_job_n = n;
-            cpu2_v_idx = -1;
-            handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
-            plock_arp_push(&arp, &seq, plock_on, &asn);
-            while (off < n) {
-                uint32_t sub = n - off;
-                float sub_dr0 = dr_v;
-                mod_t m;
-                if (sub > 32u) sub = 32u;
-                for (i = 0u; i < sub; i += 8u) {
-                    uint32_t st = sub - i, k;
-                    if (st > 8u) st = 8u;
-                    lv = lfo_process_n(&lfo_eff, st);
-                    for (k = 0u; k < st; k++) fx_lfo[fx_cur][off + i + k] = lv;
-                    if (dr_dest != LFODEST_NONE) dr_v = drone_process_n(dr_inc, lv, lfo_dest, st);
-                    else dr_v = 0.0f;
-                    if (off == 0u && i == 0u) fx_dr0[fx_cur] = dr_v;
-                    if (i == 0u) sub_dr0 = dr_v;
+                if (voices[vi].note != NOTE_NONE && voices[vi].gate_on &&
+                    (best_note == NOTE_NONE || voices[vi].age >= best_age)) {
+                    best_note = voices[vi].note;
+                    best_age = voices[vi].age;
                 }
-                m.dest[0] = lfo_dest; m.v[0] = lv;
-                m.dest[1] = dr_dest;  m.v[1] = dr_v;
-                m.dest[2] = LFODEST_NONE; m.v[2] = 0.0f;
-                if (seq_active) {
-                    seq_tick_n(&seq, &arp, voices, ep, now_ms, &m, sub);
-                    if (seq.step_fired) {
-                        seq.step_fired = 0u;
-                        plock_arp_pop(&arp, &asn);
-                        plock_on = (seq.active_n > 0u);
-                        eff_patch = patch;
-                        if (plock_on) plock_apply_patch(&eff_patch, &seq);
-                        psig = plock_compute_voice_sig(&seq, plock_on, &vmask);
-                        if (psig != plock_last_sig) {
-                            plock_last_sig = psig;
-                            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
-                        }
-                        lfo_eval_eff(&lfo_eff, &eff_patch, lfo_dest, lv, dr_dest, dr_v);
-                        plock_arp_push(&arp, &seq, plock_on, &asn);
-                    }
-                }
-                if (arp_active && !arp_block_mode)
-                    arp_tick_n(&arp, voices, &eff_patch, now_ms, &m, sub);
-                if (arp_block_mode)
-                    arp_tick_block(&arp, voices, &eff_patch, now_ms, &m, sub);
-                lfo_check_trigger();
-                t = plat_ticks24();
-                voice_render_block(voices, &eff_patch, 44100.0f, fx_dry[fx_cur] + off, sub,
-                                   fx_lfo[fx_cur] + off, lfo_dest, sub_dr0, dr_v, dr_dest);
-                tv += plat_ticks24() - t;
-                off += sub;
             }
-            plock_arp_pop(&arp, &asn);
-            fx_dr1[fx_cur] = dr_v;
-            lfo_last = lv;
-            mod_last.dest[0] = lfo_dest; mod_last.v[0] = lv;
-            mod_last.dest[1] = dr_dest;  mod_last.v[1] = dr_v;
-            mod_last.dest[2] = LFODEST_NONE; mod_last.v[2] = 0.0f;
+            if (best_note != NOTE_NONE) fx_set_track_note(&fx, best_note);
         }
+        /* Offload the highest active voice (voices[hi_act]) to Core 2 only when doing so lowers the bottleneck
+         * core max(C1, C2) and Core 2 isn't running Cloudy Spectral's 2048-pt FFT. */
+        for (vi = 0; vi < POLY; vi++) {
+            if (voices[vi].engine_busy) any_busy = 1;
+            else if (voices[vi].note >= 0) { n_act++; hi_act = vi; }
+        }
+        c1_loc = (uint32_t)n_act * v_cost;
+        c1_off = (uint32_t)(n_act > 0 ? n_act - 1 : 0) * v_cost;
+        c2_off = c2_fx + v_cost;
+        max_loc = c1_loc > c2_fx ? c1_loc : c2_fx;
+        max_off = c1_off > c2_off ? c1_off : c2_off;
+        c2_can_voice = (ep->fx_algo != FX_CLOUDY_SPECTRAL && ep->fx2_algo != FX_CLOUDY_SPECTRAL &&
+                        max_off < max_loc);
+        fx_job_patch = *ep;
+        fx_job_n = n;
+        cpu2_cur = fx_cur;
+        cpu2_v_idx = (int8_t)((c2_can_voice && !any_busy && n_act >= 2 && hi_act >= 1) ? hi_act : -1);
+        handed = fx_two_cores && plat_cpu2_on() && plat_cpu2_run(fx_job, prev);
+        if (!handed) cpu2_v_idx = -1;
+        t = plat_ticks24();
+        voice_render_range(voices, 0, cpu2_v_idx >= 0 ? (int)cpu2_v_idx : POLY, ep, 44100.0f, fx_dry[fx_cur], n,
+                           fx_lfo[fx_cur], lfo_dest, fx_dr0[fx_cur], dr_v, dr_dest);
+        tv = plat_ticks24() - t;
     }
 
     if (!handed || plat_cpu2_wait() != 0) fx_job(prev); /* one core, or it dropped the job: here */

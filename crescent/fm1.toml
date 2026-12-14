@@ -27,6 +27,7 @@ cxx_os = [
     "crescent/cloudy_wrap.cc",
     "third_party/vendor/mutable-instruments/rings/dsp/resonator.cc",
     "third_party/vendor/mutable-instruments/rings/dsp/string.cc",
+    "third_party/vendor/mutable-instruments/rings/dsp/fm_voice.cc",
     "third_party/vendor/mutable-instruments/clouds/dsp/pvoc/frame_transformation.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/virtual_analog_engine.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/engine/particle_engine.cc",
