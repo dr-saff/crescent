@@ -293,3 +293,82 @@ turn PRESET -4
 wait 1100
 expect fx_algo 5
 expect fx_freeze 0
+
+# --- 7. Re-tapping FX on SCR_FX toggles FX1 freeze when supported, no-op otherwise ---
+tap FX
+wait 30
+expect fx_freeze 1
+expect fx2_freeze 0
+expect oct_both_lit 1
+tap FX
+wait 30
+expect fx_freeze 0
+expect oct_both_lit 0
+
+# Switch FX1 from BEADY (pos 1) to NONE (pos 0, FX_NONE = 8): re-tapping FX must not toggle freeze
+turn PRESET -2
+wait 1100
+expect fx_algo 8
+tap FX
+wait 30
+expect fx_freeze 0
+
+# --- 8. Re-tapping HOME on SCR_HOME toggles FX2 freeze without breaking HOME + SAVE ---
+tap HOME
+wait 30
+# Default FX2 is REVERB (no freeze): tapping HOME again is a no-op
+tap HOME
+wait 30
+expect fx2_freeze 0
+
+# Switch FX2 from REVERB (pos 9) to CLOUDY GRANULAR (pos 2): -7 steps (-8 clicks from closed)
+turn PRESET -8
+wait 1100
+expect fx2_freeze 0
+
+# Navigating into HOME from another screen must NOT toggle freeze
+tap SEL
+wait 30
+tap HOME
+wait 30
+expect fx2_freeze 0
+
+# Tapping HOME while already on SCR_HOME toggles FX2 freeze
+tap HOME
+wait 30
+expect fx2_freeze 1
+expect oct_both_lit 1
+tap HOME
+wait 30
+expect fx2_freeze 0
+expect oct_both_lit 0
+
+# HOME + SAVE quick-restore on SCR_HOME must NOT toggle FX2 freeze on HOME release
+tap SAVE
+wait 30
+press HOME
+wait 20
+tap SAVE
+wait 20
+release HOME
+wait 30
+expect fx2_freeze 0
+
+# Holding HOME while pressing OCT- + OCT+ toggles once (not twice on HOME release)
+press HOME
+wait 20
+press OCT-
+wait 20
+press OCT+
+wait 20
+release OCT-
+wait 20
+release OCT+
+wait 20
+release HOME
+wait 30
+expect fx2_freeze 1
+tap HOME
+wait 30
+expect fx2_freeze 0
+

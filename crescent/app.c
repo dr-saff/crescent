@@ -1129,6 +1129,7 @@ static void note_off(int8_t note, uint32_t now_ms)
 /* ------------------------------------------------------------------- input --- */
 static int8_t octave = 0;
 static uint8_t oct_chord_used = 0; /* 1 after OCT- + OCT+ chord toggled Freeze, suppresses octave step on release */
+static uint8_t home_frz_arm = 0;   /* 1 while HOME is held on a freeze-capable FX2 screen, cancelled by HOME+SAVE */
 
 static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
 {
@@ -2355,7 +2356,7 @@ static uint8_t fx_step_algo(uint8_t cur, int32_t e, uint8_t other_algo)
 /* PRESET picks FX family (skipping Cloudy Spectral/Rings if the other slot holds it); SELECT = MIX; ALGORITHM cycles
  * distortion/bitcrush curves on FX_DISTORT, modes on TAPE/RING/RINGS, WIDTH on REVERB/PINGPONG, or PITCH (-24..+24 st)
  * on Cloudy/Beady FX; K1-K4 per mode; OCT- + OCT+ chord toggles FREEZE. Works identically for FX1 and FX2/HOME. */
-static int input_fx_slot(int slot, uint32_t k, int32_t e)
+static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_t k, int32_t e)
 {
     uint8_t *algo = slot ? &patch.fx2_algo : &patch.fx_algo;
     uint8_t other = slot ? patch.fx_algo : patch.fx2_algo;
@@ -2653,8 +2654,40 @@ static uint32_t arp_playing_keys(void)
     return bits;
 }
 
-static void input(void)
+static APP_MINSIZE __attribute__((noinline)) void fx_toggle_freeze(int slot)
 {
+    uint8_t algo = slot ? patch.fx2_algo : patch.fx_algo;
+    uint8_t *frz = slot ? &patch.fx2_freeze : &patch.fx_freeze;
+    uint8_t dest = (uint8_t)(slot ? LFODEST_FX2_FRZ : LFODEST_FX1_FRZ);
+    int cyc = (algo == FX_DRYAD || algo == FX_TRYAD);
+    *frz = (uint8_t)(!*frz);
+    if (seq.mode == SEQ_TAPE && seq.running && seq.recording) {
+        uint32_t f = plat_lock();
+        tape_record_param(&seq, dest, plock_base_val(dest));
+        plat_unlock(f);
+        patch_dirty = 1u;
+    }
+    app_say(slot ? (cyc ? "FX2 CYC" : "FX2 FRZ") : (cyc ? "CYCLE" : "FREEZE"),
+            *frz ? "ON" : "OFF");
+    ui_redraw = 1;
+}
+
+static APP_MINSIZE __attribute__((noinline)) void ui_enter_screen(uint8_t next)
+{
+    uint32_t j;
+    screen = next;
+    preset_renaming = 0u;
+    preset_confirm = 0u;
+    touch_is_list = 0;
+    last_param_at = 0;
+    for (j = 0; j < NE; j++) ui_turned_at[j] = 0u;
+}
+
+static APP_MINSIZE void input(void)
+{
+    static const uint8_t SCR_BTN[N_SCREEN] = {
+        B_HOME, B_SEQ, B_ARP, B_SEL, B_ENV, B_EDIT, B_LFO, B_FX, B_GLO, B_SAVE
+    };
     uint32_t keys = plat_keys(), btn = plat_buttons(), live_keys = ui_keys, k;
     uint32_t now = plat_ms();
     int32_t e;
@@ -2678,26 +2711,11 @@ static void input(void)
         if ((btn & oct_both) == oct_both) {
             if (!oct_chord_used) {
                 oct_chord_used = 1;
+                home_frz_arm = 0u;
                 if (screen == SCR_FX && fx_has_freeze(patch.fx_algo)) {
-                    patch.fx_freeze = (uint8_t)(!patch.fx_freeze);
-                    if (seq.mode == SEQ_TAPE && seq.running && seq.recording) {
-                        uint32_t f = plat_lock();
-                        tape_record_param(&seq, LFODEST_FX1_FRZ, plock_base_val(LFODEST_FX1_FRZ));
-                        plat_unlock(f);
-                        patch_dirty = 1u;
-                    }
-                    app_say((patch.fx_algo == FX_DRYAD || patch.fx_algo == FX_TRYAD) ? "CYCLE" : "FREEZE", patch.fx_freeze ? "ON" : "OFF");
-                    ui_redraw = 1;
+                    fx_toggle_freeze(0);
                 } else if (screen == SCR_HOME && fx_has_freeze(patch.fx2_algo)) {
-                    patch.fx2_freeze = (uint8_t)(!patch.fx2_freeze);
-                    if (seq.mode == SEQ_TAPE && seq.running && seq.recording) {
-                        uint32_t f = plat_lock();
-                        tape_record_param(&seq, LFODEST_FX2_FRZ, plock_base_val(LFODEST_FX2_FRZ));
-                        plat_unlock(f);
-                        patch_dirty = 1u;
-                    }
-                    app_say((patch.fx2_algo == FX_DRYAD || patch.fx2_algo == FX_TRYAD) ? "FX2 CYC" : "FX2 FRZ", patch.fx2_freeze ? "ON" : "OFF");
-                    ui_redraw = 1;
+                    fx_toggle_freeze(1);
                 } else if (screen == SCR_SEQ && seq.mode == SEQ_STEP) {
                     uint8_t tgt = seq_target_step(&seq);
                     uint32_t f = plat_lock();
@@ -2749,22 +2767,25 @@ static void input(void)
                 app_say("REC", seq.recording ? "ON" : "OFF");
             }
         }
-        else if (k == B_FX || k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT ||
-                 k == B_GLO || k == B_HOME || k == B_ARP || k == B_SEQ) {
-            if (k == B_HOME) { home_prev_screen = screen; screen = SCR_HOME; }
-            else if (k == B_FX) screen = SCR_FX;
-            else if (k == B_SEL) screen = SCR_SEL;
-            else if (k == B_ENV) screen = SCR_ENV;
-            else if (k == B_LFO) screen = SCR_LFO;
-            else if (k == B_EDIT) screen = SCR_EDIT;
-            else if (k == B_GLO) screen = SCR_GLO; /* remembers the last GLO item (e.g. PERF) across screen switches */
-            else if (k == B_ARP) screen = SCR_ARP;
-            else if (k == B_SEQ) screen = SCR_SEQ; /* plain navigation: PRESET picks KEYS/STEP/TAPE */
-            preset_renaming = 0u;
-            preset_confirm = 0u;
-            touch_is_list = 0;
-            last_param_at = 0;
-            { uint32_t j; for (j = 0; j < NE; j++) ui_turned_at[j] = 0u; }
+        else {
+            uint8_t s;
+            for (s = 0; s < SCR_PRESET; s++) {
+                if (SCR_BTN[s] != k) continue;
+                if (s == SCR_FX && screen == SCR_FX && fx_has_freeze(patch.fx_algo)) {
+                    home_frz_arm = 0u;
+                    fx_toggle_freeze(0);
+                } else if (s == SCR_HOME && screen == SCR_HOME && fx_has_freeze(patch.fx2_algo) &&
+                           !(btn & (1u << B_SAVE))) {
+                    /* Defer FX2 freeze toggle to HOME release so HOME + SAVE quick-restore stays unaffected. */
+                    home_prev_screen = screen;
+                    home_frz_arm = 1u;
+                } else {
+                    home_frz_arm = 0u;
+                    if (s == SCR_HOME) home_prev_screen = screen;
+                    ui_enter_screen(s);
+                }
+                break;
+            }
         }
         ui_redraw = 1;
     }
@@ -2776,6 +2797,7 @@ static void input(void)
         uint32_t home_bit = 1u << B_HOME;
         if ((btn & save_bit) && !(ui_btn & save_bit)) {
             if (btn & home_bit) {
+                home_frz_arm = 0u;
                 screen = home_prev_screen;
                 preset_renaming = 0u;
                 preset_confirm = 0u;
@@ -2794,12 +2816,7 @@ static void input(void)
             pb_capture_cur();
             if (active_preset_slot >= 1u && active_preset_slot <= PRESET_COUNT)
                 preset_cursor = active_preset_slot;
-            screen = SCR_PRESET;
-            preset_confirm = 0u;
-            preset_renaming = 0u;
-            touch_is_list = 0;
-            last_param_at = 0;
-            { uint32_t j; for (j = 0; j < NE; j++) ui_turned_at[j] = 0u; }
+            ui_enter_screen(SCR_PRESET);
             save_held_acted = 1u;
             ui_redraw = 1;
         } else if (!(btn & save_bit) && (ui_btn & save_bit) && !save_held_acted) {
@@ -2812,10 +2829,16 @@ static void input(void)
             }
             ui_redraw = 1;
         }
+        if (!(btn & home_bit) && (ui_btn & home_bit) && home_frz_arm) {
+            home_frz_arm = 0u;
+            if (screen == SCR_HOME && fx_has_freeze(patch.fx2_algo))
+                fx_toggle_freeze(1);
+        }
     }
     for (k = 0; k < NE; k++) {
         int chg = 0;
         if ((e = plat_enc((int)k)) == 0) continue;
+        home_frz_arm = 0u;
         perf_cap_on_enc(k, e, now);
         ui_turns[k] += e;
         ui_turned_at[k] = plat_ms();
@@ -2851,9 +2874,6 @@ static void input(void)
     ui_btn = btn;
     plat_glow(1);
     {
-        static const uint8_t SCR_BTN[N_SCREEN] = {
-            B_HOME, B_SEQ, B_ARP, B_SEL, B_ENV, B_EDIT, B_LFO, B_FX, B_GLO, B_SAVE
-        };
         static uint32_t arp_led_prev, arp_key_t0[NKEYS];
         uint32_t page_led = 1u << SCR_BTN[screen % N_SCREEN];
         int cur_frz = (screen == SCR_FX && fx_slot_freeze(0) && fx_has_freeze(patch.fx_algo))
@@ -9707,48 +9727,44 @@ static APP_MINSIZE void draw_fx_screen(int slot)
     }
     title(FX_NAMES[algo]);
     select_pct("MIX", fx_slot_mix(slot));
-    if (algo == FX_DISTORT) {
-        uint8_t dt = dist < N_DIST ? dist : DIST_SCURVE;
-        const char *mode = DIST_NAMES[dt];
-        draw_subtitle(mode, CR_WHITE);
-        algo_knob("MODE", (float)dt / (float)(N_DIST - 1), mode);
-    } else if (algo == FX_TAPE_DELAY) {
-        char tt[16];
-        float w = fx_slot_width(slot);
-        fmt_tape_tone(tt, w);
-        draw_subtitle(tt, CR_YELLOW_DIM);
-        algo_knob("TONE", w, tt);
-    } else if (algo == FX_RING_MOD) {
-        uint8_t rm = (dist == RM_TRACK) ? RM_TRACK : RM_FREE;
-        const char *mode = RM_MODE_NAMES[rm];
-        draw_subtitle(mode, CR_WHITE);
-        algo_knob("MODE", (float)rm, mode);
-    } else if (algo == FX_RINGS) {
-        uint8_t rg = dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL;
-        const char *mode = RINGS_MODEL_NAMES[rg];
-        draw_subtitle(mode, CR_WHITE);
-        algo_knob("MODEL", (float)rg / (float)(N_RINGS_MODEL - 1), mode);
-    } else if (algo == FX_SAP) {
-        uint8_t sp = dist < N_SAP_MODE ? dist : SAP_LATEX;
-        const char *mode = SAP_MODE_NAMES[sp];
-        draw_subtitle(mode, CR_WHITE);
-        algo_knob("MODE", (float)sp / (float)(N_SAP_MODE - 1), mode);
-    } else if (algo == FX_DRYAD || algo == FX_TRYAD) {
-        float w = fx_slot_width(slot);
-        const char *mode = (algo == FX_TRYAD) ? tryad_morph_label(w) : dryad_morph_label(w);
-        draw_subtitle(mode, CR_WHITE);
-        algo_knob("MORPH", w, mode);
-    } else if (algo == FX_REVERB || algo == FX_PINGPONG) {
-        char wt[16];
-        float w = fx_slot_width(slot);
-        fmt_fx_width(wt, algo, w);
-        draw_subtitle(wt, CR_YELLOW_DIM);
-        algo_knob("WIDTH", w, wt);
-    } else if (fx_has_pitch_freeze(algo)) {
-        char pt[16];
-        fmt_pitch_st_f(pt, fx_pitch_to_st(pitch));
-        algo_knob("PITCH", fx_pitch_norm01(pitch), pt);
-        if (pitch != 0) draw_subtitle(pt, CR_WHITE);
+    {
+        char tmp[16];
+        const char *ak_lbl = 0, *ak_val = 0;
+        float ak_v = 0.0f;
+        uint16_t sub_col = CR_WHITE;
+        int show_sub = 1;
+        if (algo == FX_DISTORT) {
+            uint8_t dt = dist < N_DIST ? dist : DIST_SCURVE;
+            ak_lbl = "MODE"; ak_val = DIST_NAMES[dt]; ak_v = (float)dt / (float)(N_DIST - 1);
+        } else if (algo == FX_TAPE_DELAY) {
+            ak_v = fx_slot_width(slot);
+            fmt_tape_tone(tmp, ak_v);
+            ak_lbl = "TONE"; ak_val = tmp; sub_col = CR_YELLOW_DIM;
+        } else if (algo == FX_RING_MOD) {
+            uint8_t rm = (dist == RM_TRACK) ? RM_TRACK : RM_FREE;
+            ak_lbl = "MODE"; ak_val = RM_MODE_NAMES[rm]; ak_v = (float)rm;
+        } else if (algo == FX_RINGS) {
+            uint8_t rg = dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL;
+            ak_lbl = "MODEL"; ak_val = RINGS_MODEL_NAMES[rg]; ak_v = (float)rg / (float)(N_RINGS_MODEL - 1);
+        } else if (algo == FX_SAP) {
+            uint8_t sp = dist < N_SAP_MODE ? dist : SAP_LATEX;
+            ak_lbl = "MODE"; ak_val = SAP_MODE_NAMES[sp]; ak_v = (float)sp / (float)(N_SAP_MODE - 1);
+        } else if (algo == FX_DRYAD || algo == FX_TRYAD) {
+            ak_v = fx_slot_width(slot);
+            ak_lbl = "MORPH"; ak_val = (algo == FX_TRYAD) ? tryad_morph_label(ak_v) : dryad_morph_label(ak_v);
+        } else if (algo == FX_REVERB || algo == FX_PINGPONG) {
+            ak_v = fx_slot_width(slot);
+            fmt_fx_width(tmp, algo, ak_v);
+            ak_lbl = "WIDTH"; ak_val = tmp; sub_col = CR_YELLOW_DIM;
+        } else if (fx_has_pitch_freeze(algo)) {
+            fmt_pitch_st_f(tmp, fx_pitch_to_st(pitch));
+            ak_lbl = "PITCH"; ak_val = tmp; ak_v = fx_pitch_norm01(pitch);
+            show_sub = (pitch != 0);
+        }
+        if (ak_lbl) {
+            if (show_sub) draw_subtitle(ak_val, sub_col);
+            algo_knob(ak_lbl, ak_v, ak_val);
+        }
     }
     if (!lui_cap && !popup_up) {
         if (fx_has_freeze(algo) && frozen) {
