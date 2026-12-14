@@ -1493,7 +1493,7 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
     seq_tick_n(s, a, v, p, now_ms, m, 1u);
 }
 
-/* ========================================================= COSTER'S DREAM === */
+/* ========================================================= COSTER'S THING === */
 /* 2D bacterial-colony cellular automaton sequencer (Eden dendritic branching + perimeter lysis +
  * Brownian chemotaxis). Lives in seq_t's 1.6 KiB step union (0 B extra SRAM) and runs at -O2 with
  * tight per-blob bounding boxes, zero integer divides in inner loops, and a hard per-block mutation

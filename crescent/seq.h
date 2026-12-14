@@ -54,7 +54,7 @@ void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint
 int  tape_has_active_params(const seq_t *s);
 void tape_count_events(const seq_t *s, int *out_notes, int *out_params);
 
-/* COSTER'S DREAM: 2D bacterial-colony cellular automaton sequencer (mode == SEQ_COSTER). */
+/* COSTER'S THING: 2D bacterial-colony cellular automaton sequencer (mode == SEQ_COSTER). */
 int  seq_coster_zone(float grow01); /* 0=SHRINK, 1=STAY, 2=ROAM, 3=GROW */
 int  seq_coster_active_blobs(const seq_t *s);
 int  seq_coster_total_cells(const seq_t *s);

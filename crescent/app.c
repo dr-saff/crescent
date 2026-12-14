@@ -307,7 +307,7 @@ static const uint8_t RT_ORDER[N_RT_TOPOLOGY] = {
 };
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
-static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTER'S DREAM"};
+static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTER'S THING"};
 static const uint8_t SEQ_ORDER[N_SEQMODE] = { SEQ_COSTER, SEQ_KEYS, SEQ_TAPE, SEQ_STEP };
 static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
@@ -682,7 +682,7 @@ typedef struct {
     uint8_t pattern;
     /* DRONE K3 BIAS (0..1, 0.5 = neutral; added after V4) */
     float dr_bias;
-    /* COSTER'S DREAM (added after V5) */
+    /* COSTER'S THING (added after V5) */
     uint8_t cs_dest_x, cs_dest_y, cs_pad[2];
     float cs_rate, cs_grow, cs_slew, cs_depth;
 } arp_saved_t;
@@ -3206,7 +3206,7 @@ static uint8_t fx_slot_cpu_cost(uint8_t algo, float mix)
     }
 }
 
-/* Collect and apply all living Coster's Dream blobs' independent X/Y modulation targets onto eff_patch.
+/* Collect and apply all living Coster's Thing blobs' independent X/Y modulation targets onto eff_patch.
  * Supports up to 8 simultaneous targets (averaging any duplicates) with smooth continuous float resolution. */
 static void coster_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
 {
@@ -5751,7 +5751,7 @@ static void draw_drone(void)
     if (n) cv_text(120 - text_w(&FONT_B, txt) / 2, y0 + 2, &FONT_B, txt, CR_WHITE);
 }
 
-/* COSTER'S DREAM: Sketch 3 (Dendritic Bacillus Coral) pure-black wireframe Petri dish renderer.
+/* COSTER'S THING: Sketch 3 (Dendritic Bacillus Coral) pure-black wireframe Petri dish renderer.
  * Precomputes grid->pixel LUTs once per frame (0 integer divides in inner loops) and scans only
  * the union bounding box of living colonies. */
 static inline void cs_jitter_px(int x, int y, const int16_t *gx, const int16_t *gy, int32_t *ox, int32_t *oy)

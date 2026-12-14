@@ -198,7 +198,7 @@ typedef struct {
 } tape_state_t;
 typedef char tape_fits_steps_union_[(sizeof(tape_state_t) <= sizeof(step_t) * NSTEPS) ? 1 : -1];
 
-/* COSTER'S DREAM: 2D bacterial-colony cellular automaton sequencer (Eden dendritic growth + perimeter lysis +
+/* COSTER'S THING: 2D bacterial-colony cellular automaton sequencer (Eden dendritic growth + perimeter lysis +
  * Brownian chemotaxis) sharing seq_t's 1.6 KiB step buffer via union -> 0 B extra global SRAM.
  * Cell byte layout: bits 0..2 = owner (0=empty, 1..4=blob_id+1),
  * bits 3..5 = parent_dir (0..7 neighbor offset pointing child -> parent for branching veins),
@@ -266,7 +266,7 @@ typedef struct {
     plock_t active_locks[PLOCK_PER_STEP]; /* STEP: currently active latched absolute P-Locks */
     float clock_phase;         /* 0..1 of one step (STEP) or full loop (TAPE), sample-accurate */
 
-    /* COSTER'S DREAM persistent settings (survive mode switches & saved with state) */
+    /* COSTER'S THING persistent settings (survive mode switches & saved with state) */
     uint8_t cs_dest_x;         /* SELECT: X-axis LFODEST_* (default LFODEST_OSCK1) */
     uint8_t cs_dest_y;         /* ALGORITHM: Y-axis target (LFODEST_NONE = PITCH default, else LFODEST_*) */
     float cs_rate;             /* K1 RATE: 0..1 biological tick & sample speed */

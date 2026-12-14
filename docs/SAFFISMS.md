@@ -16,7 +16,7 @@ On the `SEL` screen, these would live under a fourth top-level instrument catego
 Canonical copy for release notes, landing page, manual intros, and launch videos when these `dev` features graduate to stable:
 
 - **Dryads and Tryads:** Overdrive two and three resonators with feedback. Wild and hard to tame, embrace their energy.
-- **Coster's dream:** Sequence via the growth and evolution of bacterial colonies. Life finds a way.
+- **Coster's Thing:** Sequence via the growth and evolution of bacterial colonies. Life finds a way.
 - **Rains:** Shower drops on various materials. From cool drizzle to warm monsoon.
 - **Riftia:** Explore additive madness and exotic tuning systems. From the abyss to outer space.
 - **Parch:** Record notes and automation with a classic tape workflow. The simplest stories are the best.
@@ -111,10 +111,10 @@ Because `RAINS` can live as its own top-level oscillator on `SEL` (like `RINGY`/
 
 ---
 
-## Idea #2: `COSTER'S DREAM` — Vegetal Growth / Cellular Automata Sequencer-Arp
+## Idea #2: `COSTER'S THING` — Vegetal Growth / Cellular Automata Sequencer-Arp
 
 ### Concept
-**Coster's Dream** is an **organic sequencer / arpeggiator** driven by the **continuous growth of vegetal bodies** (mycelium, lichen, creeping vines, moss, slime mold, briars) — potentially powered by **cellular automata** (or lightweight morphogenetic / excitable-media rules).
+**Coster's Thing** is an **organic sequencer / arpeggiator** driven by the **continuous growth of vegetal bodies** (mycelium, lichen, creeping vines, moss, slime mold, briars) — potentially powered by **cellular automata** (or lightweight morphogenetic / excitable-media rules).
 
 - **Character:** **Dissonant and wild by nature** — unapologetically feral, non-diatonic / microtonal, prone to clashing polyphonic clusters, tangled blooms, crowding, die-back, and runaway bursts rather than polite melodic arpeggios.
 - **Likely placement:** An **`ARP` screen** mode (alongside `ARP`, `TURING`, `RAINTREE`, `MARBLY`, `DRONE`) — a prime example of a Saffism that belongs in the sequencer/arp layer rather than (or in addition to) `SEL`.

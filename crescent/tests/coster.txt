@@ -1,4 +1,4 @@
-# COSTER'S DREAM: 2D bacterial-colony cellular automaton sequencer (SEQ -> COSTER'S DREAM).
+# COSTER'S THING: 2D bacterial-colony cellular automaton sequencer (SEQ -> COSTER'S THING).
 # Tests: default X=OSC K1 & Y=PITCH, 4-note poly cap with 5th-note rejection (no stealing),
 # press-key-to-select (never kills), independent per-blob X/Y mod targets & K1-K4 editing,
 # multi-target simultaneous modulation, non-mixing territorial seam invariant, shrink-only death
@@ -11,7 +11,7 @@ turn PRESET -4
 wait 1600
 expect arp_mode 0
 
-# Switch to SEQ -> COSTER'S DREAM (SEQ_ORDER: COSTER'S DREAM=0, KEYS=1, PARCH=2, STEP=3)
+# Switch to SEQ -> COSTER'S THING (SEQ_ORDER: COSTER'S THING=0, KEYS=1, PARCH=2, STEP=3)
 tap SEQ
 turn PRESET -2
 wait 1600
@@ -124,7 +124,7 @@ wait 1600
 expect coster_dest_y >0
 expect coster_blobs 1
 
-# --- 9. Coster's Dream -> Marbly routing: active colonies feed ARP/MARBLY and trigger notes ---
+# --- 9. Coster's Thing -> Marbly routing: active colonies feed ARP/MARBLY and trigger notes ---
 tap ARP
 turn PRESET 4
 wait 1600

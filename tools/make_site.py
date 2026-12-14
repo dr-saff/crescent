@@ -407,7 +407,7 @@ def main(app, pkg, version, out, prev_dir=None, prev_site=None):
             hash_s = f" ({html_mod.escape(dev_hash)})" if dev_hash else ""
             banner = (
                 f'<!--EMU_DEV_BANNER--><p class="dev-banner"><strong>Latest dev build{hash_s}</strong> — '
-                f'experimental <code>dev</code> branch with upcoming features (Dryads &amp; Tryads, Coster\'s dream, '
+                f'experimental <code>dev</code> branch with upcoming features (Dryads &amp; Tryads, Coster\'s Thing, '
                 f'Rains, Riftia, Parch, Step P-Locks). Switch back to <a href="../emu/">{html_mod.escape(stable_lbl)}</a> '
                 f'anytime, or <a href="../install-dev/">install dev on FM-1</a>.</p><!--/EMU_DEV_BANNER-->\n'
             )
