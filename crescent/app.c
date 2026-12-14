@@ -3302,7 +3302,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     v_cost = osc_voice_cpu_cost(ep->osc_algo);
     c2_fx = (uint32_t)fx_slot_cpu_cost(ep->fx_algo, ep->fx_mix) +
             (uint32_t)fx_slot_cpu_cost(ep->fx2_algo, ep->reverb_send);
-    voice_set_fx_poly_cap(voices, (v_cost >= 35u && c2_fx >= 50u) ? 2u : (uint8_t)POLY);
+    {
+        uint8_t fx_cap = (uint8_t)POLY;
+        if (c2_fx >= 50u) {
+            if (v_cost >= 35u) fx_cap = 2u;
+            else if (v_cost >= 24u && (ep->fx_algo == FX_CLOUDY_SPECTRAL || ep->fx2_algo == FX_CLOUDY_SPECTRAL))
+                fx_cap = 3u;
+        }
+        voice_set_fx_poly_cap(voices, fx_cap);
+    }
     if (is_coster) {
         seq_coster_tick(&seq, &arp, voices, ep, now_ms, &mod_last, n);
         lfo_check_trigger();

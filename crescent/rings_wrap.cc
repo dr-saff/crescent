@@ -84,7 +84,17 @@ static inline float squash_frac(float x)
     return 1.0f - 0.5f * x;
 }
 
-static void compute_sympath_notes(float root_note, float structure, float out_notes[kFxSympathStrings])
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define RW_MINSIZE __attribute__((minsize))
+#else
+#define RW_MINSIZE
+#endif
+#else
+#define RW_MINSIZE
+#endif
+
+static RW_MINSIZE void compute_sympath_notes(float root_note, float structure, float out_notes[kFxSympathStrings])
 {
     float idx_f = clamp01(structure) * 10.0f;
     int idx = (int)idx_f;
@@ -124,16 +134,6 @@ struct RingsVoice {
 };
 
 static_assert(sizeof(RingsVoice) <= PLAITS_VOICE_BYTES, "RingsVoice exceeds PLAITS_VOICE_BYTES");
-
-#if defined(__clang__) && defined(__has_attribute)
-#if __has_attribute(minsize)
-#define RW_MINSIZE __attribute__((minsize))
-#else
-#define RW_MINSIZE
-#endif
-#else
-#define RW_MINSIZE
-#endif
 
 static RW_MINSIZE void voice_init_model(RingsVoice *v, int model)
 {
@@ -274,7 +274,7 @@ extern "C" RW_MINSIZE void rings_voice_note_on(void *storage, float note, float 
     v->trigger_pending = 1;
 }
 
-extern "C" void rings_voice_set_note(void *storage, float note)
+extern "C" RW_MINSIZE void rings_voice_set_note(void *storage, float note)
 {
     RingsVoice *v = static_cast<RingsVoice *>(storage);
     if (v->magic == kVoiceMagic) v->note = note;
@@ -396,7 +396,7 @@ extern "C" RW_MINSIZE void rings_fx_init(void *workspace, size_t workspace_bytes
     fx_init_model(fx, model);
 }
 
-extern "C" void rings_fx_process_block(void *workspace, const rings_fx_params_t *p,
+extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_fx_params_t *p,
                                        const float *in, float *out_l, float *out_r, uint32_t n)
 {
     RingsFx *fx = static_cast<RingsFx *>(workspace);

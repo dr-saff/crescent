@@ -13,7 +13,13 @@ static_assert(sizeof(clouds::Reverb) <= CLOUDS_REVERB_OBJ_BYTES, "CLOUDS_REVERB_
 
 static inline clouds::Reverb *rv(clouds_reverb_t *r) { return reinterpret_cast<clouds::Reverb *>(r->obj.bytes); }
 
-extern "C" void clouds_reverb_init(clouds_reverb_t *r)
+#if defined(__clang__)
+#define CR_MINSIZE __attribute__((minsize, noinline))
+#else
+#define CR_MINSIZE
+#endif
+
+extern "C" CR_MINSIZE void clouds_reverb_init(clouds_reverb_t *r)
 {
     // Reverb has no vtable, and Reverb::Init leaves lp_decay_1_/2_ uninitialized (relying on static
     // zero-init on Clouds). Zero AFTER placement-new so GCC -O2 cannot dead-store-eliminate it and leave
@@ -24,7 +30,7 @@ extern "C" void clouds_reverb_init(clouds_reverb_t *r)
     clouds_reverb_set(r, 0.0f, 0.5f, 0.7f, 0.7f, 0.2f);
 }
 
-extern "C" void clouds_reverb_set(clouds_reverb_t *r, float amount, float time, float diffusion, float lp,
+extern "C" CR_MINSIZE void clouds_reverb_set(clouds_reverb_t *r, float amount, float time, float diffusion, float lp,
                                   float input_gain)
 {
     clouds::Reverb *v = rv(r);

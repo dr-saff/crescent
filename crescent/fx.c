@@ -205,7 +205,7 @@ FX_MINSIZE float fx_dist_tone_hz(float tone, int *is_hp)
     return 0.0f;
 }
 
-static inline float fx_dist_shape_driven(uint8_t dist_type, float x, float drive)
+static FX_NOINLINE FX_MINSIZE float fx_dist_shape_driven(uint8_t dist_type, float x, float drive)
 {
     switch (dist_type) {
     case DIST_HARD:
@@ -359,7 +359,7 @@ static inline int16_t fx_pp_sat(float x)
     x = x * (27.0f + x * x) / (27.0f + 9.0f * x * x); /* tanh, near enough */
     return (int16_t)(x * 32767.0f);
 }
-static FX_NOINLINE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
+static FX_NOINLINE FX_MINSIZE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
                         float dry_l, float dry_r, float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     int16_t *bl = s->mem.grain_buf, *br = s->mem.grain_buf + FX_PP_LEN;
@@ -588,7 +588,7 @@ FX_ALWAYS_INLINE float fx_rm_ch(float in, float ph, float wave)
         return ideal + (diode_v - ideal) * w;
     }
 }
-static FX_NOINLINE void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
+static FX_NOINLINE FX_MINSIZE void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
                         float dry_l, float dry_r, float *l_out, float *r_out, float *wet_aud)
 {
     float ph[2], in[2], w[2];

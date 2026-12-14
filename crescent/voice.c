@@ -836,7 +836,7 @@ V_MINSIZE void voice_all_off(voice_t v[POLY])
     }
 }
 
-int voice_any_active(const voice_t v[POLY])
+V_MINSIZE int voice_any_active(const voice_t v[POLY])
 {
     int i;
     for (i = 0; i < POLY; i++)
