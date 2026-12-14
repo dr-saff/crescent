@@ -60,6 +60,7 @@ int  seq_coster_active_blobs(const seq_t *s);
 int  seq_coster_total_cells(const seq_t *s);
 int  seq_coster_find_blob(const seq_t *s, int8_t note); /* slot 0..POLY-1 of living blob, or -1 */
 int  seq_coster_selected_blob(const seq_t *s); /* currently selected living slot 0..POLY-1, or -1 */
+void seq_coster_reset_defaults(seq_t *s);
 void seq_coster_release_all(seq_t *s, arp_t *a, voice_t v[POLY]);
 void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
 

@@ -710,8 +710,6 @@ static void arp_pack(arp_saved_t *s)
     s->rt_spread = arp.rt_spread; s->rt_bend = arp.rt_bend;
     s->dr_div = arp.dr_div; s->dr_rate = arp.dr_rate; s->dr_length = arp.dr_length; s->dr_dest = arp.dr_dest;
     s->dr_dejavu = arp.dr_dejavu; s->dr_bias = arp.dr_bias; s->dr_depth = arp.dr_depth;
-    s->cs_dest_x = seq.cs_dest_x; s->cs_dest_y = seq.cs_dest_y;
-    s->cs_rate = seq.cs_rate; s->cs_grow = seq.cs_grow; s->cs_slew = seq.cs_slew; s->cs_depth = seq.cs_depth;
 }
 
 static void arp_apply_loaded(const arp_saved_t *s, int got)
@@ -726,14 +724,6 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
         arp.dr_dejavu = fm_clampf(s->dr_dejavu, 0.0f, 1.0f);
         arp.dr_bias = (got >= ARP_SAVED_V6) ? fm_clampf(s->dr_bias, 0.0f, 1.0f) : 0.5f;
         arp.dr_depth = fm_clampf(s->dr_depth, 0.0f, 1.0f);
-    }
-    if (got == (int)sizeof *s) {
-        seq.cs_dest_x = (uint8_t)(s->cs_dest_x < N_LFODEST ? s->cs_dest_x : LFODEST_OSCK1);
-        seq.cs_dest_y = (uint8_t)(s->cs_dest_y < N_LFODEST ? s->cs_dest_y : LFODEST_NONE);
-        seq.cs_rate   = fm_clampf(s->cs_rate, 0.0f, 1.0f);
-        seq.cs_grow   = fm_clampf(s->cs_grow, 0.0f, 1.0f);
-        seq.cs_slew   = fm_clampf(s->cs_slew, 0.0f, 1.0f);
-        seq.cs_depth  = fm_clampf(s->cs_depth, 0.0f, 1.0f);
     }
     arp.direction = (uint8_t)(s->direction < N_ARPDIR ? s->direction : 0);
     arp.subdiv = (uint8_t)(s->subdiv < N_ARPSUBDIV ? s->subdiv : 2);
@@ -1189,6 +1179,22 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
 {
     float v01 = (float)val * (1.0f / 127.0f);
     int handled = 1;
+    if (seq.mode == SEQ_COSTER && cc >= 103u && cc <= 107u) {
+        int sel = seq_coster_selected_blob(&seq), slot = sel >= 0 ? sel : 0;
+        if (cc == 105u || cc == 107u) {
+            uint8_t nd = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
+            if (cc == 105u) { seq.cs_slot_dx[slot] = nd; if (sel >= 0) seq.cs.blobs[sel].dest_x = nd; }
+            else            { seq.cs_slot_dy[slot] = nd; if (sel >= 0) seq.cs.blobs[sel].dest_y = nd; }
+            voice_apply_osc_k(voices, &patch);
+        } else {
+            if (cc == 103u)      { if (sel >= 0) seq.cs.blobs[sel].rate  = v01; else seq.cs_rate  = v01; }
+            else if (cc == 104u) { if (sel >= 0) seq.cs.blobs[sel].grow  = v01; else seq.cs_grow  = v01; }
+            else                 { if (sel >= 0) seq.cs.blobs[sel].depth = v01; else seq.cs_depth = v01; }
+        }
+        patch_dirty = 1u;
+        ui_redraw = 1;
+        return;
+    }
     switch (cc) {
     /* LFO Depth (standard Mod Wheel) & Portamento Time (standard CC 5) */
     case 1: patch.lfo_depth = v01; break;
@@ -1354,11 +1360,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     /* Arpeggiator / Generative / Drone (ARP) */
     case 102: seq_sync_arp_mode(&seq, &arp, voices, (uint8_t)clampi((int32_t)val, 0, N_ARPMODE - 1), now_ms); break;
     case 103:
-        if (seq.mode == SEQ_COSTER) {
-            int sel = seq_coster_selected_blob(&seq);
-            if (sel >= 0) seq.cs.blobs[sel].rate = v01; else seq.cs_rate = v01;
-        }
-        else if (arp.mode == ARP_ARPEGGIATE) arp.subdiv = (uint8_t)clampi((int32_t)val, 0, N_ARPSUBDIV - 1);
+        if (arp.mode == ARP_ARPEGGIATE) arp.subdiv = (uint8_t)clampi((int32_t)val, 0, N_ARPSUBDIV - 1);
         else if (arp.mode == ARP_TURING) tm_set_probability(&arp.tm, v01);
         else if (arp.mode == ARP_RAINTREE) arp.rt_speed = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.gates = v01;
@@ -1368,23 +1370,14 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         }
         break;
     case 104:
-        if (seq.mode == SEQ_COSTER) {
-            int sel = seq_coster_selected_blob(&seq);
-            if (sel >= 0) seq.cs.blobs[sel].grow = v01; else seq.cs_grow = v01;
-        }
-        else if (arp.mode == ARP_ARPEGGIATE) arp.octaves = (uint8_t)clampi((int32_t)val, 1, 4);
+        if (arp.mode == ARP_ARPEGGIATE) arp.octaves = (uint8_t)clampi((int32_t)val, 1, 4);
         else if (arp.mode == ARP_TURING) arp.tm_accent = v01;
         else if (arp.mode == ARP_RAINTREE) arp.rt_centre = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.deja_vu = v01;
         else if (arp.mode == ARP_DRONE) arp.dr_dejavu = v01;
         break;
     case 105:
-        if (seq.mode == SEQ_COSTER) {
-            int sel = seq_coster_selected_blob(&seq);
-            uint8_t nd = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
-            if (sel >= 0) seq.cs.blobs[sel].dest_x = nd; else seq.cs_dest_x = nd;
-            voice_apply_osc_k(voices, &patch);
-        } else if (arp.mode == ARP_ARPEGGIATE) arp.gate_len = v01;
+        if (arp.mode == ARP_ARPEGGIATE) arp.gate_len = v01;
         else if (arp.mode == ARP_TURING) arp.tm_legato = v01;
         else if (arp.mode == ARP_RAINTREE) arp.rt_spread = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.bias = v01;
@@ -1394,23 +1387,14 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         }
         break;
     case 106:
-        if (seq.mode == SEQ_COSTER) {
-            int sel = seq_coster_selected_blob(&seq);
-            if (sel >= 0) seq.cs.blobs[sel].depth = v01; else seq.cs_depth = v01;
-        }
-        else if (arp.mode == ARP_ARPEGGIATE) arp.direction = (uint8_t)clampi((int32_t)val, 0, N_ARPDIR - 1);
+        if (arp.mode == ARP_ARPEGGIATE) arp.direction = (uint8_t)clampi((int32_t)val, 0, N_ARPDIR - 1);
         else if (arp.mode == ARP_TURING) arp.tm_range = (uint8_t)clampi((int32_t)val, 1, 4);
         else if (arp.mode == ARP_RAINTREE) arp.rt_bend = v01;
         else if (arp.mode == ARP_MARBLES) arp.mb.spread = v01;
         else if (arp.mode == ARP_DRONE) arp.dr_depth = v01;
         break;
     case 107:
-        if (seq.mode == SEQ_COSTER) {
-            int sel = seq_coster_selected_blob(&seq);
-            uint8_t nd = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
-            if (sel >= 0) seq.cs.blobs[sel].dest_y = nd; else seq.cs_dest_y = nd;
-            voice_apply_osc_k(voices, &patch);
-        } else if (arp.mode == ARP_ARPEGGIATE) arp.pattern = (uint8_t)clampi((int32_t)val, 0, N_ARPPAT - 1);
+        if (arp.mode == ARP_ARPEGGIATE) arp.pattern = (uint8_t)clampi((int32_t)val, 0, N_ARPPAT - 1);
         else if (arp.mode == ARP_TURING) {
             arp.tm_length = (uint8_t)clampi((int32_t)val, 1, TM_MAX_LEN);
             tm_set_length(&arp.tm, arp.tm_length);
@@ -1573,7 +1557,7 @@ static int filter_has_bipolar_reso(uint8_t ft);
 /* PRESET picks the sequencer (KEYS/STEP/TAPE). KEYS: K4 chord hold. STEP: SELECT = LENGTH, ALGORITHM = PROB,
  * K1 = STEP cursor, K2 = RATE, K3 = DEST (P-Lock target), K4 = LOCK (absolute P-Lock value, CCW past 0 = OFF).
  * TAPE: SELECT/K1 = LENGTH (1/16 steps), K2 = ERASE N, K3 = ERASE P, K4 = CLEAR (playhead while playing, all when stopped). */
-static int input_seq(uint32_t k, int32_t e)
+static APP_MINSIZE __attribute__((noinline)) int input_seq(uint32_t k, int32_t e)
 {
     if (!e) return 0;
     if (k == EN_PRESET) {
@@ -1595,25 +1579,21 @@ static int input_seq(uint32_t k, int32_t e)
         }
     } else if (seq.mode == SEQ_COSTER) {
         int sel = seq_coster_selected_blob(&seq);
-        if (k == EN_SELECT) {
-            int32_t d = list_step_delta("X TARGET", LIST_CSDESTX, e);
+        if (k == EN_SELECT || k == EN_ALGO) {
+            int is_x = (k == EN_SELECT);
+            int32_t d = list_step_delta(is_x ? "X TARGET" : "Y TARGET", is_x ? LIST_CSDESTX : LIST_CSDESTY, e);
             if (d) {
+                int slot = sel >= 0 ? sel : 0;
                 uint32_t f = plat_lock();
-                uint8_t *dst = (sel >= 0) ? &seq.cs.blobs[sel].dest_x : &seq.cs_dest_x;
-                *dst = step_ordered(LFODEST_ORDER, N_LFODEST, *dst, d);
+                uint8_t *slot_dst = is_x ? &seq.cs_slot_dx[slot] : &seq.cs_slot_dy[slot];
+                *slot_dst = step_ordered(LFODEST_ORDER, N_LFODEST, *slot_dst, d);
+                if (sel >= 0) {
+                    if (is_x) seq.cs.blobs[sel].dest_x = *slot_dst;
+                    else seq.cs.blobs[sel].dest_y = *slot_dst;
+                }
                 voice_apply_osc_k(voices, &patch);
                 plat_unlock(f);
-                return sel < 0;
-            }
-        } else if (k == EN_ALGO) {
-            int32_t d = list_step_delta("Y TARGET", LIST_CSDESTY, e);
-            if (d) {
-                uint32_t f = plat_lock();
-                uint8_t *dst = (sel >= 0) ? &seq.cs.blobs[sel].dest_y : &seq.cs_dest_y;
-                *dst = step_ordered(LFODEST_ORDER, N_LFODEST, *dst, d);
-                voice_apply_osc_k(voices, &patch);
-                plat_unlock(f);
-                return sel < 0;
+                return 1; /* mod destination assignment is saved with the patch */
             }
         } else if (k == EN_K1 || k == EN_K2 || k == EN_K3 || k == EN_K4) {
             static const char *const LBL[4] = {"RATE", "GROWTH", "SLEW", "DEPTH"};
@@ -1633,7 +1613,7 @@ static int input_seq(uint32_t k, int32_t e)
             }
             plat_unlock(f);
             touch_param(LBL[ki]);
-            return sel < 0;
+            return 0; /* ephemeral blob state: not saved with the patch */
         }
     } else if (seq.mode == SEQ_TAPE) {
         if (k == EN_SELECT || k == EN_K1) {
@@ -4317,8 +4297,8 @@ static APP_MINSIZE void draw_hot_list(void)
     case LIST_LFODEST: draw_lfodest_list(patch.lfo_dest); break;
     case LIST_DRDEST: draw_lfodest_list(arp.dr_dest); break;
     case LIST_SEQDEST: draw_lfodest_list_ex(seq.lock_dest, &seq.steps[seq_target_step(&seq)]); break;
-    case LIST_CSDESTX: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_x : seq.cs_dest_x); break; }
-    case LIST_CSDESTY: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_y : seq.cs_dest_y); break; }
+    case LIST_CSDESTX: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_x : seq.cs_slot_dx[0]); break; }
+    case LIST_CSDESTY: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_y : seq.cs_slot_dy[0]); break; }
     default: break;
     }
 }
@@ -4467,11 +4447,11 @@ static APP_MINSIZE void draw_seq_screen(void)
         return;
     }
     if (seq.mode == SEQ_COSTER) {
-        static const char *const ZN[4] = {"SHRK", "STAY", "ROAM", "GROW"};
+        static const char *const ZN[4] = {"SHRINK", "STAY", "ROAM", "GROW"};
         static const float ZT[3] = {0.30f, 0.45f, 0.65f};
         int sel = seq_coster_selected_blob(&seq);
-        uint8_t raw_dx = (sel >= 0) ? seq.cs.blobs[sel].dest_x : seq.cs_dest_x;
-        uint8_t raw_dy = (sel >= 0) ? seq.cs.blobs[sel].dest_y : seq.cs_dest_y;
+        uint8_t raw_dx = (sel >= 0) ? seq.cs.blobs[sel].dest_x : seq.cs_slot_dx[0];
+        uint8_t raw_dy = (sel >= 0) ? seq.cs.blobs[sel].dest_y : seq.cs_slot_dy[0];
         uint8_t dx = raw_dx < N_LFODEST ? raw_dx : LFODEST_NONE;
         uint8_t dy = raw_dy < N_LFODEST ? raw_dy : LFODEST_NONE;
         const char *yn = (dy == LFODEST_NONE) ? "PITCH" : LFODEST_NAMES[dy];
@@ -4504,10 +4484,9 @@ static APP_MINSIZE void draw_seq_screen(void)
         } else {
             itoa_dec((int32_t)(hz + 0.5f), rt); str_append(rt, "Hz");
         }
-        if (sel >= 0 && !lui_cap) {
+        {
             static const char *const KL[4] = {"RATE", "GROW", "SLEW", "DEPTH"};
-            uint16_t hc = CS_PAL[sel][0];
-            float kv[4] = { vr, vg, vs, vd };
+            float kv[4] = { vr, vg, vs, vd < 0.005f ? 0.0f : vd };
             const char *kt[4];
             int ki;
             itoa_dec((int32_t)(vs * 100.0f + 0.5f), st); str_append(st, "%");
@@ -4515,17 +4494,16 @@ static APP_MINSIZE void draw_seq_screen(void)
             else { itoa_dec((int32_t)(vd * 100.0f + 0.5f), dt); str_append(dt, "%"); }
             kt[0] = rt; kt[1] = ZN[z]; kt[2] = st; kt[3] = dt;
             for (ki = 0; ki < 4; ki++) {
-                int32_t cx = knob_col_cx(ki);
-                dial_ex_col(cx, KNOB_CY, KNOB_R, kv[ki], 0, hc, CR_WHITE);
-                cv_text(cx - text_w(&FONT_XS, KL[ki]) / 2, KNOB_CY + KNOB_R + 6, &FONT_XS, KL[ki], hc);
-                cv_text(cx - text_w(&FONT_XS, kt[ki]) / 2, KNOB_CY + KNOB_R + 18, &FONT_XS, kt[ki], CR_WHITE);
+                if (sel >= 0 && !lui_cap) {
+                    int32_t cx = knob_col_cx(ki);
+                    uint16_t hc = CS_PAL[sel][0];
+                    dial_ex_col(cx, KNOB_CY, KNOB_R, kv[ki], 0, hc, CR_WHITE);
+                    cv_text(cx - text_w(&FONT_XS, KL[ki]) / 2, KNOB_CY + KNOB_R + 6, &FONT_XS, KL[ki], hc);
+                    cv_text(cx - text_w(&FONT_XS, kt[ki]) / 2, KNOB_CY + KNOB_R + 18, &FONT_XS, kt[ki], CR_WHITE);
+                } else {
+                    knob(ki, KL[ki], kv[ki], kt[ki]);
+                }
             }
-        } else {
-            knob(0, "RATE", vr, rt);
-            knob(1, "GROW", vg, ZN[z]);
-            knob_pct(2, "SLEW", vs);
-            if (vd < 0.005f) knob(3, "DEPTH", 0.0f, "OFF");
-            else knob_pct(3, "DEPTH", vd);
         }
         mod_dot_1(0, LFODEST_SEQ_RATE, vr);
         if (!lui_cap) {
@@ -11084,8 +11062,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "coster_blobs")) *got = seq_coster_active_blobs(&seq);
     else if (!strcmp(what, "coster_sel")) *got = seq_coster_selected_blob(&seq);
     else if (!strcmp(what, "coster_mod_n")) *got = (int)cs_mod_n;
-    else if (!strcmp(what, "coster_dest_x")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_x : seq.cs_dest_x); }
-    else if (!strcmp(what, "coster_dest_y")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_y : seq.cs_dest_y); }
+    else if (!strcmp(what, "coster_dest_x")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_x : seq.cs_slot_dx[0]); }
+    else if (!strcmp(what, "coster_dest_y")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_y : seq.cs_slot_dy[0]); }
     else if (!strcmp(what, "coster_b0_dest_x")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)seq.cs.blobs[0].dest_x : -1;
     else if (!strcmp(what, "coster_b1_dest_x")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)seq.cs.blobs[1].dest_x : -1;
     else if (!strcmp(what, "coster_b0_note")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u) ? (int)seq.cs.blobs[0].note : -1;

@@ -89,9 +89,6 @@ static ARP_NOINLINE ARP_MINSIZE void arp_drone_tick(arp_t *a, voice_t v[POLY], c
 {
     int8_t want[POLY];
     int n = p->voice_mode == VMODE_POLY ? voice_max_poly(p->osc_algo) : 1, k = 0, i, j;
-    a->clock_phase += 1.0f / 32.0f;
-    if (a->clock_phase < 1.0f) return;
-    a->clock_phase -= 1.0f;
     for (i = ARP_MAX_HELD - 1; i >= 0 && k < n; i--)
         if (a->held[i] != NOTE_NONE) want[k++] = a->held[i];
     for (i = 0; i < POLY; i++) {                  /* out: what is no longer wanted */
@@ -1054,7 +1051,12 @@ static ARP_MINSIZE void arp_turing_tick(arp_t *a, voice_t v[POLY], uint32_t now_
     pool = n * octs;
     deg = (int)tm_degree(&a->tm, (uint8_t)pool);
     oct = (uint8_t)(deg / n);
-    note = (int8_t)fm_clampf((float)(sorted[deg % n] + 12 * ((int)oct - (int)(octs - 1) / 2)), 0.0f, 127.0f);
+    {
+        int note_i = (int)sorted[deg % n] + 12 * ((int)oct - (int)(octs - 1) / 2);
+        while (note_i > 127) note_i -= 12;
+        while (note_i < 0) note_i += 12;
+        note = (int8_t)note_i;
+    }
 
     accent = (int)(tm_rot(reg, L, (uint8_t)(L / 2)) & 1ULL);
     vel = accent ? 1.0f : 1.0f - 0.75f * eff_accent;

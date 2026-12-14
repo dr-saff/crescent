@@ -582,6 +582,8 @@ static float voice_micro_st[POLY];
 static uint8_t voice_micro_n;
 static uint8_t voice_micro_had;
 
+static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int plaits, float porta_alpha, float sr);
+
 static V_NOINLINE V_MINSIZE float voice_micro_offset_st(int8_t note)
 {
     int i, best = -1, best_d = 999;
@@ -642,21 +644,7 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
             envelope_adsr_gate_on(&vv->env);
             vv->gate_stage = 1u;
         } else if (!glide) {
-            voice_freq(vv, note_f, 44100.0f);
-            if (!vv->engine_busy) {
-                if (cur_osc_algo == OSC_RINGS && storage_kind == STOR_RINGS)
-                    rings_voice_set_note(vv->plaits_storage.bytes, note_f);
-                else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
-                    osc_riftia_set_note((osc_riftia_t *)(void *)vv->plaits_storage.bytes, note_f);
-                else if (osc_is_rains(cur_osc_algo) && storage_kind == STOR_RAINS)
-                    osc_rains_set_note((osc_rains_t *)(void *)vv->plaits_storage.bytes, note_f);
-                else if (cur_osc_algo == OSC_DRYAD && storage_kind == STOR_DRYAD)
-                    dryad_set_note((dryad_t *)(void *)vv->plaits_storage.bytes, note_f);
-                else if (cur_osc_algo == OSC_TRYAD && storage_kind == STOR_TRYAD)
-                    tryad_set_note((tryad_t *)(void *)vv->plaits_storage.bytes, note_f);
-                else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
-                    plaits_voice_set_note(vv->plaits_storage.bytes, note_f);
-            }
+            voice_glide_step(vv, cur_osc_algo, osc_is_plaits(cur_osc_algo), 1.0f, 44100.0f);
         }
     }
     if (retrigger) voice_attacks++;
@@ -783,29 +771,17 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
     }
     for (i = 0; i < POLY; i++)
         if (v[i].note == from && v[i].gate_on) {
+            float to_f = fm_clampf((float)to + voice_micro_offset_st(to), 12.0f, 115.0f);
             v[i].note = to;
+            v[i].base_bend_c = 0;
             v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
             v[i].accent = next_accent;
-            v[i].pitch_target = (float)to;
+            v[i].pitch_target = to_f;
             if (porta_amt <= 0.001f) {
-                v[i].pitch_cur = (float)to;
-                voice_freq(&v[i], (float)to, 44100.0f);
-                if (!v[i].engine_busy) {
-                    if (cur_osc_algo == OSC_RINGS && storage_kind == STOR_RINGS)
-                        rings_voice_set_note(v[i].plaits_storage.bytes, (float)to);
-                    else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
-                        osc_riftia_set_note((osc_riftia_t *)(void *)v[i].plaits_storage.bytes, (float)to);
-                    else if (osc_is_rains(cur_osc_algo) && storage_kind == STOR_RAINS)
-                        osc_rains_set_note((osc_rains_t *)(void *)v[i].plaits_storage.bytes, (float)to);
-                    else if (cur_osc_algo == OSC_DRYAD && storage_kind == STOR_DRYAD)
-                        dryad_set_note((dryad_t *)(void *)v[i].plaits_storage.bytes, (float)to);
-                    else if (cur_osc_algo == OSC_TRYAD && storage_kind == STOR_TRYAD)
-                        tryad_set_note((tryad_t *)(void *)v[i].plaits_storage.bytes, (float)to);
-                    else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
-                        plaits_voice_set_note(v[i].plaits_storage.bytes, (float)to);
-                }
+                v[i].pitch_cur = to_f;
+                voice_glide_step(&v[i], cur_osc_algo, osc_is_plaits(cur_osc_algo), 1.0f, 44100.0f);
             }
-            last_played_note = (float)to;
+            last_played_note = to_f;
             voice_note_events++;
             return 1;
         }
@@ -1164,7 +1140,7 @@ V_MINSIZE void voice_sync_micro(voice_t v[POLY], const int8_t *notes, const floa
     for (i = 0; i < nv; i++) {
         voice_t *vv = &v[i];
         float pf;
-        if (vv->note < 0 || !vv->gate_on) continue;
+        if (vv->note < 0) continue;
         pf = fm_clampf((float)vv->note + (float)vv->base_bend_c * 0.01f + voice_micro_offset_st(vv->note), 12.0f, 115.0f)
              + (vmode != VMODE_POLY ? DETUNE[nv - 1][i] : 0.0f);
         vv->pitch_target = pf;

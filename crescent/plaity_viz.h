@@ -4714,7 +4714,7 @@ static PV_NOINLINE void tape_viz_rubric(int32_t x, int32_t y, int active, int in
     if (active && !in_erase) pv_pset(x, y, PV_W_C);
 }
 
-static PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
+static APP_MINSIZE PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
 {
     const tape_state_t *tp = &s->tape;
     const int32_t yT = 24, yB = 134;

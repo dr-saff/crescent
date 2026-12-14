@@ -231,6 +231,20 @@ SEQ_MINSIZE void seq_clear_pattern(seq_t *s)
 
 static void coster_init_work(seq_t *s);
 
+SEQ_MINSIZE void seq_coster_reset_defaults(seq_t *s)
+{
+    int i;
+    if (!s) return;
+    for (i = 0; i < POLY; i++) {
+        s->cs_slot_dx[i] = LFODEST_OSCK1;
+        s->cs_slot_dy[i] = LFODEST_NONE; /* PITCH by default */
+    }
+    s->cs_rate = 0.45f;
+    s->cs_grow = 0.55f; /* ROAM (0.45..0.65) by default when creating a new colony */
+    s->cs_slew = 0.55f;
+    s->cs_depth = 0.50f;
+}
+
 SEQ_MINSIZE void seq_init(seq_t *s)
 {
     int i;
@@ -248,12 +262,7 @@ SEQ_MINSIZE void seq_init(seq_t *s)
     s->recording = 0;
     s->lock_dest = LFODEST_CUTOFF;
     s->rng = 0xC4E5CE17u;
-    s->cs_dest_x = LFODEST_OSCK1;
-    s->cs_dest_y = LFODEST_NONE; /* PITCH by default */
-    s->cs_rate = 0.45f;
-    s->cs_grow = 0.72f; /* gentle GROW so first note immediately blooms */
-    s->cs_slew = 0.55f;
-    s->cs_depth = 0.50f;
+    seq_coster_reset_defaults(s);
     for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
     seq_clear_pattern(s);
 }
@@ -1579,8 +1588,8 @@ static SEQ_MINSIZE void coster_init_work(seq_t *s)
     for (i = 0; i < CS_CELLS; i++) cs->grid[i] = 0u;
     for (i = 0; i < POLY; i++) {
         cs->blobs[i].note = NOTE_NONE;
-        cs->blobs[i].dest_x = s->cs_dest_x;
-        cs->blobs[i].dest_y = s->cs_dest_y;
+        cs->blobs[i].dest_x = s->cs_slot_dx[i];
+        cs->blobs[i].dest_y = s->cs_slot_dy[i];
         cs->blobs[i].n_cells = 0u;
         cs->blobs[i].min_x = CS_W - 1; cs->blobs[i].max_x = 0u;
         cs->blobs[i].min_y = CS_H - 1; cs->blobs[i].max_y = 0u;
@@ -1902,8 +1911,8 @@ static SEQ_MINSIZE __attribute__((noinline)) void cs_seed_blob(seq_t *s, arp_t *
     if (sx < 0) { sx = CS_W / 2; sy = CS_H / 2; }
 
     b->note = note;
-    b->dest_x = s->cs_dest_x;
-    b->dest_y = s->cs_dest_y;
+    b->dest_x = s->cs_slot_dx[slot];
+    b->dest_y = s->cs_slot_dy[slot];
     b->seed_x = b->samp_x = b->min_x = b->max_x = (uint8_t)sx;
     b->seed_y = b->samp_y = b->min_y = b->max_y = (uint8_t)sy;
     b->drift_ang = cs_rand01(&cs->rng) * 6.2831853f;

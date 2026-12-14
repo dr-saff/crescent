@@ -143,6 +143,7 @@ enum {
     PTAG_ARP_TM_REG64   = 0xC1, /* 8 bytes LE uint64_t */
     PTAG_SEQ_STEPS      = 0xC2, /* sparse packed STEP notes + P-Locks + probs (repeatable chunk) */
     PTAG_TAPE_EV        = 0xC3, /* packed TAPE events: 5 B/ev [pos_lo, pos_hi, type, a, b] (repeatable chunk) */
+    PTAG_CS_DESTS       = 0xC4, /* 8 bytes: 4 Coster blob slots x [dest_x, dest_y] (no other blob state) */
     PTAG_ACTIVE_NAME    = 0xF8  /* up to 15 bytes ASCII (global, save_log only) */
 };
 
@@ -320,12 +321,6 @@ static void arp_saved_defaults(arp_saved_t *s)
     s->dr_dejavu = 0.5f;
     s->dr_bias = 0.5f;
     s->dr_depth = 0.3f;
-    s->cs_dest_x = LFODEST_CUTOFF;
-    s->cs_dest_y = LFODEST_NONE;
-    s->cs_rate = 0.45f;
-    s->cs_grow = 0.72f;
-    s->cs_slew = 0.55f;
-    s->cs_depth = 0.50f;
 }
 
 /* ----------------------------------------------------------- TLV Pack & Unpack Engine --- */
@@ -389,8 +384,6 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_RAINS_MODE,    rains_mode),
     PD_P(PTAG_DRYAD_MORPH,   dryad_morph),
     PD_P(PTAG_TRYAD_MORPH,   tryad_morph),
-    PD_A(PTAG_ARP_CS_DESTX,  cs_dest_x),
-    PD_A(PTAG_ARP_CS_DESTY,  cs_dest_y),
     PD_PG(PTAG_CLOCK_SRC,    clock_source),
     PD_PG(PTAG_MIDI_CH,      midi_channel),
     PD_PG(PTAG_SEL_VIZ,      sel_viz),
@@ -455,15 +448,11 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_FX_WIDTH,      fx_width),
     PD_P(PTAG_FX2_WIDTH,     fx2_width),
     PD_A(PTAG_ARP_DR_BIAS,   dr_bias),
-    PD_A(PTAG_ARP_CS_RATE,   cs_rate),
-    PD_A(PTAG_ARP_CS_GROW,   cs_grow),
-    PD_A(PTAG_ARP_CS_SLEW,   cs_slew),
-    PD_A(PTAG_ARP_CS_DEPTH,  cs_depth),
     PD_PG(PTAG_TEMPO_BPM,    tempo_bpm),
 };
 #define PDESC_N (sizeof(PDESC_TABLE) / sizeof(PDESC_TABLE[0]))
 
-static uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, const arp_saved_t *as,
+static APP_MINSIZE __attribute__((noinline)) uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, const arp_saved_t *as,
                                 int include_globals, int delta_only,
                                 uint8_t act_slot, const char *act_name)
 {
@@ -515,12 +504,25 @@ static uint32_t preset_tlv_pack(uint8_t *out, uint32_t cap, const patch_t *p, co
         for (i = 0; i < 8u; i++) { out[pos++] = (uint8_t)(r & 0xFFu); r >>= 8; }
     }
 
-    /* Sequencer mode/length/rate + sparse active steps OR TAPE loop events. */
+    /* Sequencer mode/length/rate + sparse active steps OR TAPE loop events + Coster per-slot mod dests. */
     {
         const seq_t *sq = preset_global_seq();
         if ((!delta_only || sq->mode != SEQ_KEYS) && pos + 2u <= cap) {
             out[pos++] = PTAG_SEQ_MODE;
             out[pos++] = sq->mode;
+        }
+        {
+            int cs_diff = !delta_only;
+            for (i = 0; !cs_diff && i < POLY; i++)
+                if (sq->cs_slot_dx[i] != LFODEST_OSCK1 || sq->cs_slot_dy[i] != LFODEST_NONE) cs_diff = 1;
+            if (cs_diff && pos + 2u + 2u * POLY <= cap) {
+                out[pos++] = PTAG_CS_DESTS;
+                out[pos++] = (uint8_t)(2u * POLY);
+                for (i = 0; i < POLY; i++) {
+                    out[pos++] = sq->cs_slot_dx[i];
+                    out[pos++] = sq->cs_slot_dy[i];
+                }
+            }
         }
         if (sq->mode == SEQ_TAPE && sq->store_kind == 1u) {
             uint32_t eidx = 0u;
@@ -627,7 +629,7 @@ static void preset_copy_globals(patch_t *dst, const patch_t *src)
     dst->large_ui = src->large_ui;
 }
 
-static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as, seq_t *sq,
+static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as, seq_t *sq,
                               int accept_globals, uint8_t *act_slot_out, char *act_name_out)
 {
     patch_t saved = *p;
@@ -639,6 +641,7 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
     if (sq) {
         seq_clear_pattern(sq);
         sq->mode = SEQ_KEYS;
+        seq_coster_reset_defaults(sq);
     }
     if (act_slot_out) *act_slot_out = 0u;
     if (act_name_out) act_name_out[0] = 0;
@@ -728,6 +731,16 @@ static void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_s
                     ev->b = in[sp + 4u];
                     ev->flags = 0u;
                     sp += 5u;
+                }
+            } else if (tag == PTAG_CS_DESTS && blen == 2u * POLY && sq) {
+                for (i = 0; i < POLY; i++) {
+                    uint8_t dx = in[pos + 2u * i], dy = in[pos + 2u * i + 1u];
+                    if (dx < N_LFODEST) sq->cs_slot_dx[i] = dx;
+                    if (dy < N_LFODEST) sq->cs_slot_dy[i] = dy;
+                    if (sq->store_kind == 2u) {
+                        sq->cs.blobs[i].dest_x = sq->cs_slot_dx[i];
+                        sq->cs.blobs[i].dest_y = sq->cs_slot_dy[i];
+                    }
                 }
             } else if (tag == PTAG_ACTIVE_NAME && accept_globals && act_name_out) {
                 char tmp[16];
@@ -825,7 +838,7 @@ static int preset_find_erased(uint16_t *first_out, uint32_t *free_cnt, uint32_t 
 /* Garbage-collect the non-empty sector with the fewest live records (<=2 guaranteed since 64/23 < 2.8).
  * Relocates live records to erased slots in other sectors BEFORE erasing (power-loss-safe, no journal).
  * If dead_only != 0, only erases sectors with 0 live records (returns 1 if erased, 0 if none). */
-static int preset_gc_one(int live_audio, int dead_only)
+static APP_MINSIZE int preset_gc_one(int live_audio, int dead_only)
 {
     uint8_t live_cnt[PRESET_NSEC];
     uint32_t s, k, best_sec = PRESET_NSEC, best_live = dead_only ? 1u : 255u;
@@ -871,7 +884,7 @@ static int preset_gc_one(int live_audio, int dead_only)
 }
 
 /* One-time boot migration for legacy CRP1 fixed-slot sectors (and any interrupted PRJ1 journal). */
-static void preset_migrate_legacy_v1(void)
+static APP_MINSIZE void preset_migrate_legacy_v1(void)
 {
     const uint8_t *jp = plat_data(PRESET_JOURNAL_SEC + PRESET_JRN_OFF);
     const uint8_t *jd = plat_data(PRESET_JOURNAL_SEC);
@@ -931,7 +944,7 @@ static void preset_migrate_legacy_v1(void)
 
 /* On boot: migrate any legacy CRP1 presets, build the O(1) CRP2 RAM directory, and silently
  * garbage-collect dead sectors so live preset saves/overwrites/clears need ZERO erases. */
-static void preset_boot_recover(void)
+static APP_MINSIZE void preset_boot_recover(void)
 {
     uint32_t best_seq[PRESET_COUNT];
     uint16_t phys, max_phys = 0u;
@@ -968,7 +981,7 @@ static void preset_boot_recover(void)
 
 /* Appends one 512-byte CRP2 record (`new_slot` == NULL writes a 32-byte tombstone to clear it).
  * Zero sector erases for ~97+ consecutive edits; paced onto audio block edges for glitch-free audio. */
-static int preset_write_slot_raw(uint8_t idx, const uint8_t *new_slot)
+static APP_MINSIZE int preset_write_slot_raw(uint8_t idx, const uint8_t *new_slot)
 {
     uint16_t phys = 0u;
     uint32_t free_cnt = 0u;
@@ -1097,7 +1110,7 @@ static void pb_capture_cur(void)
     qr_in_undo = 0u;
 }
 
-static void preset_apply_tlv(const uint8_t *tlv, uint32_t len, int accept_globals,
+static APP_MINSIZE __attribute__((noinline)) void preset_apply_tlv(const uint8_t *tlv, uint32_t len, int accept_globals,
                              uint8_t slot_id, const char *name)
 {
     patch_t np = patch;
@@ -1119,6 +1132,7 @@ static void preset_apply_tlv(const uint8_t *tlv, uint32_t len, int accept_global
         preset_copy_globals(&np, &patch);
         seq_clear_pattern(sq);
         sq->mode = SEQ_KEYS;
+        seq_coster_reset_defaults(sq);
     }
     patch = np;
     patch_apply_loaded((int)sizeof patch);
@@ -1303,7 +1317,7 @@ static const uint8_t FACTORY_DEFAULT_TLV[259] = {
 };
 #endif
 
-static void save_log_boot_load(void)
+static APP_MINSIZE void save_log_boot_load(void)
 {
     uint32_t sec, slot, best_sec = 0u, best_slot = 0u, best_seq = 0u;
     save_log_hdr_t best_h = {0};
@@ -1406,7 +1420,7 @@ static void save_log_boot_load(void)
     }
 }
 
-static int save_log_save(void)
+static APP_MINSIZE int save_log_save(void)
 {
     uint32_t next_seq = save_log_seq + 1u;
     uint32_t total = save_log_pack_cur(next_seq);
@@ -1540,7 +1554,7 @@ static void sx_reply(uint8_t cmd, uint8_t seq, const uint8_t *body, uint32_t ble
     plat_sysex_send(sx_tx_buf, pos);
 }
 
-int app_sysex(const uint8_t *p, uint32_t n)
+APP_MINSIZE int app_sysex(const uint8_t *p, uint32_t n)
 {
     static uint8_t req[256], rep[280];
     uint8_t cmd, seq;
