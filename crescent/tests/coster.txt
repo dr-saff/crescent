@@ -124,7 +124,15 @@ wait 1600
 expect coster_dest_y >0
 expect coster_blobs 1
 
-# --- 9. Coster's Thing -> Marbly routing: active colonies feed ARP/MARBLY and trigger notes ---
+# --- 9. Coster's Thing -> Marbly routing: active colonies feed ARP/MARBLY with continuous microtonal pitch ---
+# Restore Y target to PITCH (0) on the sole living colony so microtonal drift flows through Marbly
+turn ALGO -2
+wait 1600
+expect coster_dest_y 0
+# Let colony grow fast & sample so it drifts away from its seed row
+turn K1 20
+turn K2 35
+wait 900
 tap ARP
 turn PRESET 4
 wait 1600
@@ -136,9 +144,10 @@ expect mb_started 1
 expect attacks_mark 0
 wait 900
 expect attacks_since >0
+expect coster_any_bend_cents >0
 # Shrink the sole colony to death -> releases held note from Marbly cleanly
 turn K1 25
-turn K2 -45
-wait 3000
+turn K2 -60
+wait 3500
 expect coster_blobs 0
 expect arp_held_n 0

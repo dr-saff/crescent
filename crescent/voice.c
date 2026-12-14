@@ -488,7 +488,7 @@ V_MINSIZE void voice_apply_env_shape(voice_t v[POLY], const patch_t *p)
 V_MINSIZE void voice_apply_plock_sync(voice_t v[POLY], const patch_t *p, float sample_rate, uint8_t mask)
 {
     int i;
-    if (mask & 1u) {
+    if (mask & 4u) {
         if (osc_is_plaits(p->osc_algo) && storage_kind == STOR_PLAITS) {
             int want = osc_to_plaits_engine(p->osc_algo);
             for (i = 0; i < POLY; i++) {
@@ -501,8 +501,9 @@ V_MINSIZE void voice_apply_plock_sync(voice_t v[POLY], const patch_t *p, float s
             if (p->rings_model != cur_rings_model)
                 voice_set_rings_model(v, p->rings_model);
         }
-        voice_apply_osc_k(v, p);
     }
+    if (mask & 1u)
+        voice_apply_osc_k(v, p);
     if (mask & 2u) {
         voice_apply_env_times(v, p, sample_rate);
         voice_apply_env_shape(v, p);
@@ -576,19 +577,40 @@ static V_MINSIZE void mono_stack_push(int8_t note)
 
 /* Every unison voice to `note`: a fresh attack, or (retrigger 0) a glide that keeps the envelopes going. Detuned
  * symmetrically, and scaled down so 2 or 3 voices land near one voice's level. */
+static int8_t voice_micro_note[POLY];
+static float voice_micro_st[POLY];
+static uint8_t voice_micro_n;
+static uint8_t voice_micro_had;
+
+static V_NOINLINE V_MINSIZE float voice_micro_offset_st(int8_t note)
+{
+    int i, best = -1, best_d = 999;
+    if (!voice_micro_n || note < 0) return 0.0f;
+    for (i = 0; i < (int)voice_micro_n; i++) {
+        int d = (int)voice_micro_note[i] - (int)note;
+        if (d < 0) d = -d;
+        if (d == 0) return voice_micro_st[i];
+        if (d < best_d && (d % 12) == 0) { best_d = d; best = i; }
+    }
+    return best >= 0 ? voice_micro_st[best] : 0.0f;
+}
+
 static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int retrigger, uint32_t now_ms)
 {
     static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-7.0f, 7.0f, 0.0f}, {-11.0f, 0.0f, 11.0f}};
     static const float GAIN[3] = {1.0f, 0.71f, 0.58f};
     int n = mono_voices(), cap = voice_eff_poly_cap(), j;
     int glide = (porta_amt > 0.001f && last_played_note >= 0.0f);
+    int16_t base_c = (int16_t)(cents >= 0.0f ? cents + 0.5f : cents - 0.5f);
+    float base_f = fm_clampf((float)note + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
     if (n > cap) n = cap;
     for (j = 0; j < n; j++) {
         voice_t *vv = &v[j];
         float det = DETUNE[n - 1][j] * 0.01f;
-        float note_f = (float)note + cents * 0.01f + det;
+        float note_f = base_f + det;
         if (vv->note == VOICE_CLAIMED) continue;
         vv->note = note;
+        vv->base_bend_c = base_c;
         vv->vel = fm_clampf(vel, 0.0f, 1.0f) * GAIN[n - 1];
         vv->accent = next_accent;
         vv->pitch_target = note_f;
@@ -638,7 +660,7 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
         }
     }
     if (retrigger) voice_attacks++;
-    last_played_note = (float)note + cents * 0.01f;
+    last_played_note = base_f;
     mono_cur = note;
     mono_vel = vel;
 }
@@ -668,7 +690,8 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
 {
     int i, free_i = -1, oldest_i = 0, lim = voice_eff_poly_cap();
     uint32_t oldest_age = 0xFFFFFFFFu;
-    float note_f = (float)note + cents * 0.01f;
+    int16_t base_c = (int16_t)(cents >= 0.0f ? cents + 0.5f : cents - 0.5f);
+    float note_f = fm_clampf((float)note + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
     int was_active, any_held = 0;
     if (vmode != VMODE_POLY) {
         any_held = (mono_n > 0 && v[0].gate_on);
@@ -688,6 +711,7 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     i = free_i >= 0 ? free_i : oldest_i;
     was_active = (v[i].note != NOTE_NONE && v[i].pitch_cur >= 0.0f);
     v[i].note = note;
+    v[i].base_bend_c = base_c;
     v[i].gate_on = 1;
     v[i].age = now_ms;
     v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
@@ -1113,20 +1137,38 @@ static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int pla
     }
 }
 
-/* Continuous microtonal pitch update on a sustained voice (SEQ_COSTER): updates pitch_cur/pitch_target
- * and oscillator frequency directly without retriggering envelopes, preserving unison detune in UNI2/UNI3. */
-V_MINSIZE void voice_set_pitch_live(voice_t v[POLY], int8_t note, float pitch_f)
+/* Update Coster's active microtonal pitch table and continuously track all gated voices (direct Coster drones
+ * AND ARP/Marbly/Turing/Drone/Raintree notes, including octave-transposed pitch classes). Preserves Raintree
+ * base_bend_c, portamento, and UNI2/UNI3 detune. Pass v=0, n=0 outside SEQ_COSTER to clear the table. */
+V_MINSIZE void voice_sync_micro(voice_t v[POLY], const int8_t *notes, const float *offsets_st, int n)
 {
     static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-0.07f, 0.07f, 0.0f}, {-0.11f, 0.0f, 0.11f}};
-    int i, n = (vmode != VMODE_POLY) ? mono_voices() : POLY;
-    int plaits = osc_is_plaits(cur_osc_algo);
-    for (i = 0; i < n; i++) {
+    int i, nv, plaits;
+    if (!notes || !offsets_st || n <= 0) {
+        voice_micro_n = 0u;
+    } else {
+        if (n > POLY) n = POLY;
+        for (i = 0; i < n; i++) {
+            voice_micro_note[i] = notes[i];
+            voice_micro_st[i] = offsets_st[i];
+        }
+        voice_micro_n = (uint8_t)n;
+    }
+    if (!v || (!voice_micro_n && !voice_micro_had)) {
+        if (!v) voice_micro_had = 0u;
+        return;
+    }
+    voice_micro_had = voice_micro_n;
+    nv = (vmode != VMODE_POLY) ? mono_voices() : POLY;
+    plaits = osc_is_plaits(cur_osc_algo);
+    for (i = 0; i < nv; i++) {
         voice_t *vv = &v[i];
         float pf;
-        if (vv->note != note || !vv->gate_on) continue;
-        pf = pitch_f + (vmode != VMODE_POLY ? DETUNE[n - 1][i] : 0.0f);
+        if (vv->note < 0 || !vv->gate_on) continue;
+        pf = fm_clampf((float)vv->note + (float)vv->base_bend_c * 0.01f + voice_micro_offset_st(vv->note), 12.0f, 115.0f)
+             + (vmode != VMODE_POLY ? DETUNE[nv - 1][i] : 0.0f);
         vv->pitch_target = pf;
-        if (fm_fabsf(vv->pitch_cur - pf) > 0.004f) {
+        if (porta_amt <= 0.001f && fm_fabsf(vv->pitch_cur - pf) > 0.004f) {
             vv->pitch_cur = pf;
             voice_glide_step(vv, cur_osc_algo, plaits, 1.0f, 44100.0f);
         }

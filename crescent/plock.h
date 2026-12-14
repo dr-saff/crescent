@@ -53,7 +53,8 @@ static inline float plock_log_f(float u, float lo, float log2_span, float hi)
 
 static inline uint8_t plock_dest_voice_bit(uint8_t d)
 {
-    if (d >= LFODEST_OSCK1 && d <= LFODEST_OSCKA) return 1u;
+    if (d == LFODEST_OSCKA || d == LFODEST_OSCKS) return 5u;
+    if (d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4) return 1u;
     if (d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP) return 2u;
     return 0u;
 }

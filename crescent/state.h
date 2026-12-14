@@ -113,6 +113,7 @@ enum { FXROUTE_SERIES, FXROUTE_PARALLEL, FXROUTE_FX2_WET, N_FXROUTE };
 typedef struct {
     int8_t note;              /* NOTE_NONE if free */
     uint8_t gate_on;           /* held (osc/filter run; envelope may still be releasing after this clears) */
+    int16_t base_bend_c;       /* non-Coster note-on bend in cents (e.g. Raintree branch bend; fits alignment pad) */
     uint32_t age;              /* plat_ms() at note-on, for oldest-steal */
     float vel;                 /* 0..1: scales the voice's output (TURING's ACCENT, RAINTREE's branch thickness) */
     float accent;              /* 0..1: TURING's accent on this note: opens the filter and drives it (voice.c) */
@@ -238,6 +239,7 @@ typedef struct {
     uint8_t init_done;
     uint8_t last_vmode;
     uint8_t tick_rr;           /* round-robin blob cursor for bounded per-block CA mutation budget */
+    uint8_t vis_dirty;         /* 1 when cells or reticle moved; avoids idle LCD redraws */
 } coster_work_t;
 typedef char coster_fits_steps_union_[(sizeof(coster_work_t) <= sizeof(step_t) * NSTEPS) ? 1 : -1];
 

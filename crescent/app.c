@@ -3207,22 +3207,18 @@ static uint8_t fx_slot_cpu_cost(uint8_t algo, float mix)
 
 /* Collect and apply all living Coster's Thing blobs' independent X/Y modulation targets onto eff_patch.
  * Supports up to 8 simultaneous targets (averaging any duplicates) with smooth continuous float resolution. */
-static void coster_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
+static APP_MINSIZE __attribute__((noinline)) void coster_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
 {
     uint8_t md[CS_MOD_MAX], mc[CS_MOD_MAX];
     float mv[CS_MOD_MAX];
     int n = 0, i, ax, k;
-    if (seq.mode != SEQ_COSTER || seq.store_kind != 2u || !seq.cs.init_done) {
-        cs_mod_n = 0u;
-        return;
-    }
     for (i = 0; i < POLY; i++) {
         const coster_blob_t *b = &seq.cs.blobs[i];
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         for (ax = 0; ax < 2; ax++) {
             uint8_t d = ax == 0 ? b->dest_x : b->dest_y;
             float val;
-            if (d == LFODEST_NONE || d >= N_LFODEST) continue;
+            if (d == LFODEST_NONE || d >= N_LFODEST || b->depth <= 0.001f) continue;
             val = ((ax == 0 ? b->cur_x : b->cur_y) * 2.0f - 1.0f) * b->depth;
             for (k = 0; k < n; k++) if (md[k] == d) break;
             if (k < n) { mv[k] += val; mc[k]++; }
@@ -3239,7 +3235,7 @@ static void coster_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
         plock_apply_dest_patch_u(ep, d, u);
         yb = plock_dest_voice_bit(d);
         if (yb) {
-            uint32_t q = (uint32_t)(u * 255.0f + 0.5f);
+            uint32_t q = (uint32_t)(u * 127.0f + 0.5f);
             *vmask |= yb;
             *psig = (*psig * 16777619u) ^ ((uint32_t)d << 12) ^ q;
             if (!*psig) *psig = 1u;
@@ -3263,7 +3259,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     midi_in(now_ms);
     lfo_check_trigger();
     is_coster = (seq.mode == SEQ_COSTER);
-    if (!is_coster) cs_mod_n = 0u;
+    if (!is_coster) { cs_mod_n = 0u; voice_sync_micro(0, 0, 0, 0); }
     if (seq.mode == SEQ_TAPE && seq.running)
         tape_tick_block(&seq, &arp, voices, &patch, now_ms, n);
     seq_active = (seq.mode == SEQ_STEP && seq.running);
@@ -3341,7 +3337,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         if (has_arp_plock) plock_arp_pop(&arp, &asn);
         if (psig != plock_last_sig) {
             plock_last_sig = psig;
-            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 3u);
+            voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 7u);
         }
         if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
             ep->fx_algo == FX_RINGS || ep->fx2_algo == FX_RINGS ||
@@ -5699,12 +5695,12 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
 {
     static const int8_t DX[8] = {-1,  1,  0,  0, -1,  1, -1,  1};
     static const int8_t DY[8] = { 0,  0, -1,  1, -1, -1,  1,  1};
-    /* Marching Squares segments per 4-bit mask (TL=8, TR=4, BR=2, BL=1); edges: 0=T,1=R,2=B,3=L, 255=none */
-    static const uint8_t MS_SEG[16][4] = {
-        {255,255,255,255}, {3,2,255,255}, {2,1,255,255}, {3,1,255,255},
-        {0,1,255,255},     {3,0,2,1},     {0,2,255,255}, {3,0,255,255},
-        {0,3,255,255},     {0,2,255,255}, {0,1,3,2},     {0,1,255,255},
-        {3,1,255,255},     {2,1,255,255}, {3,2,255,255}, {255,255,255,255}
+    /* Marching Squares segments per 4-bit mask (TL=8, TR=4, BR=2, BL=1); packed (e0<<2)|e1, 0xFF=none */
+    static const uint8_t MS_SEG[16][2] = {
+        {0xFF,0xFF}, {14,0xFF}, {9,0xFF},  {13,0xFF},
+        {1,0xFF},    {12,9},    {2,0xFF},  {12,0xFF},
+        {3,0xFF},    {2,0xFF},  {1,14},    {1,0xFF},
+        {13,0xFF},   {9,0xFF},  {14,0xFF}, {0xFF,0xFF}
     };
     const coster_work_t *cs = &seq.cs;
     int sel = seq_coster_selected_blob(&seq);
@@ -5713,6 +5709,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
     int x, y, i, any = 0;
 
     if (seq.store_kind != 2u || !cs->init_done) return;
+    seq.cs.vis_dirty = 0u;
 
     for (i = 0; i < POLY; i++) {
         const coster_blob_t *b = &cs->blobs[i];
@@ -5729,10 +5726,6 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         cv_text(120 - text_w(&FONT_XS, hint) / 2, 87, &FONT_XS, hint, C_DIM);
         return;
     }
-    if (ux0 < 0) ux0 = 0;
-    if (ux1 >= CS_W) ux1 = CS_W - 1;
-    if (uy0 < 0) uy0 = 0;
-    if (uy1 >= CS_H) uy1 = CS_H - 1;
 
     /* Precompute grid-to-pixel coords once using fixed-point step (ZERO divides in Pass 1 & Pass 2!) */
     {
@@ -5772,42 +5765,38 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         }
     }
 
-    /* Pass 2: solid organic Marching-Squares membrane border (tight per-blob bounding-box scan, 0 divides). */
-    for (i = 0; i < POLY; i++) {
-        const coster_blob_t *b = &cs->blobs[i];
-        uint8_t own = (uint8_t)(i + 1);
-        uint16_t bcol = (i == sel) ? CS_PAL[i][0] : CS_PAL[i][1];
-        int bx0, bx1, by0, by1;
-        if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
-        bx0 = (int)b->min_x - 1; if (bx0 < -1) bx0 = -1;
-        bx1 = (int)b->max_x;     if (bx1 >= CS_W) bx1 = CS_W - 1;
-        by0 = (int)b->min_y - 1; if (by0 < -1) by0 = -1;
-        by1 = (int)b->max_y;     if (by1 >= CS_H) by1 = CS_H - 1;
-        for (y = by0; y <= by1; y++) {
-            int32_t cy0 = (int32_t)gy[y + 1];
-            int32_t cy1 = (int32_t)gy[y + 2];
-            int32_t my = (cy0 + cy1) >> 1;
-            int r0 = y * CS_W, r1 = (y + 1) * CS_W;
-            for (x = bx0; x <= bx1; x++) {
-                uint8_t bl = (x >= 0 && y >= 0 && (cs->grid[r0 + x] & 7u) == own) ? 1u : 0u;
-                uint8_t br = (x + 1 < CS_W && y >= 0 && (cs->grid[r0 + x + 1] & 7u) == own) ? 2u : 0u;
-                uint8_t tr = (x + 1 < CS_W && y + 1 < CS_H && (cs->grid[r1 + x + 1] & 7u) == own) ? 4u : 0u;
-                uint8_t tl = (x >= 0 && y + 1 < CS_H && (cs->grid[r1 + x] & 7u) == own) ? 8u : 0u;
-                uint8_t m = (uint8_t)(bl | br | tr | tl);
-                if (m == 0u || m == 15u) continue;
-                {
-                    int32_t cx0 = (int32_t)gx[x + 1];
-                    int32_t cx1 = (int32_t)gx[x + 2];
-                    int32_t mx = (cx0 + cx1) >> 1;
-                    int32_t ex[4] = { mx, cx1, mx, cx0 };
-                    int32_t ey[4] = { cy1, my, cy0, my };
-                    const uint8_t *s = MS_SEG[m];
-                    int k;
-                    for (k = 0; k < 4; k += 2) {
-                        uint8_t e0 = s[k], e1 = s[k + 1];
-                        if (e0 > 3u) break;
-                        cv_line(ex[e0], ey[e0], ex[e1], ey[e1], bcol);
-                    }
+    /* Pass 2: single unified Marching-Squares membrane pass (colonies never touch in 8-neighborhood,
+     * so each 2x2 cell contains at most 1 non-zero owner; skips all empty & interior squares in 3 compares). */
+    for (y = uy0 - 1; y <= uy1; y++) {
+        int32_t cy0 = (int32_t)gy[y + 1];
+        int32_t cy1 = (int32_t)gy[y + 2];
+        int32_t my = (cy0 + cy1) >> 1;
+        int r0 = y * CS_W, r1 = r0 + CS_W;
+        int y0ok = ((unsigned)y < (unsigned)CS_H), y1ok = ((unsigned)(y + 1) < (unsigned)CS_H);
+        for (x = ux0 - 1; x <= ux1; x++) {
+            int x0ok = ((unsigned)x < (unsigned)CS_W), x1ok = ((unsigned)(x + 1) < (unsigned)CS_W);
+            uint8_t o0 = (x0ok && y0ok) ? (uint8_t)(cs->grid[r0 + x] & 7u) : 0u;
+            uint8_t o1 = (x1ok && y0ok) ? (uint8_t)(cs->grid[r0 + x + 1] & 7u) : 0u;
+            uint8_t o2 = (x1ok && y1ok) ? (uint8_t)(cs->grid[r1 + x + 1] & 7u) : 0u;
+            uint8_t o3 = (x0ok && y1ok) ? (uint8_t)(cs->grid[r1 + x] & 7u) : 0u;
+            uint8_t own, m;
+            if (o0 == o1 && o1 == o2 && o2 == o3) continue;
+            own = o0 ? o0 : (o1 ? o1 : (o2 ? o2 : o3));
+            if (own > POLY) continue;
+            m = (uint8_t)((o0 == own ? 1u : 0u) | (o1 == own ? 2u : 0u) |
+                          (o2 == own ? 4u : 0u) | (o3 == own ? 8u : 0u));
+            {
+                int32_t cx0 = (int32_t)gx[x + 1];
+                int32_t cx1 = (int32_t)gx[x + 2];
+                int32_t mx = (cx0 + cx1) >> 1;
+                int32_t ex[4] = { mx, cx1, mx, cx0 };
+                int32_t ey[4] = { cy1, my, cy0, my };
+                uint16_t bcol = ((int)(own - 1u) == sel) ? CS_PAL[own - 1u][0] : CS_PAL[own - 1u][1];
+                int k;
+                for (k = 0; k < 2; k++) {
+                    uint8_t pk = MS_SEG[m][k];
+                    if (pk == 0xFFu) break;
+                    cv_line(ex[pk >> 2], ey[pk >> 2], ex[pk & 3u], ey[pk & 3u], bcol);
                 }
             }
         }
@@ -5819,12 +5808,8 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         int32_t mx, my;
         uint16_t rc;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
-        mx = 13 + (int32_t)(b->cur_x * 214.0f);
-        my = 155 - (int32_t)(b->cur_y * 128.0f);
-        if (mx < 13) mx = 13;
-        if (mx > 226) mx = 226;
-        if (my < 27) my = 27;
-        if (my > 155) my = 155;
+        mx = clampi(13 + (int32_t)(b->cur_x * 214.0f), 13, 226);
+        my = clampi(155 - (int32_t)(b->cur_y * 128.0f), 27, 155);
         rc = (i == sel) ? CS_PAL[i][0] : CS_PAL[i][1];
         outline(mx - 2, my - 2, 5, 5, rc);
         cv_pset(mx, my, (b->samp_flash > 0.35f || i == sel) ? CR_WHITE : rc);
@@ -10653,7 +10638,7 @@ APP_MINSIZE void app_frame(void)
                            (seq.running || seq.tape.erase_n_on || seq.tape.erase_p_on)) {
                     tape_anim = 1;
                 } else if (seq.mode == SEQ_COSTER) {
-                    if (seq_coster_active_blobs(&seq) > 0) tape_anim = 1;
+                    if (seq.store_kind == 2u && seq.cs.vis_dirty) tape_anim = 1;
                 } else if (seq.mode == SEQ_KEYS) {
                     int8_t sn = arp.gate_open ? arp.sounding_note : NOTE_NONE;
                     if (sn != last_keys_note) { last_keys_note = sn; seq_anim = 1; }
@@ -10719,7 +10704,10 @@ APP_MINSIZE void app_frame(void)
     {
         static uint32_t last_anim_ms;
         int immediate = ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done;
-        uint32_t anim_iv = (cpu_now >= 75u) ? 75u : (cpu_now >= 55u ? 50u : 33u);
+        int is_coster_scr = (screen == SCR_SEQ && seq.mode == SEQ_COSTER);
+        uint32_t anim_iv = is_coster_scr
+            ? ((cpu_now >= 65u) ? 100u : 66u)
+            : ((cpu_now >= 75u) ? 75u : (cpu_now >= 55u ? 50u : 33u));
         int anim_due = screen_animating && (now - last_anim_ms >= anim_iv);
         if (immediate || anim_due) {
             if (msg_until && now >= msg_until) {
@@ -11108,6 +11096,17 @@ int app_expect(const char *what, int *got)
         float diff = (voices[0].note != NOTE_NONE && voices[0].pitch_cur >= 0.0f)
                      ? (voices[0].pitch_cur - (float)voices[0].note) * 100.0f : 0.0f;
         *got = (int)(diff >= 0.0f ? diff + 0.5f : diff - 0.5f);
+    }
+    else if (!strcmp(what, "coster_any_bend_cents")) {
+        int vi, best = 0;
+        for (vi = 0; vi < POLY; vi++) {
+            if (voices[vi].note != NOTE_NONE && voices[vi].pitch_cur >= 0.0f) {
+                float d = fm_fabsf(voices[vi].pitch_cur - (float)voices[vi].note) * 100.0f;
+                int di = (int)(d + 0.5f);
+                if (di > best) best = di;
+            }
+        }
+        *got = best;
     }
     else if (!strcmp(what, "menus_sorted")) *got = all_menus_sorted();
     else if (!strcmp(what, "va_detune_cents")) {

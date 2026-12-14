@@ -101,7 +101,7 @@ void voice_note_off(voice_t v[POLY], int8_t note);
 /* the accent (0..1) the following note-ons and glides take, until set again: TURING's (0 for every other source) */
 void voice_set_accent(float a);
 int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01);
-void voice_set_pitch_live(voice_t v[POLY], int8_t note, float pitch_f);
+void voice_sync_micro(voice_t v[POLY], const int8_t *notes, const float *offsets_st, int n);
 void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no release tail */
 
 /* 1: at least one voice is sounding (for the HOME screen / tests). */
