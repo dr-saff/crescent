@@ -709,13 +709,14 @@ button.rec-btn.recording .rec-dot {
       <button id="btnConnect" class="primary">Connect FM-1</button>
       <button id="btnRefresh" disabled>Refresh</button>
       <button id="btnRecHeader" class="rec-btn" disabled><span class="rec-dot"></span><span>Rec Perf</span></button>
+      <button id="btnLiveDiag" class="green" disabled title="One-click 2s USB diagnostic: build ID, Core 1/2 CPU, LATE xruns, live patch + globals, seq/held notes, 2s trace &amp; crash log">Live Diag</button>
       <button id="btnCrashes" disabled title="Extract saved hardware crash reports from FM-1 flash">Crash Log</button>
       <button id="btnExportBank">Backup Bank</button>
       <button id="btnImportBank">Restore Bank</button>
       <a class="btn" href="../">Crescent Home</a>
       <input id="fileImportBank" class="hidden-input" type="file" accept=".json,.crescentbank.json">
       <input id="fileImportOne" class="hidden-input" type="file" accept=".json,.crescent.json">
-      <input id="fileLoadPerf" class="hidden-input" type="file" accept=".json,.crescent-perf.json">
+      <input id="fileLoadPerf" class="hidden-input" type="file" accept=".json,.crescent-perf.json,.crescent-diag.json">
     </div>
   </header>
 
@@ -780,6 +781,7 @@ button.rec-btn.recording .rec-dot {
         <div class="cr1-grid">
           <div class="perf-row">
             <button id="btnCapToggle" class="rec-btn" disabled><span class="rec-dot"></span><span id="btnCapLabel">Record Performance</span></button>
+            <button id="btnLiveDiagCard" class="green" disabled title="One-click 2s USB diagnostic bundle (JSON + text report)">Live Diagnostic (2s)</button>
             <label class="perf-check" title="Also record 44.1 kHz stereo WAV from FM-1 USB Audio (or any selected input)">
               <input id="chkCapAudio" type="checkbox">
               <span>Also record USB Audio (.wav)</span>
@@ -872,6 +874,28 @@ button.rec-btn.recording .rec-dot {
   </div>
 </div>
 
+<div id="diagModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="diagModalTitle">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <span id="diagModalTitle" class="panel-title">FM-1 Live USB Diagnostic</span>
+        <span id="diagModalSub" class="card-sub" style="margin-left:10px;">Ready</span>
+      </div>
+      <button id="btnCloseDiag">Close</button>
+    </div>
+    <div class="modal-body">
+      <pre id="diagOutput" class="crash-pre">Connect FM-1 and click Live Diag...</pre>
+      <div class="action-bar">
+        <button id="btnRerunDiag" class="primary">Re-run (2s)</button>
+        <button id="btnCopyDiagText" class="green" disabled>Copy Text Report</button>
+        <button id="btnDownloadDiagJson" disabled>Download .crescent-diag.json</button>
+        <button id="btnDownloadDiagTxt" disabled>Download .txt</button>
+      </div>
+      <div class="cr1-status">Single-file snapshot: firmware build, Core 1 / Core 2 peak CPU, DMA LATE xruns (total &amp; 2s delta), live patch + globals, SEQ/ARP/held notes, 2s live trace, and Flash crash log.</div>
+    </div>
+  </div>
+</div>
+
 <script>
 // =========================================================================
 // Crescent Preset TLV Codec + CR1 Shareable String + WebMIDI SysEx Client
@@ -887,13 +911,14 @@ const OSC_NAMES = [
   "PLAITY STRING","PLAITY SWARM","PLAITY MODAL","PLAITY ADDITIVE","PLAITY CHORD",
   "PLAITY NOISE","PLAITY PARTICLE","PLAITY BASS DR","PLAITY SNARE","PLAITY HI-HAT",
   "PLAITY SPEECH","PLAITY VA VCF","PLAITY PH DIST","PLAITY TERRAIN","PLAITY STR MCH",
-  "PLAITY CHIPTUNE","PLAITY SIX-OP 1","PLAITY SIX-OP 2","PLAITY SIX-OP 3","SAMPLER","RINGY"
+  "PLAITY CHIPTUNE","PLAITY SIX-OP 1","PLAITY SIX-OP 2","PLAITY SIX-OP 3","SAMPLER","RINGY",
+  "RIFTIA","RAINS","RAINS","DRYADS","TRYADS"
 ];
 const RINGS_MODELS = ["MODAL","SYMPATH","STRING","FM VOICE"];
 const VOICE_MODES = ["POLY x4","MONO","UNISON x2","UNISON x3"];
 const ENV_MODES = ["ADSR","GATE"];
 const FILTER_TYPES = ["LP 12","LP 24","BP 12","HP 12","NOTCH","COMB"];
-const LFO_SHAPES = ["TRI","SQUARE","WARBLY","WARBLY","ASR","STEPS"];
+const LFO_SHAPES = ["TRIANGLE","SQUARE","TURING","MARBLY","ASR","STEPS"];
 const LFO_DIVS = ["1/16","1/8","1/4","1/2","1 BAR","2 BAR","4 BAR"];
 const LFO_DESTS = [
   "NONE","CUTOFF","OSC K1","OSC K2","OSC K3","OSC K4","OSC SEL","OSC ALG",
@@ -902,12 +927,16 @@ const LFO_DESTS = [
   "ENV ATK","ENV DCY","ENV SUS","ENV REL","ENV SHP",
   "FX2 MIX","FX2 K1","FX2 K2","FX2 K3","FX2 K4",
   "ARP K1","ARP K2","ARP K3","ARP K4","ARP SEL",
-  "SEQ LEN","SEQ RATE","FX2 ALG"
+  "SEQ LEN","SEQ RATE","FX2 ALG",
+  "LFO K1","LFO K2","LFO K3","LFO K4","LFO ALG","FX1 FRZ","FX2 FRZ"
 ];
 const FX_NAMES = [
   "DISTORT","CLOUDY GRAIN","CLOUDY STRETCH","CLOUDY LOOP","CLOUDY SPECTRAL",
-  "BEADY","PINGPONG","CLOUDY REVERB","OFF","TAPE DELAY","RING MOD","RINGY"
+  "BEADY","PINGPONG","CLOUDY REVERB","OFF","TAPE DELAY","RING MOD","RINGY",
+  "DRYADS","TRYADS","SAP"
 ];
+const SEQ_MODES = ["KEYS","STEP","PARCH","COSTER'S THING"];
+const HOLD_MODES = ["OFF","NOTE","CHORD"];
 const DIST_NAMES = ["S-CURVE","HARD","FOLD","TRI","SHRED","CRUSH"];
 const TAPE_MODES = ["FREE","SYNC"];
 const RM_MODES = ["FREE","TRACK"];
@@ -1549,6 +1578,7 @@ class CrescentMidi {
       seq_running: !!(flags & 0x04),
       seq_recording: !!(flags & 0x08),
       seq_chord_hold: !!(flags & 0x10),
+      seq_hold_mode: (flags >> 4) & 3,
       seq_mode: d[9],
       seq_length: d[10],
       seq_rate: d[11],
@@ -1564,7 +1594,7 @@ class CrescentMidi {
 
   async capStop() {
     const d = await this.sendCmd(0x0B, new Uint8Array(0), 2500);
-    if (d.length < 17) return { duration_ms: 0, events_sent: 0, events_dropped: 0, build_id: 0, peak_cpu: 0 };
+    if (d.length < 17) return { duration_ms: 0, events_sent: 0, events_dropped: 0, build_id: 0, peak_cpu: 0, c1_peak_cpu: null, c2_peak_cpu: null, xruns: null };
     const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
     return {
       duration_ms: dv.getUint32(0, true),
@@ -1572,6 +1602,9 @@ class CrescentMidi {
       events_dropped: dv.getUint32(8, true),
       build_id: dv.getUint32(12, true),
       peak_cpu: d[16],
+      c1_peak_cpu: d.length >= 18 ? d[17] : null,
+      c2_peak_cpu: d.length >= 19 ? d[18] : null,
+      xruns: d.length >= 21 ? dv.getUint16(19, true) : null,
     };
   }
 
@@ -1833,7 +1866,8 @@ function updateControls() {
     : "Offline (No FM-1)";
   $("btnConnect").textContent = conn ? "Reconnect" : "Connect FM-1";
   $("btnRefresh").disabled = !conn || busy;
-  $("btnCrashes").disabled = !conn || busy;
+  $("btnLiveDiag").disabled = !conn || busy || perfCap.recording;
+  $("btnCrashes").disabled = !conn || busy || perfCap.recording;
 
   const sel = state.selected;
   const isSlot = sel >= 0 && sel < PRESET_COUNT;
@@ -1886,6 +1920,7 @@ function updateControls() {
   $("btnCapToggle").disabled = (!conn && !rec) || busy;
   $("btnCapToggle").classList.toggle("recording", rec);
   $("btnCapLabel").textContent = rec ? "Stop Capture" : "Record Performance";
+  if ($("btnLiveDiagCard")) $("btnLiveDiagCard").disabled = !conn || busy || rec;
   $("chkCapAudio").disabled = rec;
   $("selAudioDev").disabled = rec;
   $("btnDownloadPerf").disabled = rec || !hasCap;
@@ -2788,7 +2823,7 @@ async function stopPerformanceCapture() {
     clearInterval(perfCap.timerId);
     perfCap.timerId = null;
 
-    const foot = midi.connected ? await midi.capStop() : { duration_ms: Math.round(performance.now() - perfCap.startedAtMs), events_sent: perfCap.events.length, events_dropped: 0, build_id: perfCap.initialCtx.build_id, peak_cpu: 0 };
+    const foot = midi.connected ? await midi.capStop() : { duration_ms: Math.round(performance.now() - perfCap.startedAtMs), events_sent: perfCap.events.length, events_dropped: 0, build_id: perfCap.initialCtx.build_id, peak_cpu: 0, c1_peak_cpu: null, c2_peak_cpu: null, xruns: null };
     perfCap.recording = false;
 
     if (perfCap.audioRec) {
@@ -2813,6 +2848,9 @@ async function stopPerformanceCapture() {
       events_sent: foot.events_sent,
       events_dropped: foot.events_dropped,
       peak_cpu: foot.peak_cpu,
+      c1_peak_cpu: foot.c1_peak_cpu,
+      c2_peak_cpu: foot.c2_peak_cpu,
+      xruns: foot.xruns,
       has_audio_wav: !!perfCap.audioBlob,
       notes: $("perfNotes").value.trim(),
       initial_cr1: encodeCr1String(perfCap.initialTlv),
@@ -2873,19 +2911,45 @@ $("btnDownloadWav").onclick = () => {
   setStatus(`Downloaded ${fname}.`, "ok");
 };
 
+function fmtMidiNote(n) {
+  const names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+  if (typeof n !== "number" || n < 0 || n > 127) return String(n);
+  return `${names[n % 12]}${Math.floor(n / 12) - 1}(${n})`;
+}
+
+function fmtOscLabel(p) {
+  if (!p) return "?";
+  const base = OSC_NAMES[p.osc_algo] || ("#" + p.osc_algo);
+  if (p.osc_algo === 25) return `${base} (${RINGS_MODELS[p.rings_model] || p.rings_model})`;
+  return base;
+}
+
 $("btnCopyBugRep").onclick = async () => {
   const cap = perfCap.lastCapture;
   if (!cap) return;
   cap.notes = $("perfNotes").value.trim();
-  const osc = OSC_NAMES[cap.initial_params?.osc_algo] || ("#" + cap.initial_params?.osc_algo);
-  const fx1 = FX_NAMES[cap.initial_params?.fx_algo] || cap.initial_params?.fx_algo;
-  const fx2 = FX_NAMES[cap.initial_params?.fx2_algo] || cap.initial_params?.fx2_algo;
-  const scr = CAP_SCREEN_NAMES[cap.initial_ctx?.screen] || cap.initial_ctx?.screen;
+  const p = cap.initial_params || {};
+  const ctx = cap.initial_ctx || {};
+  const osc = fmtOscLabel(p);
+  const fx1 = FX_NAMES[p.fx_algo] || p.fx_algo;
+  const fx2 = FX_NAMES[p.fx2_algo] || p.fx2_algo;
+  const scr = CAP_SCREEN_NAMES[ctx.screen] || ctx.screen;
+  const seqNm = SEQ_MODES[ctx.seq_mode] || ("#" + ctx.seq_mode);
+  const arpNm = ARP_MODES[p.arp_mode] || ("#" + p.arp_mode);
+  const cpuDetail = [
+    cap.peak_cpu ? `peak ${cap.peak_cpu}%` : null,
+    cap.c1_peak_cpu !== null && cap.c1_peak_cpu !== undefined ? `C1 ${cap.c1_peak_cpu}%` : null,
+    cap.c2_peak_cpu !== null && cap.c2_peak_cpu !== undefined ? `C2 ${cap.c2_peak_cpu}%` : null,
+    cap.xruns !== null && cap.xruns !== undefined ? `LATE xruns ${cap.xruns}` : null,
+  ].filter(Boolean).join(", ");
+  const heldStr = Array.isArray(ctx.held_notes) && ctx.held_notes.length
+    ? ctx.held_notes.map(fmtMidiNote).join(", ") : "none";
   const md = [
     `### Crescent FM-1 Performance / Bug Capture`,
     `- **Firmware build:** \`${cap.build_id_hex}\``,
-    `- **Duration:** ${(cap.duration_ms / 1000).toFixed(2)}s (${cap.events.length} events, ${cap.events_dropped || 0} dropped${cap.peak_cpu ? `, peak CPU ${cap.peak_cpu}%` : ""})`,
+    `- **Duration:** ${(cap.duration_ms / 1000).toFixed(2)}s (${cap.events.length} events, ${cap.events_dropped || 0} dropped${cpuDetail ? `, ${cpuDetail}` : ""})`,
     `- **Start screen / patch:** \`${scr}\` · \`${cap.patch_name}\` (${osc} → ${fx1} → ${fx2})`,
+    `- **SEQ / ARP / Held notes:** \`${seqNm}\` (${ctx.seq_running ? "PLAY" : "STOP"}) · \`${arpNm}\` · held: ${heldStr}`,
     `- **Audio WAV attached:** ${cap.has_audio_wav ? "Yes (44.1 kHz stereo)" : "No"}`,
     `- **Start patch CR1:** \`${cap.initial_cr1}\``,
     cap.notes ? `- **Notes:** ${cap.notes}` : null,
@@ -2922,7 +2986,7 @@ $("fileLoadPerf").onchange = async (ev) => {
   if (!f) return;
   try {
     const cap = JSON.parse(await f.text());
-    if (cap.format !== "crescent-perf-v1") throw new Error("Not a crescent-perf-v1 capture file");
+    if (cap.format !== "crescent-perf-v1" && cap.format !== "crescent-diag-v1") throw new Error("Not a crescent-perf-v1 or crescent-diag-v1 file");
     const tlv = cap.initial_tlv_b64 ? fromBase64Std(cap.initial_tlv_b64) : new Uint8Array(0);
     perfCap.lastCapture = cap;
     perfCap.events = cap.events || [];
@@ -2946,6 +3010,282 @@ $("fileLoadPerf").onchange = async (ev) => {
   } catch (e) {
     setStatus("Load performance failed: " + e.message, "err");
   }
+};
+
+// =========================================================================
+// One-Button Live USB Diagnostic Bundle (JSON + Text/Markdown Report)
+// =========================================================================
+let lastDiagBundle = null;
+let lastDiagText = "";
+let lastDiagBase = "crescent-diag";
+
+function parsePerfBatchInto(buf, acc) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let pos = 0;
+  while (pos + 3 <= buf.length) {
+    const dt = dv.getUint16(pos, true);
+    const type = buf[pos + 2];
+    pos += 3;
+    acc.accMs += dt;
+    if (type === 0x00) continue;
+    let ev = null;
+    if (type === 0x01 && pos + 4 <= buf.length) {
+      ev = { t: acc.accMs, type: "keys", mask: dv.getUint32(pos, true) };
+      pos += 4;
+    } else if (type === 0x02 && pos + 2 <= buf.length) {
+      ev = { t: acc.accMs, type: "btn", mask: dv.getUint16(pos, true) };
+      pos += 2;
+    } else if (type === 0x03 && pos + 2 <= buf.length) {
+      ev = { t: acc.accMs, type: "enc", role: buf[pos], delta: dv.getInt8(pos + 1) };
+      pos += 2;
+    } else if (type === 0x04 && pos + 2 <= buf.length) {
+      ev = { t: acc.accMs, type: "master", val: dv.getUint16(pos, true) };
+      pos += 2;
+    } else if (type === 0x05 && pos + 4 <= buf.length) {
+      ev = { t: acc.accMs, type: "midi", port: buf[pos], st: buf[pos + 1], d1: buf[pos + 2], d2: buf[pos + 3] };
+      pos += 4;
+    } else {
+      break;
+    }
+    if (ev) acc.events.push(ev);
+  }
+}
+
+function buildDiagnosticText(b) {
+  const p = b.initial_params || {};
+  const ctx = b.initial_ctx || {};
+  const d = b.diagnostics || {};
+  const osc = fmtOscLabel(p);
+  const fx1 = `${FX_NAMES[p.fx_algo] || p.fx_algo} (mix ${Math.round((p.fx_mix || 0) * 100)}%${ctx.fx_freeze ? ", FRZ" : ""})`;
+  const fx2 = `${FX_NAMES[p.fx2_algo] || p.fx2_algo} (mix ${Math.round((p.fx2_mix || 0) * 100)}%${ctx.fx2_freeze ? ", FRZ" : ""})`;
+  const vmode = VOICE_MODES[p.voice_mode] || ("#" + p.voice_mode);
+  const envMode = ENV_MODES[p.env_mode] || ("#" + p.env_mode);
+  const envDetail = p.env_mode === 1
+    ? `GATE (rise ${(p.gate_rise || 0).toFixed(3)}s, fall ${(p.gate_fall || 0).toFixed(2)}s, hold ${Math.round((p.gate_hold || 0) * 100)}%, ring ${Math.round((p.gate_ring || 0) * 100)}%)`
+    : `ADSR (A ${(p.env_a || 0).toFixed(3)}s, D ${(p.env_d || 0).toFixed(2)}s, S ${Math.round((p.env_s || 0) * 100)}%, R ${(p.env_r || 0).toFixed(2)}s${p.env_legato ? ", LEGATO" : ""})`;
+  const flt = `${FILTER_TYPES[p.filter_type] || p.filter_type} (cut ${Math.round(p.filter_cutoff || 0)} Hz, reso ${Math.round((p.filter_reso || 0) * 100)}%, env ${Math.round((p.filter_env || 0) * 100)}%, drv ${Math.round((p.filter_drive || 0) * 100)}%)`;
+  const lfo = `${LFO_SHAPES[p.lfo_shape] || p.lfo_shape} -> ${LFO_DESTS[p.lfo_dest] || ("#" + p.lfo_dest)} (depth ${Math.round((p.lfo_depth || 0) * 100)}%)`;
+  const arp = ARP_MODES[p.arp_mode] || ("#" + p.arp_mode);
+  const seqNm = SEQ_MODES[ctx.seq_mode] || ("#" + ctx.seq_mode);
+  const holdNm = HOLD_MODES[ctx.seq_hold_mode ?? (ctx.seq_chord_hold ? 1 : 0)] || "?";
+  const scr = CAP_SCREEN_NAMES[ctx.screen] || ctx.screen;
+  const held = Array.isArray(ctx.held_notes) && ctx.held_notes.length
+    ? ctx.held_notes.map(fmtMidiNote).join(", ") : "none";
+  const cpuStr = (d.cpu?.c1_peak_cpu !== null && d.cpu?.c1_peak_cpu !== undefined)
+    ? `Peak ${d.cpu.peak_cpu}% (Core 1: ${d.cpu.c1_peak_cpu}%, Core 2: ${d.cpu.c2_peak_cpu}%)`
+    : `Peak ${d.cpu?.peak_cpu ?? 0}% (older FW without per-core split)`;
+  const xrunStr = (d.xruns?.after !== null && d.xruns?.after !== undefined)
+    ? `${d.xruns.after} total since boot (+${d.xruns.delta ?? 0} during 2s sample${(d.xruns.delta || 0) > 0 ? "  <-- ACTIVE XRUNS!" : ""})`
+    : "n/a (older FW)";
+  const slotInfo = d.info
+    ? `Slot ${d.info.activeSlot ? fmt2(d.info.activeSlot) : "RAM"} "${b.patch_name}"${d.info.dirty ? " (modified)" : ""}`
+    : `"${b.patch_name}"`;
+  const crashSummary = d.crash_log?.error
+    ? `Read error: ${d.crash_log.error}`
+    : d.crash_log?.count > 0
+      ? `${d.crash_log.count} saved crash record(s):\n${(d.crash_log.lines || []).join("\n")}`
+      : "0 crashes saved in Flash";
+
+  return [
+    `### Crescent FM-1 Live USB Diagnostic`,
+    `- Captured: ${b.captured_at} (${b.device_port || "USB-MIDI"})`,
+    `- Firmware: FM1B_BUILD ${b.build_id_hex} · Screen: ${scr} · Oct: ${ctx.octave >= 0 ? "+" + ctx.octave : ctx.octave} · Master: ${ctx.master ?? "?"}`,
+    `- Patch:    ${slotInfo}`,
+    `- CPU:      ${cpuStr}`,
+    `- XRUNs:    ${xrunStr}`,
+    `- Signal:   ${vmode} · ${osc} -> ${fx1} -> ${fx2}`,
+    `- Env:      ${envDetail}`,
+    `- Filter:   ${flt}`,
+    `- Mod:      LFO ${lfo} · ARP ${arp}`,
+    `- Seq:      ${seqNm} (${ctx.seq_running ? "PLAYING" : "STOPPED"}${ctx.seq_recording ? ", REC" : ""}, Hold ${holdNm}, len ${ctx.seq_length})`,
+    `- Held:     ${held} (keys_mask=0x${(ctx.keys_mask >>> 0).toString(16)}, btn_mask=0x${(ctx.btn_mask >>> 0).toString(16)})`,
+    `- 2s Trace: ${(b.events || []).length} events captured (${b.events_dropped || 0} dropped, ${(b.duration_ms / 1000).toFixed(2)}s)`,
+    `- CrashLog: ${crashSummary}`,
+    `- CR1:      ${b.initial_cr1}`,
+    b.notes ? `- Notes:    ${b.notes}` : null,
+  ].filter(Boolean).join("\n");
+}
+
+async function runLiveDiagnostic() {
+  if (!midi.connected || state.busy || perfCap.recording) return;
+  const origBatch = midi.onPerfBatch;
+  const diagAcc = { accMs: 0, events: [] };
+  let capArmed = false;
+
+  $("diagModal").classList.add("open");
+  $("diagModalSub").textContent = "Step 1/4: Reading firmware info & baseline CPU / XRUNs...";
+  $("diagOutput").textContent = "Running one-click FM-1 Live USB Diagnostic (~2s)...\nPlease keep the synth running as-is so live CPU and XRUNs are captured accurately.";
+  $("btnCopyDiagText").disabled = true;
+  $("btnDownloadDiagJson").disabled = true;
+  $("btnDownloadDiagTxt").disabled = true;
+  $("btnRerunDiag").disabled = true;
+
+  try {
+    state.busy = true;
+    updateControls();
+    setStatus("Running 2s Live USB Diagnostic on FM-1...", "busy");
+
+    // 1. Firmware info + baseline CPU/xrun counters (non-invasive CAP_STOP read)
+    const info = await midi.getInfo();
+    const before = await midi.capStop();
+
+    // 2. Full live working patch + globals (0xFD) + live sequencer / Coster state
+    $("diagModalSub").textContent = "Step 2/4: Reading live patch, globals & sequencer state...";
+    const full = await midi.getSlot(0xFD);
+    const seqSteps = await midi.capGetSeq();
+
+    // 3. Arm 2.0s live telemetry & gesture window
+    $("diagModalSub").textContent = "Step 3/4: Sampling live CPU, XRUNs & events (2.0s)...";
+    midi.onPerfBatch = (buf) => parsePerfBatchInto(buf, diagAcc);
+    const ctx = await midi.capStart();
+    capArmed = true;
+
+    const sampleMs = 2000;
+    const t0 = performance.now();
+    while (performance.now() - t0 < sampleMs) {
+      const rem = Math.max(0, (sampleMs - (performance.now() - t0)) / 1000);
+      $("diagModalSub").textContent = `Step 3/4: Sampling live CPU, XRUNs & events (${rem.toFixed(1)}s)...`;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+
+    const after = await midi.capStop();
+    capArmed = false;
+    midi.onPerfBatch = origBatch;
+
+    // 4. Non-destructive Flash crash log read
+    $("diagModalSub").textContent = "Step 4/4: Reading Flash crash log...";
+    let crashLog = { count: 0, lines: [], error: null };
+    try {
+      const cr = await midi.readCrashes(2500);
+      crashLog = { count: cr.endCount ?? cr.lines.length, lines: cr.lines, error: (cr.endCount === null && cr.lines.length === 0) ? "no response" : null };
+    } catch (ce) {
+      crashLog = { count: 0, lines: [], error: ce.message };
+    }
+
+    const xDelta = (before.xruns !== null && after.xruns !== null)
+      ? ((after.xruns - before.xruns) & 0xFFFF) : null;
+    const decoded = decodeTlv(full.tlv);
+    const patchName = full.name || info.activeName || "WORKING PATCH";
+    const cr1 = encodeCr1String(full.tlv);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const slug = patchName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "live";
+    lastDiagBase = `crescent-diag-${ctx.build_id_hex}-${slug}-${stamp}`;
+
+    const bundle = {
+      format: "crescent-diag-v1",
+      captured_at: new Date().toISOString(),
+      device_port: midi.portName,
+      build_id: ctx.build_id,
+      build_id_hex: ctx.build_id_hex,
+      patch_name: patchName,
+      duration_ms: Math.max(after.duration_ms || 0, diagAcc.accMs, sampleMs),
+      events_sent: after.events_sent,
+      events_dropped: after.events_dropped,
+      peak_cpu: after.peak_cpu,
+      c1_peak_cpu: after.c1_peak_cpu,
+      c2_peak_cpu: after.c2_peak_cpu,
+      xruns_before: before.xruns,
+      xruns_after: after.xruns,
+      xruns_delta: xDelta,
+      has_audio_wav: false,
+      notes: $("perfNotes").value.trim(),
+      initial_cr1: cr1,
+      initial_tlv_b64: toBase64Std(full.tlv),
+      initial_params: decoded.params,
+      initial_ctx: ctx,
+      initial_seq: seqSteps,
+      events: diagAcc.events,
+      diagnostics: {
+        info,
+        cpu: {
+          peak_cpu: after.peak_cpu,
+          c1_peak_cpu: after.c1_peak_cpu,
+          c2_peak_cpu: after.c2_peak_cpu,
+          peak_cpu_before: before.peak_cpu,
+        },
+        xruns: {
+          before: before.xruns,
+          after: after.xruns,
+          delta: xDelta,
+          window_ms: sampleMs,
+        },
+        crash_log: crashLog,
+      },
+    };
+    const summaryText = buildDiagnosticText(bundle);
+    bundle.summary_text = summaryText;
+
+    lastDiagBundle = bundle;
+    lastDiagText = summaryText;
+
+    // Update inspector + CR1 box so the user also sees the live snapshot
+    renderInspector(full.tlv, `LIVE DIAGNOSTIC — ${patchName}`);
+    updateCr1Box(full.tlv);
+
+    const subCpu = after.c1_peak_cpu !== null
+      ? `Peak ${after.peak_cpu}% (C1 ${after.c1_peak_cpu}% / C2 ${after.c2_peak_cpu}%)`
+      : `Peak ${after.peak_cpu}%`;
+    const subXr = after.xruns !== null ? ` · XRUNs ${after.xruns} (+${xDelta})` : "";
+    $("diagModalSub").textContent = `FW ${ctx.build_id_hex} · ${subCpu}${subXr}`;
+    $("diagOutput").textContent = summaryText;
+    $("btnCopyDiagText").disabled = false;
+    $("btnDownloadDiagJson").disabled = false;
+    $("btnDownloadDiagTxt").disabled = false;
+
+    // Auto-download single JSON bundle right away (and best-effort clipboard copy)
+    downloadJson(`${lastDiagBase}.crescent-diag.json`, bundle);
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(summaryText);
+      copied = true;
+    } catch (_) {}
+    setStatus(`Live diagnostic complete! Downloaded ${lastDiagBase}.crescent-diag.json${copied ? " & copied text summary to clipboard" : ""}.`, "ok");
+  } catch (e) {
+    if (capArmed && midi.connected) {
+      try { await midi.capStop(); } catch (_) {}
+    }
+    $("diagModalSub").textContent = "Error";
+    $("diagOutput").textContent = "Live diagnostic failed: " + e.message;
+    setStatus("Live diagnostic failed: " + e.message, "err");
+  } finally {
+    midi.onPerfBatch = origBatch;
+    state.busy = false;
+    $("btnRerunDiag").disabled = !midi.connected;
+    updateControls();
+  }
+}
+
+$("btnLiveDiag").onclick = runLiveDiagnostic;
+$("btnLiveDiagCard").onclick = runLiveDiagnostic;
+$("btnRerunDiag").onclick = runLiveDiagnostic;
+$("btnCloseDiag").onclick = () => $("diagModal").classList.remove("open");
+$("diagModal").onclick = (ev) => {
+  if (ev.target === $("diagModal")) $("diagModal").classList.remove("open");
+};
+$("btnCopyDiagText").onclick = async () => {
+  if (!lastDiagText) return;
+  try {
+    await navigator.clipboard.writeText(lastDiagText);
+    setStatus("Copied Live USB Diagnostic report to clipboard!", "ok");
+  } catch (_) {
+    setStatus("Clipboard copy blocked — click Download .txt or .crescent-diag.json.", "err");
+  }
+};
+$("btnDownloadDiagJson").onclick = () => {
+  if (!lastDiagBundle) return;
+  downloadJson(`${lastDiagBase}.crescent-diag.json`, lastDiagBundle);
+  setStatus(`Downloaded ${lastDiagBase}.crescent-diag.json.`, "ok");
+};
+$("btnDownloadDiagTxt").onclick = () => {
+  if (!lastDiagText) return;
+  const blob = new Blob([lastDiagText + "\n"], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${lastDiagBase}.txt`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setStatus(`Downloaded ${lastDiagBase}.txt.`, "ok");
 };
 
 // =========================================================================
