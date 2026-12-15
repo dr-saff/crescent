@@ -1,0 +1,81 @@
+Crescent FM-1 Hardware Performance & Audio Stress Report
+Build:       1042E089
+Suite:       all
+MIDI port:   Mutable Dreams FM-1
+USB audio:   0: CRESCENT FM-1 (2 ch, 44100 Hz)
+New crashes: 0
+
+SCENARIO                                        CPU%  C1%  C2% LATE T5LT  GAPus    RMS   PEAK DROP  CLK  CRK  WARNINGS
+---------------------------------------------------------------------------------------------------------------------------------
+osc_11_particle                                  22%  18%  17%    0    0    145  -23.9   -2.6    4    0    0  dropouts(4)
+heavy_01_modal_raintree_ringy_sympath_rev        59%  48%  35%    0    0    179   -5.1   -0.4    0    0    0  hot-sat(17.9%)
+heavy_24_dualfx_additive_comb_gate_sap_shred     82%  77%  58%    0    0    192  -14.2   -3.7    0    0    0  OK
+fx_13_tryads                                     79%  74%  39%    0    0    151  -10.8   -0.4    0    0    0  OK
+heavy_15_tryads_osc_lfo_drone_spectral_rev       79%  73%  24%    0    0    190   -7.4   -0.4    0    0    0  OK
+heavy_17_costeria_4poly_tryads_sap_burl_rev      77%  70%  22%    0    0    194   -8.9   -0.4    0    0    0  OK
+fx_11_ringy                                      76%  72%  34%    0    0    168  -10.5   -0.4    0    0    0  OK
+osc_17_phase_dist                                76%  72%  23%    0    0    171  -10.2   -0.4    0    0    0  OK
+osc_10_noise                                     75%  71%  23%    0    0    160  -14.9   -0.9    0    4   24  clicks(4), crackles(24)
+osc_08_additive                                  73%  68%  32%    0    0    149  -13.8   -0.4    0    0    0  OK
+heavy_03_swarm_comb_gate_granular_rev            72%  67%  48%    0    0    192   -8.8   -0.4    0    0    0  OK
+heavy_04_chord_lp24_stretch_sap_burl             72%  67%  47%    0    0    178  -12.5   -3.0    0    0    0  OK
+heavy_14_tryads_osc_tryads_fx_rev                72%  67%  39%    0    0    126   -7.0   -0.4    0    0    0  hot-sat(5.4%)
+osc_02_fm                                        72%  68%  22%    0    0    172  -10.8   -0.4    0    0    0  OK
+osc_03_grain                                     70%  66%  21%    0    0    162  -10.8   -0.4    0    1    8  OK
+osc_30_tryads                                    70%  65%  33%    0    0    161  -12.5   -0.4    0    0    0  OK
+osc_09_chord                                     68%  64%  21%    0    0    184  -13.7   -0.4    0    0    0  OK
+osc_16_va_vcf                                    67%  63%  20%    0    0    186   -9.1   -0.4    0   13   38  clicks(13), crackles(38)
+osc_18_wave_terrain                              67%  63%  20%    0    0    188  -10.5   -0.4    0    5    3  clicks(5)
+heavy_02_sixop1_lp24_lfo_drone_spectral_rev      66%  61%  22%    0    0    170   -7.6   -0.4    0    0    0  OK
+heavy_11_riftia_4v_lfo_drone_spectral_rev        66%  61%  22%    0    0    153   -6.2   -0.4    0    0    0  hot-sat(10.2%)
+heavy_21_drone_lfo_modal_sap_cone_rev            65%  59%  21%    0    0    145  -12.2   -0.4    0    0    0  OK
+heavy_22_dualfx_parallel_tryads_spectral         65%  58%  49%    0    0    154  -13.3   -4.5    0    0   10  OK
+osc_19_string_machine                            63%  58%  28%    0    0    186  -16.2   -1.9    0    0    0  OK
+fx_12_dryads                                     62%  56%  51%    0    0    182   -9.9   -0.4    0    0    0  OK
+heavy_16_costeria_4poly_sixop1_spectral_rev      62%  56%  23%    0    0    183   -8.3   -0.4    0    0    0  OK
+osc_14_hi_hat                                    61%  56%  18%    0    0    190  -23.3   -4.3    1    0    0  dropouts(1)
+fx_00_distort                                    60%  55%  32%    0    0    192  -14.3   -0.4    0    0    0  OK
+fx_01_cloudy_granular                            60%  55%  40%    0    0    151  -23.4   -9.3    0    0    0  OK
+fx_02_cloudy_stretch                             60%  55%  40%    0    0    137  -16.8   -0.6    0    0    0  OK
+fx_03_cloudy_loop                                60%  55%  39%    0    0    182  -17.0   -3.3    0    0    0  OK
+fx_05_beady                                      60%  55%  40%    0    0    158  -23.0   -8.2    0    0    0  OK
+fx_06_ping_pong                                  60%  56%  33%    0    0    182  -20.1   -5.9    0    0    0  OK
+fx_09_tape_delay                                 60%  55%  36%    0    0    185  -12.0   -0.4    0    0    0  OK
+fx_10_ring_mod                                   60%  55%  34%    0    0    189  -18.0   -2.3    0    0    0  OK
+fx_14_sap                                        60%  55%  36%    0    0    171  -12.9   -0.4    0    0    0  OK
+heavy_13_dryads_osc_dryads_fx_rev                60%  54%  33%    0    0    149   -6.1   -0.4    0    0    0  hot-sat(8.8%)
+fx_04_cloudy_spectral                            59%  55%  21%    0    0    160  -18.7   -5.3    0    0    0  OK
+fx_07_reverb                                     59%  55%  31%    0    0    181   -9.8   -0.4    0    0    0  OK
+osc_06_swarm                                     58%  54%  17%    0    0    121  -12.4   -0.4    0    1    9  OK
+heavy_23_dualfx_sixop2_ringy_granular            58%  53%  36%    0    0    142  -18.7   -5.4    0    0    0  OK
+osc_07_modal                                     58%  53%  25%    0    0    186  -22.1   -5.1    0    0    0  OK
+osc_29_dryads                                    57%  52%  26%    0    0    157   -9.2   -0.4    0    0    0  OK
+osc_00_virt_an                                   55%  50%  17%    0    0    190  -13.1   -0.4    0    0    6  OK
+osc_13_snare_drum                                54%  50%  24%    0    0    190  -18.3   -0.5    1    1    1  dropouts(1)
+heavy_12_riftia_4v_parallel_ringy_sap_slice      54%  50%  38%    0    0    175   -6.8   -0.4    0    0    0  OK
+heavy_06_sampler_4v_spectral_rev                 51%  46%  21%    0    0    186   -7.9   -0.4    0    0    0  OK
+heavy_07_ringy_sympath_osc_spectral_rev          51%  46%  21%    0    0    148  -16.8   -1.8    0    0    0  OK
+heavy_05_string_3v_beady_tapedelay               50%  43%  45%    0    0    185  -16.9   -3.3    0    0    0  OK
+heavy_18_costeria_4poly_rains_ringy_sympath_rev   50%  42%  37%    0    0    176   -7.8   -0.4    0    0    0  OK
+osc_12_bass_drum                                 49%  45%  22%    0    0    162  -13.6   -0.4    1    0    0  dropouts(1)
+osc_25_ringy                                     48%  44%  21%    0    0    162   -6.7   -0.4    0    1    1  hot-sat(8.2%)
+heavy_09_rains_maxflow_sap_burl_rev              48%  43%  20%    0    0    155  -10.0   -0.4    0    0    0  OK
+heavy_10_rains_maxflow_raintree_dryads_rev       48%  34%  36%    0    0    176   -8.6   -0.4    0    0    0  OK
+heavy_20_turing64_riftia_tryads_fx_tapedelay     48%  19%  42%    0    0    131  -12.8   -3.0    0    0    0  OK
+osc_04_wavtbl                                    45%  41%  13%    0    0    115  -12.7   -0.4    0   10    8  clicks(10)
+osc_01_wavshp                                    43%  38%  13%    0    0    164  -14.6   -2.6    0    0    0  OK
+osc_15_speech                                    42%  38%  13%    0    0    189  -12.6   -0.4    0   25   63  clicks(25), crackles(63)
+osc_26_riftia                                    41%  37%  12%    0    0    192  -12.4   -0.4    0    0    0  OK
+heavy_08_ringy_string_osc_ringy_fx_rev           40%  29%  35%    0    0    176  -22.6   -6.9    0    0    0  OK
+osc_21_six_op_1                                  39%  35%  17%    0    0    182  -17.0   -2.5    0    0    0  OK
+osc_22_six_op_2                                  39%  35%  17%    0    0    165  -14.4   -0.8    0    0    0  OK
+osc_23_six_op_3                                  39%  35%  17%    0    0    148  -12.4   -0.4    0    0    0  OK
+osc_24_sampler                                   35%  31%  10%    0    0    166  -14.6   -0.4    0    2    1  OK
+heavy_19_marbly64_lfo_swarm_spectral_rev         35%  27%  22%    0    0    183  -19.2   -3.6    0    0    0  OK
+osc_05_string                                    35%  31%  15%    0    0    152  -19.7   -0.8    0    0    0  OK
+osc_20_chiptune                                  32%  28%   9%    0    0    158   -8.8   -0.4    0   31   41  clicks(31), crackles(41)
+osc_27_rains                                     32%  28%   9%    0    0    162  -20.7   -5.9    0    0    0  OK
+
+Bundled 2/68 WAVs into stress_bundle.zip:
+  - wavs/osc_11_particle.wav
+  - wavs/heavy_01_modal_raintree_ringy_sympath_rev.wav

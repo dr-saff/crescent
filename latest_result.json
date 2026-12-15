@@ -1,28 +1,28 @@
 {
-  "job_id": "20261215-ABBFEFA3-01",
+  "job_id": "20261215-1042E089-qual",
   "status": "ok",
   "all_clean": false,
   "issues": [
-    "heavy_01_modal_raintree_ringy_sympath_rev: CPU 58%, C1 47%/C2 36%, hot-sat(21.6%)",
-    "heavy_22_dualfx_parallel_tryads_spectral: CPU 0%, clk=2, crk=19, crackles(19)"
+    "heavy_01_modal_raintree_ringy_sympath_rev: CPU 59%, C1 48%/C2 35%, hot-sat(17.9%)",
+    "osc_11_particle: CPU 22%, C1 18%/C2 17%, drop=4, dropouts(4)"
   ],
-  "finished_at": "2026-12-15T04:26:46Z",
-  "target_build": "ABBFEFA3",
-  "device_build_after": "ABBFEFA3",
-  "flash_ran": true,
+  "finished_at": "2026-12-15T15:46:39Z",
+  "target_build": "1042E089",
+  "device_build_after": "1042E089",
+  "flash_ran": false,
   "crashes_count": 0,
   "cr1_summary": [
     {
       "name": "preset14_wavtbl_spectral_reverb",
       "peak_cpu_pct": 71,
       "c1_cpu_pct": 67,
-      "c2_cpu_pct": 21,
+      "c2_cpu_pct": 22,
       "xruns_delta": 0
     },
     {
       "name": "preset14_tryad_cloudy_loop",
-      "peak_cpu_pct": 85,
-      "c1_cpu_pct": 79,
+      "peak_cpu_pct": 84,
+      "c1_cpu_pct": 78,
       "c2_cpu_pct": 48,
       "xruns_delta": 0
     },
@@ -36,30 +36,30 @@
   ],
   "stress_summary_head": [
     "Crescent FM-1 Hardware Performance & Audio Stress Report",
-    "Build:       ABBFEFA3",
-    "Suite:       heavy",
+    "Build:       1042E089",
+    "Suite:       all",
     "MIDI port:   Mutable Dreams FM-1",
     "USB audio:   0: CRESCENT FM-1 (2 ch, 44100 Hz)",
     "New crashes: 0",
     "",
     "SCENARIO                                        CPU%  C1%  C2% LATE T5LT  GAPus    RMS   PEAK DROP  CLK  CRK  WARNINGS",
     "---------------------------------------------------------------------------------------------------------------------------------",
-    "heavy_01_modal_raintree_ringy_sympath_rev        58%  47%  36%    0    0    166   -4.6   -0.4    0    0    0  hot-sat(21.6%)",
-    "heavy_22_dualfx_parallel_tryads_spectral          --   --   --   --    0    127  -13.0   -2.5    0    2   19  crackles(19)",
-    "heavy_24_dualfx_additive_comb_gate_sap_shred     81%  77%  58%    0    0    185  -14.2   -3.7    0    0    0  OK",
-    "heavy_15_tryads_osc_lfo_drone_spectral_rev       79%  73%  23%    0    0    161   -6.7   -0.4    0    1    0  hot-sat(7.8%)",
-    "heavy_17_coster_4poly_tryads_sap_burl_rev        77%  70%  22%    0    0    187   -8.8   -0.4    0    0    0  OK",
-    "heavy_04_chord_lp24_stretch_sap_burl             73%  68%  47%    0    0    190  -12.3   -2.3    0    0    0  OK",
-    "heavy_14_tryads_osc_tryads_fx_rev                73%  67%  39%    0    0    130   -6.9   -0.4    0    0    0  hot-sat(5.7%)",
-    "heavy_03_swarm_comb_gate_granular_rev            72%  67%  48%    0    0    158   -8.2   -0.4    0    0    0  OK",
-    "heavy_11_riftia_4v_lfo_drone_spectral_rev        67%  61%  22%    0    0    144   -5.4   -0.4    0    0    0  hot-sat(14.8%)",
-    "heavy_02_sixop1_lp24_lfo_drone_spectral_rev      66%  60%  22%    0    0    159   -6.4   -0.4    0    0    0  hot-sat(9.3%)",
-    "heavy_21_drone_lfo_modal_sap_cone_rev            64%  59%  21%    0    0    175  -12.2   -0.4    0    0    0  OK",
-    "heavy_16_coster_4poly_sixop1_spectral_rev        62%  55%  22%    0    0      0   -6.4   -0.4    0    0    0  hot-sat(9.7%)",
-    "heavy_13_dryads_osc_dryads_fx_rev                60%  55%  33%    0    0    194   -6.4   -0.4    0    0    0  hot-sat(7.6%)",
-    "heavy_23_dualfx_sixop2_ringy_granular            57%  52%  34%    0    0    173  -18.3   -5.0    0    0    0  OK",
-    "heavy_12_riftia_4v_parallel_ringy_sap_slice      54%  50%  38%    0    0    171   -6.7   -0.4    0    0    0  OK",
-    "heavy_06_sampler_4v_spectral_rev                 51%  47%  21%    0    0    153   -7.2   -0.4    0    0    0  hot-sat(6.9%)"
+    "osc_11_particle                                  22%  18%  17%    0    0    145  -23.9   -2.6    4    0    0  dropouts(4)",
+    "heavy_01_modal_raintree_ringy_sympath_rev        59%  48%  35%    0    0    179   -5.1   -0.4    0    0    0  hot-sat(17.9%)",
+    "heavy_24_dualfx_additive_comb_gate_sap_shred     82%  77%  58%    0    0    192  -14.2   -3.7    0    0    0  OK",
+    "fx_13_tryads                                     79%  74%  39%    0    0    151  -10.8   -0.4    0    0    0  OK",
+    "heavy_15_tryads_osc_lfo_drone_spectral_rev       79%  73%  24%    0    0    190   -7.4   -0.4    0    0    0  OK",
+    "heavy_17_costeria_4poly_tryads_sap_burl_rev      77%  70%  22%    0    0    194   -8.9   -0.4    0    0    0  OK",
+    "fx_11_ringy                                      76%  72%  34%    0    0    168  -10.5   -0.4    0    0    0  OK",
+    "osc_17_phase_dist                                76%  72%  23%    0    0    171  -10.2   -0.4    0    0    0  OK",
+    "osc_10_noise                                     75%  71%  23%    0    0    160  -14.9   -0.9    0    4   24  clicks(4), crackles(24)",
+    "osc_08_additive                                  73%  68%  32%    0    0    149  -13.8   -0.4    0    0    0  OK",
+    "heavy_03_swarm_comb_gate_granular_rev            72%  67%  48%    0    0    192   -8.8   -0.4    0    0    0  OK",
+    "heavy_04_chord_lp24_stretch_sap_burl             72%  67%  47%    0    0    178  -12.5   -3.0    0    0    0  OK",
+    "heavy_14_tryads_osc_tryads_fx_rev                72%  67%  39%    0    0    126   -7.0   -0.4    0    0    0  hot-sat(5.4%)",
+    "osc_02_fm                                        72%  68%  22%    0    0    172  -10.8   -0.4    0    0    0  OK",
+    "osc_03_grain                                     70%  66%  21%    0    0    162  -10.8   -0.4    0    1    8  OK",
+    "osc_30_tryads                                    70%  65%  33%    0    0    161  -12.5   -0.4    0    0    0  OK"
   ],
-  "result_path": "results/20261215-ABBFEFA3-01/result.json"
+  "result_path": "results/20261215-1042E089-qual/result.json"
 }

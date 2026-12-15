@@ -1,0 +1,76 @@
+{
+  "job_id": "20261215-1042E089-qual",
+  "started_at": "2026-12-15T15:42:47Z",
+  "finished_at": "2026-12-15T15:46:39Z",
+  "status": "ok",
+  "all_clean": false,
+  "issues": [
+    "heavy_01_modal_raintree_ringy_sympath_rev: CPU 59%, C1 48%/C2 35%, hot-sat(17.9%)",
+    "osc_11_particle: CPU 22%, C1 18%/C2 17%, drop=4, dropouts(4)"
+  ],
+  "max_cpu_pct": 95,
+  "target_build": "1042E089",
+  "device_build_before": "1042E089",
+  "device_build_after": "1042E089",
+  "flash_ran": false,
+  "flash_sec": 0.0,
+  "fwsc_sha256": null,
+  "fwsc_product": null,
+  "cr1_results": [
+    {
+      "name": "preset14_wavtbl_spectral_reverb",
+      "ok": true,
+      "notes": [
+        59,
+        64,
+        67,
+        71
+      ],
+      "duration_s": 5.0,
+      "build": "1042E089",
+      "peak_cpu_pct": 71,
+      "c1_cpu_pct": 67,
+      "c2_cpu_pct": 22,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_tryad_cloudy_loop",
+      "ok": true,
+      "notes": [
+        62,
+        71,
+        72
+      ],
+      "duration_s": 5.0,
+      "build": "1042E089",
+      "peak_cpu_pct": 84,
+      "c1_cpu_pct": 78,
+      "c2_cpu_pct": 48,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_rings_fm_turing",
+      "ok": true,
+      "notes": [
+        62,
+        65
+      ],
+      "duration_s": 5.0,
+      "build": "1042E089",
+      "peak_cpu_pct": 41,
+      "c1_cpu_pct": 36,
+      "c2_cpu_pct": 19,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    }
+  ],
+  "stress_rc": 0,
+  "crashes_count": 0,
+  "error": null,
+  "notes": "v2.0 final qualification full sweep (all osc + all FX + mods + 24 heavy + 3x PRESET 14) on 1042E089 (incl. STEP A:B conds)"
+}
