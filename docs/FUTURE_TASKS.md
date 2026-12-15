@@ -88,6 +88,11 @@ Do **not** implement `[NEEDS INPUT]` items without aligning on the listed design
 - **General Fix (next release):** Render `KA` (`ALGORITHM`) and `KS` (`SELECT`) transient parameter overlays in the bottom-left **`K1`** knob slot (over a clean solid black backdrop, replacing the `K1` dial while turned) instead of at the top-left of the screen across standard UI screens, avoiding collisions with top-aligned step grids, titles, and visualizers.
 - **Files:** `crescent/app.c` (`select_knob` / `algo_knob` / `select_pct` helpers and callers across `STEP`, `FX`, `SEL`, `EDIT`, `ENV`, `LFO`, `ARP`, `SEQ`), plus host visual verification screenshots.
 
+### [READY] 0b. UI Bugfix: Reflect Active `STEP SEQ` Parameter Locks on Target Knobs
+- **Symptom:** When `STEP SEQ` plays back parameter locks (P-Locks), the corresponding destination knobs on other screens (`SEL`, `EDIT`, `ENV`, `LFO`, `FX`, `HOME`, `ARP`) do not visually show the active locked value / modulation indicator (unlike LFO / Drone / Costeria modulation).
+- **Fix (next release):** Feed active P-Lock overrides (`plock_apply()` / effective locked values on the playing step) into the knob / modulation-dot rendering path so target dials visually reflect the locked step's parameter value (and/or show an active lock indicator) while `STEP SEQ` is playing.
+- **Files:** `crescent/plock.h` (query active P-Lock value/presence per `LFODEST_*`) and `crescent/app.c` (`knob` / `mod_targets` / per-screen draw functions), plus host visual verification in `crescent/tests/step_plock.txt`.
+
 ### [NEEDS INPUT] 1. Audio-Rate Modulation ("Audio-Rate LFO")
 Use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).
 
