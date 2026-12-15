@@ -305,21 +305,29 @@ def audition_tlv_ram(midi, name, tlv):
         raise RuntimeError(f"PUT_COMMIT(0xFF) failed: {rep!r}")
 
 
+def close_driver(drv):
+    if drv is None:
+        return
+    for attr in ("inp", "out"):
+        p = getattr(drv, attr, None)
+        if p is not None:
+            try:
+                p.close()
+            except Exception:
+                pass
+
+
 def probe_device_telemetry(port=None):
     """Open MIDI briefly, query FM1B_BUILD + CPU + xruns, and ALWAYS close ports before returning."""
     midi = None
     try:
-        midi = st.FM1Midi(port_sub=port, channel=1)
+        midi = st.CrescentDriver(port=port, channel=0)
         tel = midi.read_perf_telemetry()
         return tel or {}
     except Exception as e:
         return {"error": str(e)}
     finally:
-        if midi is not None:
-            try:
-                midi.close()
-            except Exception:
-                pass
+        close_driver(midi)
         time.sleep(0.35)
 
 
@@ -415,7 +423,7 @@ def run_cr1_checks(cr1_checks, port=None):
     results = []
     if not cr1_checks:
         return results
-    midi = st.FM1Midi(port_sub=port, channel=1)
+    midi = st.CrescentDriver(port=port, channel=0)
     try:
         midi.init_perf_monitor()
         for item in cr1_checks:
@@ -469,7 +477,7 @@ def run_cr1_checks(cr1_checks, port=None):
             midi.panic()
         except Exception:
             pass
-        midi.close()
+        close_driver(midi)
         time.sleep(0.35)
     return results
 
