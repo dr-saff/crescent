@@ -1288,7 +1288,10 @@ def build_scenarios(suite):
 
 # Engines whose normal musical waveform intentionally contains sharp pulses or rapid decay to silence
 _PERCUSSIVE_DECAY_SCENARIOS = {"osc_12_bass_drum", "osc_13_snare_drum", "osc_14_hi_hat"}
-_TRANSIENT_TIMBRE_SCENARIOS = {"osc_10_noise", "osc_15_speech", "osc_16_va_vcf", "osc_18_wave_terrain", "osc_20_chiptune"}
+_TRANSIENT_TIMBRE_SCENARIOS = {
+    "osc_04_wavtbl", "osc_06_swarm", "osc_10_noise", "osc_11_particle",
+    "osc_15_speech", "osc_16_va_vcf", "osc_18_wave_terrain", "osc_20_chiptune",
+}
 
 
 def wav_relevance_score(name, entry):
