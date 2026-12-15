@@ -307,8 +307,8 @@ static const uint8_t RT_ORDER[N_RT_TOPOLOGY] = {
 };
 static const char *const ARPDIR_NAMES[N_ARPDIR] = {"UP", "DOWN", "ASPLAYED", "RANDOM"};
 static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "1/8T"};
-static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTER'S THING"};
-static const uint8_t SEQ_ORDER[N_SEQMODE] = { SEQ_COSTER, SEQ_KEYS, SEQ_TAPE, SEQ_STEP };
+static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTERIA"};
+static const uint8_t SEQ_ORDER[N_SEQMODE] = { SEQ_COSTERIA, SEQ_KEYS, SEQ_TAPE, SEQ_STEP };
 static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
 #define N_LFO_MENU 5
@@ -681,7 +681,7 @@ typedef struct {
     uint8_t pattern;
     /* DRONE K3 BIAS (0..1, 0.5 = neutral; added after V4) */
     float dr_bias;
-    /* COSTER'S THING (added after V5) */
+    /* COSTERIA (added after V5) */
     uint8_t cs_dest_x, cs_dest_y, cs_pad[2];
     float cs_rate, cs_grow, cs_slew, cs_depth;
 } arp_saved_t;
@@ -690,7 +690,7 @@ typedef struct {
 #define ARP_SAVED_V3 ((int)__builtin_offsetof(arp_saved_t, mb_note_len)) /* a save from before MARBLY NOTE LEN */
 #define ARP_SAVED_V4 ((int)__builtin_offsetof(arp_saved_t, pattern)) /* a save from before ARP PATTERN */
 #define ARP_SAVED_V5 ((int)__builtin_offsetof(arp_saved_t, dr_bias)) /* a save from before DRONE BIAS */
-#define ARP_SAVED_V6 ((int)__builtin_offsetof(arp_saved_t, cs_dest_x)) /* a save from before COSTER */
+#define ARP_SAVED_V6 ((int)__builtin_offsetof(arp_saved_t, cs_dest_x)) /* a save from before COSTERIA */
 
 static void arp_pack(arp_saved_t *s)
 {
@@ -1179,8 +1179,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
 {
     float v01 = (float)val * (1.0f / 127.0f);
     int handled = 1;
-    if (seq.mode == SEQ_COSTER && cc >= 103u && cc <= 107u) {
-        int sel = seq_coster_selected_blob(&seq), slot = sel >= 0 ? sel : 0;
+    if (seq.mode == SEQ_COSTERIA && cc >= 103u && cc <= 107u) {
+        int sel = seq_costeria_selected_blob(&seq), slot = sel >= 0 ? sel : 0;
         if (cc == 105u || cc == 107u) {
             uint8_t nd = (uint8_t)clampi((int32_t)val, 0, N_LFODEST - 1);
             if (cc == 105u) { seq.cs_slot_dx[slot] = nd; if (sel >= 0) seq.cs.blobs[sel].dest_x = nd; }
@@ -1410,8 +1410,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 108: {
         uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_SEQMODE - 1);
         if (next != seq.mode) {
-            if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, &arp, voices);
-            else if (next == SEQ_COSTER) { seq_chord_release(&seq, &arp, voices, now_ms); arp_panic(&arp, voices); }
+            if (seq.mode == SEQ_COSTERIA) seq_costeria_release_all(&seq, &arp, voices);
+            else if (next == SEQ_COSTERIA) { seq_chord_release(&seq, &arp, voices, now_ms); arp_panic(&arp, voices); }
             seq_set_mode(&seq, next);
         }
         break;
@@ -1430,8 +1430,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 114: env_set_mode_raw((uint8_t)clampi((int32_t)val, 0, N_ENVMODE - 1)); break;
     case 115: patch.fx_route = (uint8_t)clampi((int32_t)val, 0, N_FXROUTE - 1); break;
     case 116:
-        if (seq.mode == SEQ_COSTER) {
-            int sel = seq_coster_selected_blob(&seq);
+        if (seq.mode == SEQ_COSTERIA) {
+            int sel = seq_costeria_selected_blob(&seq);
             if (sel >= 0) seq.cs.blobs[sel].slew = v01; else seq.cs_slew = v01;
         }
         else if (arp.mode == ARP_DRONE) arp.dr_bias = v01;
@@ -1567,8 +1567,8 @@ static APP_MINSIZE __attribute__((noinline)) int input_seq(uint32_t k, int32_t e
             uint32_t f = plat_lock();
             if (next != seq.mode) {
                 if (seq.running) seq_play(&seq, &arp, voices, 0);
-                if (seq.mode == SEQ_COSTER) seq_coster_release_all(&seq, &arp, voices);
-                else if (next == SEQ_COSTER) {
+                if (seq.mode == SEQ_COSTERIA) seq_costeria_release_all(&seq, &arp, voices);
+                else if (next == SEQ_COSTERIA) {
                     seq_chord_release(&seq, &arp, voices, plat_ms());
                     arp_panic(&arp, voices);
                 }
@@ -1577,8 +1577,8 @@ static APP_MINSIZE __attribute__((noinline)) int input_seq(uint32_t k, int32_t e
             plat_unlock(f);
             return 1;
         }
-    } else if (seq.mode == SEQ_COSTER) {
-        int sel = seq_coster_selected_blob(&seq);
+    } else if (seq.mode == SEQ_COSTERIA) {
+        int sel = seq_costeria_selected_blob(&seq);
         if (k == EN_SELECT || k == EN_ALGO) {
             int is_x = (k == EN_SELECT);
             int32_t d = list_step_delta(is_x ? "X TARGET" : "Y TARGET", is_x ? LIST_CSDESTX : LIST_CSDESTY, e);
@@ -1600,7 +1600,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_seq(uint32_t k, int32_t e
             int ki = (k == EN_K1) ? 0 : (k == EN_K2 ? 1 : (k == EN_K3 ? 2 : 3));
             uint32_t f = plat_lock();
             if (sel >= 0) {
-                coster_blob_t *b = &seq.cs.blobs[sel];
+                costeria_blob_t *b = &seq.cs.blobs[sel];
                 if (ki == 0) b->rate = step01(b->rate, e, 0.02f);
                 else if (ki == 1) b->grow = step01(b->grow, e, 0.02f);
                 else if (ki == 2) b->slew = step01(b->slew, e, 0.02f);
@@ -2488,7 +2488,7 @@ static uint32_t latched_keys(void)
 {
     uint32_t bits = 0;
     int i;
-    if (seq.mode == SEQ_COSTER) {
+    if (seq.mode == SEQ_COSTERIA) {
         if (seq.store_kind == 2u && seq.cs.init_done) {
             for (i = 0; i < POLY; i++) {
                 int8_t n = seq.cs.blobs[i].note;
@@ -2869,7 +2869,7 @@ static APP_MINSIZE void input(void)
         }
         int rec_active = ((seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) && seq.recording);
         int editing_other_step = (seq.mode == SEQ_STEP && seq.recording) && seq.running && seq.edit_pinned && (seq.edit_step != seq.playhead);
-        int hold_leds = (seq.mode == SEQ_STEP) || (seq.mode == SEQ_COSTER) || (seq.mode == SEQ_KEYS && seq.hold_mode != HOLD_OFF);
+        int hold_leds = (seq.mode == SEQ_STEP) || (seq.mode == SEQ_COSTERIA) || (seq.mode == SEQ_KEYS && seq.hold_mode != HOLD_OFF);
         uint32_t base_keys = hold_leds ? latched_keys() : (keys | latched_keys());
         uint32_t arp_keys = (editing_other_step || (seq.mode == SEQ_STEP && seq.recording && !seq.running)) ? 0u : arp_playing_keys();
         uint32_t arp_mid = 0u, arp_lit = 0u;
@@ -2895,8 +2895,8 @@ static APP_MINSIZE void input(void)
         }
         arp_led_prev = arp_keys;
         key_leds = (base_keys & ~arp_mid) | arp_lit;
-        if (screen == SCR_SEQ && seq.mode == SEQ_COSTER) {
-            int sel = seq_coster_selected_blob(&seq);
+        if (screen == SCR_SEQ && seq.mode == SEQ_COSTERIA) {
+            int sel = seq_costeria_selected_blob(&seq);
             if (sel >= 0) {
                 int32_t sk = (int32_t)seq.cs.blobs[sel].note - 53 - 12 * octave;
                 if (sk >= 0 && sk < NKEYS && ((now / 220u) & 1u))
@@ -3205,15 +3205,15 @@ static uint8_t fx_slot_cpu_cost(uint8_t algo, float mix)
     }
 }
 
-/* Collect and apply all living Coster's Thing blobs' independent X/Y modulation targets onto eff_patch.
+/* Collect and apply all living Costeria blobs' independent X/Y modulation targets onto eff_patch.
  * Supports up to 8 simultaneous targets (averaging any duplicates) with smooth continuous float resolution. */
-static APP_MINSIZE __attribute__((noinline)) void coster_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
+static APP_MINSIZE __attribute__((noinline)) void costeria_apply_mods(patch_t *ep, uint32_t *psig, uint8_t *vmask)
 {
     uint8_t md[CS_MOD_MAX], mc[CS_MOD_MAX];
     float mv[CS_MOD_MAX];
     int n = 0, i, ax, k;
     for (i = 0; i < POLY; i++) {
-        const coster_blob_t *b = &seq.cs.blobs[i];
+        const costeria_blob_t *b = &seq.cs.blobs[i];
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         for (ax = 0; ax < 2; ax++) {
             uint8_t d = ax == 0 ? b->dest_x : b->dest_y;
@@ -3252,14 +3252,14 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float dr_inc = 0.0f;
     lfo_eff_t lfo_eff;
     uint8_t lfo_dest, dr_dest, vmask = 0u;
-    int seq_active, arp_active, handed, plock_on, is_coster;
+    int seq_active, arp_active, handed, plock_on, is_costeria;
     uint32_t psig;
     const patch_t *ep;
     if (n > FX_BLOCK_MAX) n = FX_BLOCK_MAX; /* (the half buffer is 256) */
     midi_in(now_ms);
     lfo_check_trigger();
-    is_coster = (seq.mode == SEQ_COSTER);
-    if (!is_coster) { cs_mod_n = 0u; voice_sync_micro(0, 0, 0, 0); }
+    is_costeria = (seq.mode == SEQ_COSTERIA);
+    if (!is_costeria) { cs_mod_n = 0u; voice_sync_micro(0, 0, 0, 0); }
     if (seq.mode == SEQ_TAPE && seq.running)
         tape_tick_block(&seq, &arp, voices, &patch, now_ms, n);
     seq_active = (seq.mode == SEQ_STEP && seq.running);
@@ -3291,10 +3291,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         voice_set_fx_poly_cap(voices, fx_cap);
     }
-    if (is_coster) {
-        seq_coster_tick(&seq, &arp, voices, ep, now_ms, &mod_last, n);
+    if (is_costeria) {
+        seq_costeria_tick(&seq, &arp, voices, ep, now_ms, &mod_last, n);
         lfo_check_trigger();
-        coster_apply_mods(&eff_patch, &psig, &vmask);
+        costeria_apply_mods(&eff_patch, &psig, &vmask);
     }
     lfo_dest = ep->lfo_dest;
     dr_dest = (arp.mode == ARP_DRONE && arp.held_n > 0) ? arp.dr_dest : LFODEST_NONE;
@@ -3311,7 +3311,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     arp_active = (arp.mode != ARP_DISABLED);
     fx_dr_dest[fx_cur] = dr_dest;
 
-    /* Single unified 256-sample dual-core path: STEP/PARCH/COSTER and ARP/TURING/MARBLY/RAINTREE/DRONE
+    /* Single unified 256-sample dual-core path: STEP/PARCH/COSTERIA and ARP/TURING/MARBLY/RAINTREE/DRONE
      * all tick cleanly at block start (sample-accurate accumulators, 0.0 ms long-term drift) so Core 2
      * voice offload stays active on 100% of blocks — never spiking Core 1 on step or gate-off edges. */
     {
@@ -3585,7 +3585,7 @@ static __attribute__((noinline)) void mod_dot_at(int32_t cx, int32_t cy, int32_t
             if (dx * dx + dy * dy <= 5) cv_pset(x + dx, y + dy, CR_GREEN);
 }
 static __attribute__((noinline)) void mod_dot(int32_t col, float value01) { mod_dot_at(knob_col_cx(col), KNOB_CY, KNOB_R, value01); }
-/* the LFO / DRONE / COSTER adds its modulation to the knob in that slot; 1: modulated now */
+/* the LFO / DRONE / COSTERIA adds its modulation to the knob in that slot; 1: modulated now */
 static __attribute__((noinline)) int lfo_mods(uint8_t dest)
 {
     int i, cn = (int)cs_mod_n;
@@ -4297,8 +4297,8 @@ static APP_MINSIZE void draw_hot_list(void)
     case LIST_LFODEST: draw_lfodest_list(patch.lfo_dest); break;
     case LIST_DRDEST: draw_lfodest_list(arp.dr_dest); break;
     case LIST_SEQDEST: draw_lfodest_list_ex(seq.lock_dest, &seq.steps[seq_target_step(&seq)]); break;
-    case LIST_CSDESTX: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_x : seq.cs_slot_dx[0]); break; }
-    case LIST_CSDESTY: { int sel = seq_coster_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_y : seq.cs_slot_dy[0]); break; }
+    case LIST_CSDESTX: { int sel = seq_costeria_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_x : seq.cs_slot_dx[0]); break; }
+    case LIST_CSDESTY: { int sel = seq_costeria_selected_blob(&seq); draw_lfodest_list(sel >= 0 ? seq.cs.blobs[sel].dest_y : seq.cs_slot_dy[0]); break; }
     default: break;
     }
 }
@@ -4429,7 +4429,7 @@ static const uint16_t CS_PAL[4][4] = {
     { RGB(205, 240,  72), RGB(142, 170,  44), RGB( 78,  96,  22), RGB(40, 50, 12) }, /* 2: Chartreuse Lime */
     { CR_WHITE,           RGB(162, 154, 136), RGB( 90,  84,  72), RGB(48, 44, 38) }  /* 3: Warm Ivory */
 };
-static APP_MINSIZE __attribute__((noinline)) void draw_coster(void);
+static APP_MINSIZE __attribute__((noinline)) void draw_costeria(void);
 
 static APP_MINSIZE void draw_seq_screen(void)
 {
@@ -4446,10 +4446,10 @@ static APP_MINSIZE void draw_seq_screen(void)
         knob(3, "HOLD", hf, hn);
         return;
     }
-    if (seq.mode == SEQ_COSTER) {
+    if (seq.mode == SEQ_COSTERIA) {
         static const char *const ZN[4] = {"SHRINK", "STAY", "ROAM", "GROW"};
         static const float ZT[3] = {0.30f, 0.45f, 0.65f};
-        int sel = seq_coster_selected_blob(&seq);
+        int sel = seq_costeria_selected_blob(&seq);
         uint8_t raw_dx = (sel >= 0) ? seq.cs.blobs[sel].dest_x : seq.cs_slot_dx[0];
         uint8_t raw_dy = (sel >= 0) ? seq.cs.blobs[sel].dest_y : seq.cs_slot_dy[0];
         uint8_t dx = raw_dx < N_LFODEST ? raw_dx : LFODEST_NONE;
@@ -4461,14 +4461,14 @@ static APP_MINSIZE void draw_seq_screen(void)
         float vd = (sel >= 0) ? seq.cs.blobs[sel].depth : seq.cs_depth;
         char rt[12], st[12], dt[12];
         float hz = 0.30f * fm_exp2f(fm_clampf(vr, 0.0f, 1.0f) * 5.2f);
-        int z = seq_coster_zone(vg), zi;
+        int z = seq_costeria_zone(vg), zi;
         select_knob("X TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dx) / (float)(N_LFODEST - 1), LFODEST_NAMES[dx]);
         algo_knob("Y TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dy) / (float)(N_LFODEST - 1), yn);
         if (!lui_cap && !ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
             char hdr[36];
             const felucca_font_t *hf;
             int32_t tx = sel >= 0 ? 16 : 8;
-            int32_t avail = 232 - text_w(&FONT_B, SEQMODE_NAMES[SEQ_COSTER]) - tx - 6;
+            int32_t avail = 232 - text_w(&FONT_B, SEQMODE_NAMES[SEQ_COSTERIA]) - tx - 6;
             uint16_t hc = sel >= 0 ? CS_PAL[sel][0] : ((dx != LFODEST_NONE || dy == LFODEST_NONE) ? CR_GREEN : C_DIM);
             str_set(hdr, "Y:"); str_append(hdr, yn);
             str_append(hdr, " X:"); str_append(hdr, LFODEST_NAMES[dx]);
@@ -4476,7 +4476,7 @@ static APP_MINSIZE void draw_seq_screen(void)
             if (sel >= 0) cv_rect(8, 10, 5, 5, hc);
             cv_text(tx, hf == &FONT_T ? 10 : 8, hf, hdr, hc);
         }
-        if (!lui_cap) draw_coster();
+        if (!lui_cap) draw_costeria();
         if (hz < 9.95f) {
             int32_t d = (int32_t)(hz * 10.0f + 0.5f);
             char f[4];
@@ -5684,7 +5684,7 @@ static void draw_drone(void)
     if (n) cv_text(120 - text_w(&FONT_B, txt) / 2, y0 + 2, &FONT_B, txt, CR_WHITE);
 }
 
-/* COSTER'S THING: Sketch 3 (Dendritic Bacillus Coral) pure-black wireframe Petri dish renderer.
+/* COSTERIA: Sketch 3 (Dendritic Bacillus Coral) pure-black wireframe Petri dish renderer.
  * Precomputes grid->pixel LUTs once per frame (0 integer divides in inner loops) and scans only
  * the union bounding box of living colonies. */
 static inline void cs_jitter_px(int x, int y, const int16_t *gx, const int16_t *gy, int32_t *ox, int32_t *oy)
@@ -5698,7 +5698,7 @@ static inline void cs_jitter_px(int x, int y, const int16_t *gx, const int16_t *
     *oy = (int32_t)gy[y] + jy;
 }
 
-static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_costeria(void)
 {
     static const int8_t DX[8] = {-1,  1,  0,  0, -1,  1, -1,  1};
     static const int8_t DY[8] = { 0,  0, -1,  1, -1, -1,  1,  1};
@@ -5709,8 +5709,8 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
         {3,0xFF},    {2,0xFF},  {1,14},    {1,0xFF},
         {13,0xFF},   {9,0xFF},  {14,0xFF}, {0xFF,0xFF}
     };
-    const coster_work_t *cs = &seq.cs;
-    int sel = seq_coster_selected_blob(&seq);
+    const costeria_work_t *cs = &seq.cs;
+    int sel = seq_costeria_selected_blob(&seq);
     int16_t gx[CS_W + 2], gy[CS_H + 2]; /* index k+1 stores coord for cell k (-1..CS_W) */
     int ux0 = CS_W, ux1 = -1, uy0 = CS_H, uy1 = -1;
     int x, y, i, any = 0;
@@ -5719,7 +5719,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
     seq.cs.vis_dirty = 0u;
 
     for (i = 0; i < POLY; i++) {
-        const coster_blob_t *b = &cs->blobs[i];
+        const costeria_blob_t *b = &cs->blobs[i];
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
         any = 1;
         if ((int)b->min_x < ux0) ux0 = (int)b->min_x;
@@ -5811,7 +5811,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_coster(void)
 
     /* Pass 3: per-blob colored sampled target reticles (borderless). */
     for (i = 0; i < POLY; i++) {
-        const coster_blob_t *b = &cs->blobs[i];
+        const costeria_blob_t *b = &cs->blobs[i];
         int32_t mx, my;
         uint16_t rc;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
@@ -10637,7 +10637,7 @@ APP_MINSIZE void app_frame(void)
                 } else if (seq.mode == SEQ_TAPE &&
                            (seq.running || seq.tape.erase_n_on || seq.tape.erase_p_on)) {
                     tape_anim = 1;
-                } else if (seq.mode == SEQ_COSTER) {
+                } else if (seq.mode == SEQ_COSTERIA) {
                     if (seq.store_kind == 2u && seq.cs.vis_dirty) tape_anim = 1;
                 } else if (seq.mode == SEQ_KEYS) {
                     int8_t sn = arp.gate_open ? arp.sounding_note : NOTE_NONE;
@@ -10704,8 +10704,8 @@ APP_MINSIZE void app_frame(void)
     {
         static uint32_t last_anim_ms;
         int immediate = ui_redraw || (msg_until && now >= msg_until) || param_popup_expired || splash_done;
-        int is_coster_scr = (screen == SCR_SEQ && seq.mode == SEQ_COSTER);
-        uint32_t anim_iv = is_coster_scr
+        int is_costeria_scr = (screen == SCR_SEQ && seq.mode == SEQ_COSTERIA);
+        uint32_t anim_iv = is_costeria_scr
             ? ((cpu_now >= 65u) ? 100u : 66u)
             : ((cpu_now >= 75u) ? 75u : (cpu_now >= 55u ? 50u : 33u));
         int anim_due = screen_animating && (now - last_anim_ms >= anim_iv);
@@ -11057,24 +11057,24 @@ int app_expect(const char *what, int *got)
         if (arp.mode == ARP_RAINTREE)
             for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
     }
-    else if (!strcmp(what, "coster_blobs")) *got = seq_coster_active_blobs(&seq);
-    else if (!strcmp(what, "coster_sel")) *got = seq_coster_selected_blob(&seq);
-    else if (!strcmp(what, "coster_mod_n")) *got = (int)cs_mod_n;
-    else if (!strcmp(what, "coster_dest_x")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_x : seq.cs_slot_dx[0]); }
-    else if (!strcmp(what, "coster_dest_y")) { int s = seq_coster_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_y : seq.cs_slot_dy[0]); }
-    else if (!strcmp(what, "coster_b0_dest_x")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)seq.cs.blobs[0].dest_x : -1;
-    else if (!strcmp(what, "coster_b1_dest_x")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)seq.cs.blobs[1].dest_x : -1;
-    else if (!strcmp(what, "coster_b0_note")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u) ? (int)seq.cs.blobs[0].note : -1;
-    else if (!strcmp(what, "coster_cells")) *got = seq_coster_total_cells(&seq);
-    else if (!strcmp(what, "coster_zone")) { int s = seq_coster_selected_blob(&seq); *got = seq_coster_zone(s >= 0 ? seq.cs.blobs[s].grow : seq.cs_grow); }
-    else if (!strcmp(what, "coster_b0_zone")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? seq_coster_zone(seq.cs.blobs[0].grow) : -1;
-    else if (!strcmp(what, "coster_b1_zone")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? seq_coster_zone(seq.cs.blobs[1].grow) : -1;
-    else if (!strcmp(what, "coster_b0_rate_pct")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)(seq.cs.blobs[0].rate * 100.0f + 0.5f) : -1;
-    else if (!strcmp(what, "coster_b1_rate_pct")) *got = (seq.mode == SEQ_COSTER && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)(seq.cs.blobs[1].rate * 100.0f + 0.5f) : -1;
-    else if (!strcmp(what, "coster_mixed")) {
+    else if (!strcmp(what, "costeria_blobs")) *got = seq_costeria_active_blobs(&seq);
+    else if (!strcmp(what, "costeria_sel")) *got = seq_costeria_selected_blob(&seq);
+    else if (!strcmp(what, "costeria_mod_n")) *got = (int)cs_mod_n;
+    else if (!strcmp(what, "costeria_dest_x")) { int s = seq_costeria_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_x : seq.cs_slot_dx[0]); }
+    else if (!strcmp(what, "costeria_dest_y")) { int s = seq_costeria_selected_blob(&seq); *got = (int)(s >= 0 ? seq.cs.blobs[s].dest_y : seq.cs_slot_dy[0]); }
+    else if (!strcmp(what, "costeria_b0_dest_x")) *got = (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)seq.cs.blobs[0].dest_x : -1;
+    else if (!strcmp(what, "costeria_b1_dest_x")) *got = (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)seq.cs.blobs[1].dest_x : -1;
+    else if (!strcmp(what, "costeria_b0_note")) *got = (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u) ? (int)seq.cs.blobs[0].note : -1;
+    else if (!strcmp(what, "costeria_cells")) *got = seq_costeria_total_cells(&seq);
+    else if (!strcmp(what, "costeria_zone")) { int s = seq_costeria_selected_blob(&seq); *got = seq_costeria_zone(s >= 0 ? seq.cs.blobs[s].grow : seq.cs_grow); }
+    else if (!strcmp(what, "costeria_b0_zone")) *got = (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? seq_costeria_zone(seq.cs.blobs[0].grow) : -1;
+    else if (!strcmp(what, "costeria_b1_zone")) *got = (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? seq_costeria_zone(seq.cs.blobs[1].grow) : -1;
+    else if (!strcmp(what, "costeria_b0_rate_pct")) *got = (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u && seq.cs.blobs[0].note != NOTE_NONE) ? (int)(seq.cs.blobs[0].rate * 100.0f + 0.5f) : -1;
+    else if (!strcmp(what, "costeria_b1_rate_pct")) *got = (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u && seq.cs.blobs[1].note != NOTE_NONE) ? (int)(seq.cs.blobs[1].rate * 100.0f + 0.5f) : -1;
+    else if (!strcmp(what, "costeria_mixed")) {
         /* 0 iff zero 8-connected pairs of cells belong to two different colonies (non-mixing invariant). */
         int x, y, dx, dy, mix = 0;
-        if (seq.mode == SEQ_COSTER && seq.store_kind == 2u) {
+        if (seq.mode == SEQ_COSTERIA && seq.store_kind == 2u) {
             for (y = 0; y < CS_H && !mix; y++) {
                 for (x = 0; x < CS_W && !mix; x++) {
                     uint8_t o = (uint8_t)(seq.cs.grid[y * CS_W + x] & 7u);
@@ -11092,12 +11092,12 @@ int app_expect(const char *what, int *got)
         }
         *got = mix;
     }
-    else if (!strcmp(what, "coster_v0_cents")) {
+    else if (!strcmp(what, "costeria_v0_cents")) {
         float diff = (voices[0].note != NOTE_NONE && voices[0].pitch_cur >= 0.0f)
                      ? (voices[0].pitch_cur - (float)voices[0].note) * 100.0f : 0.0f;
         *got = (int)(diff >= 0.0f ? diff + 0.5f : diff - 0.5f);
     }
-    else if (!strcmp(what, "coster_any_bend_cents")) {
+    else if (!strcmp(what, "costeria_any_bend_cents")) {
         int vi, best = 0;
         for (vi = 0; vi < POLY; vi++) {
             if (voices[vi].note != NOTE_NONE && voices[vi].pitch_cur >= 0.0f) {

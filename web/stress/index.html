@@ -999,7 +999,7 @@ function buildScenarios(suite) {
       for (const n of chord4) d.noteOff(n);
       await sleep(200);
     };
-    const holdCoster = async (d) => {
+    const holdCosteria = async (d) => {
       for (const n of chord4) { d.noteOn(n, 105); await sleep(120); if (d.aborted) break; }
       for (let t = 0; t < 30 && !d.aborted; t++) await sleep(100);
       for (const n of chord4) d.noteOff(n);
@@ -1149,34 +1149,34 @@ function buildScenarios(suite) {
         }, play: (d) => d.playChordSweep(chord4Low, 2.8, [CC.OSC_K1, CC.FLT_CUTOFF, CC.FX_K1]),
       },
       {
-        name: "heavy_16_coster_4poly_sixop1_spectral_rev", screen: "SEQ",
+        name: "heavy_16_costeria_4poly_sixop1_spectral_rev", screen: "SEQ",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(21); await sleep(80);
           d.cc(CC.SEQ_MODE, 3); d.cc(CC.ARP_K1, 118); d.cc(CC.ARP_K2, 118);
           d.cc(CC.ARP_K3, DEST.OSCK1); d.cc(CC.ARP_SEL, DEST.CUTOFF); d.cc(CC.ARP_K4, 100); d.cc(CC.DRONE_BIAS, 24);
           setLfo(d, 0, DEST.OSCK2, 90, 0, 64, 80);
           setFx1(d, 4, 95, [64, 80, 96, 80], 76); setFx2(d, 7, 88, [100, 52, 60, 110]); await sleep(60);
-        }, play: holdCoster,
+        }, play: holdCosteria,
       },
       {
-        name: "heavy_17_coster_4poly_tryads_sap_burl_rev", screen: "SEQ",
+        name: "heavy_17_costeria_4poly_tryads_sap_burl_rev", screen: "SEQ",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(30); await sleep(80);
           d.cc(CC.OSC_K1, 90); d.cc(CC.OSC_K2, 95);
           d.cc(CC.SEQ_MODE, 3); d.cc(CC.ARP_K1, 116); d.cc(CC.ARP_K2, 115);
           d.cc(CC.ARP_K3, DEST.OSCK1); d.cc(CC.ARP_SEL, DEST.OSCK2); d.cc(CC.ARP_K4, 95); d.cc(CC.DRONE_BIAS, 20);
           setFx1(d, 14, 92, [86, 94, 86, 78], 4); setFx2(d, 7, 88, [98, 52, 60, 108]); await sleep(60);
-        }, play: holdCoster,
+        }, play: holdCosteria,
       },
       {
-        name: "heavy_18_coster_4poly_rains_ringy_sympath_rev", screen: "SEQ",
+        name: "heavy_18_costeria_4poly_rains_ringy_sympath_rev", screen: "SEQ",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(27); await sleep(80);
           d.cc(CC.OSC_K1, 82); d.cc(CC.OSC_K2, 78); d.cc(CC.OSC_K3, 85); d.cc(CC.OSC_K4, 120);
           d.cc(CC.SEQ_MODE, 3); d.cc(CC.ARP_K1, 114); d.cc(CC.ARP_K2, 116);
           d.cc(CC.ARP_K3, DEST.OSCK1); d.cc(CC.ARP_SEL, DEST.FXK1); d.cc(CC.ARP_K4, 96);
           setFx1(d, 11, 92, [76, 82, 88, 72], 1); setFx2(d, 7, 88, [98, 52, 60, 108]); await sleep(60);
-        }, play: holdCoster,
+        }, play: holdCosteria,
       },
       {
         name: "heavy_19_marbly64_lfo_swarm_spectral_rev", screen: "ARP",

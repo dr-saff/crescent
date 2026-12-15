@@ -9,7 +9,7 @@ turn PRESET -4
 wait 30
 expect arp_mode 0
 
-# Select SEQ -> PARCH (SEQ_ORDER: COSTER=0, KEYS=1, PARCH=2, STEP=3; +1 click opens list, +1 -> PARCH)
+# Select SEQ -> PARCH (SEQ_ORDER: COSTERIA=0, KEYS=1, PARCH=2, STEP=3; +1 click opens list, +1 -> PARCH)
 tap SEQ
 turn PRESET 2
 wait 1100

@@ -143,7 +143,7 @@ enum {
     PTAG_ARP_TM_REG64   = 0xC1, /* 8 bytes LE uint64_t */
     PTAG_SEQ_STEPS      = 0xC2, /* sparse packed STEP notes + P-Locks + probs (repeatable chunk) */
     PTAG_TAPE_EV        = 0xC3, /* packed TAPE events: 5 B/ev [pos_lo, pos_hi, type, a, b] (repeatable chunk) */
-    PTAG_CS_DESTS       = 0xC4, /* 8 bytes: 4 Coster blob slots x [dest_x, dest_y] (no other blob state) */
+    PTAG_CS_DESTS       = 0xC4, /* 8 bytes: 4 Costeria blob slots x [dest_x, dest_y] (no other blob state) */
     PTAG_ACTIVE_NAME    = 0xF8  /* up to 15 bytes ASCII (global, save_log only) */
 };
 
@@ -504,7 +504,7 @@ static APP_MINSIZE __attribute__((noinline)) uint32_t preset_tlv_pack(uint8_t *o
         for (i = 0; i < 8u; i++) { out[pos++] = (uint8_t)(r & 0xFFu); r >>= 8; }
     }
 
-    /* Sequencer mode/length/rate + sparse active steps OR TAPE loop events + Coster per-slot mod dests. */
+    /* Sequencer mode/length/rate + sparse active steps OR TAPE loop events + Costeria per-slot mod dests. */
     {
         const seq_t *sq = preset_global_seq();
         if ((!delta_only || sq->mode != SEQ_KEYS) && pos + 2u <= cap) {
@@ -641,7 +641,7 @@ static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack(const uint8_
     if (sq) {
         seq_clear_pattern(sq);
         sq->mode = SEQ_KEYS;
-        seq_coster_reset_defaults(sq);
+        seq_costeria_reset_defaults(sq);
     }
     if (act_slot_out) *act_slot_out = 0u;
     if (act_name_out) act_name_out[0] = 0;
@@ -1132,7 +1132,7 @@ static APP_MINSIZE __attribute__((noinline)) void preset_apply_tlv(const uint8_t
         preset_copy_globals(&np, &patch);
         seq_clear_pattern(sq);
         sq->mode = SEQ_KEYS;
-        seq_coster_reset_defaults(sq);
+        seq_costeria_reset_defaults(sq);
     }
     patch = np;
     patch_apply_loaded((int)sizeof patch);

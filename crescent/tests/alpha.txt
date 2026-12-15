@@ -938,7 +938,7 @@ turn PRESET -4
 wait 30
 expect arp_mode 0
 
-# SEQ: PRESET picks COSTER/KEYS/PARCH/STEP; STEP: SELECT sets LENGTH, K1 moves STEP cursor, K2 sets RATE.
+# SEQ: PRESET picks COSTERIA/KEYS/PARCH/STEP; STEP: SELECT sets LENGTH, K1 moves STEP cursor, K2 sets RATE.
 tap SEQ
 wait 30
 turn PRESET 3

@@ -98,7 +98,7 @@ Implemented on `dev` (`FX_SAP = 14`, available in both FX1 and FX2, `+0 B` extra
 - `2 CONE`: Kleimola 12-stage quadrature audio-rate all-pass FM (`FREQ`, `INDEX`, `BIAS`, `WAVE` `SIN +FB`/`S&H -FB`).
 - `3 SLICE`: Starved-BBD 4-tap chaos swarm driven by a live Core-2 3D Lorenz attractor (`CHAOS`, `DRIFT`, `STARVE`, `SPUTTR`).
 - `4 BURL`: Whirlpool Feber mashup — envelope-whipped counter-rotating 16th-order Hilbert SSB shifter + wavefold ↔ L×R cross-ring feedback (`SPIN`, `VORTEX`, `MORPH`, `WHIP`).
-- **Held back from `v2.0` (`dev`-only):** Not ready for `main` — keep `FX_SAP` on `dev` and exclude it when graduating `v2.0` features (`RIFTIA`, `RAINS`, `DRYADS`/`TRYADS`, `PARCH`, `COSTER'S THING`, `STEP` P-Locks, `GLO → LARGE UI`, performance optimizations) to `main`. (Bonus: omitting `FX_SAP` + `sap_viz.h` also frees ~12+ KiB Flash headroom on `main`.)
+- **Held back from `v2.0` (`dev`-only):** Not ready for `main` — keep `FX_SAP` on `dev` and exclude it when graduating `v2.0` features (`RIFTIA`, `RAINS`, `DRYADS`/`TRYADS`, `PARCH`, `COSTERIA`, `STEP` P-Locks, `GLO → LARGE UI`, performance optimizations) to `main`. (Bonus: omitting `FX_SAP` + `sap_viz.h` also frees ~12+ KiB Flash headroom on `main`.)
 
 ### [NEEDS INPUT] 3. Unquantized Tape Sequencer (`SEQ`)
 Free-running real-time note/chord loop recorder (unquantized timing like an OP-1 / magnetic tape loop, with overdub and loop-length/varispeed potential).
@@ -129,7 +129,7 @@ Longer-horizon ideas to research and evaluate after `v1.0`. Ideas here may turn 
 
 ### Upcoming `dev` Features — One-Line Pitches
 - **Dryads and Tryads:** Overdrive two and three resonators with feedback. Wild and hard to tame, embrace their energy.
-- **Coster's Thing:** Sequence via the growth and evolution of bacterial colonies. Life finds a way.
+- **Costeria:** Sequence via the growth and evolution of bacterial colonies. Life finds a way.
 - **Rains:** Shower drops on various materials. From cool drizzle to warm monsoon.
 - **Riftia:** Explore additive madness and exotic tuning systems. From the abyss to outer space.
 - **Parch:** Record notes and automation with a classic tape workflow. The simplest stories are the best.
@@ -141,7 +141,7 @@ A new top-level instrument category on `SEL` (alongside `PLAITY`, `RINGY`, and `
   - Hybrid swarm, noise, and lightweight harmonic/resonant physical model of many small voices: morphs from an atonal cascading rainstick (noisy micro-clicks tumbling down a tube) to jingle bells / bell-tree / large shaken frames of tiny bells & micro-cymbals as drop tonality and release increase.
   - **Proposed Controls (All 6 Knobs — `K1`–`K4` + `SELECT` + free `ALGORITHM`):** Tonality (`K1`), Release (`K2`), Spread (`K3` — simultaneous tonal bells + dry clicks), Density/Flow (`K4`), Stereo Width/Pitch (`SELECT`), plus the free **`ALGORITHM` (`KA`)** knob (e.g. decoupling `PHYSICS/MODE` — `DRIZZLE`/`RAINSTICK`/`SHAKER`/`GUSTS` — from density, or choosing `MATERIAL/SCALE` body).
   - **Dual Voice + FX Potential:** Like `RINGY` (`OSC_RINGS` + `FX_RINGS`), `RAINS` could also live as a stereo FX (`FX_RAINS`) — especially notable because Crescent's voice bus is currently mono while Core 2's FX slots are natively stereo (0 B extra static SRAM via `plaits_storage` / `fx_slot_t.mem.grain_buf`). Visual sketches explored: Tilted Rainstick Tube, Shaken Bell Frame, Dark Pond Ripples, and Cymbal Canopy. See **[`docs/SAFFISMS.md`](SAFFISMS.md)**.
-- **Idea #2 — `COSTER'S THING` (Vegetal Growth / Cellular Automata Sequencer-Arp):**
+- **Idea #2 — `COSTERIA` (Vegetal Growth / Cellular Automata Sequencer-Arp):**
   - Organic sequencer/arp driven by continuously growing/mutating vegetal bodies (mycelium, lichen, vines, excitable cellular automata) — **dissonant and wild by nature** (clashing microtonal clusters via `voice_note_on_bend()`, blooms, crowding, and die-back), likely living on the `ARP` screen.
   - Very light on SRAM (`~256–768 B`, or `0 B` if unioned with `rt_branches`) and CPU; see **[`docs/SAFFISMS.md`](SAFFISMS.md)** for preliminary notes and open questions.
 - **Idea #3 — `RIFTIA` (Dissonant / Non-Western Additive Oscillator — 4ms Ensemble Oscillator–Inspired):**

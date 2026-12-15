@@ -1116,9 +1116,9 @@ static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int pla
     }
 }
 
-/* Update Coster's active microtonal pitch table and continuously track all gated voices (direct Coster drones
+/* Update Costeria's active microtonal pitch table and continuously track all gated voices (direct Costeria drones
  * AND ARP/Marbly/Turing/Drone/Raintree notes, including octave-transposed pitch classes). Preserves Raintree
- * base_bend_c, portamento, and UNI2/UNI3 detune. Pass v=0, n=0 outside SEQ_COSTER to clear the table. */
+ * base_bend_c, portamento, and UNI2/UNI3 detune. Pass v=0, n=0 outside SEQ_COSTERIA to clear the table. */
 V_MINSIZE void voice_sync_micro(voice_t v[POLY], const int8_t *notes, const float *offsets_st, int n)
 {
     static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-0.07f, 0.07f, 0.0f}, {-0.11f, 0.0f, 0.11f}};

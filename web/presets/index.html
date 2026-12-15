@@ -935,7 +935,7 @@ const FX_NAMES = [
   "BEADY","PINGPONG","CLOUDY REVERB","OFF","TAPE DELAY","RING MOD","RINGY",
   "DRYADS","TRYADS","SAP"
 ];
-const SEQ_MODES = ["KEYS","STEP","PARCH","COSTER'S THING"];
+const SEQ_MODES = ["KEYS","STEP","PARCH","COSTERIA"];
 const HOLD_MODES = ["OFF","NOTE","CHORD"];
 const DIST_NAMES = ["S-CURVE","HARD","FOLD","TRI","SHRED","CRUSH"];
 const TAPE_MODES = ["FREE","SYNC"];
@@ -3129,7 +3129,7 @@ async function runLiveDiagnostic() {
     const info = await midi.getInfo();
     const before = await midi.capStop();
 
-    // 2. Full live working patch + globals (0xFD) + live sequencer / Coster state
+    // 2. Full live working patch + globals (0xFD) + live sequencer / Costeria state
     $("diagModalSub").textContent = "Step 2/4: Reading live patch, globals & sequencer state...";
     const full = await midi.getSlot(0xFD);
     const seqSteps = await midi.capGetSeq();

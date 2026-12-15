@@ -23,7 +23,7 @@
 /* ------------------------------------------------------------------- screens --- */
 enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, SCR_GLO, SCR_PRESET, N_SCREEN };
 
-enum { SEQ_KEYS, SEQ_STEP, SEQ_TAPE, SEQ_COSTER, N_SEQMODE };
+enum { SEQ_KEYS, SEQ_STEP, SEQ_TAPE, SEQ_COSTERIA, N_SEQMODE };
 enum { HOLD_OFF, HOLD_NOTE, HOLD_CHORD, N_HOLDMODE };
 enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, N_ARPMODE };
 /* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
@@ -113,7 +113,7 @@ enum { FXROUTE_SERIES, FXROUTE_PARALLEL, FXROUTE_FX2_WET, N_FXROUTE };
 typedef struct {
     int8_t note;              /* NOTE_NONE if free */
     uint8_t gate_on;           /* held (osc/filter run; envelope may still be releasing after this clears) */
-    int16_t base_bend_c;       /* non-Coster note-on bend in cents (e.g. Raintree branch bend; fits alignment pad) */
+    int16_t base_bend_c;       /* non-Costeria note-on bend in cents (e.g. Raintree branch bend; fits alignment pad) */
     uint32_t age;              /* plat_ms() at note-on, for oldest-steal */
     float vel;                 /* 0..1: scales the voice's output (TURING's ACCENT, RAINTREE's branch thickness) */
     float accent;              /* 0..1: TURING's accent on this note: opens the filter and drives it (voice.c) */
@@ -199,7 +199,7 @@ typedef struct {
 } tape_state_t;
 typedef char tape_fits_steps_union_[(sizeof(tape_state_t) <= sizeof(step_t) * NSTEPS) ? 1 : -1];
 
-/* COSTER'S THING: 2D bacterial-colony cellular automaton sequencer (Eden dendritic growth + perimeter lysis +
+/* COSTERIA: 2D bacterial-colony cellular automaton sequencer (Eden dendritic growth + perimeter lysis +
  * Brownian chemotaxis) sharing seq_t's 1.6 KiB step buffer via union -> 0 B extra global SRAM.
  * Cell byte layout: bits 0..2 = owner (0=empty, 1..4=blob_id+1),
  * bits 3..5 = parent_dir (0..7 neighbor offset pointing child -> parent for branching veins),
@@ -229,23 +229,23 @@ typedef struct {
     /* Per-blob organic Cox/Poisson run-and-tumble timing */
     float sample_wait_s;       /* seconds left until this blob's next spatial sample */
     float metab;               /* slow metabolic breathing multiplier (0.45..1.75) */
-} coster_blob_t;
+} costeria_blob_t;
 
 typedef struct {
     uint8_t grid[CS_CELLS];    /* 1,232 B: 44x28 2D Petri dish */
-    coster_blob_t blobs[POLY]; /* up to POLY independent non-mixing colonies */
+    costeria_blob_t blobs[POLY]; /* up to POLY independent non-mixing colonies */
     uint32_t rng;
     int8_t sel_slot;           /* currently selected living blob slot (0..POLY-1), or -1 if none */
     uint8_t init_done;
     uint8_t last_vmode;
     uint8_t tick_rr;           /* round-robin blob cursor for bounded per-block CA mutation budget */
     uint8_t vis_dirty;         /* 1 when cells or reticle moved; avoids idle LCD redraws */
-} coster_work_t;
-typedef char coster_fits_steps_union_[(sizeof(coster_work_t) <= sizeof(step_t) * NSTEPS) ? 1 : -1];
+} costeria_work_t;
+typedef char costeria_fits_steps_union_[(sizeof(costeria_work_t) <= sizeof(step_t) * NSTEPS) ? 1 : -1];
 
 typedef struct {
     uint8_t mode;                      /* SEQ_* (default SEQ_KEYS) */
-    uint8_t store_kind;                /* 0 = steps[] valid, 1 = tape valid, 2 = coster valid */
+    uint8_t store_kind;                /* 0 = steps[] valid, 1 = tape valid, 2 = costeria valid */
     uint8_t hold_mode;                 /* KEYS: HOLD_OFF / HOLD_NOTE / HOLD_CHORD (default HOLD_NOTE) */
     uint32_t held_keys_phys;           /* physical keys currently down (plat_keys bitmask) */
     int8_t phys_notes[ARP_MAX_HELD];   /* physically down panel + MIDI notes (NOTE_NONE: unused) */
@@ -268,7 +268,7 @@ typedef struct {
     plock_t active_locks[PLOCK_PER_STEP]; /* STEP: currently active latched absolute P-Locks */
     float clock_phase;         /* 0..1 of one step (STEP) or full loop (TAPE), sample-accurate */
 
-    /* COSTER'S THING settings (per-slot mod destinations saved with patch; K1-K4 defaults are session-only) */
+    /* COSTERIA settings (per-slot mod destinations saved with patch; K1-K4 defaults are session-only) */
     uint8_t cs_slot_dx[POLY];  /* SELECT: per-slot X-axis LFODEST_* (default LFODEST_OSCK1; saved with patch) */
     uint8_t cs_slot_dy[POLY];  /* ALGORITHM: per-slot Y-axis target (LFODEST_NONE = PITCH; saved with patch) */
     float cs_rate;             /* K1 RATE: 0..1 biological tick & sample speed */
@@ -279,7 +279,7 @@ typedef struct {
     union {
         step_t steps[NSTEPS];
         tape_state_t tape;
-        coster_work_t cs;
+        costeria_work_t cs;
     };
 } seq_t;
 
@@ -357,7 +357,7 @@ typedef struct {
     float dr_depth;            /* K4 SPREAD (matches LFO WARBLY) */
 } arp_t;
 
-/* Central modulation bus: all modulators (LFO, DRONE / COSTER X, COSTER Y) target the single
+/* Central modulation bus: all modulators (LFO, DRONE / COSTERIA X, COSTERIA Y) target the single
  * shared LFODEST_* table (N_LFODEST = 43, ordered by LFODEST_ORDER). voice.c, fx.c, arp.c, seq.c, and UI
  * read mod_at() uniformly; adding another modulator only increments MOD_SOURCES. */
 #define MOD_SOURCES 3

@@ -229,9 +229,9 @@ SEQ_MINSIZE void seq_clear_pattern(seq_t *s)
     }
 }
 
-static void coster_init_work(seq_t *s);
+static void costeria_init_work(seq_t *s);
 
-SEQ_MINSIZE void seq_coster_reset_defaults(seq_t *s)
+SEQ_MINSIZE void seq_costeria_reset_defaults(seq_t *s)
 {
     int i;
     if (!s) return;
@@ -262,7 +262,7 @@ SEQ_MINSIZE void seq_init(seq_t *s)
     s->recording = 0;
     s->lock_dest = LFODEST_CUTOFF;
     s->rng = 0xC4E5CE17u;
-    seq_coster_reset_defaults(s);
+    seq_costeria_reset_defaults(s);
     for (i = 0; i < STEP_NOTES; i++) s->playing[i] = NOTE_NONE;
     seq_clear_pattern(s);
 }
@@ -272,8 +272,8 @@ SEQ_MINSIZE int seq_has_notes(const seq_t *s)
     int i, j;
     if (s->mode == SEQ_TAPE)
         return (s->store_kind == 1u && s->tape.n_ev > 0u) ? 1 : 0;
-    if (s->mode == SEQ_COSTER)
-        return seq_coster_active_blobs(s) > 0 ? 1 : 0;
+    if (s->mode == SEQ_COSTERIA)
+        return seq_costeria_active_blobs(s) > 0 ? 1 : 0;
     if (s->store_kind != 0u) return 0;
     for (i = 0; i < s->length; i++) {
         for (j = 0; j < STEP_NOTES; j++)
@@ -294,12 +294,12 @@ SEQ_MINSIZE void seq_set_mode(seq_t *s, uint8_t mode)
     s->mode = mode % N_SEQMODE;
     if (s->mode == SEQ_TAPE && s->store_kind != 1u) {
         tape_init_storage(s);
-    } else if (s->mode == SEQ_COSTER && s->store_kind != 2u) {
-        coster_init_work(s);
+    } else if (s->mode == SEQ_COSTERIA && s->store_kind != 2u) {
+        costeria_init_work(s);
     } else if (s->mode == SEQ_STEP && s->store_kind != 0u) {
         seq_clear_pattern(s);
     }
-    if (s->mode == SEQ_KEYS || s->mode == SEQ_COSTER) {
+    if (s->mode == SEQ_KEYS || s->mode == SEQ_COSTERIA) {
         s->recording = 0;
         s->edit_pinned = 0;
         seq_clear_active_locks(s);
@@ -420,8 +420,8 @@ static SEQ_MINSIZE void seq_latch_replace(seq_t *s, arp_t *a, voice_t v[POLY], c
 
 SEQ_MINSIZE void seq_chord_release(seq_t *s, arp_t *a, voice_t v[POLY], uint32_t now_ms)
 {
-    if (s->mode == SEQ_COSTER) {
-        seq_coster_release_all(s, a, v);
+    if (s->mode == SEQ_COSTERIA) {
+        seq_costeria_release_all(s, a, v);
         return;
     }
     seq_latch_replace(s, a, v, 0, 0, now_ms);
@@ -462,7 +462,7 @@ SEQ_MINSIZE void seq_sync_arp_mode(seq_t *s, arp_t *a, voice_t v[POLY], uint8_t 
     int cnt, i;
     next_mode %= N_ARPMODE;
     if (next_mode == prev) return;
-    if (s->mode == SEQ_COSTER) {
+    if (s->mode == SEQ_COSTERIA) {
         cnt = 0;
         if (s->store_kind == 2u && s->cs.init_done) {
             for (i = 0; i < POLY; i++) {
@@ -1086,11 +1086,11 @@ static SEQ_MINSIZE void tape_live_note(seq_t *s, arp_t *a, voice_t v[POLY], int8
     }
 }
 
-static SEQ_MINSIZE void coster_key_event(seq_t *s, int8_t note, int on)
+static SEQ_MINSIZE void costeria_key_event(seq_t *s, int8_t note, int on)
 {
     int existing;
     if (!on || note == NOTE_NONE) return;
-    existing = seq_coster_find_blob(s, note);
+    existing = seq_costeria_find_blob(s, note);
     if (existing >= 0) {
         s->cs.sel_slot = (int8_t)existing;
         return;
@@ -1101,8 +1101,8 @@ static SEQ_MINSIZE void coster_key_event(seq_t *s, int8_t note, int on)
 
 SEQ_MINSIZE void seq_midi_note(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note, int on, uint32_t now_ms)
 {
-    if (s->mode == SEQ_COSTER) {
-        coster_key_event(s, note, on);
+    if (s->mode == SEQ_COSTERIA) {
+        costeria_key_event(s, note, on);
         return;
     }
     if (s->mode == SEQ_TAPE) {
@@ -1118,8 +1118,8 @@ SEQ_MINSIZE void seq_key_event(seq_t *s, arp_t *a, voice_t v[POLY], int8_t note,
     s->held_keys_phys = phys_keys;
     (void)can_edit_step;
 
-    if (s->mode == SEQ_COSTER) {
-        coster_key_event(s, note, on);
+    if (s->mode == SEQ_COSTERIA) {
+        costeria_key_event(s, note, on);
         return;
     }
     if (s->mode == SEQ_KEYS) {
@@ -1492,7 +1492,7 @@ SEQ_MINSIZE void seq_tick_sample(seq_t *s, arp_t *a, voice_t v[POLY], const patc
     seq_tick_n(s, a, v, p, now_ms, m, 1u);
 }
 
-/* ========================================================= COSTER'S THING === */
+/* ========================================================= COSTERIA === */
 /* 2D bacterial-colony cellular automaton sequencer (Eden dendritic branching + perimeter lysis +
  * Brownian chemotaxis). Lives in seq_t's 1.6 KiB step union (0 B extra SRAM) and runs at -O2 with
  * tight per-blob bounding boxes, zero integer divides in inner loops, and a hard per-block mutation
@@ -1520,7 +1520,7 @@ static inline float cs_rand01(uint32_t *st)
     return (float)(cs_rng_next(st) & 0xFFFFu) * (1.0f / 65536.0f);
 }
 
-SEQ_MINSIZE int seq_coster_zone(float grow01)
+SEQ_MINSIZE int seq_costeria_zone(float grow01)
 {
     if (grow01 < 0.30f) return 0; /* SHRINK */
     if (grow01 < 0.45f) return 1; /* STAY */
@@ -1528,25 +1528,25 @@ SEQ_MINSIZE int seq_coster_zone(float grow01)
     return 3;                     /* GROW */
 }
 
-SEQ_MINSIZE int seq_coster_active_blobs(const seq_t *s)
+SEQ_MINSIZE int seq_costeria_active_blobs(const seq_t *s)
 {
     int i, n = 0;
-    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return 0;
+    if (s->mode != SEQ_COSTERIA || s->store_kind != 2u || !s->cs.init_done) return 0;
     for (i = 0; i < POLY; i++)
         if (s->cs.blobs[i].note != NOTE_NONE && s->cs.blobs[i].n_cells > 0u) n++;
     return n;
 }
 
-SEQ_MINSIZE int seq_coster_total_cells(const seq_t *s)
+SEQ_MINSIZE int seq_costeria_total_cells(const seq_t *s)
 {
     int i, sum = 0;
-    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return 0;
+    if (s->mode != SEQ_COSTERIA || s->store_kind != 2u || !s->cs.init_done) return 0;
     for (i = 0; i < POLY; i++)
         if (s->cs.blobs[i].note != NOTE_NONE) sum += (int)s->cs.blobs[i].n_cells;
     return sum;
 }
 
-static SEQ_MINSIZE void cs_fix_sel(coster_work_t *cs)
+static SEQ_MINSIZE void cs_fix_sel(costeria_work_t *cs)
 {
     int i;
     if (cs->sel_slot >= 0 && cs->sel_slot < POLY &&
@@ -1557,20 +1557,20 @@ static SEQ_MINSIZE void cs_fix_sel(coster_work_t *cs)
     cs->sel_slot = -1;
 }
 
-SEQ_MINSIZE int seq_coster_find_blob(const seq_t *s, int8_t note)
+SEQ_MINSIZE int seq_costeria_find_blob(const seq_t *s, int8_t note)
 {
     int i;
-    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done || note == NOTE_NONE) return -1;
+    if (s->mode != SEQ_COSTERIA || s->store_kind != 2u || !s->cs.init_done || note == NOTE_NONE) return -1;
     for (i = 0; i < POLY; i++)
         if (s->cs.blobs[i].note == note && s->cs.blobs[i].n_cells > 0u)
             return i;
     return -1;
 }
 
-SEQ_MINSIZE int seq_coster_selected_blob(const seq_t *s)
+SEQ_MINSIZE int seq_costeria_selected_blob(const seq_t *s)
 {
     int i;
-    if (s->mode != SEQ_COSTER || s->store_kind != 2u || !s->cs.init_done) return -1;
+    if (s->mode != SEQ_COSTERIA || s->store_kind != 2u || !s->cs.init_done) return -1;
     i = (int)s->cs.sel_slot;
     if (i >= 0 && i < POLY && s->cs.blobs[i].note != NOTE_NONE && s->cs.blobs[i].n_cells > 0u)
         return i;
@@ -1580,10 +1580,10 @@ SEQ_MINSIZE int seq_coster_selected_blob(const seq_t *s)
     return -1;
 }
 
-static SEQ_MINSIZE void coster_init_work(seq_t *s)
+static SEQ_MINSIZE void costeria_init_work(seq_t *s)
 {
     int i;
-    coster_work_t *cs = &s->cs;
+    costeria_work_t *cs = &s->cs;
     s->store_kind = 2u;
     for (i = 0; i < CS_CELLS; i++) cs->grid[i] = 0u;
     for (i = 0; i < POLY; i++) {
@@ -1607,10 +1607,10 @@ static SEQ_MINSIZE void coster_init_work(seq_t *s)
     cs->vis_dirty = 1u;
 }
 
-static SEQ_MINSIZE void cs_clear_blob_cells(coster_work_t *cs, int slot)
+static SEQ_MINSIZE void cs_clear_blob_cells(costeria_work_t *cs, int slot)
 {
     uint8_t bid = (uint8_t)(slot + 1);
-    coster_blob_t *b = &cs->blobs[slot];
+    costeria_blob_t *b = &cs->blobs[slot];
     int x, y;
     if (b->n_cells > 0u) {
         int y0 = b->min_y, y1 = b->max_y, x0 = b->min_x, x1 = b->max_x;
@@ -1627,7 +1627,7 @@ static SEQ_MINSIZE void cs_clear_blob_cells(coster_work_t *cs, int slot)
 
 static SEQ_MINSIZE __attribute__((noinline)) void cs_kill_slot_now(seq_t *s, arp_t *a, voice_t v[POLY], int slot)
 {
-    coster_blob_t *b = &s->cs.blobs[slot];
+    costeria_blob_t *b = &s->cs.blobs[slot];
     if (b->note != NOTE_NONE) {
         int8_t n = b->note;
         if (a && a->mode != ARP_DISABLED) arp_held_remove_note(a, v, n);
@@ -1642,7 +1642,7 @@ static SEQ_MINSIZE __attribute__((noinline)) void cs_kill_slot_now(seq_t *s, arp
     s->cs.vis_dirty = 1u;
 }
 
-SEQ_MINSIZE void seq_coster_release_all(seq_t *s, arp_t *a, voice_t v[POLY])
+SEQ_MINSIZE void seq_costeria_release_all(seq_t *s, arp_t *a, voice_t v[POLY])
 {
     int i;
     for (i = 0; i < ARP_MAX_HELD; i++) s->chord_notes[i] = NOTE_NONE;
@@ -1655,7 +1655,7 @@ SEQ_MINSIZE void seq_coster_release_all(seq_t *s, arp_t *a, voice_t v[POLY])
     if (a && a->mode != ARP_DISABLED) arp_panic(a, v);
 }
 
-static SEQ_MINSIZE __attribute__((noinline)) void cs_bbox_add(coster_blob_t *b, int x, int y)
+static SEQ_MINSIZE __attribute__((noinline)) void cs_bbox_add(costeria_blob_t *b, int x, int y)
 {
     if ((uint8_t)x < b->min_x) b->min_x = (uint8_t)x;
     if ((uint8_t)x > b->max_x) b->max_x = (uint8_t)x;
@@ -1702,11 +1702,11 @@ static SEQ_MINSIZE int cs_can_occupy(const uint8_t *grid, int x, int y, uint8_t 
 }
 
 /* Grow 1 dendritic Eden cell via O(1) bounded integer-only probes (<= 14 probes + 24 fallback, 0 floats/divides). */
-static SEQ_MINSIZE __attribute__((noinline)) int cs_grow_one(coster_work_t *cs, int slot, int bias, int dx, int dy)
+static SEQ_MINSIZE __attribute__((noinline)) int cs_grow_one(costeria_work_t *cs, int slot, int bias, int dx, int dy)
 {
     static const uint8_t GW[4] = {0u, 9u, 7u, 3u};
     uint8_t bid = (uint8_t)(slot + 1);
-    coster_blob_t *b = &cs->blobs[slot];
+    costeria_blob_t *b = &cs->blobs[slot];
     int x0, x1, y0, y1, sx, sy, t, x, y, best_x = -1, best_y = -1, best_pdir = 0;
     uint32_t best_score = 0u;
     if (b->n_cells == 0u || b->n_cells >= CS_MAX_BLOB_CELLS) return 0;
@@ -1767,9 +1767,9 @@ static SEQ_MINSIZE __attribute__((noinline)) int cs_grow_one(coster_work_t *cs, 
 static SEQ_MINSIZE __attribute__((noinline)) int cs_shrink_one(seq_t *s, arp_t *a, voice_t v[POLY], int slot, int bias, int dx, int dy)
 {
     static const uint8_t SW[4] = {14u, 14u, 5u, 2u};
-    coster_work_t *cs = &s->cs;
+    costeria_work_t *cs = &s->cs;
     uint8_t bid = (uint8_t)(slot + 1);
-    coster_blob_t *b = &cs->blobs[slot];
+    costeria_blob_t *b = &cs->blobs[slot];
     int x0 = b->min_x, x1 = b->max_x, y0 = b->min_y, y1 = b->max_y;
     int sx, sy, t, x, y, best_x = -1, best_y = -1;
     int cx2 = x0 + x1, cy2 = y0 + y1;
@@ -1829,10 +1829,10 @@ static SEQ_MINSIZE __attribute__((noinline)) int cs_shrink_one(seq_t *s, arp_t *
 }
 
 /* Exact uniform O(1) rejection sampling inside blob's bounding box (zero divides; <= 12 probes + 32 fallback). */
-static SEQ_MINSIZE __attribute__((noinline)) void cs_sample_blob(coster_work_t *cs, int slot)
+static SEQ_MINSIZE __attribute__((noinline)) void cs_sample_blob(costeria_work_t *cs, int slot)
 {
     uint8_t bid = (uint8_t)(slot + 1);
-    coster_blob_t *b = &cs->blobs[slot];
+    costeria_blob_t *b = &cs->blobs[slot];
     int x0 = b->min_x, x1 = b->max_x, y0 = b->min_y, y1 = b->max_y;
     int sx, sy, t, x, y, pick_x = (int)b->samp_x, pick_y = (int)b->samp_y, found = 0;
     if (b->n_cells == 0u || x0 > x1 || y0 > y1) return;
@@ -1864,7 +1864,7 @@ static SEQ_MINSIZE __attribute__((noinline)) void cs_sample_blob(coster_work_t *
 
 /* Organic Cox/Poisson + bacterial run-and-tumble burst inter-sample interval (seconds).
  * Preserves bit 7 of b->burst_rem (used as ROAM grow/shrink alternation toggle). */
-static SEQ_MINSIZE __attribute__((noinline)) float cs_next_wait(coster_work_t *cs, coster_blob_t *b, float eff_rate)
+static SEQ_MINSIZE __attribute__((noinline)) float cs_next_wait(costeria_work_t *cs, costeria_blob_t *b, float eff_rate)
 {
     uint8_t rbit = (uint8_t)(b->burst_rem & 0x80u);
     uint8_t brem = (uint8_t)(b->burst_rem & 0x7Fu);
@@ -1886,8 +1886,8 @@ static SEQ_MINSIZE __attribute__((noinline)) float cs_next_wait(coster_work_t *c
 
 static SEQ_MINSIZE __attribute__((noinline)) void cs_seed_blob(seq_t *s, arp_t *a, voice_t v[POLY], int slot, int8_t note, uint32_t now_ms)
 {
-    coster_work_t *cs = &s->cs;
-    coster_blob_t *b = &cs->blobs[slot];
+    costeria_work_t *cs = &s->cs;
+    costeria_blob_t *b = &cs->blobs[slot];
     uint8_t bid = (uint8_t)(slot + 1);
     int sy, sx = -1, t, x, y;
 
@@ -1946,12 +1946,12 @@ static SEQ_MINSIZE __attribute__((noinline)) void cs_seed_blob(seq_t *s, arp_t *
     else voice_note_on(v, note, 1.0f, now_ms);
 }
 
-SEQ_MINSIZE void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
+SEQ_MINSIZE void seq_costeria_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *mod, uint32_t n_samples)
 {
     static const int8_t COS16[16] = {
         16, 15, 11, 6, 0, -6, -11, -15, -16, -15, -11, -6, 0, 6, 11, 15
     };
-    coster_work_t *cs = &s->cs;
+    costeria_work_t *cs = &s->cs;
     int max_blobs = (p->voice_mode == VMODE_POLY) ? voice_cur_poly_cap() : 1;
     float dt = (float)n_samples * (1.0f / 44100.0f);
     float m_rate = mod ? mod_at(mod, LFODEST_SEQ_RATE) : 0.0f;
@@ -1960,8 +1960,8 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patc
     int micro_n = 0;
     int i, j, mut_budget = 1, start_slot;
 
-    if (s->mode != SEQ_COSTER) return;
-    if (s->store_kind != 2u || !cs->init_done) coster_init_work(s);
+    if (s->mode != SEQ_COSTERIA) return;
+    if (s->store_kind != 2u || !cs->init_done) costeria_init_work(s);
     if (max_blobs < 1) max_blobs = 1;
     if (max_blobs > POLY) max_blobs = POLY;
 
@@ -1994,7 +1994,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patc
 
     for (j = 0; j < POLY; j++) {
         int slot = (start_slot + j) & 3;
-        coster_blob_t *b = &cs->blobs[slot];
+        costeria_blob_t *b = &cs->blobs[slot];
         float er, eg, es, dcx, dcy;
         int zone;
         if (b->note == NOTE_NONE || b->n_cells == 0u) continue;
@@ -2007,7 +2007,7 @@ SEQ_MINSIZE void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patc
         er = fm_clampf(b->rate + m_rate, 0.0f, 1.0f);
         eg = b->grow;
         es = b->slew;
-        zone = seq_coster_zone(eg);
+        zone = seq_costeria_zone(eg);
 
         if (zone == 1) {
             b->act_acc = 0.0f;

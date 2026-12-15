@@ -54,15 +54,15 @@ void tape_tick_block(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint
 int  tape_has_active_params(const seq_t *s);
 void tape_count_events(const seq_t *s, int *out_notes, int *out_params);
 
-/* COSTER'S THING: 2D bacterial-colony cellular automaton sequencer (mode == SEQ_COSTER). */
-int  seq_coster_zone(float grow01); /* 0=SHRINK, 1=STAY, 2=ROAM, 3=GROW */
-int  seq_coster_active_blobs(const seq_t *s);
-int  seq_coster_total_cells(const seq_t *s);
-int  seq_coster_find_blob(const seq_t *s, int8_t note); /* slot 0..POLY-1 of living blob, or -1 */
-int  seq_coster_selected_blob(const seq_t *s); /* currently selected living slot 0..POLY-1, or -1 */
-void seq_coster_reset_defaults(seq_t *s);
-void seq_coster_release_all(seq_t *s, arp_t *a, voice_t v[POLY]);
-void seq_coster_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
+/* COSTERIA: 2D bacterial-colony cellular automaton sequencer (mode == SEQ_COSTERIA). */
+int  seq_costeria_zone(float grow01); /* 0=SHRINK, 1=STAY, 2=ROAM, 3=GROW */
+int  seq_costeria_active_blobs(const seq_t *s);
+int  seq_costeria_total_cells(const seq_t *s);
+int  seq_costeria_find_blob(const seq_t *s, int8_t note); /* slot 0..POLY-1 of living blob, or -1 */
+int  seq_costeria_selected_blob(const seq_t *s); /* currently selected living slot 0..POLY-1, or -1 */
+void seq_costeria_reset_defaults(seq_t *s);
+void seq_costeria_release_all(seq_t *s, arp_t *a, voice_t v[POLY]);
+void seq_costeria_tick(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *p, uint32_t now_ms, const mod_t *m, uint32_t n_samples);
 
 /* Advances the STEP playhead by n_samples (or 1 sample). */
 extern const float SEQ_RATE_QN[N_SEQRATE];

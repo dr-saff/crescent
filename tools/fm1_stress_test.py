@@ -7,7 +7,7 @@ Drives a connected M-VAVE FM-1 over USB MIDI using Crescent's full MIDI CC API (
 remote SysEx protocol (tools/fm1_remote.py + Crescent CAP telemetry), exercises all 30 oscillator engines
 (24 Plaity, Sampler, Ringy, Riftia, Rains, Dryads, Tryads), all 14 active Master FX modes (including Tape
 Delay, Ring Mod, Ringy, Dryads, Tryads, and SAP), and worst-case CPU combinations across dual FX, LFO,
-Drone, Raintree, Marbly, Turing, Coster's Thing, and live 30 FPS visualizers.
+Drone, Raintree, Marbly, Turing, Costeria, and live 30 FPS visualizers.
 
 Records every scenario's stereo 44.1 kHz audio directly over the FM-1's USB audio input ("CRESCENT FM-1",
 enabled via usb_audio_in = true) to per-scenario WAV files, analyzes BOTH L and R channels for silence,
@@ -1140,12 +1140,12 @@ def build_scenarios(suite):
         scenarios.append(("heavy_15_tryads_osc_lfo_drone_spectral_rev", "SEL", s15,
                           lambda d: d.play_chord_sweep(chord4_low, 2.8, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1))))
 
-        # 16. Coster's Thing (4 poly colonies growing fast, dual XY mod!) + SEQ CA viz + Six-Op 1 + Spectral + Reverb
+        # 16. Costeria (4 poly colonies growing fast, dual XY mod!) + SEQ CA viz + Six-Op 1 + Spectral + Reverb
         def s16(drv):
             drv.reset_baseline_patch()
             drv.pc(21)  # Six-Op 1
             time.sleep(0.08)
-            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTER
+            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTERIA
             drv.cc(CC_ARP_K1, 118)      # RATE fast
             drv.cc(CC_ARP_K2, 118)      # GROW high (active dendritic expansion!)
             drv.cc(CC_ARP_K3, LFODEST_OSCK1)  # X TGT
@@ -1165,16 +1165,16 @@ def build_scenarios(suite):
             for n in chord4:
                 drv.note_off(n)
             time.sleep(0.18)
-        scenarios.append(("heavy_16_coster_4poly_sixop1_spectral_rev", "SEQ", s16, p16))
+        scenarios.append(("heavy_16_costeria_4poly_sixop1_spectral_rev", "SEQ", s16, p16))
 
-        # 17. Coster's Thing (4 poly colonies!) + Tryads OSC + SAP (BURL) + Reverb
+        # 17. Costeria (4 poly colonies!) + Tryads OSC + SAP (BURL) + Reverb
         def s17(drv):
             drv.reset_baseline_patch()
             drv.pc(30)  # Tryads
             time.sleep(0.08)
             drv.cc(CC_OSC_K1, 90)
             drv.cc(CC_OSC_K2, 95)
-            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTER
+            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTERIA
             drv.cc(CC_ARP_K1, 116)
             drv.cc(CC_ARP_K2, 115)
             drv.cc(CC_ARP_K3, LFODEST_OSCK1)
@@ -1184,9 +1184,9 @@ def build_scenarios(suite):
             _set_fx1(drv, 14, mix=92, k=(86, 94, 86, 78), algo_param=4)  # SAP BURL
             _set_fx2(drv, 7, mix=88, k=(98, 52, 60, 108))
             time.sleep(0.06)
-        scenarios.append(("heavy_17_coster_4poly_tryads_sap_burl_rev", "SEQ", s17, p16))
+        scenarios.append(("heavy_17_costeria_4poly_tryads_sap_burl_rev", "SEQ", s17, p16))
 
-        # 18. Coster's Thing (4 poly colonies!) + Rains (FLOW 95%) + Ringy Sympath FX + Reverb
+        # 18. Costeria (4 poly colonies!) + Rains (FLOW 95%) + Ringy Sympath FX + Reverb
         def s18(drv):
             drv.reset_baseline_patch()
             drv.pc(27)  # Rains
@@ -1195,7 +1195,7 @@ def build_scenarios(suite):
             drv.cc(CC_OSC_K2, 78)
             drv.cc(CC_OSC_K3, 85)
             drv.cc(CC_OSC_K4, 120)      # FLOW ~95%
-            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTER
+            drv.cc(CC_SEQ_MODE, 3)      # SEQ_COSTERIA
             drv.cc(CC_ARP_K1, 114)
             drv.cc(CC_ARP_K2, 116)
             drv.cc(CC_ARP_K3, LFODEST_OSCK1)
@@ -1204,7 +1204,7 @@ def build_scenarios(suite):
             _set_fx1(drv, 11, mix=92, k=(76, 82, 88, 72), algo_param=1)  # Ringy Sympath
             _set_fx2(drv, 7, mix=88, k=(98, 52, 60, 108))
             time.sleep(0.06)
-        scenarios.append(("heavy_18_coster_4poly_rains_ringy_sympath_rev", "SEQ", s18, p16))
+        scenarios.append(("heavy_18_costeria_4poly_rains_ringy_sympath_rev", "SEQ", s18, p16))
 
         # 19. Marbly (64 steps, fast) + Warbly LFO + Swarm + Cloudy Spectral + Reverb
         def s19(drv):
