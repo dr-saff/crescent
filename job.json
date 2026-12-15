@@ -1,11 +1,43 @@
 {
-  "job_id": "20261214-5F2222A6-all-01",
-  "target_build": "5F2222A6",
+  "job_id": "20261215-DAB473DC-01",
+  "target_build": "DAB473DC",
   "fwsc_ref": "origin/gh-pages:firmware/crescent-latest-unstable.fwsc",
-  "flash": false,
-  "suite": "all",
+  "expected_sha256": "f7976925e58ce9256a65814f730c98ca7b416d31ae88f12ef32303e4f81396e1",
+  "flash": true,
+  "suite": "heavy",
   "no_audio": false,
   "max_cpu_pct": 95,
-  "cr1_checks": [],
-  "notes": "Cycle 1 full-synth baseline sweep (all 30 osc + 14 fx + mods + 24 heavy) on 5F2222A6"
+  "cr1_checks": [
+    {
+      "name": "preset14_wavtbl_spectral_reverb",
+      "cr1": "CR1:AQQCBAMDBQEHAwghCQALBQ0ED2URAhJnEwAWAhgQGgwbAhwBHgMlNygMKQArOCxKQGGPwj5Bk8L1PkIshes-QwIAAD9EAgAAP0VvEoM6Rtx6lD9IxcxMP0nkUTg-SrYehT5LbxKDOkwAACBATQAAgD9OqHA9P1GPwnU_UkAKVz9UuySjPVUehes-W9ej8D5cCtcjP10M12M_XgAAgD9fAACAP2AAAAAAYQAAgD9iANejPmOA61E_ZAAAgD9lKVyPPWciXI8-aKhHYT5pCtejPGqYmRk_a4_C9T5suB4FP212FC4_brkehT5v-___PnAwXI8-cTUzMz9zpXA9P3RzPQo_d71H4T7BCOUtAAAAAAAALQMZNA",
+      "notes": [
+        59,
+        64,
+        67,
+        71
+      ],
+      "duration_s": 5.0
+    },
+    {
+      "name": "preset14_tryad_cloudy_loop",
+      "cr1": "CR1:AR4CBAMDBQEHAwgaCQALBQ0DD2UQCBECEmcTARYCGBAaChsCHAEeAyUbKAwpYCs4LEpANzMzP0FWuB4_QiaF6z5DRNejPERE16M8RW8SgzpG3HqUP0jFzEw_SeRROD5Kth6FPktvEoM6TM7M7D9NAACAP05AClc_T8TFPkRRj8J1P1JAClc_VLskoz1VXI9CP1vXo_A-XArXIz9dDNdjP14Jrkc_X4rrUT9gcD0KP2Ecrgc_YhmFKz9jwfUoP2RKuJ4-ZRSuRz9nIlyPPmioR2E-aQrXozxqmJkZP2uMwvU-bLgeBT9tdhQuP265HoU-b_v__z5wMFyPPnE1MzM_c6VwPT90MzMzP3c5Clc_wQjlLQAAAAAAAC0DJmQ",
+      "notes": [
+        62,
+        71,
+        72
+      ],
+      "duration_s": 5.0
+    },
+    {
+      "name": "preset14_rings_fm_turing",
+      "cr1": "CR1:ARkCBAMDBQEHAwgQCQALBg0ID2UQCBECFgIYEBoKGwIcAR4DJRsoDClgKzgsSkCGFK4-Qe1RuD5C1aNwP0NVuB4_RFW4Hj9FbxKDOkbcepQ_SMXMTD9J5FE4Pkq2HoU-S28SgzpMzszsP00AAIA_TkAKVz9PxMU-RFGPwnU_UkAKVz9UuySjPVUAAAAAWz0K1z5cCtcjP10M12M_XgmuRz9fiutRP2DMzMw-YXY9Sj9iOgoXP2O4HgU_ZFiPQj9lmZkZPmciXI8-aKhHYT5pCtejPGqYmRk_a4zC9T5suB4FP212FC4_brkehT5v-___PnAwXI8-cTUzMz9zpXA9P3T___8-dzkKVz_BCOUtAAAAAAAALQMfNQ",
+      "notes": [
+        62,
+        65
+      ],
+      "duration_s": 5.0
+    }
+  ],
+  "notes": "Cycle 2 verify DAB473DC: Spectral unity gain + Dryads/Tryads headroom & 1.5 KiB Flash dedup + parallel FX wet norm + 769b54f Coster's Thing"
 }
