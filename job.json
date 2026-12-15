@@ -1,8 +1,8 @@
 {
-  "job_id": "20261215-82444FE6-01",
-  "target_build": "82444FE6",
+  "job_id": "20261215-ABBFEFA3-01",
+  "target_build": "ABBFEFA3",
   "fwsc_ref": "origin/gh-pages:firmware/crescent-latest-unstable.fwsc",
-  "expected_sha256": "2b1c2655dce83e5934abfbf3bcecb5c7e657f849814d0425fd39eb81894e9d25",
+  "expected_sha256": "2e8a85476c801be9cba5a78825fc1686f5cf889dc4ec054d3c731c3fbd78cb9e",
   "flash": true,
   "suite": "heavy",
   "no_audio": false,
@@ -39,5 +39,5 @@
       "duration_s": 5.0
     }
   ],
-  "notes": "10-gen Pareto opt pass verify 82444FE6: -17.5 KiB SRAM, -2.7 KiB Flash, -6.5% host CPU / -1543 PI32V2 hot DSP insns (Gen 1-10)"
+  "notes": "10-gen Pareto opt pass + Core-2 stack fix (-1.8 KiB) verify ABBFEFA3"
 }
