@@ -277,6 +277,45 @@ static const char *tryad_ratio_label(float r01)
     if (idx > 10) idx = 10;
     return TR_N[idx];
 }
+static const char *dryad_couple_label(float c01)
+{
+    static const char *const DC_N[5] = { "SOLO", "BLOOM", "SURGE", "CLASH", "HOWL" };
+    float v = fm_clampf(c01, 0.0f, 1.0f);
+    if (v < 0.04f) return DC_N[0];
+    if (v < 0.38f) return DC_N[1];
+    if (v < 0.63f) return DC_N[2];
+    if (v < 0.88f) return DC_N[3];
+    return DC_N[4];
+}
+static const char *tryad_couple_label(float c01)
+{
+    static const char *const TC_N[6] = { "SOLO", "BLOOM", "SWIRL", "TWIST", "CLASH", "STORM" };
+    float v = fm_clampf(c01, 0.0f, 1.0f);
+    if (v < 0.04f) return TC_N[0];
+    if (v < 0.30f) return TC_N[1];
+    if (v < 0.50f) return TC_N[2];
+    if (v < 0.70f) return TC_N[3];
+    if (v < 0.90f) return TC_N[4];
+    return TC_N[5];
+}
+static const char *dryad_filter_label(float f01)
+{
+    static const char *const DF_N[5] = { "DEEP", "WARM", "OPEN", "CRISP", "GLASS" };
+    float v = fm_clampf(f01, 0.0f, 1.0f);
+    if (v < 0.17f) return DF_N[0];
+    if (v < 0.42f) return DF_N[1];
+    if (v <= 0.58f) return DF_N[2];
+    if (v < 0.83f) return DF_N[3];
+    return DF_N[4];
+}
+static const char *tryad_filter_label(float f01)
+{
+    static const char *const TF_N[5] = { "DEEP", "PRISM", "OPEN", "GLEAM", "GLASS" };
+    int idx = (int)(fm_clampf(f01, 0.0f, 1.0f) * 4.0f + 0.5f);
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    return TF_N[idx];
+}
 static int32_t osc_family(uint8_t algo)
 {
     if (algo == OSC_DRYAD) return OSCFAM_DRYAD;
@@ -6592,12 +6631,17 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
             "GOURD", "PELOG", "SLENDRO", "OASIS", "BOHLEN", "CHLADNI", "PRIME", "GOLDEN"
         };
         txt = RT_N[clampi((int)(v * 17.0f + 0.5f), 0, 17)];
-    } else if (algo == OSC_DRYAD && col == 2) {
-        float st = v <= 0.5f ? (-12.0f + 38.0f * v) : (7.0f + 34.0f * (v - 0.5f));
-        fmt_ratio_x(t, fm_exp2f(st * (1.0f / 12.0f)));
-        txt = t;
-    } else if (algo == OSC_TRYAD && col == 2) {
-        txt = tryad_ratio_label(v);
+    } else if (algo == OSC_DRYAD) {
+        if (col == 0) txt = dryad_couple_label(v);
+        else if (col == 2) {
+            float st = v <= 0.5f ? (-12.0f + 38.0f * v) : (7.0f + 34.0f * (v - 0.5f));
+            fmt_ratio_x(t, fm_exp2f(st * (1.0f / 12.0f)));
+            txt = t;
+        } else if (col == 3) txt = dryad_filter_label(v);
+    } else if (algo == OSC_TRYAD) {
+        if (col == 0) txt = tryad_couple_label(v);
+        else if (col == 2) txt = tryad_ratio_label(v);
+        else if (col == 3) txt = tryad_filter_label(v);
     } else if (algo == OSC_PLAITS_SPEECH && (col == 1 || col == 2)) {
         if (col == 2) {
             txt = speech_bank_name(speech_bank_from_h(v));
@@ -9581,7 +9625,7 @@ static void draw_dryad_fx_knobs(int slot)
     char t[16];
     int is_try = (fx_slot_algo(slot) == FX_TRYAD);
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
-    knob_pct(0, "COUPLE", k0);
+    knob(0, "COUPLE", k0, is_try ? tryad_couple_label(k0) : dryad_couple_label(k0));
     knob_pct(1, "DRIVE", k1);
     if (is_try) {
         knob(2, "RATIO", k2, tryad_ratio_label(k2));
@@ -9590,7 +9634,7 @@ static void draw_dryad_fx_knobs(int slot)
         fmt_ratio_x(t, fm_exp2f(st * (1.0f / 12.0f)));
         knob(2, "RATIO", k2, t);
     }
-    knob_pct(3, "FILTER", k3);
+    knob(3, "FILTER", k3, is_try ? tryad_filter_label(k3) : dryad_filter_label(k3));
 }
 
 static APP_MINSIZE void fmt_dec1(char *out, float v, const char *sfx)

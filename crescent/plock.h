@@ -641,6 +641,17 @@ static __attribute__((noinline)) void plock_fmt_val(uint8_t dest, uint8_t val, c
     case LFODEST_SEQ_LEN:
         itoa_dec(2 + plock_u_to_idx(val, NSTEPS - 1), out);
         return;
+    case LFODEST_OSCK1:
+        if (patch.osc_algo == OSC_DRYAD) { str_set(out, dryad_couple_label(u)); return; }
+        if (patch.osc_algo == OSC_TRYAD) { str_set(out, tryad_couple_label(u)); return; }
+        break;
+    case LFODEST_OSCK3:
+        if (patch.osc_algo == OSC_TRYAD) { str_set(out, tryad_ratio_label(u)); return; }
+        break;
+    case LFODEST_OSCK4:
+        if (patch.osc_algo == OSC_DRYAD) { str_set(out, dryad_filter_label(u)); return; }
+        if (patch.osc_algo == OSC_TRYAD) { str_set(out, tryad_filter_label(u)); return; }
+        break;
     case LFODEST_OSCKA:
         if (osc_is_plaits(patch.osc_algo)) {
             const char *nm = OSC_NAMES[PLAITS_ORDER[plock_u_to_idx(val, N_PLAITS_ALGOS)]];
@@ -665,6 +676,26 @@ static __attribute__((noinline)) void plock_fmt_val(uint8_t dest, uint8_t val, c
             return;
         }
         break;
+    case LFODEST_FXK1:
+    case LFODEST_REV_DCY: {
+        uint8_t fa = (dest == LFODEST_REV_DCY) ? patch.fx2_algo : patch.fx_algo;
+        if (fa == FX_DRYAD) { str_set(out, dryad_couple_label(u)); return; }
+        if (fa == FX_TRYAD) { str_set(out, tryad_couple_label(u)); return; }
+        break;
+    }
+    case LFODEST_FXK3:
+    case LFODEST_REV_HI: {
+        uint8_t fa = (dest == LFODEST_REV_HI) ? patch.fx2_algo : patch.fx_algo;
+        if (fa == FX_TRYAD) { str_set(out, tryad_ratio_label(u)); return; }
+        break;
+    }
+    case LFODEST_FXK4:
+    case LFODEST_REV_WID: {
+        uint8_t fa = (dest == LFODEST_REV_WID) ? patch.fx2_algo : patch.fx_algo;
+        if (fa == FX_DRYAD) { str_set(out, dryad_filter_label(u)); return; }
+        if (fa == FX_TRYAD) { str_set(out, tryad_filter_label(u)); return; }
+        break;
+    }
     case LFODEST_FXKA:
     case LFODEST_FX2_KA: {
         uint8_t fa = (dest == LFODEST_FX2_KA) ? patch.fx2_algo : patch.fx_algo;
