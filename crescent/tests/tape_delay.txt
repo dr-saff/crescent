@@ -63,9 +63,9 @@ wait 1500
 expect peak_db_max -0.3
 expect peak_db_min -45
 
-# Also verify FX_TAPE_DELAY works in FX2 (HOME): REVERB (pos 9) -> +4 clicks (incl peek) -> TAPE DELAY (pos 12)
+# Also verify FX_TAPE_DELAY works in FX2 (HOME): REVERB (pos 9) -> +5 clicks (incl peek) -> TAPE DELAY (pos 13)
 tap HOME
-turn PRESET 4
+turn PRESET 5
 wait 30
 expect fx2_algo 9
 turn SELECT 20

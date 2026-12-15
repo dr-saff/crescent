@@ -76,26 +76,26 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb, `8` None *(zero-CPU bypass)*, `9` Tape Delay, `10` Ring Mod, `11` Ringy, `12` Dryads, `13` Tryads *(clears Freeze; `4` Cloudy Spectral and `11` Ringy are each exclusive to one slot)* |
+| **87** | FX1 Algorithm (`PRESET`) | `0` Distort, `1` Cloudy Granular, `2` Cloudy Stretch, `3` Cloudy Looping Delay, `4` Cloudy Spectral, `5` Beady, `6` Ping Pong, `7` Reverb, `8` None *(zero-CPU bypass)*, `9` Tape Delay, `10` Ring Mod, `11` Ringy, `12` Dryads, `13` Tryads *(clears Freeze; `4` Cloudy Spectral and `11` Ringy are each exclusive to one slot; `14` Sap is experimental on `dev` only — not included in `v2.0.0`)* |
 | **88** | FX1 Mix (`SELECT`) | `0–127` → `0–100%` |
 | **89** | FX1 `K1` | `0–127` → `0–100%` |
 | **90** | FX1 `K2` | `0–127` → `0–100%` |
 | **92** | FX1 `K3` | `0–127` → `0–100%` |
 | **93** | FX1 `K4` | `0–127` → `0–100%` |
-| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Reverb/Ping Pong:** Width `0–127` (`MONO–WIDE`) · **Tape Delay:** Tone `0–127` (`LP–WARM–HP`) · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice · **Dryads/Tryads:** Morph `0–127` (15/17 cross-material path) · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) |
+| **94** | FX1 `ALGORITHM` | **Distort:** Curve (`0` S-Curve, `1` Hard Clip, `2` Foldback, `3` Tri Clip, `4` Shred, `5` Bitcrush) · **Reverb/Ping Pong:** Width `0–127` (`MONO–WIDE`) · **Tape Delay:** Tone `0–127` (`LP–WARM–HP`) · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice · **Dryads/Tryads:** Morph `0–127` (15/17 cross-material path) · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`, `40` = `-24 st`, `88` = `+24 st`) · **Sap (`dev` only):** `0–4` (`LATEX/WOUND/CONE/SLICE/BURL`) |
 | **95** | FX1 Freeze / Cycle (`FX` re-press / `OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
 
 ### FX2 (`HOME`, series/parallel after FX1; defaults to Reverb)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
-| **100** | FX2 Algorithm (`PRESET`) | `0–13` (same table as **CC 87**, including `8` None, `9` Tape Delay, `10` Ring Mod, `11` Ringy, `12` Dryads, `13` Tryads; default `7` = Reverb; clears Freeze) |
+| **100** | FX2 Algorithm (`PRESET`) | `0–13` (same table as **CC 87**, including `8` None, `9` Tape Delay, `10` Ring Mod, `11` Ringy, `12` Dryads, `13` Tryads; default `7` = Reverb; clears Freeze; `14` Sap is `dev` only) |
 | **91** | FX2 Mix (`SELECT`) | `0–127` → `0–100%` (standard Reverb Send CC; `0` bypasses Reverb/Distort) |
 | **96** | FX2 `K1` (Reverb Decay) | `0–127` → `0–100%` |
 | **97** | FX2 `K2` (Reverb Lo Damp) | `0–127` → `0–100%` |
 | **98** | FX2 `K3` (Reverb Hi Damp) | `0–127` → `0–100%` |
 | **99** | FX2 `K4` (Reverb Diffuse) | `0–127` → `0–100%` |
-| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Reverb/Ping Pong:** Width `0–127` · **Tape Delay:** Tone `0–127` (`LP–WARM–HP`) · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0–3` Model · **Dryads/Tryads:** Morph `0–127` · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) |
+| **101** | FX2 `ALGORITHM` | **Distort:** Curve `0–5` · **Reverb/Ping Pong:** Width `0–127` · **Tape Delay:** Tone `0–127` (`LP–WARM–HP`) · **Ring Mod:** `0` Free, `1` Track · **Ringy:** `0–3` Model · **Dryads/Tryads:** Morph `0–127` · **Cloudy/Beady:** Pitch `-24..+24 st` (`64` = `0 st`) · **Sap (`dev` only):** `0–4` |
 | **113** | FX2 Freeze / Cycle (`HOME` re-press / `OCT-`+`OCT+`) | `0–63` OFF, `64–127` ON |
 
 ### Arpeggiator, Generative & Drone (`ARP`)

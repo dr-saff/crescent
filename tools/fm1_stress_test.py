@@ -6,7 +6,7 @@
 Drives a connected M-VAVE FM-1 over USB MIDI using Crescent's full MIDI CC API (crescent/docs/MIDI.md) and
 remote SysEx protocol (tools/fm1_remote.py + Crescent CAP telemetry), exercises all 30 oscillator engines
 (24 Plaity, Sampler, Ringy, Riftia, Rains, Dryads, Tryads), all 14 active Master FX modes (including Tape
-Delay, Ring Mod, Ringy, Dryads, and Tryads), and worst-case CPU combinations across dual FX, LFO,
+Delay, Ring Mod, Ringy, Dryads, Tryads, and SAP), and worst-case CPU combinations across dual FX, LFO,
 Drone, Raintree, Marbly, Turing, Costeria, and live 30 FPS visualizers.
 
 Records every scenario's stereo 44.1 kHz audio directly over the FM-1's USB audio input ("CRESCENT FM-1",
@@ -63,12 +63,12 @@ OSC_LIST = [
     (25, "ringy"), (26, "riftia"), (27, "rains"), (29, "dryads"), (30, "tryads"),
 ]
 
-# All 13 active FX engines (index == FX_* enum in crescent/state.h; enum 8 is FX_NONE bypass)
+# All 14 active FX engines (index == FX_* enum in crescent/state.h; enum 8 is FX_NONE bypass)
 FX_LIST = [
     (0, "distort"), (1, "cloudy_granular"), (2, "cloudy_stretch"), (3, "cloudy_loop"),
     (4, "cloudy_spectral"), (5, "beady"), (6, "ping_pong"), (7, "reverb"),
     (9, "tape_delay"), (10, "ring_mod"), (11, "ringy"), (12, "dryads"),
-    (13, "tryads"),
+    (13, "tryads"), (14, "sap"),
 ]
 
 # Crescent MIDI CC numbers (crescent/docs/MIDI.md & crescent/app.c midi_cc())
@@ -924,7 +924,7 @@ def build_scenarios(suite):
                           lambda d: d.play_chord_sweep(chord4, 2.6, (CC_OSC_K2, CC_FLT_CUTOFF, CC_FX_K1, CC_FX_K3),
                                                        restrike_s=0.65)))
 
-        # 4. Chord (4v) + LP24 + Cloudy Stretch + Dryads
+        # 4. Chord (4v) + LP24 + Cloudy Stretch + SAP (BURL)
         def s04(drv):
             drv.reset_baseline_patch()
             drv.pc(9)  # Chord
@@ -935,9 +935,9 @@ def build_scenarios(suite):
             drv.cc(CC_FLT_DRIVE, 50)
             _set_lfo(drv, shape=0, dest=LFODEST_OSCK2, k1=88, depth=85)
             _set_fx1(drv, 2, mix=100, k=(64, 82, 92, 78), algo_param=76)  # Cloudy Stretch
-            _set_fx2(drv, 12, mix=90, k=(84, 92, 86, 78), algo_param=64)  # Dryads
+            _set_fx2(drv, 14, mix=90, k=(84, 92, 86, 78), algo_param=4)   # SAP BURL
             time.sleep(0.05)
-        scenarios.append(("heavy_04_chord_lp24_stretch_dryads", "FX", s04,
+        scenarios.append(("heavy_04_chord_lp24_stretch_sap_burl", "FX", s04,
                           lambda d: d.play_chord_sweep(chord4, 2.6, (CC_OSC_K1, CC_FX_K1, CC_REV_DECAY, CC_REV_WIDTH))))
 
         # 5. String (3v) + LP24 + Beady + Tape Delay
@@ -1010,7 +1010,7 @@ def build_scenarios(suite):
         scenarios.append(("heavy_08_ringy_string_osc_ringy_fx_rev", "FX", s08,
                           lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K2, CC_FX_K2, CC_FX_K3), restrike_s=0.6)))
 
-        # 9. Rains (FLOW 100%, 4v chord) + SEL 3D viz + Tryads FX + Reverb
+        # 9. Rains (FLOW 100%, 4v chord) + SEL 3D viz + SAP (BURL) + Reverb
         def s09(drv):
             drv.reset_baseline_patch()
             drv.pc(27)  # OSC_RAINS
@@ -1020,10 +1020,10 @@ def build_scenarios(suite):
             drv.cc(CC_OSC_K3, 90)   # SCATR
             drv.cc(CC_OSC_K4, 127)  # FLOW 100% (max drop rate!)
             _set_lfo(drv, shape=0, dest=LFODEST_OSCK1, k1=80, depth=75)
-            _set_fx1(drv, 13, mix=90, k=(82, 92, 84, 76), algo_param=64)  # Tryads FX
+            _set_fx1(drv, 14, mix=90, k=(82, 92, 84, 76), algo_param=4)  # SAP BURL
             _set_fx2(drv, 7, mix=85, k=(96, 52, 60, 106))
             time.sleep(0.05)
-        scenarios.append(("heavy_09_rains_maxflow_tryads_rev", "SEL", s09,
+        scenarios.append(("heavy_09_rains_maxflow_sap_burl_rev", "SEL", s09,
                           lambda d: d.play_chord_sweep(chord4, 3.0, (CC_OSC_K1, CC_OSC_K2, CC_FX_K1))))
 
         # 10. Rains (FLOW 100%) + Raintree (fast) + FX Dryads + Reverb
@@ -1074,7 +1074,7 @@ def build_scenarios(suite):
         scenarios.append(("heavy_11_riftia_4v_lfo_drone_spectral_rev", "SEL", s11,
                           lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_OSC_K2, CC_OSC_K4, CC_FLT_CUTOFF))))
 
-        # 12. Riftia (4v) + Parallel FX (Ringy Sympath + Tape Delay)
+        # 12. Riftia (4v) + Parallel FX (Ringy Sympath + SAP SLICE)
         def s12(drv):
             drv.reset_baseline_patch()
             drv.pc(26)
@@ -1084,9 +1084,9 @@ def build_scenarios(suite):
             drv.cc(CC_OSC_K4, 88)
             drv.cc(CC_FX_ROUTE, 1)  # PARALLEL
             _set_fx1(drv, 11, mix=95, k=(76, 82, 88, 72), algo_param=1)  # Ringy Sympath
-            _set_fx2(drv, 9, mix=95, k=(64, 94, 82, 74), algo_param=80)  # Tape Delay
+            _set_fx2(drv, 14, mix=95, k=(86, 94, 82, 74), algo_param=3)  # SAP SLICE
             time.sleep(0.05)
-        scenarios.append(("heavy_12_riftia_4v_parallel_ringy_tapedelay", "FX", s12,
+        scenarios.append(("heavy_12_riftia_4v_parallel_ringy_sap_slice", "FX", s12,
                           lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K2, CC_FX_K1, CC_REV_DECAY))))
 
         # 13. Dryads OSC (3v, hot coupled feedback) + SEL 3D viz + Dryads FX + Reverb
@@ -1167,7 +1167,7 @@ def build_scenarios(suite):
             time.sleep(0.18)
         scenarios.append(("heavy_16_costeria_4poly_sixop1_spectral_rev", "SEQ", s16, p16))
 
-        # 17. Costeria (4 poly colonies!) + Tryads OSC + Dryads FX + Reverb
+        # 17. Costeria (4 poly colonies!) + Tryads OSC + SAP (BURL) + Reverb
         def s17(drv):
             drv.reset_baseline_patch()
             drv.pc(30)  # Tryads
@@ -1181,10 +1181,10 @@ def build_scenarios(suite):
             drv.cc(CC_ARP_SEL, LFODEST_OSCK2)
             drv.cc(CC_ARP_K4, 95)
             drv.cc(CC_DRONE_BIAS, 20)
-            _set_fx1(drv, 12, mix=92, k=(86, 94, 86, 78), algo_param=64)  # Dryads FX
+            _set_fx1(drv, 14, mix=92, k=(86, 94, 86, 78), algo_param=4)  # SAP BURL
             _set_fx2(drv, 7, mix=88, k=(98, 52, 60, 108))
             time.sleep(0.06)
-        scenarios.append(("heavy_17_costeria_4poly_tryads_dryads_rev", "SEQ", s17, p16))
+        scenarios.append(("heavy_17_costeria_4poly_tryads_sap_burl_rev", "SEQ", s17, p16))
 
         # 18. Costeria (4 poly colonies!) + Rains (FLOW 95%) + Ringy Sympath FX + Reverb
         def s18(drv):
@@ -1241,7 +1241,7 @@ def build_scenarios(suite):
             time.sleep(0.05)
         scenarios.append(("heavy_20_turing64_riftia_tryads_fx_tapedelay", "ARP", s20, p01))
 
-        # 21. Dual modulators (Drone + LFO) + Plaity Modal + Beady + Reverb
+        # 21. Dual modulators (Drone + LFO) + Plaity Modal + SAP (CONE) + Reverb
         def s21(drv):
             drv.reset_baseline_patch()
             drv.pc(7)  # Modal
@@ -1252,10 +1252,10 @@ def build_scenarios(suite):
             drv.cc(CC_FLT_DRIVE, 55)
             _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=105, depth=90)
             _set_drone(drv, dest=LFODEST_OSCK2, div=0, depth=90, length=64)
-            _set_fx1(drv, 5, mix=95, k=(56, 82, 92, 80), algo_param=76)  # Beady +12st
+            _set_fx1(drv, 14, mix=95, k=(88, 94, 86, 76), algo_param=2)  # SAP CONE
             _set_fx2(drv, 7, mix=88, k=(100, 52, 60, 110))
             time.sleep(0.05)
-        scenarios.append(("heavy_21_drone_lfo_modal_beady_rev", "LFO", s21,
+        scenarios.append(("heavy_21_drone_lfo_modal_sap_cone_rev", "LFO", s21,
                           lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_FX_K1, CC_FX_K2), restrike_s=0.6)))
 
         # 22. Dual heavy FX (Parallel): Tryads (CYCLE) + Cloudy Spectral (FREEZE)
@@ -1281,7 +1281,7 @@ def build_scenarios(suite):
         scenarios.append(("heavy_23_dualfx_sixop2_ringy_granular", "HOME", s23,
                           lambda d: d.play_chord_sweep(chord4, 2.8, (CC_OSC_K1, CC_FX_K1, CC_REV_DECAY))))
 
-        # 24. Dual heavy FX: Additive (4v) + Comb + Vactrol Gate + Tape Delay + Distort (SHRED)
+        # 24. Dual heavy FX: Additive (4v) + Comb + Vactrol Gate + SAP (WOUND) + Distort (SHRED)
         def s24(drv):
             drv.reset_baseline_patch()
             drv.pc(8)  # Additive 4v
@@ -1293,10 +1293,10 @@ def build_scenarios(suite):
             drv.cc(CC_FLT_RESO, 110)
             drv.cc(CC_FLT_DRIVE, 75)
             _set_lfo(drv, shape=0, dest=LFODEST_CUTOFF, k1=100, depth=85)
-            _set_fx1(drv, 9, mix=95, k=(62, 96, 88, 78), algo_param=80)  # Tape Delay
+            _set_fx1(drv, 14, mix=95, k=(86, 94, 88, 78), algo_param=1)  # SAP WOUND
             _set_fx2(drv, 0, mix=90, k=(100, 72, 64, 74), algo_param=4)  # DISTORT SHRED
             time.sleep(0.05)
-        scenarios.append(("heavy_24_dualfx_additive_comb_gate_tapedelay_shred", "FX", s24,
+        scenarios.append(("heavy_24_dualfx_additive_comb_gate_sap_shred", "FX", s24,
                           lambda d: d.play_chord_sweep(chord4, 2.6, (CC_OSC_K1, CC_FLT_CUTOFF, CC_FX_K1), restrike_s=0.6)))
 
     return scenarios

@@ -323,7 +323,7 @@ const FX_LIST = [
   [0, "distort"], [1, "cloudy_granular"], [2, "cloudy_stretch"], [3, "cloudy_loop"],
   [4, "cloudy_spectral"], [5, "beady"], [6, "ping_pong"], [7, "reverb"],
   [9, "tape_delay"], [10, "ring_mod"], [11, "ringy"], [12, "dryads"],
-  [13, "tryads"],
+  [13, "tryads"], [14, "sap"],
 ];
 
 const BTN = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"];
@@ -1037,12 +1037,12 @@ function buildScenarios(suite) {
         }, play: (d) => d.playChordSweep(chord4, 2.6, [CC.OSC_K2, CC.FLT_CUTOFF, CC.FX_K1, CC.FX_K3], 0.65),
       },
       {
-        name: "heavy_04_chord_lp24_stretch_dryads", screen: "FX",
+        name: "heavy_04_chord_lp24_stretch_sap_burl", screen: "FX",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(9); await sleep(80);
           d.cc(CC.FLT_TYPE, 1); d.cc(CC.FLT_CUTOFF, 90); d.cc(CC.FLT_RESO, 65); d.cc(CC.FLT_DRIVE, 50);
           setLfo(d, 0, DEST.OSCK2, 88, 0, 64, 85);
-          setFx1(d, 2, 100, [64, 82, 92, 78], 76); setFx2(d, 12, 90, [84, 92, 86, 78], 64); await sleep(50);
+          setFx1(d, 2, 100, [64, 82, 92, 78], 76); setFx2(d, 14, 90, [84, 92, 86, 78], 4); await sleep(50);
         }, play: (d) => d.playChordSweep(chord4, 2.6, [CC.OSC_K1, CC.FX_K1, CC.REV_DECAY, CC.REV_WIDTH]),
       },
       {
@@ -1083,12 +1083,12 @@ function buildScenarios(suite) {
         }, play: (d) => d.playChordSweep(chord4, 2.8, [CC.OSC_K2, CC.FX_K2, CC.FX_K3], 0.6),
       },
       {
-        name: "heavy_09_rains_maxflow_tryads_rev", screen: "SEL",
+        name: "heavy_09_rains_maxflow_sap_burl_rev", screen: "SEL",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(27); await sleep(80);
           d.cc(CC.OSC_K1, 88); d.cc(CC.OSC_K2, 84); d.cc(CC.OSC_K3, 90); d.cc(CC.OSC_K4, 127);
           setLfo(d, 0, DEST.OSCK1, 80, 0, 64, 75);
-          setFx1(d, 13, 90, [82, 92, 84, 76], 64); setFx2(d, 7, 85, [96, 52, 60, 106]); await sleep(50);
+          setFx1(d, 14, 90, [82, 92, 84, 76], 4); setFx2(d, 7, 85, [96, 52, 60, 106]); await sleep(50);
         }, play: (d) => d.playChordSweep(chord4, 3.0, [CC.OSC_K1, CC.OSC_K2, CC.FX_K1]),
       },
       {
@@ -1112,12 +1112,12 @@ function buildScenarios(suite) {
         }, play: (d) => d.playChordSweep(chord4, 2.8, [CC.OSC_K1, CC.OSC_K2, CC.OSC_K4, CC.FLT_CUTOFF]),
       },
       {
-        name: "heavy_12_riftia_4v_parallel_ringy_tapedelay", screen: "FX",
+        name: "heavy_12_riftia_4v_parallel_ringy_sap_slice", screen: "FX",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(26); await sleep(80);
           d.cc(CC.OSC_K1, 68); d.cc(CC.OSC_K2, 92); d.cc(CC.OSC_K4, 88);
           d.cc(CC.FX_ROUTE, 1);
-          setFx1(d, 11, 95, [76, 82, 88, 72], 1); setFx2(d, 9, 95, [64, 94, 82, 74], 80); await sleep(50);
+          setFx1(d, 11, 95, [76, 82, 88, 72], 1); setFx2(d, 14, 95, [86, 94, 82, 74], 3); await sleep(50);
         }, play: (d) => d.playChordSweep(chord4, 2.8, [CC.OSC_K2, CC.FX_K1, CC.REV_DECAY]),
       },
       {
@@ -1159,13 +1159,13 @@ function buildScenarios(suite) {
         }, play: holdCosteria,
       },
       {
-        name: "heavy_17_costeria_4poly_tryads_dryads_rev", screen: "SEQ",
+        name: "heavy_17_costeria_4poly_tryads_sap_burl_rev", screen: "SEQ",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(30); await sleep(80);
           d.cc(CC.OSC_K1, 90); d.cc(CC.OSC_K2, 95);
           d.cc(CC.SEQ_MODE, 3); d.cc(CC.ARP_K1, 116); d.cc(CC.ARP_K2, 115);
           d.cc(CC.ARP_K3, DEST.OSCK1); d.cc(CC.ARP_SEL, DEST.OSCK2); d.cc(CC.ARP_K4, 95); d.cc(CC.DRONE_BIAS, 20);
-          setFx1(d, 12, 92, [86, 94, 86, 78], 64); setFx2(d, 7, 88, [98, 52, 60, 108]); await sleep(60);
+          setFx1(d, 14, 92, [86, 94, 86, 78], 4); setFx2(d, 7, 88, [98, 52, 60, 108]); await sleep(60);
         }, play: holdCosteria,
       },
       {
@@ -1198,12 +1198,12 @@ function buildScenarios(suite) {
         }, play: holdArp,
       },
       {
-        name: "heavy_21_drone_lfo_modal_beady_rev", screen: "LFO",
+        name: "heavy_21_drone_lfo_modal_sap_cone_rev", screen: "LFO",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(7); await sleep(80);
           d.cc(CC.FLT_TYPE, 1); d.cc(CC.FLT_CUTOFF, 90); d.cc(CC.FLT_RESO, 68); d.cc(CC.FLT_DRIVE, 55);
           setLfo(d, 0, DEST.CUTOFF, 105, 0, 64, 90); setDrone(d, DEST.OSCK2, 0, 40, 64, 90, 64);
-          setFx1(d, 5, 95, [56, 82, 92, 80], 76); setFx2(d, 7, 88, [100, 52, 60, 110]); await sleep(50);
+          setFx1(d, 14, 95, [88, 94, 86, 76], 2); setFx2(d, 7, 88, [100, 52, 60, 110]); await sleep(50);
         }, play: (d) => d.playChordSweep(chord4, 2.8, [CC.OSC_K1, CC.FX_K1, CC.FX_K2], 0.6),
       },
       {
@@ -1222,13 +1222,13 @@ function buildScenarios(suite) {
         }, play: (d) => d.playChordSweep(chord4, 2.8, [CC.OSC_K1, CC.FX_K1, CC.REV_DECAY]),
       },
       {
-        name: "heavy_24_dualfx_additive_comb_gate_tapedelay_shred", screen: "FX",
+        name: "heavy_24_dualfx_additive_comb_gate_sap_shred", screen: "FX",
         setup: async (d) => {
           await d.resetBaselinePatch(); d.pc(8); await sleep(80);
           d.cc(CC.ENV_MODE, 1); d.cc(CC.ENV_R, 96);
           d.cc(CC.FLT_TYPE, 5); d.cc(CC.FLT_CUTOFF, 84); d.cc(CC.FLT_RESO, 110); d.cc(CC.FLT_DRIVE, 75);
           setLfo(d, 0, DEST.CUTOFF, 100, 0, 64, 85);
-          setFx1(d, 9, 95, [62, 96, 88, 78], 80); setFx2(d, 0, 90, [100, 72, 64, 74], 4); await sleep(50);
+          setFx1(d, 14, 95, [86, 94, 88, 78], 1); setFx2(d, 0, 90, [100, 72, 64, 74], 4); await sleep(50);
         }, play: (d) => d.playChordSweep(chord4, 2.6, [CC.OSC_K1, CC.FLT_CUTOFF, CC.FX_K1], 0.6),
       },
     );
