@@ -120,6 +120,8 @@ struct RingsVoice {
     float position;
     float vel;
     int trigger_pending;
+    float last_note, last_brightness, last_structure;
+    float cached_freq, cached_cutoff, cached_sym_freq;
 
     rings::Plucker plucker;
     stmlib::Svf exc_filter;
@@ -139,6 +141,9 @@ static RW_MINSIZE void voice_init_model(RingsVoice *v, int model)
 {
     if (model < 0 || model >= N_RINGS_MODEL) model = RINGS_MODEL_MODAL;
     v->model = model;
+    v->last_note = -1000.0f;
+    v->last_brightness = -1.0f;
+    v->last_structure = -1.0f;
     v->plucker.Init();
     v->exc_filter.Init();
     v->dc.Init(1.0f - 10.0f / rings::kSampleRate);
@@ -291,9 +296,9 @@ extern "C" RW_MINSIZE void rings_voice_set_params(void *storage, float structure
     v->position = clamp01(position);
 }
 
-extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
+extern "C" void rings_voice_render(void *__restrict storage, float *__restrict out, uint32_t n)
 {
-    RingsVoice *v = static_cast<RingsVoice *>(storage);
+    RingsVoice *__restrict v = static_cast<RingsVoice *>(storage);
     float exc[RINGS_RENDER_BLOCK];
     float main_buf[RINGS_RENDER_BLOCK];
     float aux_buf[RINGS_RENDER_BLOCK];
@@ -304,22 +309,31 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
         return;
     }
 
-    float freq = note_to_rings_freq(v->note);
-    float cutoff = freq * SemitonesToRatio((v->brightness - 0.5f) * 36.0f + 24.0f);
+    if (v->note != v->last_note || v->brightness != v->last_brightness || v->structure != v->last_structure) {
+        float freq = note_to_rings_freq(v->note);
+        float cutoff = freq * SemitonesToRatio((v->brightness - 0.5f) * 36.0f + 24.0f);
+        if (cutoff < 0.002f) cutoff = 0.002f;
+        if (cutoff > 0.45f) cutoff = 0.45f;
+        v->last_note = v->note;
+        v->last_brightness = v->brightness;
+        v->last_structure = v->structure;
+        v->cached_freq = freq;
+        v->cached_cutoff = cutoff;
+        if (v->model == RINGS_MODEL_SYMPATHETIC) {
+            float cnotes[kFxSympathStrings];
+            compute_sympath_notes(v->note, v->structure, cnotes);
+            v->cached_sym_freq = note_to_rings_freq(cnotes[3]);
+        }
+    }
+    float freq = v->cached_freq;
+    float cutoff = v->cached_cutoff;
     float eff_pos = 0.12f + 0.76f * v->position; /* avoid dead bridge nodes at 0% / 100% */
-    if (cutoff < 0.002f) cutoff = 0.002f;
-    if (cutoff > 0.45f) cutoff = 0.45f;
 
     int trig = v->trigger_pending;
     v->trigger_pending = 0;
 
-    for (uint32_t i = 0; i < n; i++) {
-        exc[i] = 0.0f;
-        main_buf[i] = 0.0f;
-        aux_buf[i] = 0.0f;
-    }
-
     if (v->model == RINGS_MODEL_MODAL) {
+        for (uint32_t i = 0; i < n; i++) exc[i] = 0.0f;
         v->exc_filter.set_f_q<FREQUENCY_DIRTY>(cutoff, 1.0f);
         if (trig) {
             float pulse = 0.85f * v->vel * SemitonesToRatio(cutoff * cutoff * 24.0f) / (cutoff + 0.04f);
@@ -335,13 +349,18 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
         for (uint32_t i = 0; i < n; i++)
             out[i] = fast_soft_limit((main_buf[i] + aux_buf[i]) * 3.8f);
     } else if (v->model == RINGS_MODEL_STRING || v->model == RINGS_MODEL_SYMPATHETIC) {
+        for (uint32_t i = 0; i < n; i++) {
+            main_buf[i] = 0.0f;
+            aux_buf[i] = 0.0f;
+        }
         if (trig) {
             float pf = cutoff * 6.0f;
             if (pf > 0.49f) pf = 0.49f;
             v->plucker.Trigger(freq, pf, eff_pos);
         }
         v->plucker.Process(exc, n);
-        for (uint32_t i = 0; i < n; i++) exc[i] *= v->vel * 2.2f;
+        float eg = v->vel * 2.2f;
+        for (uint32_t i = 0; i < n; i++) exc[i] *= eg;
         v->dc.Process(exc, n);
 
         v->body.str.set_frequency(freq);
@@ -355,11 +374,8 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
             // Couple primary string into sympathetic harmonic modal resonator tuned by STRUCTURE chord table.
             float sym_in[RINGS_RENDER_BLOCK];
             float sym_o[RINGS_RENDER_BLOCK], sym_a[RINGS_RENDER_BLOCK];
-            float cnotes[kFxSympathStrings];
-            compute_sympath_notes(v->note, v->structure, cnotes);
-            float sym_freq = note_to_rings_freq(cnotes[3]); // characteristic 3rd/5th/4th chord degree
             for (uint32_t i = 0; i < n; i++) sym_in[i] = (main_buf[i] - aux_buf[i]) * 0.75f;
-            v->res.set_frequency(sym_freq);
+            v->res.set_frequency(v->cached_sym_freq);
             v->res.set_structure(0.18f + 0.22f * v->structure);
             v->res.set_brightness(0.45f + 0.45f * v->brightness);
             v->res.set_damping(0.60f + 0.36f * v->damping);
@@ -373,6 +389,7 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
         }
     } else {
         // RINGS_MODEL_FM
+        for (uint32_t i = 0; i < n; i++) exc[i] = 0.0f;
         if (trig) v->body.fm.TriggerInternalEnvelope();
         v->body.fm.set_frequency(freq);
         v->body.fm.set_ratio(v->structure);
@@ -395,8 +412,8 @@ extern "C" RW_MINSIZE void rings_fx_init(void *workspace, size_t workspace_bytes
     fx_init_model(fx, model);
 }
 
-extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_fx_params_t *p,
-                                       const float *in, float *out_l, float *out_r, uint32_t n)
+extern "C" RW_MINSIZE void rings_fx_process_block(void *__restrict workspace, const rings_fx_params_t *__restrict p,
+                                       const float *__restrict in, float *__restrict out_l, float *__restrict out_r, uint32_t n)
 {
     RingsFx *fx = static_cast<RingsFx *>(workspace);
     int model = p->model < N_RINGS_MODEL ? (int)p->model : RINGS_MODEL_MODAL;

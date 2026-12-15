@@ -171,14 +171,28 @@ static inline void filter_multi_set(filter_multi_t *f, uint8_t type, float cutof
     }
 }
 
+static inline float filter_sat_3(float t)
+{
+    if (fm_fabsf(t) < 4.5f)
+        return t * (1.0f - (4.0f / 243.0f) * t * t);
+    return t < 0.0f ? -3.0f : 3.0f;
+}
+
+static inline float filter_sat_26(float t)
+{
+    if (fm_fabsf(t) < 3.9f)
+        return t * (1.0f - (4.0f / (27.0f * 2.6f * 2.6f)) * t * t);
+    return t < 0.0f ? -2.6f : 2.6f;
+}
+
 /* Block-wise filter processing: dispatches f->type once per block and keeps filter states in local registers
  * across all n samples (8x fewer calls & branches when driven by voice.c's 8-sample sub-block loop). */
-static inline void filter_multi_process_block(filter_multi_t *f, float *buf, uint32_t n)
+static inline void filter_multi_process_block(filter_multi_t *__restrict f, float *__restrict buf, uint32_t n)
 {
     uint32_t i;
     uint8_t type = f->type;
     if (type == FILTER_COMB) {
-        int16_t *cbuf = f->comb_buf;
+        int16_t *__restrict cbuf = f->comb_buf;
         float delay = f->comb_delay, fb = f->comb_fb, og = f->comb_out_gain, lp = f->comb_lp;
         uint16_t wr = f->comb_write;
         if (!cbuf) return;
@@ -194,7 +208,7 @@ static inline void filter_multi_process_block(filter_multi_t *f, float *buf, uin
             d0 = (float)cbuf[i0] * (1.0f / 16384.0f);
             d1 = (float)cbuf[i1] * (1.0f / 16384.0f);
             delayed = d0 + (d1 - d0) * frac;
-            lp = fm_flush(lp + FILTER_COMB_LP_ALPHA * (delayed - lp));
+            lp += FILTER_COMB_LP_ALPHA * (delayed - lp);
             y = buf[i] + fb * lp;
             stored = 2.0f * filter_fast_tanh(y * 0.5f);
             q15 = (int32_t)(stored * 16384.0f);
@@ -202,9 +216,9 @@ static inline void filter_multi_process_block(filter_multi_t *f, float *buf, uin
             if (q15 < -32768) q15 = -32768;
             cbuf[wr] = (int16_t)q15;
             wr = (uint16_t)((wr + 1u) & FILTER_COMB_MASK);
-            buf[i] = fm_flush(stored * og);
+            buf[i] = stored * og;
         }
-        f->comb_lp = lp;
+        f->comb_lp = fm_flush(lp);
         f->comb_write = wr;
         return;
     }
@@ -223,14 +237,15 @@ static inline void filter_multi_process_block(filter_multi_t *f, float *buf, uin
                 ns = ns * 1664525u + 1013904223u;
                 u += ((float)((int32_t)(ns >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
             }
-            u = 2.6f * filter_fast_tanh(u * (1.0f / 2.6f) + 0.04f) - 0.103951f;
+            u = filter_sat_26(u + 0.104f) - 0.103951f;
             v1 = (u - s1) * G;  y1 = v1 + s1; s1 = y1 + v1;
-            v2 = (y1 - s2) * G; y2 = v2 + s2; s2 = 2.6f * filter_fast_tanh((y2 + v2) * (1.0f / 2.6f));
+            v2 = (y1 - s2) * G; y2 = v2 + s2; s2 = filter_sat_26(y2 + v2);
             v3 = (y2 - s3) * G; y3 = v3 + s3; s3 = y3 + v3;
-            v4 = (y3 - s4) * G; y4 = v4 + s4; s4 = 2.6f * filter_fast_tanh((y4 + v4) * (1.0f / 2.6f));
-            buf[i] = fm_flush(y4);
+            v4 = (y3 - s4) * G; y4 = v4 + s4; s4 = filter_sat_26(y4 + v4);
+            buf[i] = y4;
         }
-        f->s1 = s1; f->s2 = s2; f->s3 = s3; f->s4 = s4;
+        f->s1 = fm_flush(s1); f->s2 = fm_flush(s2);
+        f->s3 = fm_flush(s3); f->s4 = fm_flush(s4);
         f->noise_state = ns;
         return;
     }
@@ -247,16 +262,17 @@ static inline void filter_multi_process_block(filter_multi_t *f, float *buf, uin
         for (i = 0u; i < n; i++) {
             float in = buf[i] * ig;
             float bp_sq = ic1 * ic1;
-            float k_nl = k + 0.07f * bp_sq;
+            float dk = 0.07f * bp_sq;
+            float k_nl = k + dk;
             float v3, v1, v2;
-            if (k_nl > 4.0f) k_nl = 4.0f;
+            if (k_nl > 4.0f) { k_nl = 4.0f; dk = 4.0f - k; }
             if (do_noise) {
                 ns = ns * 1664525u + 1013904223u;
                 in += ((float)((int32_t)(ns >> 16) - 32768) * (1.0f / 32768.0f)) * 2e-5f;
             }
             v3 = in - ic2;
             if (bp_sq > 0.002f || low_k) {
-                float e = a1_b * g * (k_nl - k);
+                float e = a2 * dk;
                 float a1 = (e >= -0.15f && e <= 0.15f) ? (a1_b * (1.0f - e + e * e))
                                                       : (1.0f / (1.0f + g * (g + k_nl)));
                 v1 = a1 * (ic1 + g * v3);
@@ -265,25 +281,25 @@ static inline void filter_multi_process_block(filter_multi_t *f, float *buf, uin
                 v1 = a1_b * ic1 + a2 * v3;
                 v2 = ic2 + a2 * ic1 + a3 * v3;
             }
-            ic1 = 3.0f * filter_fast_tanh((2.0f * v1 - ic1) * (1.0f / 3.0f));
-            ic2 = 3.0f * filter_fast_tanh((2.0f * v2 - ic2) * (1.0f / 3.0f));
+            ic1 = filter_sat_3(2.0f * v1 - ic1);
+            ic2 = filter_sat_3(2.0f * v2 - ic2);
             if (type == FILTER_LP12) {
-                buf[i] = fm_flush(v2);
+                buf[i] = v2;
             } else if (type == FILTER_BP12) {
-                buf[i] = fm_flush(bp_g * v1);
+                buf[i] = bp_g * v1;
             } else if (type == FILTER_HP12) {
                 float hk = k_nl > 0.0f ? k_nl : 0.0f;
-                buf[i] = fm_flush(in - hk * v1 - v2);
+                buf[i] = in - hk * v1 - v2;
             } else {
-                if (notch_c >= 0.0f) buf[i] = fm_flush(in + notch_c * v1);
+                if (notch_c >= 0.0f) buf[i] = in + notch_c * v1;
                 else {
                     float nk = k_nl > 0.0f ? k_nl : 0.0f;
-                    buf[i] = fm_flush(in - nk * v1);
+                    buf[i] = in - nk * v1;
                 }
             }
         }
-        f->ic1eq = ic1;
-        f->ic2eq = ic2;
+        f->ic1eq = fm_flush(ic1);
+        f->ic2eq = fm_flush(ic2);
         f->noise_state = ns;
     }
 }
