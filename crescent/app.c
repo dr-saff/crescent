@@ -1661,11 +1661,13 @@ static APP_MINSIZE __attribute__((noinline)) int input_seq(uint32_t k, int32_t e
         } else if (k == EN_ALGO) {
             uint8_t tgt = seq_target_step(&seq);
             int p = (int)seq.steps[tgt].prob;
-            int np = clampi(((p + 2) / 5) * 5 + (int)e * 5, 0, 100);
+            int idx = p <= 100 ? ((p + 2) / 5) : (20 + (p - 100));
+            int nidx = clampi(idx + (int)e, 0, 20 + (int)STEP_COND_COUNT);
+            uint8_t np = nidx <= 20 ? (uint8_t)(nidx * 5) : (uint8_t)(100 + (nidx - 20));
             uint32_t f = plat_lock();
-            seq.steps[tgt].prob = (uint8_t)np;
+            seq.steps[tgt].prob = np;
             plat_unlock(f);
-            touch_param("PROB");
+            touch_param(np <= 100u ? "PROB" : "COND");
             return 1;
         } else if (k == EN_K1) {
             uint32_t f = plat_lock();
@@ -4553,9 +4555,16 @@ static APP_MINSIZE void draw_seq_screen(void)
     select_num("LENGTH", (float)(seq.length - 2) / (float)(NSTEPS - 2), 2, NSTEPS, "");
     {
         char pt[8];
-        itoa_dec((int32_t)cur_st->prob, pt);
-        str_append(pt, "%");
-        algo_knob("PROB", (float)cur_st->prob * 0.01f, pt);
+        if (cur_st->prob <= 100u) {
+            itoa_dec((int32_t)cur_st->prob, pt);
+            str_append(pt, "%");
+            algo_knob("PROB", (float)cur_st->prob * 0.005f, pt);
+        } else {
+            uint8_t ca, cb;
+            step_cond_ab(cur_st->prob, &ca, &cb);
+            pt[0] = (char)('0' + ca); pt[1] = ':'; pt[2] = (char)('0' + cb); pt[3] = 0;
+            algo_knob("COND", 0.5f + 0.5f * ((float)(cur_st->prob - 100u) / (float)STEP_COND_COUNT), pt);
+        }
     }
     {
         char t[4];
@@ -4678,7 +4687,7 @@ static APP_MINSIZE void draw_seq_screen(void)
             } else {
                 outline(bx, by, bw, bh, play ? CR_GREEN : CR_YELLOW_DIM);
             }
-            if (st->prob < 100u && bw >= 6 && bh >= 8) {
+            if (st->prob != 100u && bw >= 6 && bh >= 8) {
                 if (has_note) cv_rect(bx, by + bh - 4, 4, 4, C_BLACK);
                 cv_rect(bx + 1, by + bh - 3, 2, 2, CR_WHITE);
             }

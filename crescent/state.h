@@ -156,10 +156,21 @@ typedef struct {
     uint8_t dest;              /* LFODEST_* (LFODEST_NONE = unused slot) */
     uint8_t val;               /* 0..PLOCK_VAL_MAX (normalized absolute knob position) */
 } plock_t;
+#define STEP_COND_BASE  101u   /* 101..135: Elektron A:B trig conditions (B=2..8, A=1..B -> 35 ratios) */
+#define STEP_COND_COUNT 35u
+#define STEP_PROB_MAX   (STEP_COND_BASE + STEP_COND_COUNT - 1u) /* 135 (8:8) */
+static inline void step_cond_ab(uint8_t prob, uint8_t *out_a, uint8_t *out_b)
+{
+    uint8_t idx = (uint8_t)(prob - STEP_COND_BASE);
+    uint8_t b = 2u;
+    while (idx >= b && b < 8u) { idx = (uint8_t)(idx - b); b++; }
+    *out_a = (uint8_t)(idx + 1u);
+    *out_b = b;
+}
 typedef struct {
     int8_t notes[STEP_NOTES];  /* NOTE_NONE: unused slots; all NOTE_NONE: no note trig */
     plock_t locks[PLOCK_PER_STEP]; /* independent per-step absolute parameter locks */
-    uint8_t prob;              /* 0..100 % trig probability (100 = always fires) */
+    uint8_t prob;              /* 0..100 % probability (100 = always fires), 101..135 = Elektron A:B (1:2..8:8) */
 } step_t;
 /* STEP's K2 RATE: how long each step lasts, in quarter notes (seq.c SEQ_RATE_QN): 1/16 .. 8 bars */
 enum { SEQRATE_16, SEQRATE_8, SEQRATE_4, SEQRATE_2, SEQRATE_1BAR, SEQRATE_2BAR, SEQRATE_4BAR, SEQRATE_8BAR, N_SEQRATE };
@@ -264,6 +275,7 @@ typedef struct {
     uint8_t lock_dest;         /* STEP K3: selected LFODEST_* for viewing/editing locks */
     uint8_t active_n;          /* STEP: number of currently latched active P-Locks (0..PLOCK_PER_STEP) */
     uint8_t step_fired;        /* STEP/TAPE: 1 when playhead fired a param/step change on latest tick */
+    uint16_t step_cycle;       /* STEP: pattern cycle counter mod 840 (LCM 2..8) for A:B trig conditions */
     uint32_t rng;              /* STEP: xorshift32 RNG for per-step trig probability */
     plock_t active_locks[PLOCK_PER_STEP]; /* STEP: currently active latched absolute P-Locks */
     float clock_phase;         /* 0..1 of one step (STEP) or full loop (TAPE), sample-accurate */

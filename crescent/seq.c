@@ -221,6 +221,7 @@ SEQ_MINSIZE void seq_clear_pattern(seq_t *s)
     s->rate = SEQRATE_16;
     s->clock_phase = 0.0f;
     s->step_fired = 0u;
+    s->step_cycle = 0u;
     seq_clear_active_locks(s);
     for (i = 0; i < NSTEPS; i++) {
         for (j = 0; j < STEP_NOTES; j++) s->steps[i].notes[j] = NOTE_NONE;
@@ -1230,11 +1231,13 @@ SEQ_MINSIZE void seq_play(seq_t *s, arp_t *a, voice_t v[POLY], int on)
     if (on) {
         /* the first sample's tick lands on step 1 at once (it used to wait a whole step, then start on step 2) */
         s->playhead = (uint8_t)(s->length - 1);
+        s->step_cycle = 0xFFFFu; /* wraps to 0 on first advance to step 0 (Pass 1) */
         s->clock_phase = 1.0f;
     } else {
         playing_off(s, a, v, 0);
         s->clock_phase = 0.0f;
         s->playhead = 0;
+        s->step_cycle = 0u;
     }
 }
 
@@ -1432,7 +1435,12 @@ SEQ_MINSIZE void seq_tick_n(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *
                 if (eff_len > NSTEPS) eff_len = NSTEPS;
             }
         }
-        s->playhead = (uint8_t)((s->playhead + 1) % eff_len);
+        {
+            uint8_t next_ph = (uint8_t)((s->playhead + 1) % eff_len);
+            if (next_ph == 0u)
+                s->step_cycle = (s->step_cycle == 0xFFFFu || s->step_cycle >= 839u) ? 0u : (uint16_t)(s->step_cycle + 1u);
+            s->playhead = next_ph;
+        }
         if (!s->edit_pinned) s->edit_step = s->playhead;
         st = &s->steps[s->playhead];
         has_note = (step_first(st) != NOTE_NONE);
@@ -1448,8 +1456,16 @@ SEQ_MINSIZE void seq_tick_n(seq_t *s, arp_t *a, voice_t v[POLY], const patch_t *
             }
             return;
         }
-        /* Per-step trig probability (0..100%). */
-        fire = (st->prob >= 100u) ? 1 : (st->prob == 0u ? 0 : ((seq_rng_next(s) % 100u) < (uint32_t)st->prob));
+        /* Per-step trig probability (0..100%) or Elektron A:B condition (101..135: 1:2..8:8). */
+        if (st->prob == 100u) {
+            fire = 1;
+        } else if (st->prob > 100u && st->prob <= STEP_PROB_MAX) {
+            uint8_t ca, cb;
+            step_cond_ab(st->prob, &ca, &cb);
+            fire = ((uint32_t)(s->step_cycle % cb) == (uint32_t)(ca - 1u)) ? 1 : 0;
+        } else {
+            fire = (st->prob == 0u) ? 0 : ((seq_rng_next(s) % 100u) < (uint32_t)st->prob);
+        }
         if (has_note) {
             if (!fire) {
                 /* Skipped Note Trig: release previous step's notes cleanly without overwriting P-Locks. */

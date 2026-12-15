@@ -303,3 +303,70 @@ release OCT+
 release OCT-
 wait 30
 expect seq_cursor_locks 0
+
+# --- 8. Elektron A:B Conditional Trigs above 50% on ALGORITHM (1:2 .. 8:8) ---
+# Step 0 starts at 100% (noon): +1 -> 1:2 (101), +1 -> 2:2 (102), +33 -> 8:8 (135), clamped at 135; -35 -> 100%
+expect seq_edit_step 0
+expect seq_cursor_prob 100
+turn ALGO 1
+wait 30
+expect seq_cursor_prob 101
+turn ALGO 1
+wait 30
+expect seq_cursor_prob 102
+turn ALGO 40
+wait 30
+expect seq_cursor_prob 135
+# Set Step 0 to 1:2 (101)
+turn ALGO -34
+wait 30
+expect seq_cursor_prob 101
+
+# Set Step 2 (currently 75% -> +5 -> 100%, +2 -> 2:2 = 102)
+turn K1 2
+wait 30
+expect seq_edit_step 2
+expect seq_cursor_prob 75
+turn ALGO 7
+wait 30
+expect seq_cursor_prob 102
+
+# Play 4-step pattern at 1/4 note (500 ms/step = 2000 ms/loop at 120 BPM):
+#   Pass 1 (cycle 0): Step 0 (1:2) FIRES (note 53), Step 2 (2:2) SKIPS (0 active voices)
+#   Pass 2 (cycle 1): Step 0 (1:2) SKIPS (0 active voices), Step 2 (2:2) FIRES (note 60)
+#   Pass 3 (cycle 2): Step 0 (1:2) FIRES again (note 53)
+tap PLAY
+wait 200
+expect seq_playhead 0
+expect active_gate_voices 1
+wait 1000
+expect seq_playhead 2
+expect active_gate_voices 0
+# Pass 2: Step 0 skips, Step 2 fires!
+wait 1000
+expect seq_playhead 0
+expect active_gate_voices 0
+wait 1000
+expect seq_playhead 2
+expect active_gate_voices 1
+# Pass 3: Step 0 fires again!
+wait 1000
+expect seq_playhead 0
+expect active_gate_voices 1
+tap PLAY
+wait 60
+
+# Verify A:B conditions persist across Quick-Save + reboot
+press SAVE
+wait 500
+release SAVE
+wait 60
+reboot
+wait 2200
+tap SEQ
+wait 30
+expect seq_cursor_prob 101
+turn K1 2
+wait 30
+expect seq_cursor_prob 102
+

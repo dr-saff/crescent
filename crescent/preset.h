@@ -709,7 +709,7 @@ static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack(const uint8_
                     if (sp + (uint32_t)has_p + (uint32_t)nn + 2u * (uint32_t)nl > end) break;
                     if (has_p) {
                         uint8_t pr = in[sp++];
-                        sq->steps[si].prob = pr <= 100u ? pr : 100u;
+                        sq->steps[si].prob = pr <= STEP_PROB_MAX ? pr : 100u;
                     }
                     for (j = 0u; j < nn; j++) {
                         int8_t note = (int8_t)in[sp++];
