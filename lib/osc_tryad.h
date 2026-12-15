@@ -198,7 +198,6 @@ DRYAD_SHARED_ATTR DRYAD_MINSIZE void tryad_render_core(tryad_t *t, const float *
                                          float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
 {
     static const float STRIKE_G[3] = { 1.05f, 0.72f, 0.54f };
-    static const float WHISP_SGN[3] = { 1.0f, -1.0f, 0.65f };
     static const uint8_t FWD_IDX[3] = { 2u, 0u, 1u };
     static const uint8_t REV_IDX[3] = { 1u, 2u, 0u };
     float inv_sr = sr > 1.0f ? (1.0f / sr) : (1.0f / 44100.0f);
@@ -371,112 +370,29 @@ DRYAD_SHARED_ATTR DRYAD_MINSIZE void tryad_render_core(tryad_t *t, const float *
     sub.rng         = &t->rng;
     sub.is_fx       = is_fx;
 
-    static const float INV_SAG_STAG[3] = { 1.0f, 1.0f / 1.24f, 1.0f / 0.80f };
-    float inv_t1a = 1.0f / t1a, inv_t1r = 1.0f / t1r;
-    float inv_t2a = 1.0f / t2a, inv_t2r = 1.0f / t2r;
-
-    /* Sub-block loop (<=32 samples = 0.72 ms) */
-    uint32_t off = 0u;
-    while (off < n) {
-        uint32_t blk = n - off;
-        if (blk > 32u) blk = 32u;
-        float inv_blk = 1.0f / (float)blk;
-        float dt_blk = (float)blk * inv_sr;
-        float a_len = fm_clampf(0.015f * (float)blk, 0.015f, 0.50f);
-        float a_g   = fm_clampf(0.020f * (float)blk, 0.020f, 0.60f);
-        float a_c   = fm_clampf(0.012f * (float)blk, 0.012f, 0.45f);
-        float len_end[3], g_end[3], c_end[3], sum_e[3];
-
-        t->sm_rev += a_c * (rev_tgt - t->sm_rev);
-        sub.rev_mix = t->sm_rev * 0.55f;
-        {
-            float n_blk = dryad_rng_f(&t->rng);
-            t->sag_lfo += fm_clampf((0.00020f + 0.00050f * fast_z) * (float)blk, 0.001f, 0.28f)
-                        * (n_blk * 0.48f - t->sag_lfo);
-        }
-
-        float duck = t->retrig_duck;
-        if (duck > 1e-4f) {
-            t->retrig_duck *= (1.0f - fm_clampf(0.010f * (float)blk, 0.01f, 0.60f));
-            float sd1 = 1.0f - fm_clampf(0.035f * duck * (float)blk, 0.0f, 0.75f);
-            float sd2 = 1.0f - fm_clampf(0.030f * duck * (float)blk, 0.0f, 0.65f);
-            for (b = 0; b < 3; b++) { t->sag1[b] *= sd1; t->sag2[b] *= sd2; }
-        } else {
-            duck = 0.0f;
-            t->retrig_duck = 0.0f;
-        }
-
-        float avg_env = (t->b[0].env + t->b[1].env + t->b[2].env) * (1.0f / 3.0f);
-        float duck_c = 1.0f - 0.35f * duck;
-        float max_dlen = 0.45f * (float)blk;
-        for (b = 0; b < 3; b++) {
-            float inv_sc = dt_blk * INV_SAG_STAG[b];
-            float e_drv = 0.68f * avg_env + 0.32f * t->b[b].env;
-            float led = fm_clampf((e_drv - 0.11f) * 4.6f, 0.0f, 1.0f);
-            float c1 = fm_clampf(inv_sc * (led > t->sag1[b] ? inv_t1a : inv_t1r), 0.001f, 0.65f);
-            float c2, ch, c_eff, eb, len_tgt, ce_abs;
-            t->sm_len[b] += a_len * (target_len[b] - t->sm_len[b]);
-            t->sm_g[b]   += a_g   * (target_g[b]   - t->sm_g[b]);
-            t->sm_ce[b]  += a_c   * (ce_tgt[b]     - t->sm_ce[b]);
-            t->sag1[b]   += c1 * (led - t->sag1[b]);
-            c2 = fm_clampf(inv_sc * (t->sag1[b] > t->sag2[b] ? inv_t2a : inv_t2r), 0.001f, 0.55f);
-            t->sag2[b]   += c2 * (t->sag1[b] - t->sag2[b]);
-            ch = sag_depth * fm_clampf(t->sag2[b] * 1.85f - 0.05f, 0.0f, 1.0f);
-            if (ch > 1.0f) ch = 1.0f;
-
-            c_eff = t->sm_ce[b] * (1.0f - 0.95f * ch) * (1.0f + 0.12f * sag_depth * t->sag_lfo) * duck_c;
-            c_end[b] = c_eff * b_gain[b];
-            eb = fm_minf(t->b[b].env, 1.15f);
-            len_tgt = t->sm_len[b] * (1.0f - duff[b] * eb * eb + rail_sag * eb + 0.022f * ch);
-            len_end[b] = t->cur_len[b] + fm_clampf(len_tgt - t->cur_len[b], -max_dlen, max_dlen);
-            g_end[b]   = t->sm_g[b] * (1.0f + duff[b] * 0.42f * eb - rail_sag * eb - 0.028f * ch);
-            ce_abs = fm_fabsf(t->sm_ce[b]) * (1.0f - 0.95f * ch);
-
-            bpar[b].len_cur = t->cur_len[b];
-            bpar[b].d_len   = (len_end[b] - t->cur_len[b]) * inv_blk;
-            bpar[b].len_fm  = fm_minf(t->sm_len[b] * wg_xfm, 8.0f);
-            bpar[b].g_cur   = t->cur_g[b];
-            bpar[b].d_g     = (g_end[b] - t->cur_g[b]) * inv_blk;
-            bpar[b].g_fm    = t->sm_g[b] * xfm_depth * 0.72f;
-            bpar[b].c_cur   = t->cur_c_bg[b];
-            bpar[b].d_c     = (c_end[b] - t->cur_c_bg[b]) * inv_blk;
-            bpar[b].ret     = ret_base[b] - 0.22f * ch - 0.06f * duck;
-            bpar[b].sv_k    = sv_k_base[b] + 0.44f * ch;
-            bpar[b].lp_eff  = wg_lp[b] * (1.0f - 0.40f * ch);
-            bpar[b].whisp_g = (!is_fx && t->excited) ? (WHISP_SGN[b] * bow_noise_lvl * (1.0f - 0.88f * ch)) : 0.0f;
-            bpar[b].def     = (!is_fx && t->excited && bow_mix > 0.001f)
-                            ? fm_clampf(bow_tgt_base * (1.0f - 0.94f * ch) - t->b[b].env, -0.05f, 0.28f) : 0.0f;
-            bpar[b].self_g  = (w[b][4] > 0.05f && ce_abs > 0.22f) ? (w[b][4] * (ce_abs - 0.22f) * 0.82f) : 0.0f;
-            bpar[b].sv_cg   = 0.42f + 0.60f * bpar[b].sv_k;
-        }
-
-        dryad_step_subblock(t->b, bpar, 3, &sub,
-                            in_l ? (in_l + off) : 0, in_r ? (in_r + off) : 0,
-                            out_l + off, out_r ? (out_r + off) : 0, blk, sum_e);
-
-        for (b = 0; b < 3; b++) {
-            float avg = sum_e[b] * inv_blk;
-            t->cur_len[b]  = len_end[b];
-            t->cur_g[b]    = g_end[b];
-            t->cur_c_bg[b] = c_end[b];
-            t->b[b].env   += (avg > t->b[b].env ? 0.55f : 0.052f) * (avg - t->b[b].env);
-        }
-        off += blk;
-    }
-
-    /* Post-resonator drive & wavefold stage once per block */
-    if (is_fx) {
-        dryad_drive_block(out_l, n, out_pre, out_bias, out_dc, out_fold, out_comp, 0.56f);
-        if (out_r) dryad_drive_block(out_r, n, out_pre, -out_bias, -out_dc, out_fold, out_comp, 0.56f);
-    } else {
-        dryad_drive_block(out_l, n, out_pre, out_bias, out_dc, out_fold, out_comp, 1.0f);
-    }
-
-    /* Once-per-call NaN/Inf state guard */
-    if (!dryad_is_finite(t->b[0].prev_y) || !dryad_is_finite(t->b[1].prev_y) || !dryad_is_finite(t->b[2].prev_y) ||
-        !dryad_is_finite(t->b[0].sv_ic1) || !dryad_is_finite(t->b[1].sv_ic1) || !dryad_is_finite(t->b[2].sv_ic1)) {
-        dryad_clear_bodies(t->b, t->d, 3);
-        t->snap_pitch = 1u;
+    {
+        float w_twint[3] = { w[0][4], w[1][4], w[2][4] };
+        dryad_run_cfg_t cfg;
+        cfg.bodies = t->b; cfg.d_buf = t->d; cfg.bpar = bpar; cfg.sub = &sub;
+        cfg.sm_len = t->sm_len; cfg.sm_g = t->sm_g; cfg.sm_c = t->sm_ce;
+        cfg.cur_len = t->cur_len; cfg.cur_g = t->cur_g; cfg.cur_c_bg = t->cur_c_bg;
+        cfg.sag1 = t->sag1; cfg.sag2 = t->sag2;
+        cfg.sm_rev = &t->sm_rev; cfg.sag_lfo = &t->sag_lfo; cfg.retrig_duck = &t->retrig_duck;
+        cfg.snap_pitch = &t->snap_pitch; cfg.rng = &t->rng;
+        cfg.target_len = target_len; cfg.target_g = target_g; cfg.c_tgt = ce_tgt;
+        cfg.duff = duff; cfg.wg_lp = wg_lp; cfg.ret_base = ret_base; cfg.sv_k_base = sv_k_base;
+        cfg.w_twint = w_twint; cfg.b_gain = b_gain;
+        cfg.inv_sr = inv_sr;
+        cfg.inv_t1a = 1.0f / t1a; cfg.inv_t1r = 1.0f / t1r;
+        cfg.inv_t2a = 1.0f / t2a; cfg.inv_t2r = 1.0f / t2r;
+        cfg.sag_depth = sag_depth; cfg.fast_z = fast_z; cfg.rail_sag = rail_sag;
+        cfg.wg_xfm = wg_xfm; cfg.xfm_depth = xfm_depth;
+        cfg.bow_mix = bow_mix; cfg.bow_tgt_base = bow_tgt_base; cfg.bow_noise_lvl = bow_noise_lvl;
+        cfg.rev_tgt = rev_tgt;
+        cfg.out_pre = out_pre; cfg.out_bias = out_bias; cfg.out_dc = out_dc;
+        cfg.out_fold = out_fold; cfg.out_comp = out_comp;
+        cfg.nb = 3; cfg.is_fx = is_fx; cfg.excited = t->excited;
+        dryad_run_blocks(&cfg, in_l, in_r, out_l, out_r, n);
     }
 }
 #endif

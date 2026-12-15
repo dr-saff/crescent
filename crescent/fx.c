@@ -1283,8 +1283,14 @@ FX_MINSIZE void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry
                 m2 = fm_clampf(m2, 0.0f, 1.0f);
             }
             dry_g = 1.0f - (m1 > m2 ? m1 : m2);
-            out_l[i]     = d * dry_g + (run1 ? m1 * out_l[i]     : 0.0f) + (run2 ? m2 * fx->route_l[i] : 0.0f);
-            dry_and_r[i] = d * dry_g + (run1 ? m1 * dry_and_r[i] : 0.0f) + (run2 ? m2 * fx->route_r[i] : 0.0f);
+            {
+                float ms = m1 + m2;
+                float ws = (ms > 1.0f) ? (1.0f / (0.5f + 0.5f * ms)) : 1.0f;
+                float w1 = run1 ? (m1 * ws) : 0.0f;
+                float w2 = run2 ? (m2 * ws) : 0.0f;
+                out_l[i]     = d * dry_g + w1 * out_l[i]     + w2 * fx->route_l[i];
+                dry_and_r[i] = d * dry_g + w1 * dry_and_r[i] + w2 * fx->route_r[i];
+            }
         }
     } else if (route == FXROUTE_FX2_WET) {
         /* FX2 processes ONLY FX1's pure wet signal; dry bypasses FX2 completely and blends via FX1 MIX. */

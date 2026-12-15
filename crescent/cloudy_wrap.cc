@@ -787,7 +787,7 @@ static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, fl
 
   // Smooth upsampled output + subtle stereo allpass offset on R for wide ghostly shimmer
   st->up_lp += 0.72f * (y - st->up_lp);
-  float wl = stmlib::SoftLimit(st->up_lp * 1.45f);
+  float wl = stmlib::SoftLimit(st->up_lp);
   float ap_in = wl;
   float wr = 0.55f * ap_in + st->stereor_ap;
   st->stereor_ap = ap_in - 0.55f * wr;
