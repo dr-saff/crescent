@@ -995,6 +995,7 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
     float cur_mix = base_mix;
     float base_pitch = fx_pitch_to_st(pitch_i);
     float dd = (n && sd >= 0) ? (dr1 - dr0) / (float)n : 0.0f;
+    float wet_l[128], wet_r[128]; /* shared across RINGS/CLOUDY, DRYAD/TRYAD, SAP (~2 KiB less Core-2 stack) */
     uint32_t i;
 
     if (fx_algo == FX_NONE) {
@@ -1043,7 +1044,7 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
         /* Chunked Rings / Cloudy Stretch / Looping Delay / Spectral (64-sample chunks keep Core-2 stack small). */
         rings_fx_params_t rp;
         cloudy_params_t cp;
-        float wet_l[64], wet_r[64], in_m[64];
+        float *in_m = wet_l + 64; /* reuse upper half of wet_l[128] for 64-sample mono fold-down (0 extra stack) */
         uint8_t cur_freeze = fx_freeze;
         float ma = fx_chunk_mid_mod(cur_k, &cur_freeze, lfo, sl, dr0, dr1, sd, n);
         uint32_t off = 0u;
@@ -1102,7 +1103,6 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
     if (fx_algo == FX_DRYAD || fx_algo == FX_TRYAD) {
         /* Chunked stereo coupled resonators (128-sample chunks halve per-block setup calls while fitting Core-2 stack). */
         int is_try = (fx_algo == FX_TRYAD);
-        float wet_l[128], wet_r[128];
         uint8_t cur_freeze = fx_freeze;
         float ma = fx_chunk_mid_mod(cur_k, &cur_freeze, lfo, sl, dr0, dr1, sd, n);
         float cur_morph = fm_clampf(base_width + ma, 0.0f, 1.0f);
@@ -1136,7 +1136,6 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
 
     if (fx_algo == FX_SAP) {
         /* 5-algorithm SAP stereo phase/chorus hybrid (128-sample chunks halve per-block setup calls). */
-        float wet_l[128], wet_r[128];
         float ma = fx_chunk_mid_mod(cur_k, 0, lfo, sl, dr0, dr1, sd, n);
         uint8_t smode = base_dist < N_SAP_MODE ? base_dist : SAP_LATEX;
         uint32_t off = 0u;

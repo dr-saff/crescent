@@ -228,10 +228,26 @@ class AudioRecorder:
 
     def __exit__(self, exc_type, exc, tb):
         self._frames = None
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        stream = self._stream
+        self._stream = None
+        if stream is not None:
+            import threading
+
+            def _close():
+                try:
+                    stream.abort()
+                except Exception:
+                    pass
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+            t = threading.Thread(target=_close, daemon=True)
+            t.start()
+            t.join(timeout=2.0)
+            if t.is_alive():
+                print("  [usb-audio] stream close timed out (2s) — continuing", file=sys.stderr, flush=True)
 
     def record_during(self, wav_path, fn):
         if self.sd is not None:
