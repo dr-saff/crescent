@@ -4,6 +4,28 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
+## `v2.0.0` (Upcoming)
+
+- **Four New Instruments on `SEL` (7 Instruments, 30 Engines Total):**
+  - **`DRYADS` & `TRYADS` (Oscillator + Stereo FX):** Two and three coupled physical-modeling resonators driven into mutual feedback and asymmetric analogue overdrive (*wild and hard to tame, embrace their energy*) with in-loop tilt `FILTER`, 15-stop (`DRYADS`) / 17-stop (`TRYADS`) continuous cross-material `MORPH` (`WOOD`, `SKIN`, `METAL`, `REED`, `TWIN-T`), 11 triad voicings on `TRYADS`, vactrol-sag `CYCLE`, and fast 2D wireframe visuals. Available both as 3-voice oscillators on `SEL` and as stereo FX in `FX` / `HOME`.
+  - **`RAINS`:** 4-voice stochastic multi-material droplet synthesizer (*shower drops on various materials — from cool drizzle to warm monsoon*) with `TONE`, `PITCH`, `SCATR`, `FLOW`, V-shaped `ENV` (`0%` long triangle swell ↔ `50%` click ↔ `100%` crisp full decay), and continuous 5-material `BODY` morph (`ICE`, `METAL`, `CRYSTAL`, `GLASS`, `WOOD`).
+  - **`RIFTIA`:** 4-voice 16-partial additive synthesizer (*from the abyss to outer space*) featuring 18 exotic tuning systems (`12-TET`, `JUST`, `PYTHAG`, `MEANTN`, `PELOG`, `SLENDRO`, `OASIS`, `BOHLEN`, `CHLADNI`, `PRIME`, `GOLDEN`, and more), `CARVE` spectral comb peaks, and `TWIST` phase-warp → cross-FM → wavefold.
+- **New Sequencers & Elektron-Style `STEP` Parameter Locks (`SEQ`):**
+  - **`COSTERIA`:** 2D bacterial-colony cellular automaton sequencer (*life finds a way*) — up to 4 non-mixing coral-like colonies on a `44×28` Petri dish with `SHRINK`/`STAY`/`ROAM`/`GROW` zones, press-key selection with color-tinted dials, independent per-colony X/Y modulation across all 43 targets + microtonal pitch, and direct routing into active `ARP` modes (including `MARBLY`).
+  - **`PARCH`:** Live unquantized tape-loop recorder (*the simplest stories are the best*) — records up to 8-note polyphonic phrases and live knob automation from any screen onto a `2–128` 1/16th-step scrolling parchment loop, with continuous playhead `ERASE N`/`ERASE P`/`CLEAR` toggles and preset persistence.
+  - **`STEP` Parameter Locks & Trig Probability:** Up to **6 simultaneous absolute P-Locks per step** (`K3 DEST` / `K4 LOCK` across all 43 destinations), hollow-yellow trigless **Lock Trigs** for sustain-in-place modulation, per-step **`PROB`** (`0%–100%` on `ALGORITHM`), `OCT-`+`OCT+` per-step lock clear, and sparse TLV preset persistence.
+- **High-Readability `LARGE UI` & Workflow Polish:**
+  - **`GLO → LARGE UI`:** High-contrast "old eyes" mode replacing animations with a crisp 2×2 parameter grid, fullscreen giant turned-knob popups, 5-row large-font menus, enlarged `PERF`/`ABOUT`/`PRESETS` views, and zero animation overhead (persisted globally across reboots).
+  - **Swapped `SAVE` Button Gestures:** Short tap `SAVE` opens `PRESETS` directly; long-press `SAVE` (`≥ 450 ms`) performs glitch-free Quick-Save. Added `SELECT TEMPLATE` default template patch support (`D` marker) and `K4 NEW` on empty slots.
+  - **One-Button FX Freeze Re-Press:** Re-pressing `FX` (on FX1) or `HOME` (on FX2) while already on a freeze-capable FX screen toggles `FREEZE` / `CYCLE` (in addition to `OCT-`+`OCT+`).
+  - **Ringy Unified `DAMP` Polarity & Modulator Consistency:** Unified `DAMP` across all 4 Ringy models (Osc + FX + viz) to Mutable Instruments Rings convention (`0%` damped → `100%` open), renamed `CUTOFF` → **`FLT CUT`**, aligned Drone `KA` = Length / `K3` = Bias / `K4` = Spread with `LFO → WARBLY`, updated `GLO → VOICES` label to **`POLY 2-4`**, and removed duplicate battery icon on `GLO`.
+- **Web Tools, Resource Flash & Deep Performance Pass:**
+  - Moved the 84 KiB factory sample bank (`factory_bank.crsb`) into the dedicated `FM1B_RES` resource region (`0xCB000..0xDFFFF`), reclaiming ~80 KiB of app Flash while leaving 184 KiB for user sample banks.
+  - Added one-click **Live USB Diagnostics** to the **[Web Preset Manager (`/presets/`)](https://dr-saff.github.io/crescent/presets/)**, plus dev-channel browser emulation at [`/emu-dev/`](https://dr-saff.github.io/crescent/emu-dev/).
+  - Completed a 10-generation hardware-verified CPU/SRAM/Flash optimization pass (`-17.5 KiB` SRAM, `-2.3 KiB` Flash, `-2%` to `-7%` real-silicon CPU across heaviest chains, `-1.8 KiB` Core-2 stack frame, and division-free `tanh`-matched soft limiting with `0` LATE xruns across the full hardware stress suite).
+
+---
+
 ## `v1.1.0`
 
 - **5-Mode LFO Triggers (`ASR`, `TRIANGLE`, `SQUARE`) & `TRI` → `TRIANGLE` Rename:**

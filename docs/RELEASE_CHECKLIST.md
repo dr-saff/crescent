@@ -16,22 +16,22 @@ browser emulator & Web MIDI installer on GitHub Pages, and listing on FM-1 firmw
 ### 2. Factory Content & Media
 - [ ] **Update factory presets** with the latest v2.0 bank showcasing Rains, Riftia, Dryads/Tryads, Costeria, Parch, and P-Locks (confirming none reference `FX_SAP`).
 - [ ] *(Optional)* Confirm whether `crescent/factory_bank.crsb` (factory samples) stays as-is for `v2.0.0`.
-- [ ] **Regenerate showcase screenshots** (`docs/img/*.png` & `crescent/docs/img/*.png`) from the final `v2.0.0` host build (Rains, Riftia, Dryads/Tryads, Costeria, Parch, Large UI).
+- [x] **Regenerate showcase screenshots** (`docs/img/*.png` & `crescent/docs/img/*.png`) from the `v2.0.0` host build (`rains.png`, `riftia.png`, `dryads.png`, `tryads.png`, `costeria.png`, `parch.png`, `step_plock.png`, `large_ui.png`).
 - [ ] **Promo video** — record/edit, upload to YouTube, and embed/update link in `README.md`, landing page, and Firmware Hub description.
 
 ### 3. Docs, Metadata & Web Tools
-- [ ] **Update user-facing documentation** (omitting `FX_SAP` from `v2.0.0` docs; consistent **Costeria** naming everywhere):
-  - `README.md`, `CHANGELOG.md` (full `v2.0.0` release notes)
+- [x] **Update user-facing documentation** (omitting `FX_SAP` from `v2.0.0` copy; consistent **Costeria** naming everywhere):
+  - `README.md`, `CHANGELOG.md` (`v2.0.0` upcoming release notes — remove `(Upcoming)` when tagging)
   - `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`
-  - `docs/RELEASE_CHECKLIST.md`, `docs/FUTURE_TASKS.md`, `CLAUDE.md`
+  - `docs/RELEASE_CHECKLIST.md`, `CLAUDE.md`
 - [ ] **Sync package & Firmware Hub metadata:**
-  - `crescent/fm1.toml` (`tagline`, `description`, `tags` updated for v2.0 features + YouTube link)
-  - `firmware.json` / `fmhub.json` synced to `v2.0.0` (`FM-1_37020000`)
+  - [x] `crescent/fm1.toml` (`tagline`, `description` updated for v2.0 features; update YouTube link once promo video is live)
+  - [ ] `firmware.json` / `fmhub.json` synced to `v2.0.0` (`FM-1_37020000`) when cutting `main`
 - [ ] **Verify Web Preset Manager (`/presets/`)** on `main` (v2.0 preset decode/display, Live USB Diagnostic, no stray `FX_SAP` labels on stable).
 
 ### 4. Verification Gate (Before Tagging)
-- [ ] **Test parameter locks in `STEP SEQ`** on hardware — recording/editing per-step P-Locks, Lock Trigs (sustain/mod-only trigs), per-step `PROB`, step clearing, smooth parameter restore on unlocked steps, and `SAVE`/reload persistence.
-- [ ] **Manual hardware testing** on `dev` (`F9F72A10`+) and final `main` candidate: audio levels & gain staging, v1.x preset load compatibility, Parch/Costeria workflows, Large UI menus, and 44.1 kHz USB audio recording.
+- [x] **Test parameter locks in `STEP SEQ`** on hardware — recording/editing per-step P-Locks, Lock Trigs (sustain/mod-only trigs), per-step `PROB`, step clearing, smooth parameter restore on unlocked steps, and `SAVE`/reload persistence.
+- [x] **Manual hardware testing** on `dev` (`F9F72A10`+); re-verify final `main` candidate once graduated without `FX_SAP`.
 - [ ] **All host tests passing** (`crescent/tests/*.txt` on `main` without `FX_SAP`) + all FM-1 binary invariants (`.ram_text`, no 64-bit mul, no soft-double, Flash/SRAM budgets).
 - [ ] **Final HIL hardware pass** (`heavy` + `all` suite + 3× `PRESET 14` CR1 checks) on the final `main` RC → **`all_clean: true`** (`0` LATE xruns, `0` crashes, `0` audio warnings).
 
