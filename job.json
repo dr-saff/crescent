@@ -1,8 +1,8 @@
 {
-  "job_id": "20261215-DAB473DC-01",
-  "target_build": "DAB473DC",
+  "job_id": "20261215-82444FE6-01",
+  "target_build": "82444FE6",
   "fwsc_ref": "origin/gh-pages:firmware/crescent-latest-unstable.fwsc",
-  "expected_sha256": "f7976925e58ce9256a65814f730c98ca7b416d31ae88f12ef32303e4f81396e1",
+  "expected_sha256": "2b1c2655dce83e5934abfbf3bcecb5c7e657f849814d0425fd39eb81894e9d25",
   "flash": true,
   "suite": "heavy",
   "no_audio": false,
@@ -39,5 +39,5 @@
       "duration_s": 5.0
     }
   ],
-  "notes": "Cycle 2 verify DAB473DC: Spectral unity gain + Dryads/Tryads headroom & 1.5 KiB Flash dedup + parallel FX wet norm + 769b54f Coster's Thing"
+  "notes": "10-gen Pareto opt pass verify 82444FE6: -17.5 KiB SRAM, -2.7 KiB Flash, -6.5% host CPU / -1543 PI32V2 hot DSP insns (Gen 1-10)"
 }
