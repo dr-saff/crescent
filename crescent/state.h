@@ -378,6 +378,7 @@ float cr_log2f(float x);
 #define FX_GRAIN_BUF_LEN 48000 /* 96,000 B per slot (1.09 s mono 16-bit / 0.54 s stereo Ping Pong) */
 #define FX_N_GRAINS 8
 #define FX_DIFF_LEN (113 + 162 + 241 + 399) /* CLOUD TEXTURE's diffuser, its four allpasses (fx.c) */
+#define FX_CLOUD_RING_LEN (FX_GRAIN_BUF_LEN - FX_DIFF_LEN) /* 47,085 samples (1.068 s); last 915 samples hold diff_buf */
 typedef struct {
     float pos;      /* fractional read position into grain_buf, in samples */
     float pitch;    /* playback rate (1.0 = unison) */
@@ -400,8 +401,7 @@ typedef struct {
     float grain_fb;                    /* FX_GRAIN_BEADS only: last wet sample, fed back into the capture ring */
     float bd_back;                     /* FX_GRAIN_BEADS' delay mode: the tap's distance, slewed toward TIME */
     float grain_gain;                  /* the grains' output level, eased toward 1/sqrt(their overlap) */
-    int16_t diff_buf[FX_DIFF_LEN];     /* CLOUD TEXTURE's diffuser: four allpasses end to end, 16-bit */
-    uint16_t diff_pos[4];
+    uint16_t diff_pos[4];              /* CLOUD TEXTURE's diffuser write heads (buffer lives at grain_buf + FX_CLOUD_RING_LEN) */
     float env_in;                      /* live input amplitude envelope (for FX screen visualizations) */
     float env_wet;                     /* live FX output/tail envelope (for FX screen visualizations) */
     uint32_t grain_spawn_count;        /* monotonic grain spawn counter (CLOUDS/BEADS UI sync) */

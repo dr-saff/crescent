@@ -51,7 +51,6 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_init(fx_slot_t *s)
     s->rv_lc[0] = s->rv_lc[1] = 0.0f;
     s->last_algo = 0xFFu; /* force fx_slot_ensure_mode() on first block */
     s->grain_gain = 1.0f;
-    for (j = 0; j < FX_DIFF_LEN; j++) s->diff_buf[j] = 0;
     for (i = 0; i < 4; i++) s->diff_pos[i] = 0;
     s->env_in = 0.0f;
     s->env_wet = 0.0f;
@@ -387,28 +386,36 @@ static inline float fx_randf(fx_slot_t *s)
 /* One linearly-interpolated sample, `back` samples behind the current write head (wrapping through the ring).
  * Linear interpolation throughout, matching the rest of this plain-C codebase (grain.h's LUT-based windows and
  * AudioBuffer's own interpolation modes are a vendored-engine technique, not reused here). */
-static inline float fx_grain_read(const fx_slot_t *s, float back)
+static inline float fx_grain_read_n(const fx_slot_t *s, float back, int32_t ring_len)
 {
     float read_pos = (float)s->grain_write - back;
     int32_t i0, i1;
     float frac;
-    if (read_pos < 0.0f) read_pos += (float)FX_GRAIN_BUF_LEN; /* back < FX_GRAIN_BUF_LEN: one wrap at most */
+    if (read_pos < 0.0f) read_pos += (float)ring_len; /* back < ring_len: one wrap at most */
     i0 = (int32_t)read_pos;
-    if (i0 >= FX_GRAIN_BUF_LEN) i0 -= FX_GRAIN_BUF_LEN;
+    if (i0 >= ring_len) i0 -= ring_len;
     frac = read_pos - (float)i0;
     if (frac < 0.0f || frac >= 1.0f) frac = 0.0f; /* (only after the wrap just above, at the very edge) */
     i1 = i0 + 1;
-    if (i1 == FX_GRAIN_BUF_LEN) i1 = 0; /* not %: an integer division per read, 8 grains a sample */
+    if (i1 == ring_len) i1 = 0; /* not %: an integer division per read, 8 grains a sample */
     return ((float)s->mem.grain_buf[i0] * (1.0f - frac) + (float)s->mem.grain_buf[i1] * frac) * (1.0f / 32767.0f);
+}
+static inline float fx_grain_read(const fx_slot_t *s, float back)
+{
+    return fx_grain_read_n(s, back, FX_GRAIN_BUF_LEN);
 }
 
 /* One sample into the 16-bit ring, soft-limited (feedback can push past full scale) */
-static void fx_grain_write(fx_slot_t *s, float in)
+static void fx_grain_write_n(fx_slot_t *s, float in, uint32_t ring_len)
 {
     float x = fm_clampf(in, -3.0f, 3.0f);
     x = x * (27.0f + x * x) / (27.0f + 9.0f * x * x); /* tanh, near enough, to +-1 at +-3 */
     s->mem.grain_buf[s->grain_write] = (int16_t)(x * 32767.0f);
-    if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
+    if (++s->grain_write >= ring_len) s->grain_write = 0;
+}
+static inline void fx_grain_write(fx_slot_t *s, float in)
+{
+    fx_grain_write_n(s, in, FX_GRAIN_BUF_LEN);
 }
 
 /* ---------------------------------------------------------------------------- gritty tape delay --- */
@@ -617,12 +624,13 @@ static FX_NOINLINE FX_MINSIZE void fx_ring_mod(fx_slot_t *s, float ph_inc, float
  * centered `center_back` samples into the past with randomized jitter, and overlap-adds through a Hann window. */
 static float fx_grain_common(fx_slot_t *s, float in, float center_back, float size_s, float rate_hz,
                               float pitch, float pitch_spread, float pos_spread_s, int random_rate, float edge,
-                              int freeze)
+                              int freeze, int32_t ring_len)
 {
     float out = 0.0f, wsum = 0.0f;
+    float max_back = (float)(ring_len - 2);
     int i;
 
-    if (!freeze) fx_grain_write(s, in);
+    if (!freeze) fx_grain_write_n(s, in, (uint32_t)ring_len);
 
     s->grain_next_spawn -= 1.0f;
     if (s->grain_next_spawn <= 0.0f && rate_hz > 0.01f) {
@@ -632,7 +640,7 @@ static float fx_grain_common(fx_slot_t *s, float in, float center_back, float si
             {
                 float back = center_back + (fx_randf(s) * 2.0f - 1.0f) * pos_spread_s * 44100.0f;
                 if (back < 1.0f) back = 1.0f;
-                if (back > (float)(FX_GRAIN_BUF_LEN - 2)) back = (float)(FX_GRAIN_BUF_LEN - 2);
+                if (back > max_back) back = max_back;
                 g->pos = back;
                 g->pitch = pitch + (fx_randf(s) * 2.0f - 1.0f) * pitch_spread;
                 if (g->pitch < 0.125f) g->pitch = 0.125f;
@@ -661,12 +669,12 @@ static float fx_grain_common(fx_slot_t *s, float in, float center_back, float si
             g->ws = g->ws * g->rc + g->wc * g->rs;
             g->wc = c;
         }
-        smp = fx_grain_read(s, g->pos);
+        smp = fx_grain_read_n(s, g->pos, ring_len);
         out += smp * window;
         /* pos is distance behind write head: when live, head advances +1/sample; when frozen, head stays put. */
         g->pos += (freeze ? 0.0f : 1.0f) - g->pitch;
-        if (g->pos < 1.0f) g->pos += (float)(FX_GRAIN_BUF_LEN - 2);
-        else if (g->pos > (float)(FX_GRAIN_BUF_LEN - 2)) g->pos -= (float)(FX_GRAIN_BUF_LEN - 2);
+        if (g->pos < 1.0f) g->pos += max_back;
+        else if (g->pos > max_back) g->pos -= max_back;
         g->age += 1.0f;
     }
     {   /* overlapping grains add up: level them by 1/sqrt(the windows' sum), eased (no zipper as grains come and go) */
@@ -676,11 +684,12 @@ static float fx_grain_common(fx_slot_t *s, float in, float center_back, float si
     return out * s->grain_gain;
 }
 
-/* Cloudy's diffuser (TEXTURE's top quarter smears the grains into a wash): four allpasses end to end, 16-bit. */
+/* Cloudy's diffuser (TEXTURE's top quarter smears the grains into a wash): four allpasses end to end, 16-bit.
+ * Lives at the tail of mem.grain_buf (FX_CLOUD_RING_LEN..FX_GRAIN_BUF_LEN-1) -> saves 3,660 B SRAM across 2 slots. */
 static const uint16_t DIFF_LEN[4] = {113, 162, 241, 399};
 static float fx_diffuse(fx_slot_t *s, float x)
 {
-    int16_t *buf = s->diff_buf;
+    int16_t *buf = s->mem.grain_buf + FX_CLOUD_RING_LEN;
     int k;
     for (k = 0; k < 4; k++) {
         uint32_t pos = s->diff_pos[k];
@@ -708,12 +717,12 @@ FX_MINSIZE float fx_density_hz(float k3)
 static float fx_grain_cloud_wet(fx_slot_t *s, float k0, float k2, float tex, uint8_t freeze,
                                 float size_s, float rate_hz, float pitch, float in)
 {
-    float center_back = 100.0f + k0 * (float)(FX_GRAIN_BUF_LEN - 4000); /* near-live .. ~1.0 s ago */
+    float center_back = 100.0f + k0 * (float)(FX_CLOUD_RING_LEN - 4000); /* near-live .. ~0.98 s ago */
     float wet;
     float edge = tex < 0.75f ? 1.0f + (1.0f - tex * (1.0f / 0.75f)) * 15.0f : 1.0f;
-    if (center_back > (float)(FX_GRAIN_BUF_LEN - 4)) center_back = (float)(FX_GRAIN_BUF_LEN - 4);
+    if (center_back > (float)(FX_CLOUD_RING_LEN - 4)) center_back = (float)(FX_CLOUD_RING_LEN - 4);
     wet = fx_grain_common(s, in, center_back, size_s, rate_hz, pitch, 0.02f * pitch,
-                          size_s * 0.4f, k2 > 0.5f, edge, freeze) * 0.7f;
+                          size_s * 0.4f, k2 > 0.5f, edge, freeze, FX_CLOUD_RING_LEN) * 0.7f;
     if (tex > 0.75f) {
         float dmix = (tex - 0.75f) * 4.0f;
         wet += (fx_diffuse(s, wet) - wet) * dmix;
@@ -738,7 +747,7 @@ static float fx_grain_beads_wet(fx_slot_t *s, float k1, float k2, float k3, uint
     } else {
         s->bd_back = back;
         wet = fx_grain_common(s, in + s->grain_fb * k3, back, size_s, rate_hz,
-                              pitch, 0.0f, 0.0f, k2 > 0.5f, 1.0f, freeze) * 0.7f;
+                              pitch, 0.0f, 0.0f, k2 > 0.5f, 1.0f, freeze, FX_GRAIN_BUF_LEN) * 0.7f;
         s->grain_fb = wet;
     }
     return wet;
@@ -786,7 +795,6 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
         uint32_t *w = (uint32_t *)s->mem.grain_buf;
         for (j = 0; j < FX_GRAIN_BUF_LEN / 2u; j++) w[j] = 0u;
         for (j = 0; j < FX_N_GRAINS; j++) s->grains[j].len = 0.0f;
-        for (j = 0; j < FX_DIFF_LEN; j++) s->diff_buf[j] = 0;
         for (j = 0; j < 4u; j++) s->diff_pos[j] = 0;
         s->grain_write = 0;
         s->grain_next_spawn = 0.0f;
@@ -931,27 +939,34 @@ static FX_NOINLINE FX_MINSIZE float fx_chunk_mid_mod(float cur_k[4], uint8_t *cu
     return (sl == 5 ? mid_lfo : 0.0f) + (sd == 5 ? mid_dr : 0.0f);
 }
 
-static FX_NOINLINE FX_MINSIZE void fx_chunk_mix(fx_slot_t *s, float *buf_l, float *buf_r,
-                                                const float *wet_l, const float *wet_r,
+static FX_NOINLINE FX_MINSIZE void fx_chunk_mix(fx_slot_t *__restrict s, float *__restrict buf_l, float *__restrict buf_r,
+                                                const float *__restrict wet_l, const float *__restrict wet_r,
                                                 uint32_t off, uint32_t chunk, int mono_in,
-                                                float base_mix, const float *lfo, int sl,
+                                                float base_mix, const float *__restrict lfo, int sl,
                                                 float dr0, float dd, int sd, float wet_rel)
 {
     uint32_t i;
+    float *__restrict bl = buf_l + off;
+    float *__restrict br = buf_r + off;
+    int mod_mix = (sl == 4 && lfo) || (sd == 4);
+    float fixed_mix = fm_clampf(base_mix, 0.0f, 1.0f);
     for (i = 0; i < chunk; i++) {
-        float dl = buf_l[off + i], dr = mono_in ? dl : buf_r[off + i];
-        float mix = base_mix;
+        float dl = bl[i], dr = mono_in ? dl : br[i];
+        float mix = fixed_mix;
         float wl = wet_l[i], wr = wet_r[i];
-        if (sl == 4 && lfo) mix += lfo[off + i];
-        if (sd == 4) mix += dr0 + dd * (float)(off + i);
-        mix = fm_clampf(mix, 0.0f, 1.0f);
+        if (mod_mix) {
+            mix = base_mix;
+            if (sl == 4 && lfo) mix += lfo[off + i];
+            if (sd == 4) mix += dr0 + dd * (float)(off + i);
+            mix = fm_clampf(mix, 0.0f, 1.0f);
+        }
         if ((i & 7u) == 0u) {
             float mag = mono_in ? fm_fabsf(dl) : 0.5f * (fm_fabsf(dl) + fm_fabsf(dr));
             fx_env_step(&s->env_in, mag, 0.11f, 0.00176f);
             fx_env_step(&s->env_wet, 0.5f * (fm_fabsf(wl) + fm_fabsf(wr)) * mix, 0.105f, wet_rel);
         }
-        buf_l[off + i] = dl + (wl - dl) * mix;
-        buf_r[off + i] = dr + (wr - dr) * mix;
+        bl[i] = dl + (wl - dl) * mix;
+        br[i] = dr + (wr - dr) * mix;
     }
 }
 
@@ -1070,9 +1085,9 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
     }
 
     if (fx_algo == FX_DRYAD || fx_algo == FX_TRYAD) {
-        /* Chunked stereo coupled resonators (64-sample chunks keep Core-2 stack small). */
+        /* Chunked stereo coupled resonators (128-sample chunks halve per-block setup calls while fitting Core-2 stack). */
         int is_try = (fx_algo == FX_TRYAD);
-        float wet_l[64], wet_r[64];
+        float wet_l[128], wet_r[128];
         uint8_t cur_freeze = fx_freeze;
         float ma = fx_chunk_mid_mod(cur_k, &cur_freeze, lfo, sl, dr0, dr1, sd, n);
         float cur_morph = fm_clampf(base_width + ma, 0.0f, 1.0f);
@@ -1090,7 +1105,7 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
         }
         while (off < n) {
             uint32_t chunk = n - off;
-            if (chunk > 64u) chunk = 64u;
+            if (chunk > 128u) chunk = 128u;
             if (is_try)
                 tryad_render_fx((tryad_t *)(void *)s->mem.grain_buf, buf_l + off, mono_in ? 0 : (buf_r + off),
                                 wet_l, wet_r, chunk, 44100.0f);
