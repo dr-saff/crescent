@@ -6738,10 +6738,7 @@ static APP_MINSIZE void draw_sel_screen(void)
                 if (rings_hit > env) env = rings_hit;
                 if (rings_hit > 0.02f) live = 1;
                 draw_rings_viz(rm, k[0], k[1], k[2], k[3], env, live, pv_anim_t, 2);
-                {
-                    float ring_open = (rm == RINGS_MODEL_SYMPATHETIC || rm == RINGS_MODEL_STRING) ? (1.0f - k[2]) : k[2];
-                    rings_hit *= fm_exp2f(-(11.9f - 9.6f * ring_open) * dt_r); /* decay rate follows DAMP (K3) in real time */
-                }
+                rings_hit *= fm_exp2f(-(11.9f - 9.6f * k[2]) * dt_r); /* decay rate follows DAMP (K3, MI convention) in real time */
                 if (rings_hit < 0.01f) rings_hit = 0.0f;
                 pv_anim_t += dt_r * 1.65f;
                 if (pv_anim_t > 3600.0f) pv_anim_t -= 3600.0f;
@@ -8905,8 +8902,8 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
         /* TUNE shortens/lengthens the strings by sliding both bridge bars inward/outward along outer rails */
         int32_t inset = (int32_t)fm_floorf(tn * 46.0f + 0.5f);
         int32_t bx0 = x0 + inset, bx1 = x1 - inset, bw = bx1 - bx0;
-        /* DAMP (0% = open/ringing, 100% = heavily muted): damper cushions slide inward from bridges */
-        float mute = dp;
+        /* DAMP (MI convention: 0% = heavily damped/cushioned, 100% = open/ringing): cushions retract as DAMP rises */
+        float mute = 1.0f - dp;
         int32_t pad_w = mute > 0.04f ? (int32_t)fm_floorf(6.0f + mute * mute * ((float)bw * 0.25f) + 0.5f) : 0;
         int32_t rail_pad = (n_str == 6) ? 8 : 16;
         if (pad_w > (bw - 20) / 2) pad_w = (bw - 20) / 2;
@@ -9007,7 +9004,7 @@ static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, f
                 : ((1.0f - br) * 1.8f);
             int32_t gauge = clampi(1 + (int32_t)(g_f + 0.5f), 1, 3);
             float max_a = (n_str == 6) ? 7.5f : (n_str == 1 ? 13.5f : 10.5f);
-            float amp = max_a * env * (0.30f + 0.70f * (1.0f - dp));
+            float amp = max_a * env * (0.30f + 0.70f * dp);
             float harm = (n_str == 6)
                 ? (1.0f + (float)((s + (int)(st * 4.9f)) % 4))
                 : (1.0f + (disp > 0.06f ? (float)(int)(1.0f + disp * 4.2f) : 0.0f));

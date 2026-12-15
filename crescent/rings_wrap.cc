@@ -335,7 +335,6 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
         for (uint32_t i = 0; i < n; i++)
             out[i] = fast_soft_limit((main_buf[i] + aux_buf[i]) * 3.8f);
     } else if (v->model == RINGS_MODEL_STRING || v->model == RINGS_MODEL_SYMPATHETIC) {
-        float open = 1.0f - v->damping;
         if (trig) {
             float pf = cutoff * 6.0f;
             if (pf > 0.49f) pf = 0.49f;
@@ -348,7 +347,7 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
         v->body.str.set_frequency(freq);
         v->body.str.set_dispersion(v->model == RINGS_MODEL_STRING ? rings_dispersion(v->structure) : 0.0f);
         v->body.str.set_brightness(v->brightness);
-        v->body.str.set_damping(open);
+        v->body.str.set_damping(v->damping);
         v->body.str.set_position(eff_pos);
         v->body.str.Process(exc, main_buf, aux_buf, n);
 
@@ -363,7 +362,7 @@ extern "C" void rings_voice_render(void *storage, float *out, uint32_t n)
             v->res.set_frequency(sym_freq);
             v->res.set_structure(0.18f + 0.22f * v->structure);
             v->res.set_brightness(0.45f + 0.45f * v->brightness);
-            v->res.set_damping(0.60f + 0.36f * open);
+            v->res.set_damping(0.60f + 0.36f * v->damping);
             v->res.set_position(eff_pos);
             v->res.Process(sym_in, sym_o, sym_a, n);
             for (uint32_t i = 0; i < n; i++)
@@ -460,7 +459,6 @@ extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_f
             }
         } else if (model == RINGS_MODEL_SYMPATHETIC) {
             float aux_e[kFxChunk], aux_o[kFxChunk];
-            float open = 1.0f - damping;
             for (uint32_t i = 0; i < chunk; i++) {
                 exc[i] *= 0.38f;
                 wl[i] = 0.0f;
@@ -474,7 +472,7 @@ extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_f
                 fx->u.sympath.str[s].set_frequency(sym_freq[s], 0.25f);
                 fx->u.sympath.str[s].set_dispersion(0.0f);
                 fx->u.sympath.str[s].set_brightness(brightness);
-                fx->u.sympath.str[s].set_damping(open + si * (0.94f - open) * 0.35f);
+                fx->u.sympath.str[s].set_damping(damping + si * (0.94f - damping) * 0.35f);
                 fx->u.sympath.str[s].set_position(0.25f + 0.50f * si + 0.08f * lfo_v);
                 /* String::Process accumulates (+=) directly into out and aux */
                 if (s & 1) fx->u.sympath.str[s].Process(exc, wr, aux_o, chunk);
@@ -488,7 +486,6 @@ extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_f
             }
         } else if (model == RINGS_MODEL_STRING) {
             float sa[kFxChunk];
-            float open = 1.0f - damping;
             for (uint32_t i = 0; i < chunk; i++) {
                 exc[i] *= 0.65f;
                 wl[i] = 0.0f;
@@ -501,7 +498,7 @@ extern "C" RW_MINSIZE void rings_fx_process_block(void *workspace, const rings_f
                 fx->u.str2.str[s].set_frequency(s == 0 ? freq : str_fr, 0.35f);
                 fx->u.str2.str[s].set_dispersion(str_disp);
                 fx->u.str2.str[s].set_brightness(brightness);
-                fx->u.str2.str[s].set_damping(open);
+                fx->u.str2.str[s].set_damping(damping);
                 fx->u.str2.str[s].set_position(0.35f + 0.25f * (float)s + 0.10f * lfo_v);
                 fx->u.str2.str[s].Process(exc, dst, sa, chunk);
                 for (uint32_t i = 0; i < chunk; i++)
