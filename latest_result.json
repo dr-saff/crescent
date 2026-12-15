@@ -1,16 +1,66 @@
 {
-  "job_id": "20261214-5F2222A6-02",
-  "status": "test_error",
+  "job_id": "20261214-5F2222A6-03",
+  "status": "ok",
   "all_clean": false,
   "issues": [
-    "job status=test_error: module 'fm1_stress_test' has no attribute 'FM1Midi'"
+    "heavy_11_riftia_4v_lfo_drone_spectral_rev: CPU 68%, C1 63%/C2 22%, hot-sat(19.4%)",
+    "heavy_13_dryads_osc_dryads_fx_rev: CPU 64%, C1 59%/C2 33%, hot-sat(16.5%)",
+    "heavy_22_dualfx_parallel_tryads_spectral: CPU 65%, C1 58%/C2 49%, clk=6, crk=14, clicks(6) crackles(14)"
   ],
-  "finished_at": "2026-12-15T01:08:32Z",
+  "finished_at": "2026-12-15T01:15:26Z",
   "target_build": "5F2222A6",
-  "device_build_after": null,
+  "device_build_after": "5F2222A6",
   "flash_ran": false,
   "crashes_count": 0,
-  "cr1_summary": [],
-  "stress_summary_head": [],
-  "result_path": "results/20261214-5F2222A6-02/result.json"
+  "cr1_summary": [
+    {
+      "name": "preset14_wavtbl_spectral_reverb",
+      "peak_cpu_pct": 72,
+      "c1_cpu_pct": 67,
+      "c2_cpu_pct": 21,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_tryad_cloudy_loop",
+      "peak_cpu_pct": 83,
+      "c1_cpu_pct": 77,
+      "c2_cpu_pct": 46,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_rings_fm_turing",
+      "peak_cpu_pct": 40,
+      "c1_cpu_pct": 36,
+      "c2_cpu_pct": 18,
+      "xruns_delta": 0
+    }
+  ],
+  "stress_summary_head": [
+    "Crescent FM-1 Hardware Performance & Audio Stress Report",
+    "Build:       5F2222A6",
+    "Suite:       heavy",
+    "MIDI port:   Mutable Dreams FM-1",
+    "USB audio:   0: CRESCENT FM-1 (2 ch, 44100 Hz)",
+    "New crashes: 0",
+    "",
+    "SCENARIO                                        CPU%  C1%  C2% LATE T5LT  GAPus    RMS   PEAK DROP  CLK  CRK  WARNINGS",
+    "---------------------------------------------------------------------------------------------------------------------------------",
+    "heavy_11_riftia_4v_lfo_drone_spectral_rev        68%  63%  22%    0    0    164   -4.8   -0.4    0    0    0  hot-sat(19.4%)",
+    "heavy_13_dryads_osc_dryads_fx_rev                64%  59%  33%    0    0    171   -5.0   -0.4    0    0    0  hot-sat(16.5%)",
+    "heavy_22_dualfx_parallel_tryads_spectral         65%  58%  49%    0    0    185   -9.7   -0.4    0    6   14  clicks(6), crackles(14)",
+    "heavy_24_dualfx_additive_comb_gate_sap_shred     81%  76%  59%    0    0    174  -14.1   -3.9    0    0    1  OK",
+    "heavy_15_tryads_osc_lfo_drone_spectral_rev       80%  74%  23%    0    0    170   -5.6   -0.4    0    0    0  hot-sat(13.5%)",
+    "heavy_17_coster_4poly_tryads_sap_burl_rev        77%  70%  22%   --    0    192   -8.3   -0.4    0    0    0  OK",
+    "heavy_14_tryads_osc_tryads_fx_rev                76%  71%  39%    0    0    177   -5.8   -0.4    0    0    0  hot-sat(10.6%)",
+    "heavy_04_chord_lp24_stretch_sap_burl             74%  69%  50%    0    0    189  -12.4   -2.6    0    0    0  OK",
+    "heavy_03_swarm_comb_gate_granular_rev            72%  67%  47%    0    0    161   -8.8   -0.4    0    0    0  OK",
+    "heavy_02_sixop1_lp24_lfo_drone_spectral_rev      66%  60%  23%    0    0    177   -5.7   -0.4    0    0    0  hot-sat(13.4%)",
+    "heavy_16_coster_4poly_sixop1_spectral_rev        63%  56%  23%    0    0    185   -5.7   -0.4    0    0    0  hot-sat(13.3%)",
+    "heavy_21_drone_lfo_modal_sap_cone_rev            63%  58%  21%    0    0    152  -13.0   -0.4    0    0    0  OK",
+    "heavy_12_riftia_4v_parallel_ringy_sap_slice      61%  56%  40%    0    0    148   -6.5   -0.4    0    0    0  hot-sat(5.1%)",
+    "heavy_01_modal_raintree_ringy_sympath_rev        58%  47%  37%    0    0    165   -9.0   -0.4    0    0    0  OK",
+    "heavy_23_dualfx_sixop2_ringy_granular            58%  53%  36%    0    0    185  -17.8   -4.5    0    0    0  OK",
+    "heavy_07_ringy_sympath_osc_spectral_rev          54%  49%  22%    0    0    173  -12.3   -0.4    0    0    0  OK"
+  ],
+  "result_path": "results/20261214-5F2222A6-03/result.json"
 }

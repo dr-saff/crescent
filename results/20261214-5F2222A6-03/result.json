@@ -1,0 +1,77 @@
+{
+  "job_id": "20261214-5F2222A6-03",
+  "started_at": "2026-12-15T01:13:29Z",
+  "finished_at": "2026-12-15T01:15:26Z",
+  "status": "ok",
+  "all_clean": false,
+  "issues": [
+    "heavy_11_riftia_4v_lfo_drone_spectral_rev: CPU 68%, C1 63%/C2 22%, hot-sat(19.4%)",
+    "heavy_13_dryads_osc_dryads_fx_rev: CPU 64%, C1 59%/C2 33%, hot-sat(16.5%)",
+    "heavy_22_dualfx_parallel_tryads_spectral: CPU 65%, C1 58%/C2 49%, clk=6, crk=14, clicks(6) crackles(14)"
+  ],
+  "max_cpu_pct": 95,
+  "target_build": "5F2222A6",
+  "device_build_before": "5F2222A6",
+  "device_build_after": "5F2222A6",
+  "flash_ran": false,
+  "flash_sec": 0.0,
+  "fwsc_sha256": null,
+  "fwsc_product": null,
+  "cr1_results": [
+    {
+      "name": "preset14_wavtbl_spectral_reverb",
+      "ok": true,
+      "notes": [
+        59,
+        64,
+        67,
+        71
+      ],
+      "duration_s": 5.0,
+      "build": "5F2222A6",
+      "peak_cpu_pct": 72,
+      "c1_cpu_pct": 67,
+      "c2_cpu_pct": 21,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_tryad_cloudy_loop",
+      "ok": true,
+      "notes": [
+        62,
+        71,
+        72
+      ],
+      "duration_s": 5.0,
+      "build": "5F2222A6",
+      "peak_cpu_pct": 83,
+      "c1_cpu_pct": 77,
+      "c2_cpu_pct": 46,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_rings_fm_turing",
+      "ok": true,
+      "notes": [
+        62,
+        65
+      ],
+      "duration_s": 5.0,
+      "build": "5F2222A6",
+      "peak_cpu_pct": 40,
+      "c1_cpu_pct": 36,
+      "c2_cpu_pct": 18,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    }
+  ],
+  "stress_rc": 0,
+  "crashes_count": 0,
+  "error": null,
+  "notes": "Verify 5F2222A6: WavetableEngine -Os (0 calls) + Cloudy Spectral 3-voice cap + unified dual-core app_render + Rings FMVoice -Os"
+}
