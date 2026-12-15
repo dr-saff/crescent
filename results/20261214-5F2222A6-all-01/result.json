@@ -1,0 +1,27 @@
+{
+  "job_id": "20261214-5F2222A6-all-01",
+  "started_at": "2026-12-15T01:19:24Z",
+  "finished_at": "2026-12-15T01:22:57Z",
+  "status": "ok",
+  "all_clean": false,
+  "issues": [
+    "heavy_11_riftia_4v_lfo_drone_spectral_rev: CPU 68%, C1 63%/C2 22%, hot-sat(18.8%)",
+    "heavy_22_dualfx_parallel_tryads_spectral: CPU 65%, C1 58%/C2 49%, clk=3, crk=17, crackles(17)",
+    "osc_04_wavtbl: CPU 45%, C1 41%/C2 13%, clk=9, crk=9, clicks(9)",
+    "osc_06_swarm: CPU 59%, C1 55%/C2 18%, clk=2, crk=13, crackles(13)",
+    "osc_11_particle: CPU 22%, C1 18%/C2 17%, drop=1, dropouts(1)"
+  ],
+  "max_cpu_pct": 95,
+  "target_build": "5F2222A6",
+  "device_build_before": "5F2222A6",
+  "device_build_after": "5F2222A6",
+  "flash_ran": false,
+  "flash_sec": 0.0,
+  "fwsc_sha256": null,
+  "fwsc_product": null,
+  "cr1_results": [],
+  "stress_rc": 0,
+  "crashes_count": 0,
+  "error": null,
+  "notes": "Cycle 1 full-synth baseline sweep (all 30 osc + 14 fx + mods + 24 heavy) on 5F2222A6"
+}
