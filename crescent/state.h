@@ -284,7 +284,7 @@ typedef struct {
     uint8_t cs_slot_dx[POLY];  /* SELECT: per-slot X-axis LFODEST_* (default LFODEST_OSCK1; saved with patch) */
     uint8_t cs_slot_dy[POLY];  /* ALGORITHM: per-slot Y-axis target (LFODEST_NONE = PITCH; saved with patch) */
     float cs_rate;             /* K1 RATE: 0..1 biological tick & sample speed */
-    float cs_grow;             /* K2 GROW: 4-zone command (0..0.30 SHRINK, 0.30..0.45 STAY, 0.45..0.65 ROAM, 0.65..1 GROW) */
+    float cs_grow;             /* K2 GROWTH: 4-zone command (0..0.30 SHRINK, 0.30..0.45 STAY, 0.45..0.65 ROAM, 0.65..1 GROW) */
     float cs_slew;             /* K3 SLEW: 0..1 pitch & modulation glide smoothing */
     float cs_depth;            /* K4 DEPTH: 0..1 modulation depth */
 

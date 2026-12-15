@@ -4584,7 +4584,7 @@ static APP_MINSIZE void draw_seq_screen(void)
             itoa_dec((int32_t)(hz + 0.5f), rt); str_append(rt, "Hz");
         }
         {
-            static const char *const KL[4] = {"RATE", "GROW", "SLEW", "DEPTH"};
+            static const char *const KL[4] = {"RATE", "GROWTH", "SLEW", "DEPTH"};
             float kv[4] = { vr, vg, vs, vd < 0.005f ? 0.0f : vd };
             const char *kt[4];
             int ki;
