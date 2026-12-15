@@ -45,7 +45,7 @@ namespace {
 // for the same reason on the same hardware family.
 const float kTuneOffset = 1.42071f;
 
-const size_t kArenaBytes = 18176;
+const size_t kArenaBytes = 16768;
 const size_t kArenaWords = kArenaBytes / sizeof(uint64_t);
 
 // Real Plaits normalizes each engine's raw Render() output through its own voice.cc (an LPG/output-post-processor
@@ -97,29 +97,9 @@ struct Voice {
     uint32_t arp_samples; // sample accumulator for ChiptuneEngine's internal tempo-synced arpeggiator
 };
 
-static float g_plaits_tempo_bpm = 120.0f;
+static uint32_t g_plaits_arp_step = 2756u; // 44100*60 / (120*8)
 
 static_assert(sizeof(Voice) <= PLAITS_VOICE_BYTES, "PLAITS_VOICE_BYTES: too small for Voice");
-
-template <typename T>
-Engine *alloc_engine(BufferAllocator *alloc)
-{
-    size_t words = (sizeof(T) + sizeof(uint64_t) - 1u) / sizeof(uint64_t);
-    void *mem = alloc->Allocate<uint64_t>(words);
-    std::memset(mem, 0, words * sizeof(uint64_t));
-    return new (mem) T();
-}
-
-static inline float fast_soft_limit(float x)
-{
-    if (!(x == x)) return 0.0f;
-    if (x < -3.0f) return -1.0f;
-    if (x > 3.0f) return 1.0f;
-    {
-        float x2 = x * x;
-        return x * (27.0f + x2) / (27.0f + 9.0f * x2);
-    }
-}
 
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(minsize)
@@ -130,6 +110,30 @@ static inline float fast_soft_limit(float x)
 #else
 #define PW_MINSIZE
 #endif
+
+static __attribute__((noinline)) PW_MINSIZE void *alloc_raw(BufferAllocator *alloc, size_t bytes)
+{
+    size_t words = (bytes + sizeof(uint64_t) - 1u) / sizeof(uint64_t);
+    void *mem = alloc->Allocate<uint64_t>(words);
+    std::memset(mem, 0, words * sizeof(uint64_t));
+    return mem;
+}
+
+template <typename T>
+static inline Engine *alloc_engine(BufferAllocator *alloc)
+{
+    return new (alloc_raw(alloc, sizeof(T))) T();
+}
+
+// Division-free C1 cubic soft-clipper: unity slope at 0, saturates smoothly at +-1.0 for |x| >= 1.5, NaN->0.
+static inline float fast_soft_limit(float x)
+{
+    if (x >= -1.5f) {
+        if (x <= 1.5f) return x * (1.0f - (4.0f / 27.0f) * x * x);
+        return 1.0f;
+    }
+    return (x < -1.5f) ? -1.0f : 0.0f;
+}
 
 PW_MINSIZE Engine *construct_engine(Voice *v, int engine)
 {
@@ -248,12 +252,14 @@ extern "C" PW_MINSIZE void plaits_voice_set_params(void *storage, float timbre01
 
 extern "C" PW_MINSIZE void plaits_voice_set_tempo(float bpm)
 {
-    g_plaits_tempo_bpm = (bpm >= 20.0f && bpm <= 300.0f) ? bpm : 120.0f;
+    float b = (bpm >= 20.0f && bpm <= 300.0f) ? bpm : 120.0f;
+    uint32_t step = (uint32_t)((44100.0f * 60.0f) / (b * 8.0f));
+    g_plaits_arp_step = step < 512u ? 512u : step;
 }
 
-extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float aux_mix01)
+extern "C" void plaits_voice_render(void *__restrict storage, float *__restrict out, uint32_t n, float aux_mix01)
 {
-    Voice *v = static_cast<Voice *>(storage);
+    Voice *__restrict v = static_cast<Voice *>(storage);
     float aux[PLAITS_RENDER_BLOCK];
     bool enveloped = false;
     EngineParameters p;
@@ -266,8 +272,7 @@ extern "C" void plaits_voice_render(void *storage, float *out, uint32_t n, float
     // ChiptuneEngine's clocked arpeggiator only steps on TRIGGER_RISING_EDGE; auto-clock it on 1/32nd steps
     // locked to Crescent's master tempo so held notes produce a true NES/C64 chiptune arpeggio.
     if (v->active_type == PLAITS_CHIPTUNE && !v->trigger_pending) {
-        uint32_t step = (uint32_t)((44100.0f * 60.0f) / (g_plaits_tempo_bpm * 8.0f));
-        if (step < 512u) step = 512u;
+        uint32_t step = g_plaits_arp_step;
         v->arp_samples += n;
         if (v->arp_samples >= step) {
             v->arp_samples -= step;

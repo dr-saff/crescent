@@ -49,10 +49,10 @@ enum {
 #define PLAITS_RENDER_BLOCK 24u             /* plaits/dsp/dsp.h's kMaxBlockSize: render in chunks this size or smaller */
 /* Unified per-voice storage for the active Plaits Engine object + its stmlib::BufferAllocator scratch arena
  * (plaits_wrap.cc allocates the concrete Engine subclass from the front of the same arena rather than keeping a
- * separate 5.9 KiB EngineUnion beside it). Measured peak (object + arena, including WavetableEngine's 256-ptr
- * LoadUserData overshoot) across all 24 engines is ParticleEngine at 16,632 B (StringEngine 15,952 B, Speech
- * 15,128 B, SixOpEngine 11,464 B), leaving >1.5 KiB headroom inside 18 KiB while saving 14 KiB per voice. */
-#define PLAITS_VOICE_BYTES 18432u
+ * separate 5.9 KiB EngineUnion beside it). Measured peak (object + arena) across all 24 engines on 64-bit host
+ * is ParticleEngine at 16,632 B (StringEngine 15,952 B, Speech 15,128 B, SixOpEngine 11,464 B; RingsVoice
+ * 14,912 B; tryad_t 12,640 B), fitting inside 16,768 B arena + 128 B Voice header = 16,896 B. */
+#define PLAITS_VOICE_BYTES 16896u
 
 
 #ifdef __cplusplus
