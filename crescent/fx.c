@@ -311,12 +311,12 @@ static FX_NOINLINE float fx_distort_ch(fx_slot_t *s, int ch, uint8_t dt, float d
     return in * (1.0f - mix) + wet * level * mix;
 }
 
-/* Division-free C1 cubic soft-clipper: unity slope at 0, saturates smoothly at +-1.0 for |x| >= 1.5 */
+/* Division-free C1 tanh-matched soft-clipper: unity slope at 0, smooth knee to +-1.0 at |x| = 2.5, NaN->0. */
 static inline float fx_soft_clip(float x)
 {
-    if (x <= -1.5f) return -1.0f;
-    if (x >= 1.5f) return 1.0f;
-    return x * (1.0f - (4.0f / 27.0f) * x * x);
+    float ax = fm_fabsf(x);
+    if (ax < 2.5f) return x * (1.0f - ax * (0.32f - 0.032f * ax));
+    return (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
 }
 
 /* ------------------------------------------------------------------------------- ping-pong delay --- */

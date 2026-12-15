@@ -301,10 +301,11 @@ struct StretchState {
   float inv_audio_samples;
 };
 
+// Division-free C1 tanh-matched soft-clipper: unity slope at 0, smooth knee to +-1.0 at |x| = 2.5, NaN->0.
 static inline float cloudy_soft_limit(float x) {
-  if (x <= -1.5f) return -1.0f;
-  if (x >= 1.5f) return 1.0f;
-  return x * (1.0f - (4.0f / 27.0f) * x * x);
+  float ax = x < 0.0f ? -x : x;
+  if (ax < 2.5f) return x * (1.0f - ax * (0.32f - 0.032f * ax));
+  return (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
 }
 
 static inline void cloudy_finish_out(clouds::FloatFrame *__restrict out,

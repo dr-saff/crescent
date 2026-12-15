@@ -125,14 +125,12 @@ static inline Engine *alloc_engine(BufferAllocator *alloc)
     return new (alloc_raw(alloc, sizeof(T))) T();
 }
 
-// Division-free C1 cubic soft-clipper: unity slope at 0, saturates smoothly at +-1.0 for |x| >= 1.5, NaN->0.
+// Division-free C1 tanh-matched soft-clipper: unity slope at 0, smooth knee to +-1.0 at |x| = 2.5, NaN->0.
 static inline float fast_soft_limit(float x)
 {
-    if (x >= -1.5f) {
-        if (x <= 1.5f) return x * (1.0f - (4.0f / 27.0f) * x * x);
-        return 1.0f;
-    }
-    return (x < -1.5f) ? -1.0f : 0.0f;
+    float ax = x < 0.0f ? -x : x;
+    if (ax < 2.5f) return x * (1.0f - ax * (0.32f - 0.032f * ax));
+    return (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
 }
 
 PW_MINSIZE Engine *construct_engine(Voice *v, int engine)
