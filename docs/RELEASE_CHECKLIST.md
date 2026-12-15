@@ -14,7 +14,7 @@ browser emulator & Web MIDI installer on GitHub Pages, and listing on FM-1 firmw
 - [ ] **Rebase `dev` cleanly onto `main`** after cutting `main` so `FX_SAP` continues cleanly on top of `v2.0.0`.
 
 ### 2. Factory Content & Media
-- [ ] **Update factory presets** with the latest v2.0 bank showcasing Rains, Riftia, Dryads/Tryads, Costeria, Parch, and P-Locks (confirming none reference `FX_SAP`).
+- [x] **Update factory presets** with the 15-preset v2.0 bank (`01`–`15`, showcasing Rains, Riftia, Dryads/Tryads, and Costeria; verified zero `FX_SAP` references) in `web/presets/index.html` and `MANUAL.md`.
 - [ ] *(Optional)* Confirm whether `crescent/factory_bank.crsb` (factory samples) stays as-is for `v2.0.0`.
 - [x] **Regenerate showcase screenshots** (`docs/img/*.png` & `crescent/docs/img/*.png`) from the `v2.0.0` host build (`rains.png`, `riftia.png`, `dryads.png`, `tryads.png`, `costeria.png`, `parch.png`, `step_plock.png`, `large_ui.png`).
 - [ ] **Promo video** — record/edit, upload to YouTube, and embed/update link in `README.md`, landing page, and Firmware Hub description.
