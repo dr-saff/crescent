@@ -76,22 +76,14 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 18. **`[DONE]` 5-Mode LFO Triggers (ASR/TRIANGLE/SQUARE) & `GLO → LEGATO` (Mono/Unison)** — expanded `LFO` `MODE` on `ASR`, `TRIANGLE`, and `SQUARE` to `FREE`, `NOTE`, `NOTE LEG`, `FREE RST`, and `FREE LEG` (bipolar single-cycle one-shot on `TRIANGLE`/`SQUARE`, unipolar on `ASR`, legato-aware across overlapping keys & Turing/Arp glides); added alphabetical `GLO → LEGATO` (`OFF`/`ON`, `PTAG_ENV_LEGATO`, MIDI CC 68) skipping envelope retrigger on overlapping keys in `MONO` and `UNISON` modes only (not `POLY`).
 19. **`[DONE]` Plaity Modal `MALLET` (`K4` / `AUX`) Makeup Gain Boost** — applied a `3.5×` aux makeup boost for `PLAITS_MODAL` in `crescent/plaits_wrap.cc` (protected by `fast_soft_limit`), making the raw mallet strike impulse clearly audible over the 24-mode resonator at normal attack times.
 20. **`[DONE]` Default / Template Patch When Creating a New Patch (`PRESETS`)** — added global `patch.default_preset_slot` (`PTAG_DEF_PRESET = 0x3C`, `0` = `00 INIT PATCH`, `1..64` = user slot, `0 B` extra SRAM), `SELECT` `TEMPLATE` picker (cycles `00 INIT` + occupied slots, marked `D` in the list, auto-resets if cleared), and `K4` `NEW` (`TURN>`) on empty slots to start fresh from the template without overwriting any slot until `SAVE`.
+21. **`[DONE]` Move `KA` & `KS` Parameter Overlays to `K1` Position (Post-v2.0.0 Fix)** — moved transient `SELECT` (`KS`) and `ALGORITHM` (`KA`) overlays in `crescent/app.c` (`draw_ctl_popup_knob`) from top-left `(26, 26, r=16)` to the bottom-left `K1` slot `(30, 184, r=18)` over a clean solid black backdrop with a yellow label accent, keeping `STEP SEQ`'s top-left yellow step cell and all top-left status headers unobstructed.
+22. **`[DONE]` Reflect Active `STEP SEQ` Parameter Locks on Target Knobs (Post-v2.0.0 Fix)** — wired `step_plock_ui_active()` into `draw()`, `ui_patch()`, `tape_ui_has()`/`tape_ui_u()` (`ARP`), and per-screen signature tracking (`step_plock_screen_sig`) in `app_frame()` so active P-Locks immediately animate the target screen's dials, value readouts, curves/visuals, and Large UI bars (0 B extra SRAM, zero idle redraw overhead).
 
 ---
 
 ## 2. Open Post-v2.0 Backlog
 
 Do **not** implement `[NEEDS INPUT]` items without aligning on the listed design questions with the user first.
-
-### [READY] 0. UI Bugfix: Move `KA` & `KS` Parameter Overlays to `K1` Position (Fixes `STEP SEQ` Readability)
-- **Symptom:** In `STEP SEQ`, turning `ALGORITHM` (`KA`, probability / `A:B` trig condition) draws its overlay at the top-left of the screen, directly overlapping the active yellow step cell — making the readout unreadable whenever the yellow step sits under it.
-- **General Fix (next release):** Render `KA` (`ALGORITHM`) and `KS` (`SELECT`) transient parameter overlays in the bottom-left **`K1`** knob slot (over a clean solid black backdrop, replacing the `K1` dial while turned) instead of at the top-left of the screen across standard UI screens, avoiding collisions with top-aligned step grids, titles, and visualizers.
-- **Files:** `crescent/app.c` (`select_knob` / `algo_knob` / `select_pct` helpers and callers across `STEP`, `FX`, `SEL`, `EDIT`, `ENV`, `LFO`, `ARP`, `SEQ`), plus host visual verification screenshots.
-
-### [READY] 0b. UI Bugfix: Reflect Active `STEP SEQ` Parameter Locks on Target Knobs
-- **Symptom:** When `STEP SEQ` plays back parameter locks (P-Locks), the corresponding destination knobs on other screens (`SEL`, `EDIT`, `ENV`, `LFO`, `FX`, `HOME`, `ARP`) do not visually show the active locked value / modulation indicator (unlike LFO / Drone / Costeria modulation).
-- **Fix (next release):** Feed active P-Lock overrides (`plock_apply()` / effective locked values on the playing step) into the knob / modulation-dot rendering path so target dials visually reflect the locked step's parameter value (and/or show an active lock indicator) while `STEP SEQ` is playing.
-- **Files:** `crescent/plock.h` (query active P-Lock value/presence per `LFODEST_*`) and `crescent/app.c` (`knob` / `mod_targets` / per-screen draw functions), plus host visual verification in `crescent/tests/step_plock.txt`.
 
 ### [NEEDS INPUT] 1. Audio-Rate Modulation ("Audio-Rate LFO")
 Use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).

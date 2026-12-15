@@ -3501,14 +3501,12 @@ static void dial_ex(int32_t cx, int32_t cy, int32_t r, float val, int bipolar)
  * three-way API, two different places on screen. */
 #define KNOB_R 18
 #define KNOB_CY 184 /* low: the value text ends ~5 px above the screen's bottom edge */
-#define SELECT_CX 26
-#define SELECT_CY 26
-#define SELECT_R 16
-/* Where a screen's own content (visualization, or GLO's value readout) starts: below SELECT's dial/label/
- * value, above the K1-4 row (which starts at KNOB_CY - KNOB_R = 166). Shared so every screen's viz box lines
- * up at the same height. */
-/* SELECT's and ALGORITHM's dials are hidden (docs/UI_REDESIGN.md): shown top left only while turned, over the
- * screen, so the visualizations take everything above the K1-K4 row (and run under the title, top right) */
+#define SELECT_CX 30
+#define SELECT_CY KNOB_CY
+#define SELECT_R KNOB_R
+/* Where a screen's own content (visualization, or GLO's value readout) starts, above the K1-4 row (which
+ * starts at KNOB_CY - KNOB_R = 166). SELECT's and ALGORITHM's dials appear temporarily in the K1 slot over
+ * a solid black backdrop while turned, keeping top-aligned step grids and visualizers unobstructed. */
 #define CONTENT_Y0 8
 #define CONTENT_Y1 162
 #define CTL_SHOW_MS 1500u   /* how long SELECT's / ALGORITHM's dial stays after a turn */
@@ -3592,27 +3590,46 @@ static __attribute__((noinline)) void mod_dot_1(int32_t col, uint8_t dest, float
     mod_dot_s(col, dest, base, 1.0f);
 }
 
-/* Live PARCH automation view for UI screens: draw() points ui_p at a race-free stack snapshot of
- * patch + smooth recorded PARCH params (0 B extra SRAM), so every screen's knobs & animations move live! */
+/* Live PARCH automation & STEP SEQ P-Lock view for UI screens: draw() points ui_p at a race-free stack
+ * snapshot of patch + active recorded params / step locks (0 B extra SRAM), so every screen's knobs &
+ * visualizations reflect PARCH and STEP P-Locks live! */
 static const patch_t *ui_p;
 static inline int tape_ui_active(void)
 {
     return seq.mode == SEQ_TAPE && seq.running && tape_has_active_params(&seq);
 }
+static inline int step_plock_ui_active(void)
+{
+    return seq.mode == SEQ_STEP && seq.running && seq.active_n > 0u;
+}
+static inline int seq_ui_mod_active(void)
+{
+    return tape_ui_active() || step_plock_ui_active();
+}
 static __attribute__((noinline)) const patch_t *ui_patch(void)
 {
-    return ui_p ? ui_p : (tape_ui_active() ? &eff_patch : &patch);
+    return ui_p ? ui_p : (seq_ui_mod_active() ? &eff_patch : &patch);
 }
 static inline int tape_ui_has(uint8_t dest)
 {
-    return tape_ui_active() && dest > 0u && dest < N_LFODEST &&
-           (seq.tape.param_mask[dest >> 5] & (1u << (dest & 31u))) != 0u &&
-           seq.tape.param_val[dest] <= PLOCK_VAL_MAX;
+    if (tape_ui_active() && dest > 0u && dest < N_LFODEST &&
+        (seq.tape.param_mask[dest >> 5] & (1u << (dest & 31u))) != 0u &&
+        seq.tape.param_val[dest] <= PLOCK_VAL_MAX)
+        return 1;
+    if (step_plock_ui_active() && seq_active_lock_val(&seq, dest) >= 0)
+        return 1;
+    return 0;
 }
 static __attribute__((noinline)) float tape_ui_u(uint8_t dest, float base)
 {
-    if (tape_ui_has(dest))
+    if (tape_ui_active() && dest > 0u && dest < N_LFODEST &&
+        (seq.tape.param_mask[dest >> 5] & (1u << (dest & 31u))) != 0u &&
+        seq.tape.param_val[dest] <= PLOCK_VAL_MAX)
         return (float)seq.tape.param_smooth[dest] * (1.0f / ((float)PLOCK_VAL_MAX * 256.0f));
+    if (step_plock_ui_active()) {
+        int av = seq_active_lock_val(&seq, dest);
+        if (av >= 0) return plock_u((uint8_t)av);
+    }
     return base;
 }
 
@@ -3758,7 +3775,24 @@ static __attribute__((noinline)) void algo_knob(const char *label, float value01
     sel_capture = 2; knob_at(SELECT_CX, SELECT_CY, SELECT_R, label, value01, valtext); sel_capture = 0;
 }
 static int ctl_shown(int enc, uint32_t now) { return ui_turned_at[enc] && now - ui_turned_at[enc] < CTL_SHOW_MS; }
-/* the top-left dial of whichever of SELECT / ALGORITHM was turned last, over the picture (no background) */
+/* Draw SELECT / ALGORITHM dial in the K1 slot (bottom-left) over a clean black backdrop while turned,
+ * keeping top-aligned step grids, titles, and visualizers completely unobstructed. */
+static void draw_ctl_popup_knob(const ctl_pending_t *p)
+{
+    int32_t lw = text_w(&FONT_XS, p->label);
+    int32_t vw = p->val[0] ? text_w(&FONT_XS, p->val) : 0;
+    int32_t lx = SELECT_CX - lw / 2;
+    int32_t vx = SELECT_CX - vw / 2;
+    int32_t x_end = 60;
+    if (lx < 2) lx = 2;
+    if (vx < 2) vx = 2;
+    if (lx + lw + 3 > x_end) x_end = lx + lw + 3;
+    if (vx + vw + 3 > x_end) x_end = vx + vw + 3;
+    cv_rect(0, KNOB_CY - KNOB_R - 4, 60, 240 - (KNOB_CY - KNOB_R - 4), C_BLACK);
+    if (x_end > 60) cv_rect(60, KNOB_CY + KNOB_R + 4, x_end - 60, 240 - (KNOB_CY + KNOB_R + 4), C_BLACK);
+    knob_at_ex(SELECT_CX, SELECT_CY, SELECT_R, p->label, p->v, p->val, p->bipolar);
+    cv_text(lx, SELECT_CY + SELECT_R + 6, &FONT_XS, p->label, CR_YELLOW);
+}
 static void draw_ctl_popup(uint32_t now)
 {
     int sel = ctl_shown(EN_SELECT, now) && sel_pending.set;
@@ -3767,7 +3801,7 @@ static void draw_ctl_popup(uint32_t now)
     int osc_alias_ks_ka = (patch.osc_algo == OSC_RINGS || patch.osc_algo == OSC_SAMPLER);
     if (sel && alg) { if (ui_turned_at[EN_ALGO] > ui_turned_at[EN_SELECT]) sel = 0; else alg = 0; }
     if (sel) {
-        knob_at_ex(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.label, sel_pending.v, sel_pending.val, sel_pending.bipolar);
+        draw_ctl_popup_knob(&sel_pending);
         if (screen == SCR_FX && lfo_mods(LFODEST_FXKS))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, sel_pending.v + mod_now(LFODEST_FXKS));
         else if (screen == SCR_EDIT && lfo_mods(LFODEST_FLT_ENV))
@@ -3789,7 +3823,7 @@ static void draw_ctl_popup(uint32_t now)
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R,
                        sel_pending.v + mod_now(LFODEST_SEQ_LEN) * (8.0f / (float)(NSTEPS - 2)));
     } else if (alg) {
-        knob_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.label, alg_pending.v, alg_pending.val);
+        draw_ctl_popup_knob(&alg_pending);
         if (screen == SCR_FX && lfo_mods(LFODEST_FXKA))
             mod_dot_at(SELECT_CX, SELECT_CY, SELECT_R, alg_pending.v + mod_now(LFODEST_FXKA) * 0.5f);
         else if (screen == SCR_HOME && lfo_mods(LFODEST_FX2_KA))
@@ -4154,7 +4188,7 @@ static void draw_mod_dest_hdr(uint8_t dest)
     uint32_t now = plat_ms();
     uint8_t d = dest < N_LFODEST ? dest : LFODEST_NONE;
     select_knob("DEST", (float)order_pos(LFODEST_ORDER, N_LFODEST, d) / (float)(N_LFODEST - 1), LFODEST_NAMES[d]);
-    if (!lui_cap && !ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+    if (!lui_cap && !(msg_until && now < msg_until)) {
         char desc[28], lbl[40];
         int active = lfodest_desc(d, desc);
         str_set(lbl, LFODEST_NAMES[d]);
@@ -4443,7 +4477,7 @@ static APP_MINSIZE void draw_seq_screen(void)
         int z = seq_costeria_zone(vg), zi;
         select_knob("X TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dx) / (float)(N_LFODEST - 1), LFODEST_NAMES[dx]);
         algo_knob("Y TGT", (float)order_pos(LFODEST_ORDER, N_LFODEST, dy) / (float)(N_LFODEST - 1), yn);
-        if (!lui_cap && !ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+        if (!lui_cap && !(msg_until && now < msg_until)) {
             char hdr[36];
             const felucca_font_t *hf;
             int32_t tx = sel >= 0 ? 16 : 8;
@@ -4589,7 +4623,7 @@ static APP_MINSIZE void draw_seq_screen(void)
     }
     if (lui_cap) return;
     if (seq.recording) cv_text(8, 6, &FONT_B, "REC", CR_GREEN); /* top left (SELECT's dial is hidden) */
-    if (!ctl_shown(EN_SELECT, now) && !ctl_shown(EN_ALGO, now) && !(msg_until && now < msg_until)) {
+    if (!(msg_until && now < msg_until)) {
         char hdr[40], val_s[16], n_s[8];
         int li = step_lock_find(cur_st, dest);
         int lc = step_lock_count(cur_st);
@@ -6803,10 +6837,9 @@ static APP_MINSIZE void draw_sel_screen(void)
         char dx[12];
         int bank = eff_plaits - OSC_PLAITS_SIX_OP_1;
         float eff_h = fm_clampf(dp->osc_k[2] + mod_now(LFODEST_OSCK3), 0.0f, 1.0f);
-        uint32_t now_ms = plat_ms();
         plaits_sixop_patch_name(bank, eff_h, dx);
         draw_subtitle(dx, CR_WHITE);
-        if (dp->sel_viz == 0u && !ctl_shown(EN_SELECT, now_ms) && !ctl_shown(EN_ALGO, now_ms))
+        if (dp->sel_viz == 0u)
             cv_text(8, 6, &FONT_XS, pv_sixop_const_name(bank, eff_h), C_DIM);
     } else if (!lui_cap && eff_plaits == OSC_PLAITS_SPEECH && osc_is_plaits(dp->osc_algo)) {
         char sw[16];
@@ -9577,8 +9610,6 @@ static APP_MINSIZE void draw_fx_screen(int slot)
     uint8_t dist = fx_slot_dist(slot);
     int8_t  pitch = fx_slot_pitch(slot);
     uint8_t frozen = fx_slot_freeze(slot);
-    uint32_t now_ms = plat_ms();
-    int popup_up = ctl_shown(EN_SELECT, now_ms) || ctl_shown(EN_ALGO, now_ms);
     int32_t i;
 
     if (algo == FX_NONE) {
@@ -9647,7 +9678,7 @@ static APP_MINSIZE void draw_fx_screen(int slot)
             algo_knob(ak_lbl, ak_v, ak_val);
         }
     }
-    if (!lui_cap && !popup_up) {
+    if (!lui_cap) {
         if (fx_has_freeze(algo) && frozen) {
             int is_cyc = (algo == FX_DRYAD || algo == FX_TRYAD);
             const char *lbl = is_cyc ? "CYCLE" : "FREEZE";
@@ -10253,7 +10284,7 @@ static APP_MINSIZE void draw(void)
 #ifdef PLAT_HOST
     ui_draw_count++;
 #endif
-    if (tape_ui_active()) {
+    if (seq_ui_mod_active()) {
         ui_p_buf = patch;
         plock_apply_patch(&ui_p_buf, &seq);
         ui_p = &ui_p_buf;
@@ -10365,6 +10396,22 @@ static int screen_has_mod(uint8_t sc)
     return 0;
 }
 
+static uint32_t step_plock_screen_sig(uint8_t sc)
+{
+    uint32_t h = 0u;
+    uint8_t i;
+    if (!step_plock_ui_active()) return 0u;
+    for (i = 0u; i < seq.active_n && i < PLOCK_PER_STEP; i++) {
+        uint8_t d = seq.active_locks[i].dest;
+        if (dest_on_screen(d, sc)) {
+            if (!h) h = 2166136261u;
+            h ^= ((uint32_t)d << 8) | (uint32_t)seq.active_locks[i].val;
+            h *= 16777619u;
+        }
+    }
+    return h;
+}
+
 APP_MINSIZE void app_frame(void)
 {
     uint32_t now, cpu_now = plat_cpu_pct();
@@ -10463,12 +10510,19 @@ APP_MINSIZE void app_frame(void)
         }
         {
             static uint8_t tape_ui_was;
+            static uint32_t last_plock_sig;
             uint8_t tape_now = (uint8_t)tape_ui_active();
+            uint32_t plock_sig = step_plock_screen_sig(screen);
             if (tape_ui_was && !tape_now) {
                 ui_redraw = 1;
                 sel_preview_dirty = 1;
             }
             tape_ui_was = tape_now;
+            if (plock_sig != last_plock_sig) {
+                last_plock_sig = plock_sig;
+                event_anim = 1;
+                if (screen == SCR_SEL) sel_preview_dirty = 1;
+            }
         }
         if (screen == SCR_GLO && (glo_item == GLO_CLOCK || glo_item == GLO_TEMPO || glo_item == GLO_PERF)) {
             if (now - last_glo_ms >= 100u) { last_glo_ms = now; glo_anim = 1; }

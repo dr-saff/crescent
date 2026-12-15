@@ -370,3 +370,31 @@ turn K1 2
 wait 30
 expect seq_cursor_prob 102
 
+# --- 9. Visual checks: KA overlay in K1 slot (clear of yellow step cell) + P-Lock reflected on EDIT knobs ---
+turn K1 -2
+wait 30
+expect seq_edit_step 0
+# Step 0 is top-left yellow cell; turning ALGO puts COND 1:2 cleanly in K1 slot at bottom-left
+turn ALGO 1
+turn ALGO -1
+wait 30
+expect seq_cursor_prob 101
+shot step_ka_k1.png
+
+# Lock Step 0 CUTOFF (val 20 = ~60 Hz) and check EDIT screen reflects it live while STEP SEQ plays
+turn K4 1
+turn K4 -50
+turn K4 5
+wait 30
+expect seq_cursor_lock_val 20
+tap EDIT
+wait 30
+shot edit_step_plock_base.png
+tap PLAY
+wait 150
+expect seq_playhead 0
+expect seq_active_locks 1
+shot edit_step_plock_locked.png
+tap PLAY
+wait 60
+

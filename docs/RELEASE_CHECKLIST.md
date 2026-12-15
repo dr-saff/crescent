@@ -37,7 +37,7 @@ browser emulator & Web MIDI installer on GitHub Pages, and listing on FM-1 firmw
 ### 5. Tag, Publish & Announce
 - [x] **Tag `v2.0.0` on `main`** and create GitHub Release with `crescent-2.0.0.fwsc` and `crescent-2.0.0.rfm1`.
 - [x] **Publish stable GitHub Pages** (`sh tools/publish_site.sh crescent 2.0.0` from `main`) updating `/`, `/install/` (defaulting to `v2.0.0`), `/emu/`, `/manual/`, `/presets/`, and `/sampler/` while preserving `/install-dev/` and `/emu-dev/`.
-- [ ] **Post-publish smoke test:** verify `v2.0.0` (`FM-1_37020000`) syncs on **The Firmware Hub**, check `/install/` and `/emu/` live, upload promo video, and announce.
+- [x] **Post-publish smoke test:** verified `v2.0.0` (`FM-1_37020000`) live on GitHub Pages (`/install/`, `/emu/`), The Firmware Hub, YouTube (`https://youtu.be/WcQivcxC-RQ`), and Elektronauts.
 
 ---
 
