@@ -1,0 +1,73 @@
+{
+  "job_id": "20261215-DAB473DC-01",
+  "started_at": "2026-12-15T01:32:25Z",
+  "finished_at": "2026-12-15T01:34:45Z",
+  "status": "ok",
+  "all_clean": true,
+  "issues": [],
+  "max_cpu_pct": 95,
+  "target_build": "DAB473DC",
+  "device_build_before": "5F2222A6",
+  "device_build_after": "DAB473DC",
+  "flash_ran": true,
+  "flash_sec": 19.81,
+  "fwsc_sha256": "f7976925e58ce9256a65814f730c98ca7b416d31ae88f12ef32303e4f81396e1",
+  "fwsc_product": "FM-1_3700",
+  "cr1_results": [
+    {
+      "name": "preset14_wavtbl_spectral_reverb",
+      "ok": true,
+      "notes": [
+        59,
+        64,
+        67,
+        71
+      ],
+      "duration_s": 5.0,
+      "build": "DAB473DC",
+      "peak_cpu_pct": 72,
+      "c1_cpu_pct": 67,
+      "c2_cpu_pct": 22,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_tryad_cloudy_loop",
+      "ok": true,
+      "notes": [
+        62,
+        71,
+        72
+      ],
+      "duration_s": 5.0,
+      "build": "DAB473DC",
+      "peak_cpu_pct": 86,
+      "c1_cpu_pct": 79,
+      "c2_cpu_pct": 48,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_rings_fm_turing",
+      "ok": true,
+      "notes": [
+        62,
+        65
+      ],
+      "duration_s": 5.0,
+      "build": "DAB473DC",
+      "peak_cpu_pct": 41,
+      "c1_cpu_pct": 36,
+      "c2_cpu_pct": 18,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    }
+  ],
+  "stress_rc": 0,
+  "crashes_count": 0,
+  "error": null,
+  "notes": "Cycle 2 verify DAB473DC: Spectral unity gain + Dryads/Tryads headroom & 1.5 KiB Flash dedup + parallel FX wet norm + 769b54f Coster's Thing"
+}
