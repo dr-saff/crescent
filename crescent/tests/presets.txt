@@ -342,3 +342,82 @@ wait 30
 expect preset_occ_0 0
 expect default_preset_slot 0
 
+# --- 15. Seamless HOME + SAVE Quick-Restore + Undo Reload (preserves held & latched notes) ---
+# Switch ARP to DISABLED, pick a sustained oscillator (SWARM) with full sustain, set reso=20% and Quick-Save
+tap ARP
+wait 30
+turn PRESET -4
+wait 30
+expect arp_mode 0
+tap SEL
+wait 30
+turn ALGO 12
+wait 30
+tap ENV
+wait 30
+turn K3 40
+wait 30
+tap EDIT
+wait 30
+turn K2 -40
+wait 30
+turn K2 10
+wait 30
+expect filter_reso_pct 20
+press SAVE
+wait 500
+release SAVE
+wait 30
+expect dirty 0
+
+# Hold a note down, tweak resonance to 60%, then HOME+SAVE reload and 2nd HOME+SAVE undo-reload:
+# voice must keep sounding continuously with zero re-attack and zero ADSR silence!
+key 7 down
+wait 80
+expect active_gate_voices 1
+expect attacks_mark 0
+turn K2 20
+wait 30
+expect filter_reso_pct 60
+press HOME
+wait 30
+tap SAVE
+wait 30
+release HOME
+wait 30
+expect filter_reso_pct 20
+expect active_gate_voices 1
+expect attacks_since 0
+peakreset
+wait 80
+expect peak_db_min -35
+press HOME
+wait 30
+tap SAVE
+wait 30
+release HOME
+wait 30
+expect filter_reso_pct 60
+expect active_gate_voices 1
+expect attacks_since 0
+peakreset
+wait 80
+expect peak_db_min -35
+key 7 up
+wait 60
+
+# With HOLD_NOTE active (default), key 7 remains latched after release; HOME+SAVE must preserve it too
+expect active_gate_voices 1
+expect attacks_mark 0
+press HOME
+wait 30
+tap SAVE
+wait 30
+release HOME
+wait 30
+expect filter_reso_pct 20
+expect active_gate_voices 1
+expect attacks_since 0
+peakreset
+wait 80
+expect peak_db_min -35

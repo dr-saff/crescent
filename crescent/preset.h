@@ -629,8 +629,33 @@ static void preset_copy_globals(patch_t *dst, const patch_t *src)
     dst->large_ui = src->large_ui;
 }
 
-static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as, seq_t *sq,
-                              int accept_globals, uint8_t *act_slot_out, char *act_name_out)
+static APP_MINSIZE uint8_t preset_tlv_peek_seq_mode(const uint8_t *in, uint32_t len)
+{
+    uint32_t pos = 0u;
+    if (!in) return SEQ_KEYS;
+    while (pos < len) {
+        uint8_t tag = in[pos++];
+        if (tag == 0x00u || tag == 0xFFu) break;
+        if (tag < 0x40u) {
+            if (pos + 1u > len) break;
+            if (tag == PTAG_SEQ_MODE) return (uint8_t)(in[pos] % N_SEQMODE);
+            pos += 1u;
+        } else if (tag < 0xC0u) {
+            if (pos + 4u > len) break;
+            pos += 4u;
+        } else {
+            uint8_t blen;
+            if (pos + 1u > len) break;
+            blen = in[pos++];
+            if (pos + (uint32_t)blen > len) break;
+            pos += (uint32_t)blen;
+        }
+    }
+    return SEQ_KEYS;
+}
+
+static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack_ex(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as, seq_t *sq,
+                              int accept_globals, uint8_t *act_slot_out, char *act_name_out, int keep_cs)
 {
     patch_t saved = *p;
     uint32_t pos = 0u, i;
@@ -639,8 +664,10 @@ static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack(const uint8_
     arp_saved_defaults(as);
     if (!accept_globals) preset_copy_globals(p, &saved);
     if (sq) {
-        seq_clear_pattern(sq);
-        sq->mode = SEQ_KEYS;
+        if (!keep_cs) {
+            seq_clear_pattern(sq);
+            sq->mode = SEQ_KEYS;
+        }
         seq_costeria_reset_defaults(sq);
     }
     if (act_slot_out) *act_slot_out = 0u;
@@ -752,8 +779,20 @@ static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack(const uint8_
             pos += (uint32_t)blen;
         }
     }
+    if (keep_cs && sq && sq->store_kind == 2u) {
+        for (i = 0; i < POLY; i++) {
+            sq->cs.blobs[i].dest_x = sq->cs_slot_dx[i];
+            sq->cs.blobs[i].dest_y = sq->cs_slot_dy[i];
+        }
+    }
     p->magic = PATCH_MAGIC;
     as->magic = ARP_SAVED_MAGIC;
+}
+
+static APP_MINSIZE void preset_tlv_unpack(const uint8_t *in, uint32_t len, patch_t *p, arp_saved_t *as, seq_t *sq,
+                              int accept_globals, uint8_t *act_slot_out, char *act_name_out)
+{
+    preset_tlv_unpack_ex(in, len, p, as, sq, accept_globals, act_slot_out, act_name_out, 0);
 }
 
 /* ------------------------------------------- Power-Safe Append-Only 64-Slot Flash Bank (CRP2) --- */
@@ -1110,8 +1149,8 @@ static void pb_capture_cur(void)
     qr_in_undo = 0u;
 }
 
-static APP_MINSIZE __attribute__((noinline)) void preset_apply_tlv(const uint8_t *tlv, uint32_t len, int accept_globals,
-                             uint8_t slot_id, const char *name)
+static APP_MINSIZE __attribute__((noinline)) void preset_apply_tlv_ex(const uint8_t *tlv, uint32_t len, int accept_globals,
+                             uint8_t slot_id, const char *name, int keep_notes)
 {
     patch_t np = patch;
     arp_saved_t na;
@@ -1119,20 +1158,63 @@ static APP_MINSIZE __attribute__((noinline)) void preset_apply_tlv(const uint8_t
     char act_name[16];
     uint32_t f;
     seq_t *sq = preset_global_seq();
+    uint8_t prev_mode, next_mode;
+    int preserve_live, keep_cs;
+    uint8_t saved_playhead = 0u, saved_fired = 0u, saved_edit = 0u, saved_pinned = 0u;
+    uint16_t saved_cycle = 0u, saved_prev_u16 = 0u;
+    float saved_clock = 0.0f;
     act_name[0] = 0;
     f = plat_lock();
-    if (sq->running) seq_play(sq, &arp, voices, 0);
-    seq_chord_release(sq, &arp, voices, plat_ms());
+    prev_mode = sq->mode;
+    next_mode = preset_tlv_peek_seq_mode(tlv, len);
+    preserve_live = (keep_notes && next_mode == prev_mode);
+    keep_cs = (preserve_live && prev_mode == SEQ_COSTERIA && sq->store_kind == 2u);
+    if (preserve_live) {
+        saved_playhead = sq->playhead;
+        saved_clock = sq->clock_phase;
+        saved_fired = sq->step_fired;
+        saved_cycle = sq->step_cycle;
+        saved_edit = sq->edit_step;
+        saved_pinned = sq->edit_pinned;
+        if (prev_mode == SEQ_TAPE && sq->store_kind == 1u)
+            saved_prev_u16 = sq->tape.prev_u16;
+    } else {
+        if (sq->running) seq_play(sq, &arp, voices, 0);
+        seq_chord_release(sq, &arp, voices, plat_ms());
+    }
     if (tlv) {
-        preset_tlv_unpack(tlv, len, &np, &na, sq, accept_globals,
-                          accept_globals ? &act_slot : 0, accept_globals ? act_name : 0);
+        preset_tlv_unpack_ex(tlv, len, &np, &na, sq, accept_globals,
+                             accept_globals ? &act_slot : 0, accept_globals ? act_name : 0, keep_cs);
     } else {
         patch_defaults(&np);
         arp_saved_defaults(&na);
         preset_copy_globals(&np, &patch);
-        seq_clear_pattern(sq);
-        sq->mode = SEQ_KEYS;
+        if (!keep_cs) {
+            seq_clear_pattern(sq);
+            sq->mode = SEQ_KEYS;
+        }
         seq_costeria_reset_defaults(sq);
+    }
+    if (preserve_live) {
+        if (prev_mode == SEQ_STEP && sq->store_kind == 0u) {
+            uint8_t slen = sq->length > 0u ? sq->length : 1u;
+            sq->playhead = (uint8_t)(saved_playhead % slen);
+            sq->clock_phase = saved_clock;
+            sq->step_fired = saved_fired;
+            sq->step_cycle = saved_cycle;
+            sq->edit_step = (uint8_t)(saved_edit % slen);
+            sq->edit_pinned = saved_pinned;
+            if (sq->running) seq_latch_step_locks(sq, sq->playhead);
+        } else if (prev_mode == SEQ_TAPE && sq->running && sq->store_kind == 1u) {
+            uint8_t len16 = sq->tape.len_16 >= TAPE_MIN_LEN ? sq->tape.len_16 : 16u;
+            uint32_t lt = (uint32_t)len16 * TAPE_TICKS_PER_16;
+            sq->clock_phase = saved_clock;
+            while (sq->clock_phase >= (float)len16) sq->clock_phase -= (float)len16;
+            if (sq->clock_phase < 0.0f) sq->clock_phase = 0.0f;
+            sq->tape.pos_u16 = (uint16_t)(sq->clock_phase * (float)TAPE_TICKS_PER_16);
+            if ((uint32_t)sq->tape.pos_u16 >= lt) sq->tape.pos_u16 = (uint16_t)(lt - 1u);
+            sq->tape.prev_u16 = ((uint32_t)saved_prev_u16 < lt) ? saved_prev_u16 : sq->tape.pos_u16;
+        }
     }
     patch = np;
     patch_apply_loaded((int)sizeof patch);
@@ -1141,6 +1223,12 @@ static APP_MINSIZE __attribute__((noinline)) void preset_apply_tlv(const uint8_t
     preset_copy_name(active_preset_name, (accept_globals && act_name[0]) ? act_name : name);
     sel_preview_dirty = 1;
     plat_unlock(f);
+}
+
+static APP_MINSIZE void preset_apply_tlv(const uint8_t *tlv, uint32_t len, int accept_globals,
+                             uint8_t slot_id, const char *name)
+{
+    preset_apply_tlv_ex(tlv, len, accept_globals, slot_id, name, 0);
 }
 
 static void pb_revert(void)
@@ -1197,13 +1285,13 @@ static void qr_toggle_restore(void)
         /* Stash current state into 1-slot RAM undo buffer, then restore Quick-Restore snapshot */
         preset_snap_capture(&aux_snap);
         pb_valid_flag = 0u;
-        preset_apply_tlv(qr_snap.tlv, qr_snap.len, 0, qr_snap.slot, qr_snap.name);
+        preset_apply_tlv_ex(qr_snap.tlv, qr_snap.len, 0, qr_snap.slot, qr_snap.name, 1);
         qr_in_undo = 1u;
         patch_dirty = 0u;
         app_say("RELOADED", "");
     } else {
         /* Second HOME+SAVE swaps back (Undo Reload) */
-        preset_apply_tlv(aux_snap.tlv, aux_snap.len, 0, aux_snap.slot, aux_snap.name);
+        preset_apply_tlv_ex(aux_snap.tlv, aux_snap.len, 0, aux_snap.slot, aux_snap.name, 1);
         qr_in_undo = 0u;
         patch_dirty = 1u;
         app_say("UNDO", "RELOAD");

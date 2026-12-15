@@ -55,6 +55,7 @@ static uint8_t cur_poly_cap = POLY;
 static uint8_t fx_poly_cap = POLY;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
+static uint8_t cur_env_mode = ENVMODE_ADSR;
 enum { STOR_PLAITS = 0, STOR_RINGS = 1, STOR_RIFTIA = 2, STOR_RAINS = 3, STOR_DRYAD = 4, STOR_TRYAD = 5 };
 static volatile uint8_t storage_kind = STOR_PLAITS;
 
@@ -136,6 +137,7 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
     fx_poly_cap = POLY;
     cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
     cur_rings_model = RINGS_MODEL_MODAL;
+    cur_env_mode = ENVMODE_ADSR;
     storage_kind = STOR_PLAITS;
     porta_amt = 0.0f;
     last_played_note = -1.0f;
@@ -313,7 +315,9 @@ V_MINSIZE int voice_rains_pop_events(const voice_t v[POLY], uint32_t last_seq[PO
 V_MINSIZE void voice_set_rings_model(voice_t v[POLY], uint8_t model)
 {
     int i;
-    cur_rings_model = model < N_RINGS_MODEL ? model : RINGS_MODEL_MODAL;
+    uint8_t next = model < N_RINGS_MODEL ? model : RINGS_MODEL_MODAL;
+    if (next == cur_rings_model) return;
+    cur_rings_model = next;
     if (cur_osc_algo != OSC_RINGS) return;
     for (i = 0; i < POLY; i++) v[i].engine_busy = 1;
     __asm__ volatile("" ::: "memory");
@@ -325,9 +329,24 @@ V_MINSIZE void voice_set_rings_model(voice_t v[POLY], uint8_t model)
     for (i = 0; i < POLY; i++) v[i].engine_busy = 0;
 }
 
+static int voice_expected_storage(int algo)
+{
+    if (algo == OSC_RINGS) return STOR_RINGS;
+    if (algo == OSC_RIFTIA) return STOR_RIFTIA;
+    if (osc_is_rains(algo)) return STOR_RAINS;
+    if (algo == OSC_DRYAD) return STOR_DRYAD;
+    if (algo == OSC_TRYAD) return STOR_TRYAD;
+    if (osc_is_plaits(algo)) return STOR_PLAITS;
+    return -1;
+}
+
 V_MINSIZE void voice_set_algo(voice_t v[POLY], int algo)
 {
     int i;
+    int norm_algo = osc_is_rains(algo) ? OSC_RAINS : algo;
+    int exp_stor = voice_expected_storage(norm_algo);
+    if ((uint8_t)norm_algo == cur_osc_algo && (exp_stor < 0 || storage_kind == (uint8_t)exp_stor))
+        return;
     /* Main loop, the audio ISR able to interrupt at any point: mark EVERY voice busy up front BEFORE changing
      * storage_kind, cur_osc_algo, or any voice's storage so no ISR tick can ever misinterpret a voice's union
      * while slow engines like SIX-OP unpack DX7 banks across voices. */
@@ -514,6 +533,8 @@ V_MINSIZE void voice_apply_env_mode(voice_t v[POLY], const patch_t *p)
 {
     int i;
     uint8_t mode = p->env_mode < N_ENVMODE ? p->env_mode : ENVMODE_ADSR;
+    if (mode == cur_env_mode) return;
+    cur_env_mode = mode;
     for (i = 0; i < POLY; i++) {
         if (v[i].note < 0) {
             v[i].gate_stage = 0;
@@ -655,8 +676,10 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
 
 V_MINSIZE void voice_set_mode(voice_t v[POLY], uint8_t mode)
 {
+    uint8_t next = (uint8_t)(mode < N_VMODE ? mode : VMODE_POLY);
+    if (next == vmode) return;
     voice_all_off(v);
-    vmode = (uint8_t)(mode < N_VMODE ? mode : VMODE_POLY);
+    vmode = next;
 }
 
 V_MINSIZE void voice_set_legato(uint8_t on)

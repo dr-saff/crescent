@@ -613,7 +613,7 @@ static void patch_apply_loaded(int n)
     patch.fx_freeze = 0; /* never boot frozen onto an empty audio buffer */
     patch.fx2_freeze = 0;
     if (n_inst > 0u && patch.sampler_inst >= n_inst) patch.sampler_inst = 0;
-    voice_set_sampler_bank(voices, bank);
+    if (voices[0].sampler.bank != bank) voice_set_sampler_bank(voices, bank);
     voice_set_mode(voices, patch.voice_mode);
     voice_set_legato(patch.env_legato);
     voice_set_filter_type(voices, patch.filter_type);
@@ -718,8 +718,13 @@ static void arp_apply_loaded(const arp_saved_t *s, int got)
     arp.direction = (uint8_t)(s->direction < N_ARPDIR ? s->direction : 0);
     arp.subdiv = (uint8_t)(s->subdiv < N_ARPSUBDIV ? s->subdiv : 2);
     arp.octaves = (uint8_t)clampi(s->octaves, 1, 4);
-    arp.pattern = (got >= ARP_SAVED_V5 && s->pattern < N_ARPPAT) ? s->pattern : 0u;
-    arp.pat_step = 0u;
+    {
+        uint8_t next_pat = (got >= ARP_SAVED_V5 && s->pattern < N_ARPPAT) ? s->pattern : 0u;
+        if (next_pat != arp.pattern) {
+            arp.pattern = next_pat;
+            arp.pat_step = 0u;
+        }
+    }
     arp.gate_len = fm_clampf(s->gate_len, 0.0f, 1.0f);
     arp.tm_length = (uint8_t)clampi(s->tm_length, 1, TM_MAX_LEN);
     tm_set_length(&arp.tm, arp.tm_length);
