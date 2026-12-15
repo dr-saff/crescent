@@ -1,8 +1,8 @@
 {
-  "job_id": "20261215-3BBE91D3-qual",
-  "target_build": "3BBE91D3",
+  "job_id": "20261215-1042E089-qual",
+  "target_build": "1042E089",
   "fwsc_ref": "origin/gh-pages:firmware/crescent-latest-unstable.fwsc",
-  "expected_sha256": "32a099ba1d9a00ebd898eda9e599c23be1ff650d8ddd23e086f2e89e6637aa95",
+  "expected_sha256": "1530b3f9fb8464c3ed8f3f49ea044bfae8b76fac2eb0cb6a8a82410cbd130939",
   "flash": true,
   "suite": "all",
   "no_audio": false,
@@ -39,5 +39,5 @@
       "duration_s": 5.0
     }
   ],
-  "notes": "v2.0 final qualification full sweep (all osc + all FX + mods + 24 heavy + 3x PRESET 14) on 3BBE91D3"
+  "notes": "v2.0 final qualification full sweep (all osc + all FX + mods + 24 heavy + 3x PRESET 14) on 1042E089 (incl. STEP A:B conds)"
 }
