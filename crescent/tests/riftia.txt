@@ -92,7 +92,9 @@ shot riftia_04_golden_twist.png
 wait 1100
 
 # Confirm SAVE + reboot preserves OSC_RIFTIA and riftia_twist = 90
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 50
 expect dirty 0
 reboot

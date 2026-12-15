@@ -248,7 +248,9 @@ expect tm_reg_hi_nz 1
 turn K1 -2
 wait 30
 expect tm_prob_pmil 5
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 100
 expect dirty 0
 reboot

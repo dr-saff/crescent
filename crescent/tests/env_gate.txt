@@ -117,7 +117,9 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # SAVE + reboot preserves ENV GATE mode, params, and synced AMT
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 50
 expect dirty 0
 reboot

@@ -170,7 +170,9 @@ shot glo_visuals_wave.png
 tap SEL
 wait 120
 shot sel_wave_mode.png
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 100
 expect dirty 0
 reboot

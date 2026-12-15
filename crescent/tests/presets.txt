@@ -1,5 +1,5 @@
-# Preset System: Quick-Save (tap SAVE), Quick-Restore + Undo (HOME+SAVE staying on screen),
-# Long-press SAVE -> PRESETS screen, 64-slot OTA-safe Flash Bank (0xE5000..0xFBFFF),
+# Preset System: Quick-Save (long-press SAVE), Quick-Restore + Undo (HOME+SAVE staying on screen),
+# Short tap SAVE -> PRESETS screen, 64-slot OTA-safe Flash Bank (0xE5000..0xFBFFF),
 # globals/SEQ preservation on load, 00 INIT PATCH, K2 Load/Revert, Overwrite & Clear confirm,
 # Inline Rename, reboot persistence, and live WebMIDI APP_SYSEX transport.
 #   crescent/build/host/crescent_host crescent/tests/presets.txt OUTDIR
@@ -25,10 +25,12 @@ turn K4 1
 wait 30
 expect tm_range 3
 
-# Short tap SAVE -> glitch-free Quick-Save
+# Long-press SAVE (>= 450 ms) -> glitch-free Quick-Save
 tap EDIT
 wait 30
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 30
 expect dirty 0
 expect save_seq 1
@@ -73,10 +75,8 @@ release HOME
 wait 30
 expect filter_reso_pct 40
 
-# --- 3. Long-press SAVE (>= 450 ms) opens PRESETS screen (screen 9) ---
-press SAVE
-wait 500
-release SAVE
+# --- 3. Short tap SAVE opens PRESETS screen (screen 9) ---
+tap SAVE
 wait 30
 expect screen 9
 expect preset_cursor 1
@@ -149,9 +149,7 @@ turn K4 1
 wait 30
 expect tm_range 4
 
-press SAVE
-wait 500
-release SAVE
+tap SAVE
 wait 30
 expect screen 9
 # Move cursor from slot 01 -> slot 02 and store Patch B
@@ -289,9 +287,7 @@ tap EDIT
 turn K2 25
 wait 30
 expect filter_reso_pct 50
-press SAVE
-wait 500
-release SAVE
+tap SAVE
 wait 50
 turn K1 -1
 wait 30
@@ -306,9 +302,7 @@ turn K2 20
 wait 30
 expect filter_reso_pct 90
 # Open PRESETS, move to empty slot 02, and press K4 NEW (>): loads default template (00 INIT -> reso 0%)
-press SAVE
-wait 500
-release SAVE
+tap SAVE
 wait 50
 turn K1 1
 wait 30
@@ -336,9 +330,7 @@ reboot
 wait 2200
 expect default_preset_slot 1
 # Clearing the template slot resets default_preset_slot cleanly back to 00 INIT (0)
-press SAVE
-wait 500
-release SAVE
+tap SAVE
 wait 50
 turn K1 -1
 wait 30

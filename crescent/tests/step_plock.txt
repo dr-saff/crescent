@@ -213,14 +213,14 @@ expect seq_cursor_prob 75
 
 # --- 6. Preset Store, INIT Clear, Preset Load, and Reboot Persistence ---
 # Quick-Save working patch (CRL2)
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 50
 expect dirty 0
 
 # Store to Preset Slot 01 (preset_cursor opens on slot 1)
-press SAVE
-wait 500
-release SAVE
+tap SAVE
 wait 30
 expect screen 9
 expect preset_cursor 1

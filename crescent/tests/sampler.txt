@@ -136,7 +136,9 @@ expect peak_db_min -40
 wait 350
 
 # Confirm SAVE + reboot preserves OSC_SAMPLER and sampler_inst
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 100
 expect dirty 0
 reboot

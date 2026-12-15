@@ -223,10 +223,8 @@ turn SELECT 3
 wait 1600
 expect costeria_b0_dest_x 3
 expect costeria_b1_dest_x 4
-# Save to Preset Slot 1 (long-press SAVE -> PRESETS screen at cursor 1 -> tap SAVE to store)
-press SAVE
-wait 500
-release SAVE
+# Save to Preset Slot 1 (tap SAVE -> PRESETS screen at cursor 1 -> tap SAVE to store)
+tap SAVE
 wait 30
 expect screen 9
 expect preset_cursor 1

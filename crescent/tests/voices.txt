@@ -228,7 +228,9 @@ expect env_legato 0
 midi B0 44 7F
 wait 20
 expect env_legato 1
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 100
 expect dirty 0
 reboot

@@ -114,7 +114,9 @@ expect dr_length 64
 tapkey 0
 wait 300
 shot drone_64.png
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 100
 expect dirty 0
 reboot

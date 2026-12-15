@@ -1011,7 +1011,7 @@ expect tm_range 3
 tap SEL
 wait 30
 press SAVE
-wait 30
+wait 500
 release SAVE
 wait 30
 expect dirty 0

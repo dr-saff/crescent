@@ -224,7 +224,9 @@ expect tape_notes 2
 expect tape_params >0
 
 # Quick-Save & reboot -> TAPE mode, length, notes, and params survive intact!
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 200
 reboot
 wait 2200

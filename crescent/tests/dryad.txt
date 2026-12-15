@@ -66,7 +66,7 @@ wait 200
 
 # Confirm SAVE + reboot preserves OSC_DRYAD (29) and dryad_morph = 100
 press SAVE
-wait 20
+wait 500
 release SAVE
 wait 50
 reboot

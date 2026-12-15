@@ -16,7 +16,9 @@ expect large_ui 1
 shot lui_glo.png
 
 # Quick-Save and reboot: verify global large_ui persists across power cycles
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 100
 reboot
 wait 2200
@@ -86,9 +88,7 @@ expect glo_item 0
 shot lui_about.png
 
 # Large UI SAVE (PRESETS) screen with knob footer + RENAME full-screen 4-knob layout
-press SAVE
-wait 550
-release SAVE
+tap SAVE
 wait 60
 turn K1 1
 wait 30

@@ -139,7 +139,9 @@ shot marbles_64_p1.png
 # Advance >16 eighth-note beats (~4.2s at 120 BPM) so conveyor belt animates smoothly
 wait 4500
 shot marbles_64_p2.png
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 100
 expect dirty 0
 reboot

@@ -148,7 +148,9 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # Confirm SAVE + reboot preserves OSC_RAINS (27) and rains_body = 100
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 200
 expect dirty 0
 reboot

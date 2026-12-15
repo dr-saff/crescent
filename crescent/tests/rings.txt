@@ -160,7 +160,9 @@ expect osc_algo 25
 turn SELECT -2
 wait 30
 expect rings_model 1
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 50
 expect dirty 0
 reboot

@@ -2771,8 +2771,8 @@ static APP_MINSIZE void input(void)
     }
     {   /* SAVE gestures:
          *   HOME + SAVE        : Quick-Restore from last Quick-Save/Preset (2nd press = Undo Reload), stays on current screen
-         *   Long press SAVE    : Open PRESET browser screen (450 ms)
-         *   Short tap SAVE     : Glitch-free Quick-Save Working Patch (save_log); on SCR_PRESET, Store / Confirm / Commit Rename */
+         *   Short tap SAVE     : Open PRESET browser screen (consistent with all other page buttons); on SCR_PRESET, Store / Confirm / Commit Rename
+         *   Long press SAVE    : Glitch-free Quick-Save Working Patch (save_log, 450 ms) */
         uint32_t save_bit = 1u << B_SAVE;
         uint32_t home_bit = 1u << B_HOME;
         if ((btn & save_bit) && !(ui_btn & save_bit)) {
@@ -2793,20 +2793,19 @@ static APP_MINSIZE void input(void)
                 save_held_acted = 0u;
             }
         } else if ((btn & save_bit) && !save_held_acted && now - save_down_at >= SAVE_HOLD_MS) {
+            if (save_log_save() == 0) {
+                patch_dirty = 0;
+                app_say_dur("SAVED", "(HOME+SAVE to restore)", 1200u);
+            } else {
+                app_say("SAVE", "FAILED");
+            }
+            save_held_acted = 1u;
+            ui_redraw = 1;
+        } else if (!(btn & save_bit) && (ui_btn & save_bit) && !save_held_acted) {
             pb_capture_cur();
             if (active_preset_slot >= 1u && active_preset_slot <= PRESET_COUNT)
                 preset_cursor = active_preset_slot;
             ui_enter_screen(SCR_PRESET);
-            save_held_acted = 1u;
-            ui_redraw = 1;
-        } else if (!(btn & save_bit) && (ui_btn & save_bit) && !save_held_acted) {
-            if (save_log_save() == 0) {
-                patch_dirty = 0;
-                app_say_dur("SAVED", "(HOME+SAVE to restore)", 1000u);
-                app_say_next("long press SAVE", "to manage presets", 1600u);
-            } else {
-                app_say("SAVE", "FAILED");
-            }
             ui_redraw = 1;
         }
         if (!(btn & home_bit) && (ui_btn & home_bit) && home_frz_arm) {

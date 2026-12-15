@@ -39,7 +39,7 @@ wait 120
 
 # Confirm SAVE + reboot preserves OSC_TRYAD (30) and tryad_morph = 100
 press SAVE
-wait 20
+wait 500
 release SAVE
 wait 50
 reboot

@@ -207,7 +207,7 @@ expect filter_reso_pct -80
 expect filter_env_amt_pct -60
 
 press SAVE
-wait 30
+wait 500
 release SAVE
 wait 30
 expect dirty 0

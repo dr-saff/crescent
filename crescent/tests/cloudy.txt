@@ -344,7 +344,9 @@ expect fx2_freeze 0
 expect oct_both_lit 0
 
 # HOME + SAVE quick-restore on SCR_HOME must NOT toggle FX2 freeze on HOME release
-tap SAVE
+press SAVE
+wait 500
+release SAVE
 wait 30
 press HOME
 wait 20
