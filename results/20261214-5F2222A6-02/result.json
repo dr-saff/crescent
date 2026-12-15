@@ -1,0 +1,23 @@
+{
+  "job_id": "20261214-5F2222A6-02",
+  "started_at": "2026-12-15T01:08:32Z",
+  "finished_at": "2026-12-15T01:08:32Z",
+  "status": "test_error",
+  "all_clean": false,
+  "issues": [
+    "job status=test_error: module 'fm1_stress_test' has no attribute 'FM1Midi'"
+  ],
+  "max_cpu_pct": 95,
+  "target_build": "5F2222A6",
+  "device_build_before": null,
+  "device_build_after": null,
+  "flash_ran": false,
+  "flash_sec": 0.0,
+  "fwsc_sha256": null,
+  "fwsc_product": null,
+  "cr1_results": [],
+  "stress_rc": null,
+  "crashes_count": 0,
+  "error": "module 'fm1_stress_test' has no attribute 'FM1Midi'",
+  "notes": "Verify 5F2222A6: WavetableEngine -Os (0 calls) + Cloudy Spectral 3-voice cap + unified dual-core app_render + Rings FMVoice -Os"
+}
