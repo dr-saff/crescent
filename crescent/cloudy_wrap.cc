@@ -298,7 +298,24 @@ struct StretchState {
   float diff_buf[2048];
   // Followed in workspace by int16_t audio_mem[audio_samples]
   int32_t audio_samples;
+  float inv_audio_samples;
 };
+
+static inline float cloudy_soft_limit(float x) {
+  if (x <= -1.5f) return -1.0f;
+  if (x >= 1.5f) return 1.0f;
+  return x * (1.0f - (4.0f / 27.0f) * x * x);
+}
+
+static inline void cloudy_finish_out(clouds::FloatFrame *__restrict out,
+                                     clouds::FloatFrame *__restrict fb, size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    float l = cloudy_soft_limit(out[i].l * 1.15f);
+    float r = cloudy_soft_limit(out[i].r * 1.15f);
+    out[i].l = l; out[i].r = r;
+    fb[i].l = l;  fb[i].r = r;
+  }
+}
 
 static CW_MINSIZE void stretch_init(void *base, size_t bytes) {
   StretchState *st = new (base) StretchState();
@@ -315,6 +332,7 @@ static CW_MINSIZE void stretch_init(void *base, size_t bytes) {
   int32_t n_samples = audio_addr < end_addr ? static_cast<int32_t>((end_addr - audio_addr) / sizeof(int16_t)) : 0;
   if (n_samples > 70000) n_samples = 70000;
   st->audio_samples = n_samples;
+  st->inv_audio_samples = n_samples > 0 ? (1.0f / static_cast<float>(n_samples)) : 0.0f;
 
   std::memset(st->in_blk, 0, sizeof(st->in_blk));
   std::memset(st->out_blk, 0, sizeof(st->out_blk));
@@ -350,7 +368,7 @@ static void apply_tone_and_diffuser(
     diffuser.set_amount(diff * 0.85f);
     diffuser.Process(out, size);
   }
-  float cutoff = texture < 0.75f ? (texture / 0.75f) : 0.5f;
+  float cutoff = texture < 0.75f ? (texture * (4.0f / 3.0f)) : 0.5f;
   if (cutoff < 0.495f) {
     float lp_cutoff = 0.5f * stmlib::SemitonesToRatio((cutoff - 0.5f) * 192.0f);
     CONSTRAIN(lp_cutoff, 0.002f, 0.499f);
@@ -370,7 +388,7 @@ static void apply_tone_and_diffuser(
   }
 }
 
-static void stretch_render_block(StretchState *st, const cloudy_params_t *p) {
+static void stretch_render_block(StretchState *__restrict st, const cloudy_params_t *__restrict p) {
   clouds::Parameters params;
   std::memset(&params, 0, sizeof(params));
   params.position = p->position;
@@ -390,7 +408,7 @@ static void stretch_render_block(StretchState *st, const cloudy_params_t *p) {
     st->fb_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&st->fb_blk[0].l, &st->fb_blk[0].l, kSubBlock, 2);
     for (size_t i = 0; i < kSubBlock; ++i) {
       float x = st->in_blk[i].l;
-      x += fb_gain * (stmlib::SoftLimit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
+      x += fb_gain * (cloudy_soft_limit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
       st->in_blk[i].l = x;
       float ax = x < 0.0f ? -x : x;
       if (ax > blk_peak) blk_peak = ax;
@@ -407,7 +425,7 @@ static void stretch_render_block(StretchState *st, const cloudy_params_t *p) {
   if (!params.freeze && st->audio_samples > 0) {
     int32_t head = st->buffer.head();
     if (head < 0) head = 0;
-    uint32_t bin = (static_cast<uint32_t>(head) * CLOUDY_WAVE_BINS) / static_cast<uint32_t>(st->audio_samples);
+    uint32_t bin = static_cast<uint32_t>(static_cast<float>(head) * st->inv_audio_samples * static_cast<float>(CLOUDY_WAVE_BINS));
     if (bin >= CLOUDY_WAVE_BINS) bin = CLOUDY_WAVE_BINS - 1u;
     float pnorm = blk_peak * 1.35f;
     if (pnorm > 1.0f) pnorm = 1.0f;
@@ -434,18 +452,13 @@ static void stretch_render_block(StretchState *st, const cloudy_params_t *p) {
   }
 
   apply_tone_and_diffuser(st->diffuser, st->lp_filter, st->hp_filter, st->out_blk, kSubBlock, params.texture, fb);
-
-  for (size_t i = 0; i < kSubBlock; ++i) {
-    st->out_blk[i].l = stmlib::SoftLimit(st->out_blk[i].l * 1.15f);
-    st->out_blk[i].r = stmlib::SoftLimit(st->out_blk[i].r * 1.15f);
-    st->fb_blk[i] = st->out_blk[i];
-  }
+  cloudy_finish_out(st->out_blk, st->fb_blk, kSubBlock);
 
   int32_t sz = st->buffer.size();
   if (sz > 0) {
     int32_t bm = st->correlator.best_match() % sz;
     if (bm < 0) bm += sz;
-    st->viz_play01 = static_cast<float>(bm) / static_cast<float>(sz);
+    st->viz_play01 = static_cast<float>(bm) * st->inv_audio_samples;
   }
 }
 
@@ -475,6 +488,7 @@ struct LoopState {
   float diff_buf[2048];
   // Followed in workspace by int16_t audio_mem[audio_samples]
   int32_t audio_samples;
+  float inv_audio_samples;
 };
 
 static CW_MINSIZE void loop_init(void *base, size_t bytes) {
@@ -491,6 +505,7 @@ static CW_MINSIZE void loop_init(void *base, size_t bytes) {
   int32_t n_samples = audio_addr < end_addr ? static_cast<int32_t>((end_addr - audio_addr) / sizeof(int16_t)) : 0;
   if (n_samples > 66000) n_samples = 66000;
   st->audio_samples = n_samples;
+  st->inv_audio_samples = n_samples > 0 ? (1.0f / static_cast<float>(n_samples)) : 0.0f;
 
   std::memset(st->in_blk, 0, sizeof(st->in_blk));
   std::memset(st->out_blk, 0, sizeof(st->out_blk));
@@ -510,7 +525,7 @@ static CW_MINSIZE void loop_init(void *base, size_t bytes) {
   }
 }
 
-static void loop_render_block(LoopState *st, const cloudy_params_t *p) {
+static void loop_render_block(LoopState *__restrict st, const cloudy_params_t *__restrict p) {
   clouds::Parameters params;
   std::memset(&params, 0, sizeof(params));
   params.position = p->position;
@@ -529,7 +544,7 @@ static void loop_render_block(LoopState *st, const cloudy_params_t *p) {
     st->fb_filter[0].Process<stmlib::FILTER_MODE_HIGH_PASS>(&st->fb_blk[0].l, &st->fb_blk[0].l, kSubBlock, 2);
     for (size_t i = 0; i < kSubBlock; ++i) {
       float x = st->in_blk[i].l;
-      x += fb_gain * (stmlib::SoftLimit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
+      x += fb_gain * (cloudy_soft_limit(fb_gain * 1.4f * st->fb_blk[i].l + x) - x);
       st->in_blk[i].l = x;
     }
   }
@@ -545,17 +560,12 @@ static void loop_render_block(LoopState *st, const cloudy_params_t *p) {
   }
 
   apply_tone_and_diffuser(st->diffuser, st->lp_filter, st->hp_filter, st->out_blk, kSubBlock, params.texture, fb);
-
-  for (size_t i = 0; i < kSubBlock; ++i) {
-    st->out_blk[i].l = stmlib::SoftLimit(st->out_blk[i].l * 1.15f);
-    st->out_blk[i].r = stmlib::SoftLimit(st->out_blk[i].r * 1.15f);
-    st->fb_blk[i] = st->out_blk[i];
-  }
+  cloudy_finish_out(st->out_blk, st->fb_blk, kSubBlock);
 
   // Update lightweight playhead/loop telemetry for UI.
   float d = params.size;
   st->viz_loop_len01 = 0.01f + 0.99f * d * d * d;
-  float head01 = st->buffer.size() > 0 ? static_cast<float>(st->buffer.head()) / static_cast<float>(st->buffer.size()) : 0.0f;
+  float head01 = st->buffer.size() > 0 ? static_cast<float>(st->buffer.head()) * st->inv_audio_samples : 0.0f;
   float p01 = head01 - params.position;
   if (p01 < 0.0f) p01 += 1.0f;
   st->viz_play01 = p01;
@@ -675,18 +685,15 @@ static CW_MINSIZE void spectral_snapshot_viz(SpectralState *st) {
   }
 }
 
-static void spectral_run_stage(SpectralState *st, int stage) {
+static void spectral_run_stage(SpectralState *__restrict st, int stage) {
   // rings::lut_sine[0..2047] == sin(pi * i / 2048): exact 50%-hop COLA sin^2 window, saves 16 KiB Flash.
-  const float *win = rings_sine_lut();
-  const size_t win_stride = 1;
+  const float *__restrict win = rings_sine_lut();
   switch (stage) {
     case 0: {
       size_t src = st->ana_start;
-      const float *w = win;
       for (size_t i = 0; i < kSpecFftSize; ++i) {
-        st->buf_a[i] = w[0] * static_cast<float>(st->analysis[src]);
-        if (++src >= kSpecRingSize) src = 0;
-        w += win_stride;
+        st->buf_a[i] = win[i] * static_cast<float>(st->analysis[src]);
+        src = (src + 1u) & (kSpecRingSize - 1u);
       }
       break;
     }
@@ -710,13 +717,11 @@ static void spectral_run_stage(SpectralState *st, int stage) {
       // ShyFFT Direct + Inverse scales by N; 2 overlapping 50%-hop sin^2 windows sum to 1.0.
       const float inv_scale = 1.0f / static_cast<float>(kSpecFftSize);
       size_t dst = st->syn_start;
-      const float *w = win;
       for (size_t i = 0; i < kSpecFftSize; ++i) {
-        float s = st->buf_b[i] * w[0] * inv_scale;
+        float s = st->buf_b[i] * win[i] * inv_scale;
         int32_t acc = static_cast<int32_t>(st->synthesis[dst]) + static_cast<int32_t>(s);
         st->synthesis[dst] = stmlib::Clip16(acc);
-        if (++dst >= kSpecRingSize) dst = 0;
-        w += win_stride;
+        dst = (dst + 1u) & (kSpecRingSize - 1u);
       }
       break;
     }
@@ -725,7 +730,8 @@ static void spectral_run_stage(SpectralState *st, int stage) {
   }
 }
 
-static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, float in, float *out_l, float *out_r) {
+static void spectral_step_sample(SpectralState *__restrict st, const cloudy_params_t *__restrict p,
+                                 float in, float *__restrict out_l, float *__restrict out_r) {
   // Gentle 1-pole anti-aliasing pre-LPF (~9 kHz at 44.1 kHz)
   st->dec_lp += 0.65f * (in - st->dec_lp);
 
@@ -742,8 +748,8 @@ static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, fl
     // Trigger pipelined STFT stages at 128-decimated-sample checkpoints (= 256 @ 44.1 kHz = 1 FM-1 block).
     // Heavy stages (Direct FFT, FrameTransformation, Inverse FFT) each get an isolated 5.8 ms Core-2 block.
     if (st->hop_pos == 0) {
-      st->ana_start = (st->io_ptr + kSpecRingSize - kSpecFftSize) % kSpecRingSize;
-      st->syn_start = (st->io_ptr + kSpecHopSize) % kSpecRingSize;
+      st->ana_start = (st->io_ptr + kSpecRingSize - kSpecFftSize) & (kSpecRingSize - 1u);
+      st->syn_start = (st->io_ptr + kSpecHopSize) & (kSpecRingSize - 1u);
 
       clouds::Parameters &lp = st->latched_params;
       lp.position = p->position;
@@ -777,8 +783,8 @@ static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, fl
     float dec_out = static_cast<float>(st->synthesis[st->io_ptr]) * (1.0f / 32768.0f);
     st->synthesis[st->io_ptr] = 0;
 
-    if (++st->io_ptr >= kSpecRingSize) st->io_ptr = 0;
-    if (++st->hop_pos >= kSpecHopSize) st->hop_pos = 0;
+    st->io_ptr = (st->io_ptr + 1u) & (kSpecRingSize - 1u);
+    st->hop_pos = (st->hop_pos + 1u) & (kSpecHopSize - 1u);
 
     st->up_prev = st->up_curr;
     st->up_curr = dec_out;
@@ -787,12 +793,12 @@ static void spectral_step_sample(SpectralState *st, const cloudy_params_t *p, fl
 
   // Smooth upsampled output + subtle stereo allpass offset on R for wide ghostly shimmer
   st->up_lp += 0.72f * (y - st->up_lp);
-  float wl = stmlib::SoftLimit(st->up_lp);
+  float wl = cloudy_soft_limit(st->up_lp);
   float ap_in = wl;
   float wr = 0.55f * ap_in + st->stereor_ap;
   st->stereor_ap = ap_in - 0.55f * wr;
   *out_l = wl;
-  *out_r = stmlib::SoftLimit(wr);
+  *out_r = cloudy_soft_limit(wr);
 }
 
 // Compile-time check that all three mode structs + minimum buffers fit in each FX slot's 96,000 B workspace.

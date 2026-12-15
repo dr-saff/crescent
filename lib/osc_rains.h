@@ -553,7 +553,7 @@ static inline void rains_step_flow(osc_rains_t *s, float f0, float inv_sr, float
 
 /* Hot per-block DSP render: compiled at full -O2 (NEVER minsize!), ZERO SPI-Flash LUT reads,
  * pure-register sine/PM/ring-shatter/wavefold so Unison X3 + raintree + ringy + reverb never thrash cache! */
-static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *out, int n, float sr)
+static __attribute__((noinline)) void osc_rains_render(osc_rains_t *__restrict s, float *__restrict out, int n, float sr)
 {
     float inv_sr = (sr == 44100.0f) ? (1.0f / 44100.0f) : (1.0f / (sr > 1.0f ? sr : 44100.0f));
     float inv_n;
@@ -705,8 +705,7 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
         }
     }
 
-    /* Smooth active-energy auto-gain: keeps sparse drops untouched (1.0x) while preventing 2..4-drop
-     * collisions at high FLOW from saturating the post-mix limiter, METAL folder, or polyphonic voice bus. */
+    /* Smooth active-energy auto-gain + body tonal shaping + unified DC-block & soft-clipper */
     {
         float target_bg = (env_sum > 0.64f) ? (0.64f / (0.64f + (env_sum - 0.64f) * 0.92f)) : 1.0f;
         float bg0 = s->bus_gain;
@@ -722,49 +721,40 @@ static __attribute__((noinline)) void osc_rains_render(osc_rains_t *s, float *ou
             for (i = 0; i < n; i++) {
                 float x = out[i] * (0.76f * bg);
                 float fx = rains_sin_fold(x, m_drv) * 0.64f;
-                float y;
                 bg += bg_step;
-                x += (fx - x) * m_mix;
-                y = x - dcx + 0.995f * dcy;
-                dcx = x; dcy = y;
-                out[i] = rains_soft_clip(y);
+                out[i] = x + (fx - x) * m_mix;
             }
-            wlp = dcx;
+            wlp = out[n - 1];
         } else if (w_woo > 0.05f) {
             /* Warm woody body LPF: dark & muted at TONE=0%, opens gently at TONE=100% for crisp bamboo rainstick */
             float wlp_a = 1.0f - (0.80f - 0.24f * s->k[0]) * w_woo;
             for (i = 0; i < n; i++) {
                 float x = out[i] * (0.86f * bg);
-                float y;
                 bg += bg_step;
                 wlp += wlp_a * (x - wlp);
-                x = wlp;
-                y = x - dcx + 0.995f * dcy;
-                dcx = x; dcy = y;
-                out[i] = rains_soft_clip(y);
+                out[i] = wlp;
             }
         } else if (w_ice > 0.08f && s->k[0] > 0.28f) {
             /* Airy frosty high-pass brilliance on ICE at high TONE: crisp freezing sleet & ice crackle! */
             float hp_mix = w_ice * (s->k[0] - 0.28f) * 0.95f;
             for (i = 0; i < n; i++) {
                 float x = out[i] * (0.92f * bg);
-                float y;
                 bg += bg_step;
                 wlp += 0.34f * (x - wlp);
-                x -= wlp * hp_mix;
-                y = x - dcx + 0.995f * dcy;
-                dcx = x; dcy = y;
-                out[i] = rains_soft_clip(y);
+                out[i] = x - wlp * hp_mix;
             }
         } else {
             for (i = 0; i < n; i++) {
-                float x = out[i] * (0.86f * bg);
-                float y = x - dcx + 0.995f * dcy;
+                out[i] *= (0.86f * bg);
                 bg += bg_step;
-                dcx = x; dcy = y;
-                out[i] = rains_soft_clip(y);
             }
-            wlp = dcx;
+            wlp = out[n - 1];
+        }
+        for (i = 0; i < n; i++) {
+            float x = out[i];
+            float y = x - dcx + 0.995f * dcy;
+            dcx = x; dcy = y;
+            out[i] = rains_soft_clip(y);
         }
         s->wood_lp = wlp;
         s->dc_x = dcx;
