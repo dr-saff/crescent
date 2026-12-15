@@ -1,12 +1,48 @@
-# Crescent Public Alpha Launch Checklist (`dr-saff/crescent`)
+# Crescent Release Checklist (`dr-saff/crescent`)
 
-Living checklist for the **`v0.8.2`** public alpha release of Crescent under **Dr. Saff**
-(`https://github.com/dr-saff/crescent`), browser emulator & Web MIDI installer on GitHub Pages,
-and listing on FM-1 firmware hubs.
+Living release checklist for Crescent under **Dr. Saff** (`https://github.com/dr-saff/crescent`),
+browser emulator & Web MIDI installer on GitHub Pages, and listing on FM-1 firmware hubs.
 
 ---
 
-## Completed
+## `v2.0.0` Release Gate (`dev` → `main`)
+
+### 1. Branch & Feature Scope
+- [ ] **Graduate `v2.0` features to `main` while excluding `FX_SAP`** (per `d7ad596`):
+  - **Included in `v2.0.0`:** Rains, Riftia, Dryads & Tryads (osc + FX), **Costeria**, Parch, STEP P-Locks / Lock Trigs / PROB, GLO Large UI, Ringy unified DAMP polarity, FX/HOME freeze re-press, modulator consistency (`FLT CUT`, Drone KA/K3/K4), Live USB Diagnostic, and the 10-gen CPU/SRAM/Flash optimizations.
+  - **Kept on `dev` only:** `FX_SAP` (`lib/fx_sap.h`, `crescent/sap_viz.h`, UI/MIDI/stress hooks). Verify enum/TLV compatibility so excluding `FX_SAP` never shifts existing `FX_*` IDs or breaks v1.x presets.
+- [ ] **Rebase `dev` cleanly onto `main`** after cutting `main` so `FX_SAP` continues cleanly on top of `v2.0.0`.
+
+### 2. Factory Content & Media
+- [ ] **Update factory presets** with the latest v2.0 bank showcasing Rains, Riftia, Dryads/Tryads, Costeria, Parch, and P-Locks (confirming none reference `FX_SAP`).
+- [ ] *(Optional)* Confirm whether `crescent/factory_bank.crsb` (factory samples) stays as-is for `v2.0.0`.
+- [ ] **Regenerate showcase screenshots** (`docs/img/*.png` & `crescent/docs/img/*.png`) from the final `v2.0.0` host build (Rains, Riftia, Dryads/Tryads, Costeria, Parch, Large UI).
+- [ ] **Promo video** — record/edit, upload to YouTube, and embed/update link in `README.md`, landing page, and Firmware Hub description.
+
+### 3. Docs, Metadata & Web Tools
+- [ ] **Update user-facing documentation** (omitting `FX_SAP` from `v2.0.0` docs; consistent **Costeria** naming everywhere):
+  - `README.md`, `CHANGELOG.md` (full `v2.0.0` release notes)
+  - `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`
+  - `docs/RELEASE_CHECKLIST.md`, `docs/FUTURE_TASKS.md`, `CLAUDE.md`
+- [ ] **Sync package & Firmware Hub metadata:**
+  - `crescent/fm1.toml` (`tagline`, `description`, `tags` updated for v2.0 features + YouTube link)
+  - `firmware.json` / `fmhub.json` synced to `v2.0.0` (`FM-1_37020000`)
+- [ ] **Verify Web Preset Manager (`/presets/`)** on `main` (v2.0 preset decode/display, Live USB Diagnostic, no stray `FX_SAP` labels on stable).
+
+### 4. Verification Gate (Before Tagging)
+- [ ] **Test parameter locks in `STEP SEQ`** on hardware — recording/editing per-step P-Locks, Lock Trigs (sustain/mod-only trigs), per-step `PROB`, step clearing, smooth parameter restore on unlocked steps, and `SAVE`/reload persistence.
+- [ ] **Manual hardware testing** on `dev` (`F9F72A10`+) and final `main` candidate: audio levels & gain staging, v1.x preset load compatibility, Parch/Costeria workflows, Large UI menus, and 44.1 kHz USB audio recording.
+- [ ] **All host tests passing** (`crescent/tests/*.txt` on `main` without `FX_SAP`) + all FM-1 binary invariants (`.ram_text`, no 64-bit mul, no soft-double, Flash/SRAM budgets).
+- [ ] **Final HIL hardware pass** (`heavy` + `all` suite + 3× `PRESET 14` CR1 checks) on the final `main` RC → **`all_clean: true`** (`0` LATE xruns, `0` crashes, `0` audio warnings).
+
+### 5. Tag, Publish & Announce
+- [ ] **Tag `v2.0.0` on `main`** and verify the automated GitHub Release workflow attaches `crescent-2.0.0.fwsc` and `crescent-2.0.0.rfm1` with release notes.
+- [ ] **Publish stable GitHub Pages** (`sh tools/publish_site.sh crescent` from `main`) so `/`, `/install/` (defaulting to `v2.0.0`), `/emu/`, `/manual/`, `/presets/`, and `/sampler/` update while preserving `/install-dev/` and `/emu-dev/`.
+- [ ] **Post-publish smoke test:** verify `v2.0.0` (`FM-1_37020000`) syncs on **The Firmware Hub**, check `/install/` and `/emu/` live, and announce (YouTube, Elektronauts, etc.).
+
+---
+
+## Completed (`v0.8.2` & `v1.0.0` History)
 
 - [x] **Repo hygiene & privacy audit**
   - Audited tracked source files and design/bring-up docs (`CLAUDE.md`, `docs/ALPHA.md`, `docs/HARDWARE_BRINGUP.md`, `docs/UI_REDESIGN.md`, `docs/RELEASE_CHECKLIST.md`, `crescent/docs/*`, `README.md`, `CHANGELOG.md`) — zero personal names, emails, or local paths.
