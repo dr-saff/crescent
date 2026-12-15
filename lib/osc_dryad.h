@@ -204,14 +204,34 @@ typedef struct {
     int nb, is_fx, excited;
 } dryad_run_cfg_t;
 
+/* Shared finish-and-run descriptor eliminating ~2.5 KiB duplicate setup Flash between DRYADS & TRYADS. */
+typedef struct {
+    dryad_body_t *bodies;
+    float (*d_buf)[DRYAD_DLEN];
+    dryad_bpar_t *bpar;
+    float *sm_len, *sm_g, *sm_c, *cur_len, *cur_g, *cur_c_bg, *sag1, *sag2;
+    float *sm_rev, *sag_lfo, *retrig_duck, *exc_env, *exc_atk, *exc_lp;
+    uint8_t *snap_pitch;
+    uint32_t *rng;
+    const float (*w)[5];
+    const float *freq, *c_tgt, *b_gain;
+    float sr, inv_sr, kc, post_drv, cyc, vel, rev_tgt;
+    float m_skin, m_metal, m_reed, m_twint;
+    int nb, is_fx, excited;
+} dryad_setup_t;
+
 /* Shared noinline hot helpers (single Flash copy shared by voice.c, fx.c, DRYADS, and TRYADS!) */
 #if defined(OSC_DRYAD_EXTERN) && !defined(OSC_DRYAD_IMPL)
-void dryad_drive_block(float *buf, uint32_t n, float out_pre, float out_bias,
+void dryad_drive_block(float *__restrict buf, uint32_t n, float out_pre, float out_bias,
                        float out_dc, float out_fold, float out_comp, float out_gain);
-void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *bpar, int nb,
-                         const dryad_sub_t *sub, const float *in_l, const float *in_r,
-                         float *out_l, float *out_r, uint32_t blk, float sum_e[3]);
+void dryad_step_subblock(dryad_body_t *__restrict bodies, dryad_bpar_t *__restrict bpar, int nb,
+                         const dryad_sub_t *__restrict sub, const float *__restrict in_l, const float *__restrict in_r,
+                         float *__restrict out_l, float *__restrict out_r, uint32_t blk, float sum_e[3]);
 void dryad_clear_bodies(dryad_body_t *b, float (*d)[DRYAD_DLEN], int nb);
+void dryad_filter_coeffs(float tk, float inv_sr, float *lp_c, float *hp_c);
+void dryad_knot_lerp(const float *tbl, int cols, int n_knots, float u, float *out);
+void dryad_finish_and_run(const dryad_setup_t *s, const float *in_l, const float *in_r,
+                          float *out_l, float *out_r, uint32_t n);
 void dryad_run_blocks(const dryad_run_cfg_t *c, const float *in_l, const float *in_r,
                       float *out_l, float *out_r, uint32_t n);
 void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
@@ -231,25 +251,57 @@ void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
 #define DRYAD_MINSIZE
 #endif
 
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_knot_lerp(const float *tbl, int cols, int n_knots, float u, float *out)
+{
+    float p = fm_clampf(u, 0.0f, 1.0f) * (float)(n_knots - 1);
+    int idx = (int)p;
+    float f;
+    int c;
+    if (idx < 0) idx = 0;
+    if (idx > n_knots - 2) idx = n_knots - 2;
+    f = p - (float)idx;
+    tbl += idx * cols;
+    for (c = 0; c < cols; c++)
+        out[c] = tbl[c] + f * (tbl[cols + c] - tbl[c]);
+}
+
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_filter_coeffs(float tk, float inv_sr, float *lp_c, float *hp_c)
+{
+    if (tk < 0.55f) {
+        float w = 6.2831853f * (280.0f * fm_exp2f(tk * (5.2f / 0.55f))) * inv_sr;
+        *lp_c = fm_clampf(w / (1.0f + w), 0.025f, 0.94f);
+    } else {
+        float w = (6.2831853f * 14000.0f) * inv_sr;
+        *lp_c = fm_clampf(w / (1.0f + w), 0.025f, 0.94f);
+    }
+    if (tk > 0.45f) {
+        float w = 6.2831853f * (30.0f * fm_exp2f((tk - 0.45f) * (5.9f / 0.55f))) * inv_sr;
+        *hp_c = fm_clampf(1.0f / (1.0f + w), 0.45f, 0.996f);
+    } else {
+        *hp_c = 0.996f;
+    }
+}
+
 /* Block post-resonator analog triode + West-Coast wavefold coloring stage (1 call per block instead of 256-512!). */
-DRYAD_SHARED_ATTR void dryad_drive_block(float *buf, uint32_t n, float out_pre, float out_bias,
+DRYAD_SHARED_ATTR void dryad_drive_block(float *__restrict buf, uint32_t n, float out_pre, float out_bias,
                                          float out_dc, float out_fold, float out_comp, float out_gain)
 {
     uint32_t i;
     float g_out = 0.96f * out_gain;
     if (out_fold <= 0.001f) {
+        float comp15 = out_comp * 1.15f;
         for (i = 0u; i < n; i++) {
-            float s = (dryad_tanh(buf[i] * out_pre + out_bias) - out_dc) * out_comp;
-            buf[i] = g_out * dryad_tanh(s * 1.15f);
+            float s = (dryad_tanh(buf[i] * out_pre + out_bias) - out_dc) * comp15;
+            buf[i] = g_out * dryad_tanh(s);
         }
     } else {
-        float w_dry = 1.0f - 0.58f * out_fold;
-        float w_fld = 0.72f * out_fold;
+        float w_dry = (1.0f - 0.58f * out_fold) * out_comp * 1.15f;
+        float w_fld = (0.72f * out_fold) * 1.15f;
         for (i = 0u; i < n; i++) {
             float driven = buf[i] * out_pre;
-            float s = (dryad_tanh(driven + out_bias) - out_dc) * out_comp;
+            float s = (dryad_tanh(driven + out_bias) - out_dc) * w_dry;
             float xf = driven * 0.52f;
-            float af, tri, sf;
+            float af, tri;
             if (!(xf > -16.0f && xf < 16.0f))
                 xf = (xf >= 16.0f) ? 16.0f : ((xf <= -16.0f) ? -16.0f : 0.0f);
             af = fm_fabsf(xf);
@@ -260,19 +312,19 @@ DRYAD_SHARED_ATTR void dryad_drive_block(float *buf, uint32_t n, float out_pre, 
                 tri = (xf >= 0.0f ? m : -m);
                 if (k & 1) tri = -tri;
             }
-            sf = dryad_tanh(tri * 1.45f);
-            s = s * w_dry + sf * w_fld;
-            buf[i] = g_out * dryad_tanh(s * 1.15f);
+            s += dryad_tanh(tri * 1.45f) * w_fld;
+            buf[i] = g_out * dryad_tanh(s);
         }
     }
 }
 
 /* Ultra-compact shared inner sub-block loop for both DRYADS (nb=2) and TRYADS (nb=3):
  * Runs with all 12 PI32V2 registers dedicated to the sample loop (zero pressure from outer setup),
- * single-instruction offset-0 dryad_body_t access, and 100% shared XIP icache lines across both cores. */
-DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *bpar, int nb,
-                                           const dryad_sub_t *sub, const float *in_l, const float *in_r,
-                                           float *out_l, float *out_r, uint32_t blk, float sum_e[3])
+ * __restrict pointers to eliminate spurious aliasing reloads across d_buf/out_l stores,
+ * and 100% shared XIP icache lines across both cores. */
+DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *__restrict bodies, dryad_bpar_t *__restrict bpar, int nb,
+                                           const dryad_sub_t *__restrict sub, const float *__restrict in_l, const float *__restrict in_r,
+                                           float *__restrict out_l, float *__restrict out_r, uint32_t blk, float sum_e[3])
 {
     uint32_t i;
     int b;
@@ -280,6 +332,10 @@ DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *b
     float exc_env = *sub->exc_env;
     float exc_atk = *sub->exc_atk;
     float exc_lp  = *sub->exc_lp;
+    float exc_lp_c = sub->exc_lp_c;
+    float exc_decay = sub->exc_decay;
+    float exc_bump = sub->exc_bump;
+    float vel = sub->vel;
     uint32_t rng  = *sub->rng;
     float body_scale = sub->body_scale, body_norm = sub->body_norm;
     float sv_ceil = sub->sv_ceil, inv_sv_ceil = sub->inv_sv_ceil;
@@ -296,7 +352,7 @@ DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *b
         float noise = dryad_rng_f(&rng);
         float ext[3], out_b[3];
 
-        exc_lp += sub->exc_lp_c * (noise - exc_lp);
+        exc_lp += exc_lp_c * (noise - exc_lp);
         if (is_fx) {
             float il = in_l ? in_l[i] : 0.0f;
             float ir = in_r ? in_r[i] : il;
@@ -310,34 +366,36 @@ DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *b
                 ext[1] = 0.56f * (il + ir);
                 ext[2] = ir * 0.90f + il * 0.12f;
             }
-        } else {
-            float strike = 0.0f;
-            if (exc_env > 1e-5f) {
-                exc_atk += 0.012f * (1.0f - exc_atk);
-                strike = (exc_lp * 0.90f + exc_env * exc_env * (1.0f - exc_atk) * sub->exc_bump)
-                       * exc_env * exc_atk * sub->vel;
-                exc_env *= sub->exc_decay;
-            }
+        } else if (exc_env > 1e-5f) {
+            float strike;
+            exc_atk += 0.012f * (1.0f - exc_atk);
+            strike = (exc_lp * 0.90f + exc_env * exc_env * (1.0f - exc_atk) * exc_bump)
+                   * exc_env * exc_atk * vel;
+            exc_env *= exc_decay;
             for (b = 0; b < nb; b++) {
                 float wn = (b == 2) ? noise : exc_lp;
                 ext[b] = strike * bpar[b].strike_g + wn * bpar[b].whisp_g;
             }
+        } else {
+            for (b = 0; b < nb; b++) {
+                float wn = (b == 2) ? noise : exc_lp;
+                ext[b] = wn * bpar[b].whisp_g;
+            }
         }
 
         for (b = 0; b < nb; b++) {
-            dryad_body_t *bs = &bodies[b];
-            dryad_bpar_t *bp = &bpar[b];
+            dryad_body_t *__restrict bs = &bodies[b];
+            dryad_bpar_t *__restrict bp = &bpar[b];
+            uint8_t mode = bp->mode;
             float y_fwd = py[bp->fwd_i];
             float raw_fb = (rev_mix != 0.0f) ? (y_fwd + rev_mix * py[bp->rev_i]) : y_fwd;
-            float hp, co, fm_in, y_wg = 0.0f, y_sv = 0.0f, yb, ob, opy;
+            float flp = bs->f_lp, hp, co, fm_in, y_wg = 0.0f, y_sv = 0.0f, yb, ob, opy;
 
-            bp->len_cur += bp->d_len;
-            bp->g_cur   += bp->d_g;
-            bp->c_cur   += bp->d_c;
-
-            bs->f_lp += bp->f_lp_c * (raw_fb - bs->f_lp);
-            hp = bp->f_hp_c * (bs->f_hp_y + bs->f_lp - bs->f_hp_x);
-            bs->f_hp_x = bs->f_lp;
+            bp->c_cur += bp->d_c;
+            flp += bp->f_lp_c * (raw_fb - flp);
+            hp = bp->f_hp_c * (bs->f_hp_y + flp - bs->f_hp_x);
+            bs->f_lp = flp;
+            bs->f_hp_x = flp;
             bs->f_hp_y = hp;
 
             co = (dryad_tanh(hp * bp->c_cur + bp->b_bias) - bp->b_dc) * bp->b_norm;
@@ -349,22 +407,28 @@ DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *b
             /* y_fwd is already soft-bounded in [-2, +2], so y_fwd * 0.5f is smoothly in [-1, +1] */
             fm_in = y_fwd * 0.5f;
 
-            if (bp->mode != 1u) {
-                float len_m = bp->len_cur;
-                float rd, sig, bow, wr_raw, wr_val;
+            if (mode != 1u) {
+                float *__restrict dbuf = bp->d_buf;
+                float len_m = bp->len_cur + bp->d_len;
+                float rd, sig, bow, wr_raw, wr_val, lp_s, wdc;
+                uint32_t wr = bs->wr;
+                bp->len_cur = len_m;
                 if (bp->len_fm != 0.0f) {
-                    bs->fm_lp += 0.14f * (fm_in - bs->fm_lp);
-                    len_m += bp->len_fm * bs->fm_lp;
+                    float fml = bs->fm_lp + 0.14f * (fm_in - bs->fm_lp);
+                    bs->fm_lp = fml;
+                    len_m += bp->len_fm * fml;
                 }
                 len_m = fm_clampf(len_m, 4.0f, (float)(DRYAD_DLEN - 6u));
-                rd = dryad_delay_read_fast(bp->d_buf, bs->wr, len_m);
+                rd = dryad_delay_read_fast(dbuf, wr, len_m);
                 if (bp->w_reed > 0.005f) {
-                    float rd_h = dryad_delay_read_fast(bp->d_buf, bs->wr, 0.5f * len_m);
+                    float rd_h = dryad_delay_read_fast(dbuf, wr, 0.5f * len_m);
                     rd += bp->w_reed * (-rd - rd_h);
                 }
-                bs->lp += bp->lp_eff * (rd - bs->lp);
-                bs->wg_dc += 0.004f * (bs->lp - bs->wg_dc);
-                sig = bs->lp - bs->wg_dc;
+                lp_s = bs->lp + bp->lp_eff * (rd - bs->lp);
+                wdc = bs->wg_dc + 0.004f * (lp_s - bs->wg_dc);
+                bs->lp = lp_s;
+                bs->wg_dc = wdc;
+                sig = lp_s - wdc;
                 if (bp->disp > 0.01f) {
                     float y1 = bp->disp * (sig - bs->ap_y) + bs->ap_x;
                     bs->ap_x = sig;
@@ -374,33 +438,42 @@ DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *b
                 bow = (bp->def != 0.0f) ? (bp->def * 0.52f * dryad_tanh(sig * 2.6f)) : 0.0f;
                 wr_raw = (sig * bp->ret + bow + ext[b] * bp->ext_wg + co * bp->co_wg + bp->therm * noise) * body_scale;
                 wr_val = (dryad_tanh(wr_raw + bp->body_bias) - bp->body_dc) * body_norm;
-                bs->wr = (bs->wr + 1u) & DRYAD_DMASK;
-                bp->d_buf[bs->wr] = wr_val;
+                wr = (wr + 1u) & DRYAD_DMASK;
+                bs->wr = wr;
+                dbuf[wr] = wr_val;
                 y_wg = sig;
             }
 
-            if (bp->mode != 0u) {
-                float g = fm_clampf(bp->g_cur + bp->g_fm * fm_in, 0.003f, 0.85f);
-                float a1 = dryad_inv_den(1.0f + g * (g + bp->sv_k));
-                float a2 = g * a1;
-                float a3 = g * a2;
-                float sv_bow = (bp->def != 0.0f) ? (bp->def * 0.88f * dryad_tanh(bs->sv_ic1 * 3.0f)) : 0.0f;
-                float self_s = (bp->self_g > 0.0f) ? (bp->self_g * dryad_tanh(bs->sv_ic1 * 1.8f)) : 0.0f;
-                float ex = ext[b] * bp->ext_sv + co * bp->sv_cg + y_wg * 0.20f + bp->therm * 3.2f * noise + sv_bow + self_s;
-                float v3 = ex - bs->sv_ic2;
-                float v1 = a1 * bs->sv_ic1 + a2 * v3;
-                float v2 = bs->sv_ic2 + a2 * bs->sv_ic1 + a3 * v3;
-                bs->sv_ic1 = sv_ceil * dryad_tanh((2.0f * v1 - bs->sv_ic1) * inv_sv_ceil);
-                bs->sv_ic2 = sv_ceil * dryad_tanh((2.0f * v2 - bs->sv_ic2) * inv_sv_ceil);
+            if (mode != 0u) {
+                float gc = bp->g_cur + bp->d_g;
+                float g, a1, a2, a3, ic1 = bs->sv_ic1, ic2 = bs->sv_ic2;
+                float sv_bow, self_s, ex, v3, v1, v2;
+                bp->g_cur = gc;
+                g = fm_clampf(gc + bp->g_fm * fm_in, 0.003f, 0.85f);
+                a1 = dryad_inv_den(1.0f + g * (g + bp->sv_k));
+                a2 = g * a1;
+                a3 = g * a2;
+                sv_bow = (bp->def != 0.0f) ? (bp->def * 0.88f * dryad_tanh(ic1 * 3.0f)) : 0.0f;
+                self_s = (bp->self_g > 0.0f) ? (bp->self_g * dryad_tanh(ic1 * 1.8f)) : 0.0f;
+                ex = ext[b] * bp->ext_sv + co * bp->sv_cg + y_wg * 0.20f + bp->therm * 3.2f * noise + sv_bow + self_s;
+                v3 = ex - ic2;
+                v1 = a1 * ic1 + a2 * v3;
+                v2 = ic2 + a2 * ic1 + a3 * v3;
+                bs->sv_ic1 = sv_ceil * dryad_tanh((2.0f * v1 - ic1) * inv_sv_ceil);
+                bs->sv_ic2 = sv_ceil * dryad_tanh((2.0f * v2 - ic2) * inv_sv_ceil);
                 y_sv = v1 * 1.10f + v2 * 0.42f;
             }
 
-            yb = (bp->mode == 0u) ? y_wg
-               : ((bp->mode == 1u) ? y_sv : (y_wg + bp->svf_blend * (y_sv - y_wg)));
+            yb = (mode == 0u) ? y_wg
+               : ((mode == 1u) ? y_sv : (y_wg + bp->svf_blend * (y_sv - y_wg)));
             ob = yb - bs->dc_x + 0.996f * bs->dc_y;
             bs->dc_x = yb;
-            bs->dc_y = fm_flush(ob);
-            opy = 2.0f * dryad_tanh(ob * 0.5f);
+            bs->dc_y = ob;
+            /* Equivalent to 2.0f * dryad_tanh(ob * 0.5f) without 2 extra muls on the hot path */
+            if (fm_fabsf(ob) < 3.0f)
+                opy = ob * (1.0f - (1.0f / 27.0f) * ob * ob);
+            else
+                opy = (ob >= 3.0f) ? 2.0f : ((ob <= -3.0f) ? -2.0f : 0.0f);
             sum_e[b] += fm_fabsf(opy);
             out_b[b] = opy;
         }
@@ -424,7 +497,10 @@ DRYAD_SHARED_ATTR void dryad_step_subblock(dryad_body_t *bodies, dryad_bpar_t *b
         }
     }
 
-    for (b = 0; b < nb; b++) bodies[b].prev_y = py[b];
+    for (b = 0; b < nb; b++) {
+        bodies[b].prev_y = py[b];
+        bodies[b].dc_y = fm_flush(bodies[b].dc_y);
+    }
     *sub->exc_env = exc_env;
     *sub->exc_atk = exc_atk;
     *sub->exc_lp  = exc_lp;
@@ -519,14 +595,162 @@ static const float DRYAD_C_KNOTS[5][2] = {
 #if !defined(OSC_DRYAD_EXTERN) || defined(OSC_DRYAD_IMPL)
 DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_run_blocks(const dryad_run_cfg_t *c, const float *in_l, const float *in_r,
                                                       float *out_l, float *out_r, uint32_t n);
+
+/* Shared post-drive / sag / per-body / snap / cfg setup for both DRYADS (nb=2) & TRYADS (nb=3). */
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_finish_and_run(const dryad_setup_t *s, const float *in_l, const float *in_r,
+                                                          float *out_l, float *out_r, uint32_t n)
+{
+    static const float STRIKE_G3[3] = { 1.05f, 0.72f, 0.54f };
+    static const uint8_t FWD_IDX3[3] = { 2u, 0u, 1u };
+    static const uint8_t REV_IDX3[3] = { 1u, 2u, 0u };
+    int nb = s->nb, is_tri = (nb == 3), is_fx = s->is_fx, b;
+    float kc = s->kc, cyc = s->cyc, drv = s->post_drv, drv2 = drv * drv;
+    float sust_zone = kc * (1.35f - 0.35f * kc);
+    float body_drv  = 1.0f + (is_tri ? 1.4f : 1.5f) * drv2;
+    float body_bias = (is_tri ? 0.15f : 0.16f) * drv;
+    float body_dc   = dryad_tanh(body_bias);
+    float rail_sag  = (is_tri ? 0.030f : 0.032f) * drv;
+    float out_pre   = 1.0f + (is_tri ? 3.0f : 3.2f) * drv + (is_tri ? 5.0f : 5.2f) * drv2;
+    float out_bias  = (is_tri ? 0.32f : 0.34f) * drv;
+    float out_dc    = dryad_tanh(out_bias);
+    float out_fold  = ((is_tri ? 0.16f : 0.18f) * drv + (is_tri ? 0.62f : 0.65f) * drv2)
+                    * (1.0f + (is_tri ? 0.16f : 0.18f) * s->m_metal + 0.16f * s->m_twint);
+    float fold_cap  = is_tri ? 0.90f : 0.92f;
+    float out_comp  = 1.0f / (1.0f + 0.12f * drv);
+    float bow_mix   = is_fx ? 0.0f : fm_clampf(cyc * (1.0f / 0.15f), 0.0f, 1.0f);
+    float sag_thr   = is_tri ? 0.30f : 0.34f;
+    float sag_lin   = cyc > sag_thr ? fm_clampf((cyc - sag_thr) / (1.0f - sag_thr), 0.0f, 1.0f) : 0.0f;
+    float sag_depth = sag_lin * ((is_tri ? 1.70f : 1.72f) - (is_tri ? 0.70f : 0.72f) * sag_lin);
+    float fast_z    = cyc > 0.72f ? fm_clampf((cyc - 0.72f) * (1.0f / 0.28f), 0.0f, 1.0f) : 0.0f;
+    float spd_scale = 1.0f - (is_tri ? 0.72f : 0.76f) * fast_z;
+    float t1a = ((is_tri ? 0.020f : 0.018f) + 0.022f * sag_lin) * spd_scale;
+    float t1r = ((is_tri ? 0.045f : 0.042f) + (is_tri ? 0.145f : 0.140f) * sag_lin) * spd_scale;
+    float t2a = ((is_tri ? 0.028f : 0.026f) + (is_tri ? 0.052f : 0.050f) * sag_lin) * spd_scale;
+    float t2r = ((is_tri ? 0.065f : 0.060f) + (is_tri ? 0.230f : 0.220f) * sag_lin) * spd_scale;
+    float xfm_depth = ((is_tri ? 0.46f : 0.50f) * s->m_twint + (is_tri ? 0.20f : 0.22f) * s->m_metal
+                     + (is_tri ? 0.12f : 0.14f) * s->m_reed + (is_tri ? 0.08f : 0.10f))
+                    * (0.18f + 0.82f * kc) * (0.65f + 0.35f * cyc);
+    float wg_xfm    = ((is_tri ? 0.032f : 0.042f) + (is_tri ? 0.038f : 0.048f) * s->m_metal
+                     + (is_tri ? 0.0f : 0.032f) * s->m_skin + (is_tri ? 0.022f : 0.026f) * s->m_reed + 0.014f * s->m_twint)
+                    * kc * kc * (0.65f + 0.35f * cyc);
+    float therm     = (kc > 0.52f && (is_fx || bow_mix > 0.25f))
+                    ? ((kc - 0.52f) * (is_tri ? 0.0052f : 0.0055f) * (1.0f + 1.4f * sag_depth) * (is_fx ? 1.0f : bow_mix)) : 0.0f;
+    float pluck_damp = is_fx ? 0.0f : ((1.0f - bow_mix) * ((is_tri ? 0.024f : 0.022f) - 0.012f * kc));
+    float target_len[3], target_g[3], duff[3], wg_lp[3], ret_base[3], sv_k_base[3], w_twint[3];
+    dryad_sub_t sub;
+    dryad_run_cfg_t cfg;
+
+    if (out_fold > fold_cap) out_fold = fold_cap;
+
+    for (b = 0; b < nb; b++) {
+        float ww = s->w[b][0], ws = s->w[b][1], wm = s->w[b][2], wr = s->w[b][3], wt = s->w[b][4];
+        float sgn = (b == 1) ? -1.0f : 1.0f;
+        float base_r, sv_f;
+        dryad_bpar_t *bp = &s->bpar[b];
+        if (is_tri) {
+            base_r = (is_fx ? 0.912f : 0.962f) * ww + (is_fx ? 0.920f : 0.966f) * ws
+                   + (is_fx ? 0.922f : 0.956f) * wm + (is_fx ? 0.920f : 0.966f) * wr + 0.930f * wt;
+            duff[b]      = 0.02f * ww + 0.30f * ws + 0.06f * wm + 0.02f * wr;
+            wg_lp[b]     = 0.36f * ww + 0.52f * ws + 0.80f * wm + 0.54f * wr + 0.62f * wt;
+            ret_base[b]  = base_r + (0.995f - base_r) * sust_zone - pluck_damp;
+            sv_k_base[b] = 0.090f - 0.078f * sust_zone + pluck_damp * 1.8f;
+            sv_f = fm_clampf(s->freq[b] * (b == 1 ? (1.0f + 0.10f * ww) : 1.0f), 35.0f, 10500.0f);
+            bp->disp     = 0.05f * ww + 0.42f * ws + 0.58f * wm + 0.06f * wr;
+            bp->ext_wg   = 0.72f; bp->ext_sv = 1.05f; bp->co_wg = 0.42f;
+            bp->strike_g = STRIKE_G3[b];
+            bp->fwd_i    = FWD_IDX3[b];
+            bp->rev_i    = REV_IDX3[b];
+        } else {
+            base_r = (is_fx ? 0.913f : 0.961f) * ww + (is_fx ? 0.920f : 0.965f) * ws
+                   + (is_fx ? 0.925f : 0.958f) * wm + (is_fx ? 0.920f : 0.964f) * wr + 0.930f * wt;
+            duff[b]      = (b == 0 ? 0.02f : 0.03f) * ww + (b == 0 ? 0.30f : 0.34f) * ws + (b == 0 ? 0.05f : 0.07f) * wm + 0.02f * wr;
+            wg_lp[b]     = (b == 0 ? 0.38f : 0.34f) * ww + (b == 0 ? 0.54f : 0.48f) * ws + (b == 0 ? 0.78f : 0.82f) * wm + (b == 0 ? 0.56f : 0.52f) * wr + 0.62f * wt;
+            ret_base[b]  = base_r + (0.996f - base_r) * sust_zone - pluck_damp;
+            sv_k_base[b] = (b == 0 ? 0.088f : 0.092f) - (b == 0 ? 0.076f : 0.080f) * sust_zone + pluck_damp * 1.8f;
+            sv_f = (b == 0) ? fm_clampf(s->freq[0], 35.0f, 9500.0f)
+                            : fm_clampf(s->freq[1] * (1.0f + 0.18f * ww + 0.12f * wr), 45.0f, 11000.0f);
+            bp->disp     = (b == 0 ? 0.04f : 0.10f) * ww + (b == 0 ? 0.44f : 0.36f) * ws + (b == 0 ? 0.54f : 0.64f) * wm + (b == 0 ? 0.06f : 0.08f) * wr;
+            bp->ext_wg   = (b == 0) ? 0.78f : 0.74f;
+            bp->ext_sv   = (b == 0) ? 1.15f : 1.05f;
+            bp->co_wg    = (b == 0) ? 0.48f : 0.50f;
+            bp->strike_g = (b == 0) ? 1.15f : 0.72f;
+            bp->fwd_i    = (uint8_t)(b ^ 1);
+            bp->rev_i    = 0u;
+        }
+        target_len[b] = fm_clampf((s->sr / fm_clampf(s->freq[b], 44.0f, 5500.0f)) - 1.5f, 4.0f, (float)(DRYAD_DLEN - 6u));
+        target_g[b]   = dryad_tpt_g(sv_f, s->inv_sr);
+        w_twint[b]    = wt;
+
+        bp->d_buf     = s->d_buf[b];
+        bp->body_bias = sgn * body_bias;
+        bp->body_dc   = sgn * body_dc;
+        bp->therm     = sgn * therm;
+        bp->svf_blend = wt;
+        bp->w_reed    = wr;
+        bp->mode      = (wt <= 0.005f) ? 0u : ((wt >= 0.995f) ? 1u : 2u);
+        if (bp->mode == 0u) { s->bodies[b].sv_ic1 = 0.0f; s->bodies[b].sv_ic2 = 0.0f; }
+        if (bp->mode == 1u) { s->bodies[b].lp = 0.0f; s->bodies[b].wg_dc = 0.0f; s->bodies[b].ap_x = s->bodies[b].ap_y = 0.0f; }
+    }
+
+    if (*s->snap_pitch) {
+        for (b = 0; b < nb; b++) {
+            s->sm_len[b]   = s->cur_len[b] = target_len[b];
+            s->sm_g[b]     = s->cur_g[b]   = target_g[b];
+            s->sm_c[b]     = s->c_tgt[b];
+            s->cur_c_bg[b] = s->c_tgt[b] * s->b_gain[b];
+        }
+        if (s->sm_rev) *s->sm_rev = s->rev_tgt;
+        *s->snap_pitch = 0u;
+    }
+
+    sub.body_scale  = body_drv * (1.0f / 1.35f);
+    sub.body_norm   = 1.35f / (1.0f + 0.92f * (body_drv - 1.0f));
+    sub.sv_ceil     = 1.50f / (1.0f + 0.18f * drv);
+    sub.inv_sv_ceil = 1.0f / sub.sv_ceil;
+    sub.exc_decay   = 1.0f - fm_clampf(s->inv_sr / (0.022f + (is_tri ? 0.012f : 0.014f) * s->w[0][0] + (is_tri ? 0.008f : 0.010f) * s->w[0][1]), 0.0003f, 0.05f);
+    sub.exc_lp_c    = (is_tri ? 0.24f : 0.22f) * s->w[0][0] + (is_tri ? 0.38f : 0.36f) * s->w[0][1]
+                    + 0.54f * s->w[0][2] + (is_tri ? 0.42f : 0.40f) * s->w[0][3] + (is_tri ? 0.48f : 0.46f) * s->w[0][4];
+    sub.exc_bump    = is_tri ? 0.48f : 0.52f;
+    sub.rev_mix     = 0.0f;
+    sub.exc_env     = s->exc_env;
+    sub.exc_atk     = s->exc_atk;
+    sub.exc_lp      = s->exc_lp;
+    sub.vel         = s->vel;
+    sub.rng         = s->rng;
+    sub.is_fx       = is_fx;
+
+    cfg.bodies = s->bodies; cfg.d_buf = s->d_buf; cfg.bpar = s->bpar; cfg.sub = &sub;
+    cfg.sm_len = s->sm_len; cfg.sm_g = s->sm_g; cfg.sm_c = s->sm_c;
+    cfg.cur_len = s->cur_len; cfg.cur_g = s->cur_g; cfg.cur_c_bg = s->cur_c_bg;
+    cfg.sag1 = s->sag1; cfg.sag2 = s->sag2;
+    cfg.sm_rev = s->sm_rev; cfg.sag_lfo = s->sag_lfo; cfg.retrig_duck = s->retrig_duck;
+    cfg.snap_pitch = s->snap_pitch; cfg.rng = s->rng;
+    cfg.target_len = target_len; cfg.target_g = target_g; cfg.c_tgt = s->c_tgt;
+    cfg.duff = duff; cfg.wg_lp = wg_lp; cfg.ret_base = ret_base; cfg.sv_k_base = sv_k_base;
+    cfg.w_twint = w_twint; cfg.b_gain = s->b_gain;
+    cfg.inv_sr = s->inv_sr;
+    cfg.inv_t1a = 1.0f / t1a; cfg.inv_t1r = 1.0f / t1r;
+    cfg.inv_t2a = 1.0f / t2a; cfg.inv_t2r = 1.0f / t2r;
+    cfg.sag_depth = sag_depth; cfg.fast_z = fast_z; cfg.rail_sag = rail_sag;
+    cfg.wg_xfm = wg_xfm; cfg.xfm_depth = xfm_depth;
+    cfg.bow_mix = bow_mix;
+    cfg.bow_tgt_base  = is_fx ? 0.0f : ((is_tri ? 0.26f : 0.31f) * bow_mix * (1.0f - 0.22f * kc) * s->vel);
+    cfg.bow_noise_lvl = is_fx ? 0.0f : ((is_tri ? 0.013f : 0.015f) * bow_mix * (0.45f + 0.55f * (1.0f - kc)) * s->vel);
+    cfg.rev_tgt = s->rev_tgt;
+    cfg.out_pre = out_pre; cfg.out_bias = out_bias; cfg.out_dc = out_dc;
+    cfg.out_fold = out_fold; cfg.out_comp = out_comp;
+    cfg.nb = nb; cfg.is_fx = is_fx; cfg.excited = s->excited;
+    dryad_run_blocks(&cfg, in_l, in_r, out_l, out_r, n);
+}
+
 DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_render_core(dryad_t *d, const float *in_l, const float *in_r,
                                          float *out_l, float *out_r, uint32_t n, float sr, int is_fx)
 {
     float inv_sr = sr > 1.0f ? (1.0f / sr) : (1.0f / 44100.0f);
-    float w[2][5], f[2], target_len[2], target_g[2], c_tgt[2];
-    float duff[2], wg_lp[2], ret_base[2], sv_k_base[2];
+    float w[2][5], f[2], c_tgt[2], bg[2];
+    float f_lp_c, f_hp_c;
     dryad_bpar_t bpar[2];
-    dryad_sub_t sub;
+    dryad_setup_t s;
     int b;
 
     if (d->snap_pitch) {
@@ -541,163 +765,47 @@ DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_render_core(dryad_t *d, const float *
     }
     dryad_morph_weights(d->sm_morph, w[0], w[1]);
 
-    float m_skin  = 0.5f * (w[0][1] + w[1][1]);
-    float m_metal = 0.5f * (w[0][2] + w[1][2]);
-    float m_reed  = 0.5f * (w[0][3] + w[1][3]);
-    float m_twint = 0.5f * (w[0][4] + w[1][4]);
+    s.m_skin  = 0.5f * (w[0][1] + w[1][1]);
+    s.m_metal = 0.5f * (w[0][2] + w[1][2]);
+    s.m_reed  = 0.5f * (w[0][3] + w[1][3]);
+    s.m_twint = 0.5f * (w[0][4] + w[1][4]);
 
     f[0] = 440.0f * fm_exp2f((d->note - 69.0f) * (1.0f / 12.0f));
     f[1] = f[0] * fm_exp2f(dryad_ratio_st(d->k_ratio) * (1.0f / 12.0f));
+    dryad_knot_lerp(&DRYAD_C_KNOTS[0][0], 2, 5, d->k_couple, c_tgt);
+    dryad_filter_coeffs(d->sm_filter, inv_sr, &f_lp_c, &f_hp_c);
 
-    float kc = d->k_couple;
     {
-        float cp = kc * 4.0f;
-        int ci = (int)cp;
-        float cf;
-        if (ci < 0) ci = 0;
-        if (ci > 3) ci = 3;
-        cf = cp - (float)ci;
-        c_tgt[0] = DRYAD_C_KNOTS[ci][0] + cf * (DRYAD_C_KNOTS[ci + 1][0] - DRYAD_C_KNOTS[ci][0]);
-        c_tgt[1] = DRYAD_C_KNOTS[ci][1] + cf * (DRYAD_C_KNOTS[ci + 1][1] - DRYAD_C_KNOTS[ci][1]);
-    }
-    float sust_zone = kc * (1.35f - 0.35f * kc);
-
-    float drv = d->sm_drive;
-    float drv2 = drv * drv;
-    float bridge_gain = 1.0f + 2.4f * drv + 5.2f * drv2;
-    float bridge_bias = 0.38f * drv;
-    float bridge_dc   = dryad_tanh(bridge_bias);
-    float bridge_norm = 1.0f / (1.0f + 0.55f * drv);
-    float bridge_fold = (0.30f + 0.42f * m_metal + 0.28f * m_twint) * drv2;
-    float body_drv    = 1.0f + 1.5f * drv2;
-    float body_bias   = 0.16f * drv;
-    float body_dc     = dryad_tanh(body_bias);
-    float rail_sag    = 0.032f * drv;
-    float out_pre     = 1.0f + 3.2f * drv + 5.2f * drv2;
-    float out_bias    = 0.34f * drv;
-    float out_dc      = dryad_tanh(out_bias);
-    float out_fold    = (0.18f * drv + 0.65f * drv2) * (1.0f + 0.18f * m_metal + 0.16f * m_twint);
-    if (out_fold > 0.92f) out_fold = 0.92f;
-    float out_comp    = 1.0f / (1.0f + 0.12f * drv);
-
-    float kf = d->sm_filter;
-    float lp_hz = kf < 0.55f ? (280.0f * fm_exp2f((kf / 0.55f) * 5.2f)) : 14000.0f;
-    float hp_hz = kf > 0.45f ? (30.0f  * fm_exp2f(((kf - 0.45f) / 0.55f) * 5.9f)) : 28.0f;
-    float f_lp_c = fm_clampf(6.2831853f * lp_hz * inv_sr / (1.0f + 6.2831853f * lp_hz * inv_sr), 0.025f, 0.94f);
-    float f_hp_c = fm_clampf(1.0f / (1.0f + 6.2831853f * hp_hz * inv_sr), 0.45f, 0.996f);
-
-    float cyc = d->k_cycle;
-    float bow_mix = is_fx ? 0.0f : fm_clampf(cyc * (1.0f / 0.15f), 0.0f, 1.0f);
-    float sag_lin = cyc > 0.34f ? fm_clampf((cyc - 0.34f) * (1.0f / 0.66f), 0.0f, 1.0f) : 0.0f;
-    float sag_depth = sag_lin * (1.72f - 0.72f * sag_lin);
-    float fast_z = cyc > 0.72f ? fm_clampf((cyc - 0.72f) * (1.0f / 0.28f), 0.0f, 1.0f) : 0.0f;
-    float spd_scale = 1.0f - 0.76f * fast_z;
-    float t1a = (0.018f + 0.022f * sag_lin) * spd_scale;
-    float t1r = (0.042f + 0.140f * sag_lin) * spd_scale;
-    float t2a = (0.026f + 0.050f * sag_lin) * spd_scale;
-    float t2r = (0.060f + 0.220f * sag_lin) * spd_scale;
-
-    float xfm_depth = (0.50f * m_twint + 0.22f * m_metal + 0.14f * m_reed + 0.10f)
-                    * (0.18f + 0.82f * kc) * (0.65f + 0.35f * cyc);
-    float wg_xfm = (0.042f + 0.048f * m_metal + 0.032f * m_skin + 0.026f * m_reed + 0.014f * m_twint)
-                 * kc * kc * (0.65f + 0.35f * cyc);
-    float therm = (kc > 0.52f && (is_fx || bow_mix > 0.25f))
-                ? ((kc - 0.52f) * 0.0055f * (1.0f + 1.4f * sag_depth) * (is_fx ? 1.0f : bow_mix)) : 0.0f;
-    float pluck_damp = is_fx ? 0.0f : ((1.0f - bow_mix) * (0.022f - 0.012f * kc));
-    float bow_tgt_base  = is_fx ? 0.0f : (0.31f * bow_mix * (1.0f - 0.22f * kc) * d->vel);
-    float bow_noise_lvl = is_fx ? 0.0f : (0.015f * bow_mix * (0.45f + 0.55f * (1.0f - kc)) * d->vel);
-
-    for (b = 0; b < 2; b++) {
-        float ww = w[b][0], ws = w[b][1], wm = w[b][2], wr = w[b][3], wt = w[b][4];
-        float sgn = (b == 0) ? 1.0f : -1.0f;
-        float base_r = (is_fx ? 0.913f : 0.961f) * ww + (is_fx ? 0.920f : 0.965f) * ws
-                     + (is_fx ? 0.925f : 0.958f) * wm + (is_fx ? 0.920f : 0.964f) * wr + 0.930f * wt;
-        float sv_f = (b == 0) ? fm_clampf(f[0], 35.0f, 9500.0f)
-                              : fm_clampf(f[1] * (1.0f + 0.18f * ww + 0.12f * wr), 45.0f, 11000.0f);
-        /* Single-engine-per-body routing (waveguide OR Twin-T SVF) cuts DRYADS CPU nearly in half */
-        float sv_bl = wt;
-        duff[b]      = (b == 0 ? 0.02f : 0.03f) * ww + (b == 0 ? 0.30f : 0.34f) * ws + (b == 0 ? 0.05f : 0.07f) * wm + 0.02f * wr;
-        wg_lp[b]     = (b == 0 ? 0.38f : 0.34f) * ww + (b == 0 ? 0.54f : 0.48f) * ws + (b == 0 ? 0.78f : 0.82f) * wm + (b == 0 ? 0.56f : 0.52f) * wr + 0.62f * wt;
-        ret_base[b]  = base_r + (0.996f - base_r) * sust_zone - pluck_damp;
-        sv_k_base[b] = (b == 0 ? 0.088f : 0.092f) - (b == 0 ? 0.076f : 0.080f) * sust_zone + pluck_damp * 1.8f;
-        target_len[b] = fm_clampf((sr / fm_clampf(f[b], 44.0f, 5500.0f)) - 1.5f, 4.0f, (float)(DRYAD_DLEN - 6u));
-        target_g[b]   = dryad_tpt_g(sv_f, inv_sr);
-
-        bpar[b].d_buf     = d->d[b];
-        bpar[b].f_lp_c    = f_lp_c;
-        bpar[b].f_hp_c    = f_hp_c;
-        bpar[b].b_bias    = sgn * bridge_bias;
-        bpar[b].b_dc      = sgn * bridge_dc;
-        bpar[b].b_norm    = bridge_norm;
-        bpar[b].b_fold    = bridge_fold;
-        bpar[b].body_bias = sgn * body_bias;
-        bpar[b].body_dc   = sgn * body_dc;
-        bpar[b].therm     = sgn * therm;
-        bpar[b].svf_blend = sv_bl;
-        bpar[b].w_reed    = wr;
-        bpar[b].disp      = (b == 0 ? 0.04f : 0.10f) * ww + (b == 0 ? 0.44f : 0.36f) * ws + (b == 0 ? 0.54f : 0.64f) * wm + (b == 0 ? 0.06f : 0.08f) * wr;
-        bpar[b].ext_wg    = (b == 0) ? 0.78f : 0.74f;
-        bpar[b].ext_sv    = (b == 0) ? 1.15f : 1.05f;
-        bpar[b].co_wg     = (b == 0) ? 0.48f : 0.50f;
-        bpar[b].strike_g  = (b == 0) ? 1.15f : 0.72f;
-        bpar[b].mode      = (sv_bl <= 0.005f) ? 0u : ((sv_bl >= 0.995f) ? 1u : 2u);
-        bpar[b].fwd_i     = (uint8_t)(b ^ 1);
-        bpar[b].rev_i     = 0u;
-
-        if (bpar[b].mode == 0u) { d->b[b].sv_ic1 = 0.0f; d->b[b].sv_ic2 = 0.0f; }
-        if (bpar[b].mode == 1u) { d->b[b].lp = 0.0f; d->b[b].wg_dc = 0.0f; d->b[b].ap_x = d->b[b].ap_y = 0.0f; }
-    }
-
-    if (d->snap_pitch) {
+        float drv = d->sm_drive, drv2 = drv * drv;
+        float bridge_gain = 1.0f + 2.4f * drv + 5.2f * drv2;
+        float bridge_bias = 0.38f * drv;
+        float bridge_dc   = dryad_tanh(bridge_bias);
+        float bridge_norm = 1.0f / (1.0f + 0.55f * drv);
+        float bridge_fold = (0.30f + 0.42f * s.m_metal + 0.28f * s.m_twint) * drv2;
+        bg[0] = bg[1] = bridge_gain;
         for (b = 0; b < 2; b++) {
-            d->sm_len[b]   = d->cur_len[b] = target_len[b];
-            d->sm_g[b]     = d->cur_g[b]   = target_g[b];
-            d->sm_c[b]     = c_tgt[b];
-            d->cur_c_bg[b] = c_tgt[b] * bridge_gain;
+            float sgn = (b == 0) ? 1.0f : -1.0f;
+            bpar[b].f_lp_c = f_lp_c;
+            bpar[b].f_hp_c = f_hp_c;
+            bpar[b].b_bias = sgn * bridge_bias;
+            bpar[b].b_dc   = sgn * bridge_dc;
+            bpar[b].b_norm = bridge_norm;
+            bpar[b].b_fold = bridge_fold;
         }
-        d->snap_pitch = 0u;
     }
 
-    sub.body_scale  = body_drv * (1.0f / 1.35f);
-    sub.body_norm   = 1.35f / (1.0f + 0.92f * (body_drv - 1.0f));
-    sub.sv_ceil     = 1.50f / (1.0f + 0.18f * drv);
-    sub.inv_sv_ceil = 1.0f / sub.sv_ceil;
-    sub.exc_decay   = 1.0f - fm_clampf(inv_sr / (0.022f + 0.014f * w[0][0] + 0.010f * w[0][1]), 0.0003f, 0.05f);
-    sub.exc_lp_c    = 0.22f * w[0][0] + 0.36f * w[0][1] + 0.54f * w[0][2] + 0.40f * w[0][3] + 0.46f * w[0][4];
-    sub.exc_bump    = 0.52f;
-    sub.rev_mix     = 0.0f;
-    sub.exc_env     = &d->exc_env;
-    sub.exc_atk     = &d->exc_atk;
-    sub.exc_lp      = &d->exc_lp;
-    sub.vel         = d->vel;
-    sub.rng         = &d->rng;
-    sub.is_fx       = is_fx;
-
-    {
-        float w_twint[2] = { w[0][4], w[1][4] };
-        float bg[2] = { bridge_gain, bridge_gain };
-        dryad_run_cfg_t cfg;
-        cfg.bodies = d->b; cfg.d_buf = d->d; cfg.bpar = bpar; cfg.sub = &sub;
-        cfg.sm_len = d->sm_len; cfg.sm_g = d->sm_g; cfg.sm_c = d->sm_c;
-        cfg.cur_len = d->cur_len; cfg.cur_g = d->cur_g; cfg.cur_c_bg = d->cur_c_bg;
-        cfg.sag1 = d->sag1; cfg.sag2 = d->sag2;
-        cfg.sm_rev = 0; cfg.sag_lfo = &d->sag_lfo; cfg.retrig_duck = &d->retrig_duck;
-        cfg.snap_pitch = &d->snap_pitch; cfg.rng = &d->rng;
-        cfg.target_len = target_len; cfg.target_g = target_g; cfg.c_tgt = c_tgt;
-        cfg.duff = duff; cfg.wg_lp = wg_lp; cfg.ret_base = ret_base; cfg.sv_k_base = sv_k_base;
-        cfg.w_twint = w_twint; cfg.b_gain = bg;
-        cfg.inv_sr = inv_sr;
-        cfg.inv_t1a = 1.0f / t1a; cfg.inv_t1r = 1.0f / t1r;
-        cfg.inv_t2a = 1.0f / t2a; cfg.inv_t2r = 1.0f / t2r;
-        cfg.sag_depth = sag_depth; cfg.fast_z = fast_z; cfg.rail_sag = rail_sag;
-        cfg.wg_xfm = wg_xfm; cfg.xfm_depth = xfm_depth;
-        cfg.bow_mix = bow_mix; cfg.bow_tgt_base = bow_tgt_base; cfg.bow_noise_lvl = bow_noise_lvl;
-        cfg.rev_tgt = 0.0f;
-        cfg.out_pre = out_pre; cfg.out_bias = out_bias; cfg.out_dc = out_dc;
-        cfg.out_fold = out_fold; cfg.out_comp = out_comp;
-        cfg.nb = 2; cfg.is_fx = is_fx; cfg.excited = d->excited;
-        dryad_run_blocks(&cfg, in_l, in_r, out_l, out_r, n);
-    }
+    s.bodies = d->b; s.d_buf = d->d; s.bpar = bpar;
+    s.sm_len = d->sm_len; s.sm_g = d->sm_g; s.sm_c = d->sm_c;
+    s.cur_len = d->cur_len; s.cur_g = d->cur_g; s.cur_c_bg = d->cur_c_bg;
+    s.sag1 = d->sag1; s.sag2 = d->sag2; s.sm_rev = 0;
+    s.sag_lfo = &d->sag_lfo; s.retrig_duck = &d->retrig_duck;
+    s.exc_env = &d->exc_env; s.exc_atk = &d->exc_atk; s.exc_lp = &d->exc_lp;
+    s.snap_pitch = &d->snap_pitch; s.rng = &d->rng;
+    s.w = w; s.freq = f; s.c_tgt = c_tgt; s.b_gain = bg;
+    s.sr = sr; s.inv_sr = inv_sr; s.kc = d->k_couple; s.post_drv = d->sm_drive;
+    s.cyc = d->k_cycle; s.vel = d->vel; s.rev_tgt = 0.0f;
+    s.nb = 2; s.is_fx = is_fx; s.excited = d->excited;
+    dryad_finish_and_run(&s, in_l, in_r, out_l, out_r, n);
 }
 
 DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_run_blocks(const dryad_run_cfg_t *c, const float *in_l, const float *in_r,

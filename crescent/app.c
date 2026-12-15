@@ -4769,13 +4769,13 @@ static void draw_raintree(void)
         if (b->excitation > 0.85f && rt_prev_exc[i] < 200u) {
             const float amp_scale = 1.25f;
             float sign = (b->x1 >= 0.0f ? 1.0f : -1.0f) * (((rt_whip_dir++) & 3u) == 0u ? -1.0f : 1.0f);
-            int16_t p = arp.rt_branch_parent[i];
+            uint8_t p = arp.rt_branch_parent[i];
             int c;
             rt_vel[i] += sign * 2.1f * (0.35f + 0.85f * (1.0f - b->thickness)) * amp_scale;
-            if (p >= 0 && p < n_live)
+            if (p != RT_NO_PARENT && (int)p < n_live)
                 rt_vel[p] += sign * 1.15f * (0.22f + 0.65f * (1.0f - arp.rt_branches[p].thickness)) * amp_scale;
             for (c = i + 1; c < n_live; c++)
-                if (arp.rt_branch_parent[c] == i)
+                if (arp.rt_branch_parent[c] == (uint8_t)i)
                     rt_vel[c] += sign * (1.45f + ((c & 1) ? 0.35f : -0.35f)) * amp_scale;
         }
     }
@@ -4788,7 +4788,8 @@ static void draw_raintree(void)
         for (i = 0; i < n_live; i++) {
             rt_branch_t *b = &arp.rt_branches[i];
             int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
-            int16_t p = arp.rt_branch_parent[i];
+            uint8_t p = arp.rt_branch_parent[i];
+            int has_p = (p != RT_NO_PARENT && (int)p < n_live);
             float omega = 22.0f + (1.0f - b->thickness) * 12.0f;
             float omega2 = omega * omega;
             float c_damp = 4.2f + b->thickness * 1.4f;
@@ -4811,13 +4812,13 @@ static void draw_raintree(void)
                 any_sway = 1;
             }
 
-            parent_ang = (p >= 0 && p < n_live) ? rt_buf[p] : 0.0f;
-            local_scale = (p < 0) ? 0.12f : (0.55f + 0.45f * (1.0f - b->thickness));
+            parent_ang = has_p ? rt_buf[p] : 0.0f;
+            local_scale = !has_p ? 0.12f : (0.55f + 0.45f * (1.0f - b->thickness));
             ang = fm_clampf(parent_ang * 0.94f + rt_ang[i] * local_scale, -0.58f, 0.58f);
             rt_buf[i] = ang;
 
-            sx0 = (p >= 0 && p < n_live) ? rt_tip_x[p] : (root_x + b->x0 * scale);
-            sy0 = (p >= 0 && p < n_live) ? rt_tip_y[p] : (root_y - b->y0 * scale);
+            sx0 = has_p ? rt_tip_x[p] : (root_x + b->x0 * scale);
+            sy0 = has_p ? rt_tip_y[p] : (root_y - b->y0 * scale);
             if (sy0 > root_y) sy0 = root_y; /* nothing under the ground: the knobs stay clear */
             dx = (b->x1 - b->x0) * scale;
             dy = -(b->y1 - b->y0) * scale;
@@ -4853,8 +4854,8 @@ static void draw_raintree(void)
     /* Pass 3: Gentle 1-hop propagation & dt-scaled crisp decay (halfway green highlight) */
     for (i = 0; i < n_live; i++) rt_buf[i] = arp.rt_branches[i].excitation;
     for (i = 0; i < n_live; i++) {
-        int16_t p = arp.rt_branch_parent[i];
-        if (p >= 0 && p < n_live) {
+        uint8_t p = arp.rt_branch_parent[i];
+        if (p != RT_NO_PARENT && (int)p < n_live) {
             float pe = arp.rt_branches[p].excitation * 0.46f;
             float ce = arp.rt_branches[i].excitation * 0.46f;
             if (pe > rt_buf[i]) rt_buf[i] = pe;

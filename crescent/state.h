@@ -286,14 +286,16 @@ typedef struct {
 /* -------------------------------------------------------------------------- arp --- */
 /* One grown branch segment (the doc's section 3): position/shape attributes already normalized to
  * [-1,1]x[0,1]/[0,1] as grown, so drawing and the pitch/bend mapping can both read them directly. */
+#define RT_NO_PARENT 0xFFu
 typedef struct {
     float x0, y0, x1, y1;      /* endpoints, tree space: x in [-1,1], y in [0,1] (0 = root, 1 = crown tip) */
     float thickness;           /* 0..1, pipe-model, normalized so the thickest trunk segment is 1.0 */
-    float y_pos, x_pos;        /* the doc's y_pos/x_pos: the midpoint, same normalization as x0/y0 above */
-    float length;              /* 0..1, normalized to the longest segment grown this tree */
+    float y_pos;               /* geodesic branch distance from root along the tree */
     float excitation;          /* 0..1, set to 1 when a note fires on this branch, decays every UI frame:
                                  * the visualization's "vibrate" (app.c), not read for anything musical */
 } rt_branch_t;
+static inline float rt_branch_xpos(const rt_branch_t *b) { return 0.5f * (b->x0 + b->x1); }
+static inline float rt_branch_len(const rt_branch_t *b) { return 0.28f + 0.72f * b->thickness; }
 
 typedef struct {
     uint8_t branch;            /* RT_MAX_ACTIVE slots: which branch is sounding this note */
@@ -324,7 +326,7 @@ typedef struct {
     uint8_t rt_topology;       /* RAINTREE: RT_*; also regrows the tree when ALGORITHM changes it */
     uint8_t rt_n_branches;
     rt_branch_t rt_branches[RT_MAX_BRANCHES];
-    int16_t rt_branch_parent[RT_MAX_BRANCHES]; /* parent branch index (-1 at root), for highlight propagation */
+    uint8_t rt_branch_parent[RT_MAX_BRANCHES]; /* parent branch index (RT_NO_PARENT at root), for highlight propagation */
     float rt_speed, rt_centre, rt_spread, rt_bend; /* RAINTREE's K1-4, each 0..1 */
     float rt_next_event_s;     /* seconds left until the stochastic timer's next event (arp.c) */
     uint32_t rt_rng;
