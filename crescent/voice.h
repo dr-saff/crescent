@@ -81,6 +81,7 @@ int voice_rains_pop_events(const voice_t v[POLY], uint32_t last_seq[POLY],
 static inline float voice_filter_cutoff_hz(uint8_t env_mode, float base_cutoff, float eff_env_amt,
                                            float flt_env, float lfo_cutoff_hz)
 {
+    if (eff_env_amt == 0.0f) return base_cutoff + lfo_cutoff_hz;
     if (env_mode == ENVMODE_GATE) {
         return eff_env_amt >= 0.0f
             ? (base_cutoff * fm_exp2f(-eff_env_amt * (1.0f - flt_env) * 7.0f) + lfo_cutoff_hz)

@@ -66,11 +66,16 @@ typedef struct {
     float amp[RIFTIA_N];
     float prev_s[RIFTIA_N];
     float drift_ph[RIFTIA_N];
+    float spec_ratio[RIFTIA_N];
+    float spec_amp[RIFTIA_N];
     float note_f;
+    float last_note_f;
+    float f0_cache;
     float k[4];      /* 0=CENTR, 1=SHAPE, 2=TUNING, 3=DETUNE */
     float bumps;     /* SELECT: 0..1 spectral comb peaks */
     float twist;     /* ALGORITHM: 0..1 EnOsc-inspired Phase-Warp -> Cross-FM -> Soft Fold */
     float dc_x, dc_y;
+    uint8_t spec_dirty;
 } osc_riftia_t;
 
 #if defined(__clang__) && defined(__has_attribute)
@@ -137,21 +142,29 @@ static RIFTIA_MINSIZE void osc_riftia_init(osc_riftia_t *s)
         s->drift_ph[k] = (float)k * 0.0618034f;
     }
     s->note_f = 60.0f;
+    s->last_note_f = -1000.0f;
+    s->f0_cache = 261.6256f;
     s->k[0] = 0.35f; s->k[1] = 0.40f; s->k[2] = 0.14f; s->k[3] = 0.25f;
     s->bumps = 0.0f;
     s->twist = 0.30f;
     s->dc_x = 0.0f;
     s->dc_y = 0.0f;
+    s->spec_dirty = 1u;
 }
 
 static RIFTIA_MINSIZE void osc_riftia_set_params(osc_riftia_t *s, float k0, float k1, float k2, float k3,
                                                  float bumps, float twist)
 {
-    s->k[0] = fm_clampf(k0, 0.0f, 1.0f);
-    s->k[1] = fm_clampf(k1, 0.0f, 1.0f);
-    s->k[2] = fm_clampf(k2, 0.0f, 1.0f);
-    s->k[3] = fm_clampf(k3, 0.0f, 1.0f);
-    s->bumps = fm_clampf(bumps, 0.0f, 1.0f);
+    float nk0 = fm_clampf(k0, 0.0f, 1.0f);
+    float nk1 = fm_clampf(k1, 0.0f, 1.0f);
+    float nk2 = fm_clampf(k2, 0.0f, 1.0f);
+    float nk3 = fm_clampf(k3, 0.0f, 1.0f);
+    float nb  = fm_clampf(bumps, 0.0f, 1.0f);
+    if (nk0 != s->k[0] || nk1 != s->k[1] || nk2 != s->k[2] || nk3 != s->k[3] || nb != s->bumps) {
+        s->k[0] = nk0; s->k[1] = nk1; s->k[2] = nk2; s->k[3] = nk3;
+        s->bumps = nb;
+        s->spec_dirty = 1u;
+    }
     s->twist = fm_clampf(twist, 0.0f, 1.0f);
 }
 
@@ -167,12 +180,12 @@ static inline void osc_riftia_note_on(osc_riftia_t *s, float note_f)
 
 /* Hot per-block DSP render: compiled at full -O2 (NEVER minsize!), loop-inverted so each active partial
  * stays completely in CPU/FPU registers across all 24 samples using rings::lut_sine[4096] direct lookup. */
-static __attribute__((noinline)) void osc_riftia_render(osc_riftia_t *s, float *out, int n, float sr)
+static __attribute__((noinline)) void osc_riftia_render(osc_riftia_t *__restrict s, float *__restrict out, int n, float sr)
 {
-    const float *lut = rings_sine_lut();
-    float ratios[RIFTIA_N], tgt_amp[RIFTIA_N];
+    const float *__restrict lut = rings_sine_lut();
+    float freqs[RIFTIA_N], tgt_amp[RIFTIA_N];
     float prev_buf[24];
-    float f0 = 440.0f * fm_exp2f((s->note_f - 69.0f) * (1.0f / 12.0f));
+    float f0;
     float inv_sr = 1.0f / (sr > 1.0f ? sr : 44100.0f);
     float hz_to_u32 = 4294967296.0f * inv_sr;
     float nyq_lo = 0.38f * sr, nyq_hi = 0.46f * sr;
@@ -190,30 +203,39 @@ static __attribute__((noinline)) void osc_riftia_render(osc_riftia_t *s, float *
     float fold_k   = (1.0f + fold_m * 2.4f) * 1024.0f; /* 0.25 * 4096 */
     int use_self   = (tw > 0.005f);
     int use_xfm    = (xfm_u32 > 1000.0f);
+    int prev_zero  = 1;
     int k, i;
 
     if (n > 24) n = 24;
-    riftia_eval_spectrum(s->k[0], s->k[1], s->k[2], det, s->bumps, ratios, tgt_amp);
+    if (s->note_f != s->last_note_f) {
+        s->last_note_f = s->note_f;
+        s->f0_cache = 440.0f * fm_exp2f((s->note_f - 69.0f) * (1.0f / 12.0f));
+    }
+    f0 = s->f0_cache;
+    if (s->spec_dirty) {
+        riftia_eval_spectrum(s->k[0], s->k[1], s->k[2], det, s->bumps, s->spec_ratio, s->spec_amp);
+        s->spec_dirty = 0u;
+    }
 
     for (k = 0; k < RIFTIA_N; k++) {
         float dp = s->drift_ph[k] + drift_speed * (0.75f + 0.13f * (float)k);
-        float tri, freq, a = tgt_amp[k];
+        float tri, freq, a = s->spec_amp[k];
         if (dp >= 1.0f) dp -= 1.0f;
         s->drift_ph[k] = dp;
         tri = dp < 0.5f ? (dp * 4.0f - 1.0f) : (3.0f - dp * 4.0f);
-        freq = f0 * ratios[k] * (1.0f + tri * drift_depth * (k == 0 ? 0.15f : 1.0f));
+        freq = f0 * s->spec_ratio[k] * (1.0f + tri * drift_depth * (k == 0 ? 0.15f : 1.0f));
         if (freq >= nyq_hi || a < 0.015f) {
             a = 0.0f;
-            ratios[k] = 0.0f;
+            freqs[k] = 0.0f;
         } else {
             if (freq > nyq_lo) a *= (nyq_hi - freq) * inv_nyq_span;
-            ratios[k] = freq < 8.0f ? 8.0f : freq;
+            freqs[k] = freq < 8.0f ? 8.0f : freq;
         }
         tgt_amp[k] = a;
         sum_sq += a * a;
     }
 
-    norm = 0.50f / fm_sqrtf(sum_sq + 0.22f);
+    norm = 0.50f * fm_rsqrtf(sum_sq + 0.22f);
     for (i = 0; i < n; i++) out[i] = 0.0f;
     if (use_xfm) {
         for (i = 0; i < n; i++) prev_buf[i] = 0.0f;
@@ -226,14 +248,15 @@ static __attribute__((noinline)) void osc_riftia_render(osc_riftia_t *s, float *
         if (ta < 0.002f && ak < 0.002f) {
             s->amp[k] = 0.0f;
             s->prev_s[k] = 0.0f;
-            if (use_xfm) {
+            if (use_xfm && !prev_zero) {
                 for (i = 0; i < n; i++) prev_buf[i] = 0.0f;
+                prev_zero = 1;
             }
             continue;
         }
         {
             uint32_t ph = s->ph[k];
-            uint32_t inc_k = (uint32_t)(ratios[k] * hz_to_u32);
+            uint32_t inc_k = (uint32_t)(freqs[k] * hz_to_u32);
             float astep = (ta - ak) * inv_n;
             if (!use_self) {
                 for (i = 0; i < n; i++) {
@@ -261,6 +284,7 @@ static __attribute__((noinline)) void osc_riftia_render(osc_riftia_t *s, float *
                     out[i] += sv * ak;
                 }
                 s->prev_s[k] = sv;
+                prev_zero = 0;
             }
             s->ph[k] = ph;
             s->amp[k] = ta;

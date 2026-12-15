@@ -920,10 +920,13 @@ static V_NOINLINE V_MINSIZE float voice_kt_mul(voice_t *vv, float eff_keytrack)
 static inline int osc_k_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4; }
 static inline int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODEST_OSCKA; }
 static inline int env_dest(uint8_t d) { return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP; }
+static inline int voice_sub_mod_dest(uint8_t d)
+{
+    return d == LFODEST_CUTOFF || env_dest(d) || (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
+}
 static inline int voice_mod_dest(uint8_t d)
 {
-    return d == LFODEST_CUTOFF || osc_dest(d) || env_dest(d) ||
-           (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
+    return osc_dest(d) || voice_sub_mod_dest(d);
 }
 
 static V_NOINLINE V_MINSIZE void voice_gate_step(voice_t *vv, float a_rise, float a_fall, float hold, float ring,
@@ -1180,44 +1183,52 @@ typedef struct {
     mod_t m;
 } voice_smod_t;
 
-static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int algo, int plaits,
-                                                int osc_mod, int osc_algo_mod, int env_mod, int is_gate,
+#define VMF_PLAITS   1u
+#define VMF_SUB      2u
+#define VMF_OSC      4u
+#define VMF_OSCA     8u
+#define VMF_ENV      16u
+#define VMF_GATE     32u
+
+static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int algo, uint8_t flags,
                                                 uint8_t ftype, float base_g_fall,
                                                 uint8_t lfo_dest, float lfo_v, uint8_t dr_dest, float dr_v,
                                                 voice_smod_t *sm)
 {
     int j;
-    float md;
-    float reso_lo = (ftype == FILTER_COMB || ftype == FILTER_NOTCH) ? -1.0f : 0.0f;
     sm->m.dest[0] = lfo_dest;
     sm->m.v[0] = lfo_v;
     sm->m.dest[1] = dr_dest;
     sm->m.v[1] = dr_v;
     sm->m.dest[2] = LFODEST_NONE;
     sm->m.v[2] = 0.0f;
-    sm->lfo_cutoff_hz = mod_at(&sm->m, LFODEST_CUTOFF) * 6000.0f;
-    sm->eff_reso = fm_clampf(sm->eff_reso + mod_at(&sm->m, LFODEST_FLT_RESO), reso_lo, 1.0f);
-    md = mod_at(&sm->m, LFODEST_FLT_DRIVE);
-    if (md != 0.0f) {
-        sm->eff_drive = fm_clampf(sm->eff_drive + md, 0.0f, 1.0f);
-        voice_drive_coeffs(sm->eff_drive, &sm->dc);
+    if (flags & VMF_SUB) {
+        float reso_lo = (ftype == FILTER_COMB || ftype == FILTER_NOTCH) ? -1.0f : 0.0f;
+        float md;
+        sm->lfo_cutoff_hz = mod_at(&sm->m, LFODEST_CUTOFF) * 6000.0f;
+        sm->eff_reso = fm_clampf(sm->eff_reso + mod_at(&sm->m, LFODEST_FLT_RESO), reso_lo, 1.0f);
+        md = mod_at(&sm->m, LFODEST_FLT_DRIVE);
+        if (md != 0.0f) {
+            sm->eff_drive = fm_clampf(sm->eff_drive + md, 0.0f, 1.0f);
+            voice_drive_coeffs(sm->eff_drive, &sm->dc);
+        }
+        sm->eff_keytrack = fm_clampf(sm->eff_keytrack + mod_at(&sm->m, LFODEST_FLT_KEY), 0.0f, 1.0f);
+        sm->eff_env_amt = fm_clampf(sm->eff_env_amt + mod_at(&sm->m, LFODEST_FLT_ENV) +
+                                    ((flags & VMF_GATE) ? mod_at(&sm->m, LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
+        if ((flags & (VMF_GATE | VMF_ENV)) == (VMF_GATE | VMF_ENV)) {
+            float gf = fm_clampf(base_g_fall + mod_at(&sm->m, LFODEST_ENV_DCY) * 2.0f, 0.015f, 4.0f);
+            sm->eff_g_rise = fm_clampf(sm->eff_g_rise + mod_at(&sm->m, LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
+            sm->eff_g_hold = fm_clampf(sm->eff_g_hold + mod_at(&sm->m, LFODEST_ENV_SUS), 0.0f, 1.0f);
+            sm->eff_g_ring = fm_clampf(sm->eff_g_ring + mod_at(&sm->m, LFODEST_ENV_REL), 0.0f, 1.0f);
+            sm->eff_a_rise = fm_clampf(3.22f / (sm->eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
+            sm->eff_a_fall = fm_clampf(3.0f / (gf * sr + 3.0f), 1e-6f, 0.5f);
+        }
     }
-    sm->eff_keytrack = fm_clampf(sm->eff_keytrack + mod_at(&sm->m, LFODEST_FLT_KEY), 0.0f, 1.0f);
-    sm->eff_env_amt = fm_clampf(sm->eff_env_amt + mod_at(&sm->m, LFODEST_FLT_ENV) +
-                                (is_gate ? mod_at(&sm->m, LFODEST_ENV_SHP) : 0.0f), -1.0f, 1.0f);
-    if (is_gate && env_mod) {
-        float gf = fm_clampf(base_g_fall + mod_at(&sm->m, LFODEST_ENV_DCY) * 2.0f, 0.015f, 4.0f);
-        sm->eff_g_rise = fm_clampf(sm->eff_g_rise + mod_at(&sm->m, LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
-        sm->eff_g_hold = fm_clampf(sm->eff_g_hold + mod_at(&sm->m, LFODEST_ENV_SUS), 0.0f, 1.0f);
-        sm->eff_g_ring = fm_clampf(sm->eff_g_ring + mod_at(&sm->m, LFODEST_ENV_REL), 0.0f, 1.0f);
-        sm->eff_a_rise = fm_clampf(3.22f / (sm->eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
-        sm->eff_a_fall = fm_clampf(3.0f / (gf * sr + 3.0f), 1e-6f, 0.5f);
-    }
-    if (osc_mod || ((algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD) && osc_algo_mod)) {
+    if ((flags & VMF_OSC) || ((algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD) && (flags & VMF_OSCA))) {
         sm->mk[0] = p->osc_k[0]; sm->mk[1] = p->osc_k[1]; sm->mk[2] = p->osc_k[2];
-        sm->mk[3] = plaits ? p->osc_aux_mix : p->osc_k[3];
+        sm->mk[3] = (flags & VMF_PLAITS) ? p->osc_aux_mix : p->osc_k[3];
         for (j = 0; j < 4; j++) sm->mk[j] = fm_clampf(sm->mk[j] + mod_at(&sm->m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
-        if (plaits || algo == OSC_RINGS) { sm->aux_mix = sm->mk[3]; sm->pmk = sm->mk; }
+        if ((flags & VMF_PLAITS) || algo == OSC_RINGS) { sm->aux_mix = sm->mk[3]; sm->pmk = sm->mk; }
         else if (algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD) {
             float ka = (float)(osc_is_rains(algo) ? p->rains_body
                              : (algo == OSC_DRYAD ? p->dryad_morph
@@ -1240,9 +1251,9 @@ static V_NOINLINE V_MINSIZE void voice_env_mod_update(voice_t *vv, const patch_t
     vv->env_was_mod = 1;
 }
 
-static V_NOINLINE void voice_render_sub(voice_t *vv, const patch_t *p, const voice_smod_t *sm,
+static V_NOINLINE void voice_render_sub(voice_t *__restrict vv, const patch_t *__restrict p, const voice_smod_t *__restrict sm,
                                         int algo, int plaits, int env_mod, int is_gate, uint8_t ftype,
-                                        float porta_alpha, float sr, float *vb, float *dst, uint32_t sub)
+                                        float porta_alpha, float sr, float *__restrict vb, float *__restrict dst, uint32_t sub)
 {
     float env_buf[8], flt_env = 0.0f;
     float vgain = vv->vel * 0.5f;
@@ -1312,8 +1323,12 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     int osc_algo_mod = (lfo_dest == LFODEST_OSCKA || dr_dest == LFODEST_OSCKA ||
                         (!plaits && (lfo_dest == LFODEST_OSCKS || dr_dest == LFODEST_OSCKS)));
     int env_mod = env_dest(lfo_dest) || env_dest(dr_dest);
-    int any_vmod = voice_mod_dest(lfo_dest) || voice_mod_dest(dr_dest);
+    int sub_vmod = voice_sub_mod_dest(lfo_dest) || voice_sub_mod_dest(dr_dest);
+    int any_vmod = sub_vmod || osc_mod || osc_algo_mod;
     int is_gate = (p->env_mode == ENVMODE_GATE);
+    uint8_t vm_flags = (uint8_t)((plaits ? VMF_PLAITS : 0u) | (sub_vmod ? VMF_SUB : 0u) |
+                                 (osc_mod ? VMF_OSC : 0u) | (osc_algo_mod ? VMF_OSCA : 0u) |
+                                 (env_mod ? VMF_ENV : 0u) | (is_gate ? VMF_GATE : 0u));
     int active_mask = 0;
     float dd = (n && voice_mod_dest(dr_dest)) ? (dr1 - dr0) / (float)n : 0.0f;
     float sr = sample_rate > 1.0f ? sample_rate : 44100.0f;
@@ -1374,19 +1389,19 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     for (s = 0u; s < n; s++) out[s] = 0.0f;
 
     if (voice_algo_is_direct(algo) && stor_ok) {
-        float osc_buf[64];
+        float osc_buf[128];
         for (i = v0; i < v1; i++) {
             voice_t *vv = &v[i];
             uint32_t blk_off;
             if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) continue;
-            for (blk_off = 0u; blk_off < n; blk_off += 64u) {
+            for (blk_off = 0u; blk_off < n; blk_off += 128u) {
                 uint32_t blk_len = n - blk_off;
                 uint32_t sub_off;
-                if (blk_len > 64u) blk_len = 64u;
+                if (blk_len > 128u) blk_len = 128u;
                 if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) break;
                 sm = base_sm;
                 if (any_vmod)
-                    voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
+                    voice_mod_eval(p, sr, algo, vm_flags, ftype, base_g_fall,
                                    lfo_dest, lfo_buf ? lfo_buf[blk_off] : 0.0f, dr_dest, dr0 + dd * (float)blk_off, &sm);
                 if (vv->engine_busy) {
                     uint32_t z;
@@ -1399,9 +1414,9 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
                     uint32_t g_off = blk_off + sub_off;
                     if (sub > 8u) sub = 8u;
                     if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) break;
-                    if (any_vmod && sub_off > 0u) {
+                    if (sub_vmod && sub_off > 0u) {
                         sm = base_sm;
-                        voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
+                        voice_mod_eval(p, sr, algo, (uint8_t)(vm_flags & (uint8_t)~(VMF_OSC | VMF_OSCA)), ftype, base_g_fall,
                                        lfo_dest, lfo_buf ? lfo_buf[g_off] : 0.0f, dr_dest, dr0 + dd * (float)g_off, &sm);
                     }
                     voice_render_sub(vv, p, &sm, algo, plaits, env_mod, is_gate, ftype, porta_alpha, sr,
@@ -1417,9 +1432,9 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
         uint32_t sub = n - s;
         if (sub > 8u) sub = 8u;
 
-        if (any_vmod) {
+        if (sub_vmod || (any_vmod && (s == 0u || (s & 15u) == 0u))) {
             sm = base_sm;
-            voice_mod_eval(p, sr, algo, plaits, osc_mod, osc_algo_mod, env_mod, is_gate, ftype, base_g_fall,
+            voice_mod_eval(p, sr, algo, vm_flags, ftype, base_g_fall,
                            lfo_dest, lfo_buf ? lfo_buf[s] : 0.0f, dr_dest, dr0 + dd * (float)s, &sm);
         }
 
