@@ -4,26 +4,31 @@
 
 # Crescent
 
-**Crescent** is a custom polyphonic synth firmware for the M-VAVE FM-1 built around a simple UI inspired by the OP-1 and Elektron boxes — one page per function, four knobs, no shift layer, no menu dive, minimalistic live visuals, and a high-readability **Large UI** mode. For sound it packs **7 instruments / 30 engines** — Mutable Instruments Plaits (all 24 engines), Mutable Instruments Rings (**Ringy**), **Rains**, **Riftia**, **Dryads** & **Tryads** coupled resonators, and a flash multi-sampler — into a self-oscillating overdrive filter and two dual-core stereo FX slots running Clouds, Ringy, Dryads, Tryads, Beads, Tape Delay, Ping Pong, Ring Mod, and Typhon-style distortion. On the sequencing side you get **Costeria** (living bacterial colonies), **Parch** (unquantized tape loop recorder), a **64-step Parameter-Lock** chord sequencer, and generative arps — a 64-step Turing Machine, a 64-step Marbles-style probability wheel, a Drone mode, and Raintree, which grows branching trees that rain down notes. By **Dr. Saff**.
+**Crescent** is a custom polyphonic synth firmware for the M-VAVE FM-1 built around a simple UI inspired by the OP-1 and Elektron boxes — one page per function, four knobs, no shift layer, no menu dive, minimalistic live visuals, and a high-readability **Large UI** mode. By **Dr. Saff**.
+
+- **Original instruments & FX:** **Riftia** (16-partial additive madness across 18 exotic tuning systems), **Dryads & Tryads** (two and three coupled resonators driven into mutual feedback and analogue overdrive, available as both oscillators and stereo FX), and **Rains** (stochastic 5-material droplet synthesizer morphing from cool drizzle to warm monsoon).
+- **Original sequencers & arps:** **Costeria** (living bacterial colonies evolving on a Petri dish), **Raintree** (branching trees that rain down notes), and **Parch** (unquantized note & automation tape loop recorder).
+- **Classic synth engines, filter & FX:** **Mutable Instruments Plaits** (all 24 engines), **Mutable Instruments Rings** (**Ringy**, voice + FX), a flash multi-sampler, a 6-mode self-oscillating overdrive filter, and two dual-core stereo FX slots running **Clouds**, **Beads**, **Tape Delay**, **Ping Pong**, **Ring Mod**, and **Typhon**-style distortion.
+- **Classic sequencers & generative arps:** a **64-step Parameter-Lock** chord sequencer (with Elektron-style `A:B` trig conditions), a 64-step **Turing Machine**, a 64-step **Marbles**-style probability wheel (**Marbly**), and a **Drone** mode.
 
 <p align="center">
   <a href="https://youtu.be/NVEfMg1-6N4" title="Watch the Crescent Trailer on YouTube">
-    <img src="docs/img/trailer_thumb.png" width="660" alt="Watch the Crescent Trailer on YouTube (0:55)" />
+    <img src="docs/img/trailer_thumb.png" width="660" alt="Watch the Crescent 1.0 Trailer on YouTube (0:55)" />
   </a>
 </p>
 
 <p align="center">
-  <img src="docs/img/costeria.png" width="210" alt="Costeria bacterial colony sequencer" style="image-rendering: pixelated;" />
-  <img src="docs/img/rains.png" width="210" alt="Rains stochastic material oscillator" style="image-rendering: pixelated;" />
   <img src="docs/img/riftia.png" width="210" alt="Riftia additive exotic-tuning oscillator" style="image-rendering: pixelated;" />
-  <br />
+  <img src="docs/img/costeria.png" width="210" alt="Costeria bacterial colony sequencer" style="image-rendering: pixelated;" />
   <img src="docs/img/tryads.png" width="210" alt="Tryads triple coupled resonator" style="image-rendering: pixelated;" />
-  <img src="docs/img/parch.png" width="210" alt="Parch tape loop recorder" style="image-rendering: pixelated;" />
-  <img src="docs/img/step_plock.png" width="210" alt="Step sequencer with parameter locks" style="image-rendering: pixelated;" />
   <br />
+  <img src="docs/img/screen.png" width="210" alt="Cloudy Reverb FX" style="image-rendering: pixelated;" />
+  <img src="docs/img/beady.png" width="210" alt="Beady granular delay FX" style="image-rendering: pixelated;" />
   <img src="docs/img/raintree.png" width="210" alt="Raintree generative arpeggiator" style="image-rendering: pixelated;" />
+  <br />
+  <img src="docs/img/marbly.png" width="210" alt="Marbly Deja Vu sequencer" style="image-rendering: pixelated;" />
   <img src="docs/img/ringy_modal.png" width="210" alt="Ringy Modal resonator" style="image-rendering: pixelated;" />
-  <img src="docs/img/large_ui.png" width="210" alt="Large UI high-readability mode" style="image-rendering: pixelated;" />
+  <img src="docs/img/plaity_particle.png" width="210" alt="Plaity Particle oscillator" style="image-rendering: pixelated;" />
 </p>
 
 - **[Try Crescent in your browser](https://dr-saff.github.io/crescent/emu/)** (or test the **[latest dev build](https://dr-saff.github.io/crescent/emu-dev/)**) — runs the real firmware compiled to WebAssembly, with audio (boots straight into `01 ORGANIC ARP`).
@@ -38,10 +43,10 @@
 ## Features
 
 - **7 Instruments / 30 Oscillator Engines (`SEL`):** `PRESET` picks **`DRYADS`**, **`PLAITY`**, **`RAINS`**, **`RIFTIA`**, **`RINGY`**, **`SAMPLER`**, or **`TRYADS`**; `ALGORITHM` selects the sub-engine, model, material morph, twist, or sample inside each (with bespoke live wireframe visuals + `GLO → VISUALS` `LIVE`/`WAVE` toggle):
-  - **Dryads & Tryads:** Overdrive two and three coupled physical-modeling resonators with mutual feedback, asymmetric analogue saturation, in-loop tilt filter, continuous cross-material `MORPH` (`WOOD`/`SKIN`/`METAL`/`REED`/`TWIN-T`), and vactrol-sag `CYCLE` (*wild and hard to tame, embrace their energy*; 3-voice cap).
-  - All 24 **Plaity** engines (homage to **Mutable Instruments Plaits**, running vendored Plaits v1.2 DSP — with engine-specific parameter names, real units, named `K4` aux controls, DX7 patch names on Six-Op 1/2/3, live spoken-word subtitles on Speech, and auto-clocked BPM-synced Chiptune arp).
-  - **Rains:** Shower drops on various materials — from cool drizzle to warm monsoon (`TONE`, `PITCH`, `SCATR`, `FLOW`, V-shaped `ENV`, continuous 5-material `BODY` morph across `ICE`, `METAL`, `CRYSTAL`, `GLASS`, and `WOOD`; up to 4 voices).
   - **Riftia:** Explore 16-partial additive madness and 18 exotic tuning systems (`12-TET`, `JUST`, `PELOG`, `SLENDRO`, `BOHLEN`, `CHLADNI`, `PRIME`, `GOLDEN`, and more) with `CARVE` spectral comb peaks and `TWIST` phase-warp/cross-FM/wavefold (*from the abyss to outer space*; up to 4 voices).
+  - **Dryads & Tryads:** Overdrive two and three coupled physical-modeling resonators with mutual feedback, asymmetric analogue saturation, in-loop tilt filter, continuous cross-material `MORPH` (`WOOD`/`SKIN`/`METAL`/`REED`/`TWIN-T`), and vactrol-sag `CYCLE` (*wild and hard to tame, embrace their energy*; 3-voice cap).
+  - **Rains:** Shower drops on various materials — from cool drizzle to warm monsoon (`TONE`, `PITCH`, `SCATR`, `FLOW`, V-shaped `ENV`, continuous 5-material `BODY` morph across `ICE`, `METAL`, `CRYSTAL`, `GLASS`, and `WOOD`; up to 4 voices).
+  - All 24 **Plaity** engines (homage to **Mutable Instruments Plaits**, running vendored Plaits v1.2 DSP — with engine-specific parameter names, real units, named `K4` aux controls, DX7 patch names on Six-Op 1/2/3, live spoken-word subtitles on Speech, and auto-clocked BPM-synced Chiptune arp).
   - **Ringy:** Physical-modeling resonator synth (homage to **Mutable Instruments Rings**, running vendored Rings DSP: `MODAL`, `SYMPATH`, `STRING`, and `FM VOICE` via `ALGORITHM`/`SELECT`; 3-voice cap; unified MI Rings `DAMP` polarity `0%` damped → `100%` open across all four models).
   - **Sampler:** Flash-backed polyphonic multi-sample oscillator (84 KiB factory bank in dedicated resource flash + browser **[Sample Bank Manager](https://dr-saff.github.io/crescent/sampler/)** with 184 KiB user bank space; `ALGORITHM`/`SELECT` picks instrument alphabetically; `K1`–`K4` set Start, Loop Start, Loop End, Crossfade).
 - **6-Mode Resonant Filter (`EDIT`):** LP 12, LP 24 ladder, BP 12, HP 12, Notch, and Comb, with **self-oscillating resonance** (`5 Hz` cutoff floor, electric curve glow & live key-tracked resonance peak, plus **bipolar `-100%..+100%` resonance** on `COMB` and `NOTCH`), **split pre+post analogue overdrive** (`DRIVE`), **bipolar exponential V/Oct envelope amount** (`SELECT`, `-100%..+100%`), and key tracking.
