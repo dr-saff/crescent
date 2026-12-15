@@ -1,0 +1,76 @@
+{
+  "job_id": "20261215-ABBFEFA3-01",
+  "started_at": "2026-12-15T04:24:21Z",
+  "finished_at": "2026-12-15T04:26:46Z",
+  "status": "ok",
+  "all_clean": false,
+  "issues": [
+    "heavy_01_modal_raintree_ringy_sympath_rev: CPU 58%, C1 47%/C2 36%, hot-sat(21.6%)",
+    "heavy_22_dualfx_parallel_tryads_spectral: CPU 0%, clk=2, crk=19, crackles(19)"
+  ],
+  "max_cpu_pct": 95,
+  "target_build": "ABBFEFA3",
+  "device_build_before": "82444FE6",
+  "device_build_after": "ABBFEFA3",
+  "flash_ran": true,
+  "flash_sec": 19.49,
+  "fwsc_sha256": "2e8a85476c801be9cba5a78825fc1686f5cf889dc4ec054d3c731c3fbd78cb9e",
+  "fwsc_product": "FM-1_3700",
+  "cr1_results": [
+    {
+      "name": "preset14_wavtbl_spectral_reverb",
+      "ok": true,
+      "notes": [
+        59,
+        64,
+        67,
+        71
+      ],
+      "duration_s": 5.0,
+      "build": "ABBFEFA3",
+      "peak_cpu_pct": 71,
+      "c1_cpu_pct": 67,
+      "c2_cpu_pct": 21,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_tryad_cloudy_loop",
+      "ok": true,
+      "notes": [
+        62,
+        71,
+        72
+      ],
+      "duration_s": 5.0,
+      "build": "ABBFEFA3",
+      "peak_cpu_pct": 85,
+      "c1_cpu_pct": 79,
+      "c2_cpu_pct": 48,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    },
+    {
+      "name": "preset14_rings_fm_turing",
+      "ok": true,
+      "notes": [
+        62,
+        65
+      ],
+      "duration_s": 5.0,
+      "build": "ABBFEFA3",
+      "peak_cpu_pct": 41,
+      "c1_cpu_pct": 36,
+      "c2_cpu_pct": 19,
+      "xruns_before": 0,
+      "xruns_after": 0,
+      "xruns_delta": 0
+    }
+  ],
+  "stress_rc": 0,
+  "crashes_count": 0,
+  "error": null,
+  "notes": "10-gen Pareto opt pass + Core-2 stack fix (-1.8 KiB) verify ABBFEFA3"
+}
