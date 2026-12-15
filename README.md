@@ -87,10 +87,10 @@
 
 ## Release Status
 
-- **Upcoming `v2.0.0` (in final preview on `dev`):** Adds **Dryads & Tryads** (osc + FX), **Rains**, **Riftia**, **Costeria**, **Parch**, **STEP Parameter Locks / Lock Trigs / `PROB`**, **`GLO → LARGE UI`**, **`SAVE` tap/hold gesture swap**, **FX/HOME freeze re-press**, **Live USB Diagnostics**, and a major dual-core CPU, SRAM, and Flash optimization pass. Preview it today in the [Dev Emulator](https://dr-saff.github.io/crescent/emu-dev/) or flash via the [Dev Web Installer](https://dr-saff.github.io/crescent/install-dev/).
-- **Current Stable Release: `v1.1.0` (`FM-1_37010100`):** Stable numbered releases live on `main` and default on the [Web Installer](https://dr-saff.github.io/crescent/install/).
+- **Current Stable Release: `v2.0.0` (`FM-1_37020000`):** Adds **Riftia**, **Dryads & Tryads** (osc + FX), **Rains**, **Costeria**, **Parch**, **STEP Parameter Locks / Lock Trigs / `PROB` & `A:B` conditions**, **`GLO → LARGE UI`**, **`SAVE` tap/hold gesture swap**, **FX/HOME freeze re-press**, **Live USB Diagnostics**, a 15-preset v2.0 Factory Bank, and a major dual-core CPU, SRAM, and Flash optimization pass. Stable numbered releases live on `main` and default on the [Web Installer](https://dr-saff.github.io/crescent/install/) and [Browser Emulator](https://dr-saff.github.io/crescent/emu/).
+- **Development Channel (`dev`):** Experimental pre-release features (such as `FX_SAP`) live on `dev` and can be previewed in the [Dev Emulator](https://dr-saff.github.io/crescent/emu-dev/) or flashed via the [Dev Web Installer](https://dr-saff.github.io/crescent/install-dev/).
 
-See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v2.0.0` upcoming, `v1.1.0`, `v1.0.0`, `v0.9.0`, `v0.8.2`, `v0.8.1`, `v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
+See **[CHANGELOG.md](CHANGELOG.md)** for the full release history (`v2.0.0`, `v1.1.0`, `v1.0.0`, `v0.9.0`, `v0.8.2`, `v0.8.1`, `v0.8.0`, `v0.7.3`, `v0.7.2`, `v0.7.1`, `v0.7`, `v0.1.0`).
 
 ---
 

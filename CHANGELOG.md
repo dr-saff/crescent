@@ -4,7 +4,7 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
-## `v2.0.0` (Upcoming)
+## `v2.0.0`
 
 - **Four New Instruments on `SEL` (7 Instruments, 30 Engines Total):**
   - **`DRYADS` & `TRYADS` (Oscillator + Stereo FX):** Two and three coupled physical-modeling resonators driven into mutual feedback and asymmetric analogue overdrive (*wild and hard to tame, embrace their energy*) with in-loop tilt `FILTER`, 15-stop (`DRYADS`) / 17-stop (`TRYADS`) continuous cross-material `MORPH` (`WOOD`, `SKIN`, `METAL`, `REED`, `TWIN-T`), 11 triad voicings on `TRYADS`, vactrol-sag `CYCLE`, and fast 2D wireframe visuals. Available both as 3-voice oscillators on `SEL` and as stereo FX in `FX` / `HOME`.

@@ -1,6 +1,6 @@
-# Crescent Post-v1.0 Backlog & Agent Handoff Specs
+# Crescent Post-v2.0 Backlog & Agent Handoff Specs
 
-Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v1.1.0`**, `FM-1_37010100`).
+Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v2.0.0`**, `FM-1_37020000`).
 
 Every task is tagged with one of two statuses:
 
@@ -79,9 +79,14 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 
 ---
 
-## 2. Open Post-v1.0 Backlog
+## 2. Open Post-v2.0 Backlog
 
 Do **not** implement `[NEEDS INPUT]` items without aligning on the listed design questions with the user first.
+
+### [READY] 0. UI Bugfix: Move `KA` & `KS` Parameter Overlays to `K1` Position (Fixes `STEP SEQ` Readability)
+- **Symptom:** In `STEP SEQ`, turning `ALGORITHM` (`KA`, probability / `A:B` trig condition) draws its overlay at the top-left of the screen, directly overlapping the active yellow step cell — making the readout unreadable whenever the yellow step sits under it.
+- **General Fix (next release):** Render `KA` (`ALGORITHM`) and `KS` (`SELECT`) transient parameter overlays in the bottom-left **`K1`** knob slot (over a clean solid black backdrop, replacing the `K1` dial while turned) instead of at the top-left of the screen across standard UI screens, avoiding collisions with top-aligned step grids, titles, and visualizers.
+- **Files:** `crescent/app.c` (`select_knob` / `algo_knob` / `select_pct` helpers and callers across `STEP`, `FX`, `SEL`, `EDIT`, `ENV`, `LFO`, `ARP`, `SEQ`), plus host visual verification screenshots.
 
 ### [NEEDS INPUT] 1. Audio-Rate Modulation ("Audio-Rate LFO")
 Use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).

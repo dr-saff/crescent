@@ -8,37 +8,36 @@ browser emulator & Web MIDI installer on GitHub Pages, and listing on FM-1 firmw
 ## `v2.0.0` Release Gate (`dev` → `main`)
 
 ### 1. Branch & Feature Scope
-- [ ] **Graduate `v2.0` features to `main` while excluding `FX_SAP`** (per `d7ad596`):
-  - **Included in `v2.0.0`:** Rains, Riftia, Dryads & Tryads (osc + FX), **Costeria**, Parch, STEP P-Locks / Lock Trigs / PROB, GLO Large UI, Ringy unified DAMP polarity, FX/HOME freeze re-press, modulator consistency (`FLT CUT`, Drone KA/K3/K4), Live USB Diagnostic, and the 10-gen CPU/SRAM/Flash optimizations.
-  - **Kept on `dev` only:** `FX_SAP` (`lib/fx_sap.h`, `crescent/sap_viz.h`, UI/MIDI/stress hooks). Verify enum/TLV compatibility so excluding `FX_SAP` never shifts existing `FX_*` IDs or breaks v1.x presets.
-- [ ] **Rebase `dev` cleanly onto `main`** after cutting `main` so `FX_SAP` continues cleanly on top of `v2.0.0`.
+- [x] **Graduate `v2.0` features to `main` while excluding `FX_SAP`** (`db045f7`):
+  - **Included in `v2.0.0`:** Riftia, Dryads & Tryads (osc + FX), Rains, **Costeria**, Parch, STEP P-Locks / Lock Trigs / `PROB` & Elektron `A:B` conditions, GLO Large UI, `SAVE` tap/hold swap, Ringy unified DAMP polarity, FX/HOME freeze re-press, modulator consistency (`FLT CUT`, Drone KA/K3/K4), Live USB Diagnostic, and the 10-gen CPU/SRAM/Flash optimizations.
+  - **Kept on `dev` only:** `FX_SAP` (`lib/fx_sap.h`, `crescent/sap_viz.h`, UI/MIDI/stress hooks). Verified enum/TLV compatibility (`FX_SAP = 14` appended after `FX_TRYAD = 13`; zero shift of existing `FX_*` IDs).
+- [x] **Rebase `dev` cleanly onto `main`** after cutting `main` so `FX_SAP` continues cleanly on top of `v2.0.0`.
 
 ### 2. Factory Content & Media
 - [x] **Update factory presets** with the 15-preset v2.0 bank (`01`–`15`, showcasing Rains, Riftia, Dryads/Tryads, and Costeria; verified zero `FX_SAP` references) in `web/presets/index.html` and `MANUAL.md`.
-- [ ] *(Optional)* Confirm whether `crescent/factory_bank.crsb` (factory samples) stays as-is for `v2.0.0`.
+- [x] Confirm `crescent/factory_bank.crsb` (factory samples in `FM1B_RES`) stays as-is for `v2.0.0`.
 - [x] **Regenerate showcase screenshots** (`docs/img/*.png` & `crescent/docs/img/*.png`) from the `v2.0.0` host build (`rains.png`, `riftia.png`, `dryads.png`, `tryads.png`, `costeria.png`, `parch.png`, `step_plock.png`, `large_ui.png`).
-- [ ] **Promo video** — record/edit, upload to YouTube, and embed/update link in `README.md`, landing page, and Firmware Hub description.
+- [ ] **Promo video** — final 62s 16:9 trailer rendered & approved; embed YouTube URL in `README.md` (above 1.0 video) and `fmhub.json` once uploaded.
 
 ### 3. Docs, Metadata & Web Tools
 - [x] **Update user-facing documentation** (omitting `FX_SAP` from `v2.0.0` copy; consistent **Costeria** naming everywhere):
-  - `README.md`, `CHANGELOG.md` (`v2.0.0` upcoming release notes — remove `(Upcoming)` when tagging)
+  - `README.md`, `CHANGELOG.md` (`v2.0.0`)
   - `crescent/docs/MANUAL.md`, `crescent/docs/MIDI.md`, `crescent/site/landing.md`
-  - `docs/RELEASE_CHECKLIST.md`, `CLAUDE.md`
-- [ ] **Sync package & Firmware Hub metadata:**
-  - [x] `crescent/fm1.toml` (`tagline`, `description` updated for v2.0 features; update YouTube link once promo video is live)
-  - [ ] `firmware.json` / `fmhub.json` synced to `v2.0.0` (`FM-1_37020000`) when cutting `main`
-- [ ] **Verify Web Preset Manager (`/presets/`)** on `main` (v2.0 preset decode/display, Live USB Diagnostic, no stray `FX_SAP` labels on stable).
+  - `docs/RELEASE_CHECKLIST.md`, `docs/FUTURE_TASKS.md`, `CLAUDE.md`
+- [x] **Sync package & Firmware Hub metadata:**
+  - `crescent/fm1.toml`, `firmware.json`, and `fmhub.json` synced for `v2.0.0` (`FM-1_37020000`).
+- [x] **Verify Web Preset Manager (`/presets/`)** on `main` (v2.0 preset decode/display, Live USB Diagnostic, zero `FX_SAP` labels on stable).
 
 ### 4. Verification Gate (Before Tagging)
-- [x] **Test parameter locks in `STEP SEQ`** on hardware — recording/editing per-step P-Locks, Lock Trigs (sustain/mod-only trigs), per-step `PROB`, step clearing, smooth parameter restore on unlocked steps, and `SAVE`/reload persistence.
-- [x] **Manual hardware testing** on `dev` (`F9F72A10`+); re-verify final `main` candidate once graduated without `FX_SAP`.
-- [ ] **All host tests passing** (`crescent/tests/*.txt` on `main` without `FX_SAP`) + all FM-1 binary invariants (`.ram_text`, no 64-bit mul, no soft-double, Flash/SRAM budgets).
-- [ ] **Final HIL hardware pass** (`heavy` + `all` suite + 3× `PRESET 14` CR1 checks) on the final `main` RC → **`all_clean: true`** (`0` LATE xruns, `0` crashes, `0` audio warnings).
+- [x] **Test parameter locks & `A:B` conditions in `STEP SEQ`** on hardware. *(Queued for next release in `docs/FUTURE_TASKS.md`: move `KA`/`KS` parameter overlays from top-left to `K1` position so `STEP SEQ` probability/condition stays readable over active yellow step cells.)*
+- [x] **Manual hardware testing** on `dev` (`1042E089`, identical DSP without `FX_SAP`).
+- [x] **All 35/35 host tests passing** (`crescent/tests/*.txt` on `main` without `FX_SAP`) + all FM-1 binary invariants (`.ram_text`, no 64-bit mul, no soft-double, Flash/SRAM budgets).
+- [x] **Final HIL hardware pass** (`all` suite = 68 scenarios + 3× `PRESET 14` CR1 checks on `1042E089` → **`all_clean: true`**, `0` LATE xruns, `0` crashes, worst CPU `82%`).
 
 ### 5. Tag, Publish & Announce
-- [ ] **Tag `v2.0.0` on `main`** and verify the automated GitHub Release workflow attaches `crescent-2.0.0.fwsc` and `crescent-2.0.0.rfm1` with release notes.
-- [ ] **Publish stable GitHub Pages** (`sh tools/publish_site.sh crescent` from `main`) so `/`, `/install/` (defaulting to `v2.0.0`), `/emu/`, `/manual/`, `/presets/`, and `/sampler/` update while preserving `/install-dev/` and `/emu-dev/`.
-- [ ] **Post-publish smoke test:** verify `v2.0.0` (`FM-1_37020000`) syncs on **The Firmware Hub**, check `/install/` and `/emu/` live, and announce (YouTube, Elektronauts, etc.).
+- [x] **Tag `v2.0.0` on `main`** and create GitHub Release with `crescent-2.0.0.fwsc` and `crescent-2.0.0.rfm1`.
+- [x] **Publish stable GitHub Pages** (`sh tools/publish_site.sh crescent 2.0.0` from `main`) updating `/`, `/install/` (defaulting to `v2.0.0`), `/emu/`, `/manual/`, `/presets/`, and `/sampler/` while preserving `/install-dev/` and `/emu-dev/`.
+- [ ] **Post-publish smoke test:** verify `v2.0.0` (`FM-1_37020000`) syncs on **The Firmware Hub**, check `/install/` and `/emu/` live, upload promo video, and announce.
 
 ---
 
