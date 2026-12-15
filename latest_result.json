@@ -1,0 +1,16 @@
+{
+  "job_id": "20261214-5F2222A6-01",
+  "status": "test_error",
+  "all_clean": false,
+  "issues": [
+    "job status=test_error: module 'fm1_stress_test' has no attribute 'FM1Midi'"
+  ],
+  "finished_at": "2026-12-15T01:01:20Z",
+  "target_build": "5F2222A6",
+  "device_build_after": null,
+  "flash_ran": false,
+  "crashes_count": 0,
+  "cr1_summary": [],
+  "stress_summary_head": [],
+  "result_path": "results/20261214-5F2222A6-01/result.json"
+}
