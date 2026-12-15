@@ -12,7 +12,13 @@
 - **Classic sequencers & generative arps:** a **64-step Parameter-Lock** chord sequencer (with Elektron-style `A:B` trig conditions), a 64-step **Turing Machine**, a 64-step **Marbles**-style probability wheel (**Marbly**), and a **Drone** mode.
 
 <p align="center">
-  <a href="https://youtu.be/NVEfMg1-6N4" title="Watch the Crescent Trailer on YouTube">
+  <a href="https://youtu.be/WcQivcxC-RQ" title="Watch the Crescent 2.0 Trailer on YouTube">
+    <img src="docs/img/trailer_v2_thumb.png" width="660" alt="Watch the Crescent 2.0 Trailer on YouTube (1:02)" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/NVEfMg1-6N4" title="Watch the Crescent 1.0 Trailer on YouTube">
     <img src="docs/img/trailer_thumb.png" width="660" alt="Watch the Crescent 1.0 Trailer on YouTube (0:55)" />
   </a>
 </p>

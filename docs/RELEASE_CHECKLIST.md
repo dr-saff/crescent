@@ -17,7 +17,7 @@ browser emulator & Web MIDI installer on GitHub Pages, and listing on FM-1 firmw
 - [x] **Update factory presets** with the 15-preset v2.0 bank (`01`–`15`, showcasing Rains, Riftia, Dryads/Tryads, and Costeria; verified zero `FX_SAP` references) in `web/presets/index.html` and `MANUAL.md`.
 - [x] Confirm `crescent/factory_bank.crsb` (factory samples in `FM1B_RES`) stays as-is for `v2.0.0`.
 - [x] **Regenerate showcase screenshots** (`docs/img/*.png` & `crescent/docs/img/*.png`) from the `v2.0.0` host build (`rains.png`, `riftia.png`, `dryads.png`, `tryads.png`, `costeria.png`, `parch.png`, `step_plock.png`, `large_ui.png`).
-- [ ] **Promo video** — final 62s 16:9 trailer rendered & approved; embed YouTube URL in `README.md` (above 1.0 video) and `fmhub.json` once uploaded.
+- [x] **Promo video** — final 62s 16:9 trailer uploaded (`https://youtu.be/WcQivcxC-RQ`) and embedded in `README.md` (above 1.0 video) and `fmhub.json`.
 
 ### 3. Docs, Metadata & Web Tools
 - [x] **Update user-facing documentation** (omitting `FX_SAP` from `v2.0.0` copy; consistent **Costeria** naming everywhere):
