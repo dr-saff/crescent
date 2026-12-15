@@ -6,9 +6,6 @@
 #pragma once
 #include "state.h"
 #include "cloudy_fx.h"
-#include "fx_sap.h"
-
-typedef char fx_sap_fits_grain_buf[(sizeof(sap_state_t) <= sizeof(int16_t) * FX_GRAIN_BUF_LEN) ? 1 : -1];
 
 void fx_init(fx_state_t *fx);
 

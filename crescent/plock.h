@@ -108,7 +108,6 @@ static int plock_discrete_n(uint8_t dest)
         uint8_t fa = (dest == LFODEST_FX2_KA) ? patch.fx2_algo : patch.fx_algo;
         if (fa == FX_DISTORT) return N_DIST;
         if (fa == FX_RING_MOD) return N_RM_MODE;
-        if (fa == FX_SAP) return N_SAP_MODE;
         if (fx_has_pitch_freeze(fa)) return 49; /* -24..+24 st */
         return 0;
     }
@@ -198,7 +197,6 @@ static __attribute__((noinline)) uint8_t plock_base_val(uint8_t dest)
     case LFODEST_FXKA:
         if (patch.fx_algo == FX_DISTORT) return plock_idx_to_u((int)patch.fx_dist_type, N_DIST);
         if (patch.fx_algo == FX_RING_MOD) return plock_idx_to_u((int)patch.fx_dist_type % N_RM_MODE, N_RM_MODE);
-        if (patch.fx_algo == FX_SAP) return plock_idx_to_u((int)patch.fx_dist_type % N_SAP_MODE, N_SAP_MODE);
         if (fx_has_pitch_freeze(patch.fx_algo)) return plock_from01(fx_pitch_norm01(patch.fx_pitch));
         return plock_from01(patch.fx_width);
     case LFODEST_FX1_FRZ: return patch.fx_freeze ? (uint8_t)PLOCK_VAL_MAX : 0u;
@@ -210,7 +208,6 @@ static __attribute__((noinline)) uint8_t plock_base_val(uint8_t dest)
     case LFODEST_FX2_KA:
         if (patch.fx2_algo == FX_DISTORT) return plock_idx_to_u((int)patch.fx2_dist_type, N_DIST);
         if (patch.fx2_algo == FX_RING_MOD) return plock_idx_to_u((int)patch.fx2_dist_type % N_RM_MODE, N_RM_MODE);
-        if (patch.fx2_algo == FX_SAP) return plock_idx_to_u((int)patch.fx2_dist_type % N_SAP_MODE, N_SAP_MODE);
         if (fx_has_pitch_freeze(patch.fx2_algo)) return plock_from01(fx_pitch_norm01(patch.fx2_pitch));
         return plock_from01(patch.fx2_width);
     case LFODEST_FX2_FRZ: return patch.fx2_freeze ? (uint8_t)PLOCK_VAL_MAX : 0u;
@@ -367,7 +364,6 @@ static __attribute__((noinline)) void plock_apply_dest_patch_u(patch_t *p, uint8
     case LFODEST_FXKA:
         if (p->fx_algo == FX_DISTORT) p->fx_dist_type = (uint8_t)plock_u_to_idx(val, N_DIST);
         else if (p->fx_algo == FX_RING_MOD) p->fx_dist_type = (uint8_t)plock_u_to_idx(val, N_RM_MODE);
-        else if (p->fx_algo == FX_SAP) p->fx_dist_type = (uint8_t)plock_u_to_idx(val, N_SAP_MODE);
         else if (fx_has_pitch_freeze(p->fx_algo)) p->fx_pitch = (int8_t)(-24 + plock_u_to_idx(val, 49));
         else p->fx_width = u;
         break;
@@ -380,7 +376,6 @@ static __attribute__((noinline)) void plock_apply_dest_patch_u(patch_t *p, uint8
     case LFODEST_FX2_KA:
         if (p->fx2_algo == FX_DISTORT) p->fx2_dist_type = (uint8_t)plock_u_to_idx(val, N_DIST);
         else if (p->fx2_algo == FX_RING_MOD) p->fx2_dist_type = (uint8_t)plock_u_to_idx(val, N_RM_MODE);
-        else if (p->fx2_algo == FX_SAP) p->fx2_dist_type = (uint8_t)plock_u_to_idx(val, N_SAP_MODE);
         else if (fx_has_pitch_freeze(p->fx2_algo)) p->fx2_pitch = (int8_t)(-24 + plock_u_to_idx(val, 49));
         else p->fx2_width = u;
         break;
@@ -675,7 +670,6 @@ static __attribute__((noinline)) void plock_fmt_val(uint8_t dest, uint8_t val, c
         uint8_t fa = (dest == LFODEST_FX2_KA) ? patch.fx2_algo : patch.fx_algo;
         if (fa == FX_DISTORT) { str_copy(out, DIST_NAMES[plock_u_to_idx(val, N_DIST)], 9); return; }
         if (fa == FX_RING_MOD) { str_set(out, RM_MODE_NAMES[plock_u_to_idx(val, N_RM_MODE)]); return; }
-        if (fa == FX_SAP) { str_set(out, SAP_MODE_NAMES[plock_u_to_idx(val, N_SAP_MODE)]); return; }
         if (fx_has_pitch_freeze(fa)) {
             int st = -24 + plock_u_to_idx(val, 49);
             if (st > 0) { out[0] = '+'; itoa_dec(st, out + 1); }

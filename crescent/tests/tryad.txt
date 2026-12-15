@@ -56,8 +56,8 @@ wait 80
 
 press FX
 wait 80
-# Select TRYADS on FX1 (from default CLOUDY GRAN pos 2 -> pos 14 = +12 steps -> +13 from closed)
-turn PRESET 13
+# Select TRYADS on FX1 (from default CLOUDY GRAN pos 2 -> pos 13 = +11 steps -> +12 from closed)
+turn PRESET 12
 wait 80
 expect fx_algo 13
 

@@ -792,8 +792,6 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
         dryad_init((dryad_t *)(void *)s->mem.grain_buf, 0x44525941u);
     } else if (algo == FX_TRYAD) {
         tryad_init((tryad_t *)(void *)s->mem.grain_buf, 0x54525941u);
-    } else if (algo == FX_SAP) {
-        sap_init((sap_state_t *)(void *)s->mem.grain_buf, 0x53415021u);
     } else if (algo == FX_DISTORT) {
         int c;
         for (c = 0; c < 2; c++) {
@@ -995,7 +993,7 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
     float cur_mix = base_mix;
     float base_pitch = fx_pitch_to_st(pitch_i);
     float dd = (n && sd >= 0) ? (dr1 - dr0) / (float)n : 0.0f;
-    float wet_l[128], wet_r[128]; /* shared across RINGS/CLOUDY, DRYAD/TRYAD, SAP (~2 KiB less Core-2 stack) */
+    float wet_l[128], wet_r[128]; /* shared across RINGS/CLOUDY, DRYAD/TRYAD (~2 KiB less Core-2 stack) */
     uint32_t i;
 
     if (fx_algo == FX_NONE) {
@@ -1129,34 +1127,6 @@ static FX_MINSIZE void fx_slot_process_block(fx_slot_t *s, uint8_t fx_algo, uint
                                 wet_l, wet_r, chunk, 44100.0f);
             fx_chunk_mix(s, buf_l, buf_r, wet_l, wet_r, off, chunk, mono_in,
                          base_mix, lfo, sl, dr0, dd, sd, 0.00112f);
-            off += chunk;
-        }
-        return;
-    }
-
-    if (fx_algo == FX_SAP) {
-        /* 5-algorithm SAP stereo phase/chorus hybrid (128-sample chunks halve per-block setup calls). */
-        float ma = fx_chunk_mid_mod(cur_k, 0, lfo, sl, dr0, dr1, sd, n);
-        uint8_t smode = base_dist < N_SAP_MODE ? base_dist : SAP_LATEX;
-        uint32_t off = 0u;
-        if (ma != 0.0f) {
-            int sm = (int)smode + (int)fm_floorf(ma * (float)(N_SAP_MODE - 1) + 0.5f);
-            if (sm < 0) sm = 0;
-            if (sm >= N_SAP_MODE) sm = N_SAP_MODE - 1;
-            smode = (uint8_t)sm;
-        }
-        if (sl < 0 && sd < 0 && base_mix <= 0.001f) {
-            fx_env_bypass(s, buf_l, buf_r, n, mono_in, 0, 0.00144f);
-            return;
-        }
-        while (off < n) {
-            uint32_t chunk = n - off;
-            if (chunk > 128u) chunk = 128u;
-            sap_process_chunk((sap_state_t *)(void *)s->mem.grain_buf, smode,
-                              buf_l + off, mono_in ? 0 : (buf_r + off),
-                              wet_l, wet_r, chunk, cur_k[0], cur_k[1], cur_k[2], cur_k[3]);
-            fx_chunk_mix(s, buf_l, buf_r, wet_l, wet_r, off, chunk, mono_in,
-                         base_mix, lfo, sl, dr0, dd, sd, 0.00128f);
             off += chunk;
         }
         return;

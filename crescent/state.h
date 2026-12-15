@@ -88,15 +88,13 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_FX1_FRZ, LFODEST_FX2_FRZ,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
-       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, FX_DRYAD, FX_TRYAD, FX_SAP, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
+       FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, FX_DRYAD, FX_TRYAD, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
     both able to run all effects or bypass (FX_NONE); Cloudy Spectral and Rings restricted to at most one slot. */
 /* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
  * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
 enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
 /* FX_RING_MOD modes, picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type byte). */
 enum { RM_FREE, RM_TRACK, N_RM_MODE };
-/* FX_SAP modes (unconventional stereo phase/chorus hybrids), picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type). */
-enum { SAP_LATEX, SAP_WOUND, SAP_CONE, SAP_SLICE, SAP_BURL, N_SAP_MODE };
 /* EXTERNAL: MIDI clock (not followed yet); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a
  * quarter note (a pulse a 1/4, a 1/8 as Pocket Operators and Volcas, a 1/16, DIN sync's 24) */
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, CLOCK_SYNC24, N_CLOCKSRC };
