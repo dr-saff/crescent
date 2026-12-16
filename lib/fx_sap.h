@@ -111,7 +111,42 @@ SAP_INLINE float sap_read_delay(const float *buf, uint32_t mask, uint32_t w, flo
     return buf[i0] + f * (buf[i1] - buf[i0]);
 }
 
-SAP_INLINE void sap_renorm(float *pc, float *ps)
+/* Warm asymmetric analog tape/BBD saturator (C-inf soft knee, even+odd warmth, strictly monotonic, 0 fdiv). */
+static SAP_NOINLINE SAP_MINSIZE float sap_warm_sat(float x)
+{
+    float b = x + 0.22f;
+    return b * fm_rsqrtf(1.0f + b * b) - 0.214862f;
+}
+
+/* Smoothly bounds delay offset inside (-lo_lim, +hi_lim) with zero hard-clamp aliasing corners. */
+static SAP_NOINLINE SAP_MINSIZE float sap_soft_off(float u, float lo_lim, float hi_lim)
+{
+    float lim = u < 0.0f ? lo_lim : hi_lim;
+    return u * lim * fm_rsqrtf(lim * lim + u * u + 1.0f);
+}
+
+/* 4-point Catmull-Rom cubic Hermite delay reader: eliminates linear-interp zipper/aliasing under audio-rate PM/FM. */
+static SAP_NOINLINE SAP_MINSIZE float sap_read_delay_cubic(const float *buf, uint32_t mask, uint32_t w, float d)
+{
+    float max_d = (float)(mask - 3u);
+    uint32_t di, i0, im1, i1, i2;
+    float f, ym1, y0, y1, y2, c1, c2, c3;
+    if (d < 2.0f) d = 2.0f;
+    if (d > max_d) d = max_d;
+    di = (uint32_t)d;
+    f = d - (float)di;
+    i0  = (w - di) & mask;
+    im1 = (i0 + 1u) & mask;
+    i1  = (i0 - 1u) & mask;
+    i2  = (i0 - 2u) & mask;
+    ym1 = buf[im1]; y0 = buf[i0]; y1 = buf[i1]; y2 = buf[i2];
+    c1 = 0.5f * (y1 - ym1);
+    c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
+    c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+    return ((c3 * f + c2) * f + c1) * f + y0;
+}
+
+static SAP_NOINLINE SAP_MINSIZE void sap_renorm(float *pc, float *ps)
 {
     float c = *pc, s = *ps;
     float inv = fm_rsqrtf(c * c + s * s + 1e-12f);
@@ -226,7 +261,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_init(sap_state_t *st, uint32_t seed)
 }
 
 /* Musical readout helpers shared between DSP and UI */
-static inline float sap_latex_ms(float k0) { return 1.2f + fm_clampf(k0, 0.0f, 1.0f) * 9.5f; }
+static inline float sap_latex_ms(float k0) { float u = fm_clampf(k0, 0.0f, 1.0f); return 0.6f + u * (2.4f + 23.0f * u * u); }
 static inline float sap_wound_hz(float k0) { return 110.0f * fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 5.8f); }
 static inline float sap_wound_rate_hz(float k3) { return 0.25f * fm_exp2f(fm_clampf(k3, 0.0f, 1.0f) * 9.5f); }
 static inline float sap_cone_hz(float k0) { return fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 9.6f); }
@@ -244,58 +279,106 @@ static inline float sap_burl_shift_hz(float k0)
     }
 }
 
-/* 0 LATEX: Self-PM / Cross-FM Through-Zero Flanger */
+/* 0 LATEX: Warm Elastic Self-PM / Cross-FM Through-Zero Tape Flanger */
 static SAP_NOINLINE SAP_MINSIZE void sap_proc_latex(sap_state_t *__restrict st,
                                                     const float *__restrict in_l, const float *__restrict in_r,
                                                     float *__restrict wet_l, float *__restrict wet_r, uint32_t n,
                                                     float k0, float k1, float k2, float k3)
 {
-    float base_samp = sap_latex_ms(k0) * 44.1f;
-    float pm_idx = k1 * k1 * 230.0f;
+    float target_base = sap_latex_ms(k0) * 44.1f;
+    float cur_base = st->a_l < 1.0f ? target_base : st->a_l;
+    float pm_s = k1 * (0.35f + 0.65f * k1);
     float cross_amt = (k2 - 0.5f) * 2.0f;
-    float fb = fm_clampf(cross_amt * 0.80f, -0.84f, 0.84f);
-    float abs_cross = fm_fabsf(cross_amt) * 155.0f;
-    float damp = 0.08f + (1.0f - k3) * 0.72f;
-    float dph = FM_TWO_PI * (0.28f + k0 * 0.45f) * (1.0f / 44100.0f);
+    float abs_x = fm_fabsf(cross_amt);
+    float x_s = abs_x * (0.40f + 0.60f * abs_x);
+    float x_sgn = cross_amt >= 0.0f ? 1.0f : -1.0f;
+    /* Net small-signal loop gain reaches ~0.988 at +/-100% X-FM: huge singing resonant tails without stuck runaway */
+    float fb = cross_amt * 1.06f;
+    float u_damp = 1.0f - k3;
+    /* 2-pole warm BBD/tape tone LP on BOTH delayed output & feedback (~6.0 kHz @ 0% -> ~1.7 kHz @ 50% -> ~380 Hz @ 100%) */
+    float c_lp = 0.050f + 0.450f * u_damp * u_damp;
+    /* Warm band-limited modulator LP (~330 Hz .. ~1.05 kHz) keeps wild audio-rate PM/FM organic & alias-free */
+    float mod_c = 0.045f + 0.095f * u_damp;
+    float in_drv = 1.0f + k1 * 1.45f + abs_x * 0.85f;
+    /* Through-zero LFO: 0.20..0.75 Hz lush tape flange at low SELF-PM, up to 3.8 Hz elastic wobble when pushed */
+    float dph = FM_TWO_PI * (0.20f + k0 * 0.55f + k1 * k1 * 3.05f) * (1.0f / 44100.0f);
     float rc, rs;
     float pc = st->ph_c, ps = st->ph_s;
-    float y_l = st->y_l, y_r = st->y_r, lp_l = st->lp_l, lp_r = st->lp_r, mod_lp = st->mod_lp;
+    float env = st->env;
+    float norm = 1.0f;
+    float y_l = st->y_l, y_r = st->y_r;
+    float lp1_l = st->lp_l, lp1_r = st->lp_r;
+    float lp2_l = st->z_l[2], lp2_r = st->z_r[2];
+    float mod1 = st->mod_lp, mod2 = st->z_l[0];
+    float xf_l = st->z_l[1], xf_r = st->z_r[1];
+    float ref_lp1 = st->z_l[3], ref_lp2 = st->z_r[3];
     uint32_t w = st->w, i;
-    float slow_amp = base_samp * 0.44f;
 
     sap_small_sincos(dph, &rc, &rs);
     for (i = 0; i < n; i++) {
         float xl = in_l[i], xr = in_r[i];
         float xm = 0.5f * (xl + xr);
+        float ax = 0.25f * (fm_fabsf(xl) + fm_fabsf(xr) + fm_fabsf(y_l) + fm_fabsf(y_r));
         float nc = pc * rc - ps * rs;
         float ns = ps * rc + pc * rs;
-        float slow, d_l, d_r, tap_l, tap_r, ref_l;
+        float slow, stretch, pm_depth, xfm_depth, off_l, off_r;
+        float lo_lim, hi_lim, d_l, d_r, tap_l, tap_r, ref_raw, out_l, out_r;
         pc = nc; ps = ns;
-        slow = ps * slow_amp;
-        mod_lp += 0.24f * (xm - mod_lp);
-        d_l = fm_clampf(base_samp + slow + pm_idx * mod_lp + abs_cross * y_r, 2.0f, (float)(SAP_REF_LEN - 8u));
-        d_r = fm_clampf(base_samp - slow + pm_idx * mod_lp - abs_cross * y_l, 2.0f, (float)(SAP_REF_LEN - 8u));
+
+        cur_base += 0.004f * (target_base - cur_base);
+        env += (ax > env ? 0.015f : 0.0005f) * (ax - env);
+        if ((i & 15u) == 0u) norm = fm_rsqrtf(0.030f + env * env * 2.2f);
+
+        mod1 += mod_c * (xm * norm - mod1);
+        mod2 += mod_c * (mod1 - mod2);
+        xf_l += mod_c * (y_l * norm - xf_l);
+        xf_r += mod_c * (y_r * norm - xf_r);
+
+        slow = ps * cur_base * (0.72f + 0.28f * k1);
+        stretch = k1 * k1 * env * (95.0f + cur_base * 0.80f);
+        pm_depth = pm_s * (260.0f + cur_base * 1.45f);
+        xfm_depth = x_s * (300.0f + cur_base * 1.35f);
+
+        off_l =  slow + stretch + pm_depth * mod2 + x_sgn * xfm_depth * xf_r;
+        off_r = -slow + stretch + pm_depth * mod2 - x_sgn * xfm_depth * xf_l;
+
+        lo_lim = cur_base - 2.5f;
+        hi_lim = (float)(SAP_BUF_LEN - 8u) - cur_base;
+        d_l = cur_base + sap_soft_off(off_l, lo_lim, hi_lim);
+        d_r = cur_base + sap_soft_off(off_r, lo_lim, hi_lim);
 
         st->ref_buf[w & SAP_REF_MASK] = xm;
-        st->buf_l[w] = sap_tanh(xl + fb * lp_l);
-        st->buf_r[w] = sap_tanh(xr + fb * lp_r);
+        st->buf_l[w] = sap_warm_sat(xl * in_drv + fb * y_l);
+        st->buf_r[w] = sap_warm_sat(xr * in_drv + fb * y_r);
 
-        tap_l = sap_read_delay(st->buf_l, SAP_BUF_MASK, w, d_l);
-        tap_r = sap_read_delay(st->buf_r, SAP_BUF_MASK, w, d_r);
-        ref_l = sap_read_delay(st->ref_buf, SAP_REF_MASK, w & SAP_REF_MASK, base_samp);
+        tap_l = sap_read_delay_cubic(st->buf_l, SAP_BUF_MASK, w, d_l);
+        tap_r = sap_read_delay_cubic(st->buf_r, SAP_BUF_MASK, w, d_r);
+        ref_raw = sap_read_delay(st->ref_buf, SAP_REF_MASK, w & SAP_REF_MASK, cur_base);
 
-        lp_l += damp * (tap_l - lp_l);
-        lp_r += damp * (tap_r - lp_r);
-        y_l = lp_l; y_r = lp_r;
+        lp1_l += c_lp * (tap_l - lp1_l);
+        lp2_l += c_lp * (lp1_l - lp2_l);
+        lp1_r += c_lp * (tap_r - lp1_r);
+        lp2_r += c_lp * (lp1_r - lp2_r);
+        ref_lp1 += c_lp * (ref_raw - ref_lp1);
+        ref_lp2 += c_lp * (ref_lp1 - ref_lp2);
+        y_l = lp2_l;
+        y_r = lp2_r;
 
-        wet_l[i] = ref_l * 0.55f - tap_l * 0.98f;
-        wet_r[i] = ref_l * 0.55f - tap_r * 0.98f;
+        out_l = ref_lp2 * 0.90f - lp2_l * 0.965f;
+        out_r = ref_lp2 * 0.90f - lp2_r * 0.965f;
+        wet_l[i] = sap_warm_sat(out_l) * 1.07f;
+        wet_r[i] = sap_warm_sat(out_r) * 1.07f;
         w = (w + 1u) & SAP_BUF_MASK;
     }
     sap_renorm(&pc, &ps);
     st->ph_c = pc; st->ph_s = ps;
+    st->a_l = cur_base; st->env = env;
     st->w = w; st->y_l = y_l; st->y_r = y_r;
-    st->lp_l = lp_l; st->lp_r = lp_r; st->mod_lp = mod_lp;
+    st->lp_l = lp1_l; st->lp_r = lp1_r;
+    st->z_l[2] = lp2_l; st->z_r[2] = lp2_r;
+    st->mod_lp = mod1; st->z_l[0] = mod2;
+    st->z_l[1] = xf_l; st->z_r[1] = xf_r;
+    st->z_l[3] = ref_lp1; st->z_r[3] = ref_lp2;
 }
 
 /* 1 WOUND: Ghost-Multiply Phaser (dry + AP(dry) -> dry * AP(dry)) */
