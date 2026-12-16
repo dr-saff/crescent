@@ -155,11 +155,19 @@ static SAP_NOINLINE SAP_MINSIZE void sap_renorm(float *pc, float *ps)
 }
 
 /* Exact small-angle cos/sin for |x| <= 0.15 rad (<2e-7 error, zero trig calls in Burl loop). */
-SAP_INLINE void sap_small_sincos(float x, float *oc, float *os)
+static SAP_NOINLINE SAP_MINSIZE void sap_small_sincos(float x, float *oc, float *os)
 {
     float x2 = x * x;
     *oc = 1.0f - x2 * (0.5f - x2 * (1.0f / 24.0f));
     *os = x * (1.0f - x2 * (1.0f / 6.0f));
+}
+
+static SAP_NOINLINE SAP_MINSIZE void sap_wound_ap_svf(float hz, float *a, float *f)
+{
+    float w = FM_PI * fm_clampf(hz, 45.0f, 10500.0f) * (1.0f / 44100.0f);
+    float s = fm_sinf(w), c = fm_cosf(w);
+    *a = (s - c) / (s + c);
+    *f = fm_clampf(2.0f * s, 0.006f, 1.32f);
 }
 
 /* Olli Niemitalo 16th-order dual-branch IIR Hilbert transformer (0.70 deg max error 30 Hz..19 kHz @ 44.1 kHz).
@@ -262,7 +270,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_init(sap_state_t *st, uint32_t seed)
 
 /* Musical readout helpers shared between DSP and UI */
 static inline float sap_latex_ms(float k0) { float u = fm_clampf(k0, 0.0f, 1.0f); return 0.6f + u * (2.4f + 23.0f * u * u); }
-static inline float sap_wound_hz(float k0) { return 110.0f * fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 5.8f); }
+static inline float sap_wound_hz(float k0) { return 75.0f * fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 5.58f); }
 static inline float sap_wound_rate_hz(float k3) { return 0.25f * fm_exp2f(fm_clampf(k3, 0.0f, 1.0f) * 9.5f); }
 static inline float sap_cone_hz(float k0) { return fm_exp2f(fm_clampf(k0, 0.0f, 1.0f) * 9.6f); }
 static inline float sap_slice_speed(float k0) { float u = fm_clampf(k0, 0.0f, 1.0f); return 0.35f + u * u * 18.0f; }
@@ -381,7 +389,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_latex(sap_state_t *__restrict st,
     st->z_l[3] = ref_lp1; st->z_r[3] = ref_lp2;
 }
 
-/* 1 WOUND: Ghost-Multiply Phaser (dry + AP(dry) -> dry * AP(dry)) */
+/* 1 WOUND: Ghost-Multiply Resonant Formant Phaser (dry + AP/SVF -> dry * AP/SVF) */
 static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *__restrict st,
                                                     const float *__restrict in_l, const float *__restrict in_r,
                                                     float *__restrict wet_l, float *__restrict wet_r, uint32_t n,
@@ -389,13 +397,26 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *__restrict st,
 {
     float base_hz = sap_wound_hz(k0);
     float morph = k1;
-    float fb = (k2 - 0.5f) * 1.68f;
+    float reso = (k2 - 0.5f) * 2.0f;
+    float abs_r = fm_fabsf(reso);
+    /* High resonant feedback (~0.90 net loop gain): fierce singing resonance without stuck runaway on silence */
+    float fb = reso * 0.97f;
+    float q_inv = 0.56f - abs_r * 0.47f; /* Q sweeps 1.8 -> 11.1 right at CENTER */
+    /* +RESO focuses feedback at CENTER (0 deg); -RESO feeds full AP to ring the hollow -180 deg notches */
+    float bp_fb_w = reso > 0.0f ? (0.55f * abs_r) : 0.0f;
+    /* HF makeup tilt keeps high CENTER formants vivid even on dark bass/saw inputs */
+    float bp_out_g = (0.34f + 0.66f * q_inv) * (1.0f + k0 * 2.15f) * (1.0f + 0.90f * abs_r);
+    float ap_out_g = 0.22f * (1.0f - 0.65f * abs_r);
+    float dry_comb = (reso < 0.0f ? -0.22f : 0.22f) * (1.0f - 0.55f * abs_r);
     float dph = FM_TWO_PI * sap_wound_rate_hz(k3) * (1.0f / 44100.0f);
     float rc = fm_cosf(dph), rs = fm_sinf(dph);
     float pc = st->ph_c, ps = st->ph_s;
     float fb_l = st->y_l, fb_r = st->y_r, env = st->env;
     float a_l = st->a_l, a_r = st->a_r;
-    float norm_g = 3.5f / (0.14f + env * 1.5f);
+    float sv_lp_l = st->z_l[8], sv_bp_l = st->z_l[9];
+    float sv_lp_r = st->z_r[8], sv_bp_r = st->z_r[9];
+    float f_l = 0.1f, f_r = 0.1f;
+    float norm_g = 3.2f;
     uint32_t i;
 
     for (i = 0; i < n; i++) {
@@ -403,24 +424,18 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *__restrict st,
         float ax = 0.5f * (fm_fabsf(xl) + fm_fabsf(xr));
         float nc = pc * rc - ps * rs;
         float ns = ps * rc + pc * rs;
-        float u_l, u_r, add_l, add_r, mul_l, mul_r;
+        float u_l, u_r, bp_u_l, bp_u_r, form_l, form_r, add_l, add_r, mul_l, mul_r;
         int s;
         pc = nc; ps = ns;
         env += (ax > env ? 0.012f : 0.0006f) * (ax - env);
 
-        if ((i & 31u) == 0u) {
-            float fl = fm_clampf(base_hz * fm_exp2f(1.45f * ps), 50.0f, 14000.0f);
-            float fr = fm_clampf(base_hz * 1.38f * fm_exp2f(1.45f * pc), 50.0f, 14500.0f);
-            float wl_a = FM_PI * fl * (1.0f / 44100.0f);
-            float wr_a = FM_PI * fr * (1.0f / 44100.0f);
-            float sl = fm_sinf(wl_a), cl = fm_cosf(wl_a);
-            float sr = fm_sinf(wr_a), cr = fm_cosf(wr_a);
-            a_l = (sl - cl) / (sl + cl);
-            a_r = (sr - cr) / (sr + cr);
-            norm_g = 3.5f / (0.14f + env * 1.5f);
+        if ((i & 15u) == 0u) {
+            sap_wound_ap_svf(base_hz * fm_exp2f(0.60f * ps), &a_l, &f_l);
+            sap_wound_ap_svf(base_hz * 1.16f * fm_exp2f(0.60f * pc), &a_r, &f_r);
+            norm_g = 3.6f / (0.12f + env * 1.5f);
         }
-        u_l = sap_tanh(xl + fb * fb_l);
-        u_r = sap_tanh(xr + fb * fb_r);
+        u_l = sap_warm_sat(xl + fb * fb_l);
+        u_r = sap_warm_sat(xr + fb * fb_r);
         for (s = 0; s < 8; s++) {
             float yl = a_l * u_l + st->z_l[s];
             st->z_l[s] = u_l - a_l * yl;
@@ -431,18 +446,32 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_wound(sap_state_t *__restrict st,
                 u_r = yr;
             }
         }
-        fb_l = u_l; fb_r = u_r;
+        /* CENTER-locked 2-pole SVF resonant formant (in phase with 8x AP at fl/fr) */
+        sv_bp_l += f_l * (u_l - sv_lp_l - q_inv * sv_bp_l);
+        sv_lp_l += f_l * sv_bp_l;
+        sv_bp_r += f_r * (u_r - sv_lp_r - q_inv * sv_bp_r);
+        sv_lp_r += f_r * sv_bp_r;
+        bp_u_l = sv_bp_l * q_inv;
+        bp_u_r = sv_bp_r * q_inv;
 
-        add_l = (xl + u_l) * 0.65f;
-        add_r = (xr + u_r) * 0.65f;
-        mul_l = sap_tanh(xl * u_l * norm_g);
-        mul_r = sap_tanh(xr * u_r * norm_g);
+        fb_l = u_l * (1.0f - bp_fb_w) + bp_u_l * bp_fb_w;
+        fb_r = u_r * (1.0f - bp_fb_w) + bp_u_r * bp_fb_w;
+
+        form_l = u_l * ap_out_g + sv_bp_l * bp_out_g;
+        form_r = u_r * ap_out_g + sv_bp_r * bp_out_g;
+
+        add_l = sap_warm_sat(xl * dry_comb + form_l * 0.90f) * 1.07f;
+        add_r = sap_warm_sat(xr * dry_comb + form_r * 0.90f) * 1.07f;
+        mul_l = sap_warm_sat(xl * form_l * norm_g) * 1.07f;
+        mul_r = sap_warm_sat(xr * form_r * norm_g) * 1.07f;
         wet_l[i] = add_l + (mul_l - add_l) * morph;
         wet_r[i] = add_r + (mul_r - add_r) * morph;
     }
     sap_renorm(&pc, &ps);
     st->ph_c = pc; st->ph_s = ps;
     st->y_l = fb_l; st->y_r = fb_r; st->env = env; st->a_l = a_l; st->a_r = a_r;
+    st->z_l[8] = sv_lp_l; st->z_l[9] = sv_bp_l;
+    st->z_r[8] = sv_lp_r; st->z_r[9] = sv_bp_r;
 }
 
 /* 2 CONE: Kleimola Audio-Rate All-Pass FM (12-stage quadrature sine / stepped S&H) */
