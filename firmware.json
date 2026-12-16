@@ -5,7 +5,7 @@
   "author": "Dr. Saff",
   "license": "MPL-2.0",
   "tagline": "an OP-1-style modal synth for the FM-1 with Riftia, Dryads/Tryads, Rains, Costeria, Plaity, Ringy, and P-Locks",
-  "description": "Crescent turns the M-VAVE FM-1 into an OP-1-style modal poly synth with 30 engines, custom wireframe visuals, Large UI mode, 64 preset slots, and 44.1 kHz stereo USB audio. Pairs Riftia, Dryads/Tryads coupled resonators, Rains, 24 Plaity engines, Ringy, and a sampler with a 6-mode self-oscillating overdrive filter, ADSR/vactrol Gate, LFO, four sequencers (Costeria, Parch, Keys, 64-step P-Lock Step), and generative arps (Arp, Turing, Raintree, Marbly, Drone). Dual Core-2 stereo FX run Dryads, Tryads, Cloudy, Beady, Ringy, Tape Delay, Ping Pong, Ring Mod, and Distort.",
+  "description": "Crescent turns the M-VAVE FM-1 into an OP-1-style modal poly synth with 30 engines, custom wireframe visuals, Large UI, 64 preset slots, and 44.1 kHz stereo USB audio. Pairs Riftia, Dryads/Tryads, Rains, 24 Plaity engines, Ringy, and a sampler with a 6-mode 4-drive self-oscillating filter, ADSR/vactrol Gate, LFO, four sequencers (Costeria, Parch, Keys, 64-step P-Lock Step), and generative arps (Arp, Turing, Raintree, Marbly, Drone). Dual Core-2 stereo FX run Sap, Bark (Drive + Ring Mod), 4-quality Beady (Beads), Cloudy, Dryads/Tryads, Ringy, Tape/Ping Pong Delay, and Reverb.",
   "tags": ["synth", "sequencer", "sampler", "ambient", "generative", "fm"],
   "install": "https://dr-saff.github.io/crescent/install/",
   "site": "https://dr-saff.github.io/crescent/",

@@ -4,6 +4,25 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
+## `v2.2.0`
+
+- **`SAP` Botanical Phase / Chorus Hybrid FX (`FX` / `HOME`):**
+  - Added **`SAP`** to the dual-core stereo FX suite with 5 original botanical algorithms (`BURL` Hilbert SSB whirlpool with transient whip & cross-RM fold, `CONE` perceptual audio-rate all-pass FM, `LATEX` elastic self-PM/cross-FM through-zero flanger with analog tape/BBD warmth, `SLICE` starved-BBD Lorenz chaos swarm, and `WOUND` ghost-multiply resonant SVF phaser) and bespoke wireframe bark visuals.
+- **Full `BEADY` (Beads) & `CLOUDY` Page 2 Upgrade + Two-Column Alphabetical FX Menu:**
+  - Upgraded **`BEADY`** with full Mutable Instruments Beads-inspired features: 4 recording qualities (`COLD` 44.1 kHz 16-bit, `SCORCH` 22 kHz 8-bit µ-law cassette, `SUNNY` 33 kHz 12-bit, `TAPE` 22 kHz 16-bit warm soft-clip), bipolar reverse/forward grain `SIZE` morphing into pitched stereo **Delay Mode**, `NOTE`-seeded grain density, `SHAPE` grain envelopes, and **Page 2** (`FX`/`HOME` re-tap) with 4 bipolar attenurandomizers, `FEEDBACK`, and `FREEZE`.
+  - Added **Page 2** to **`CLOUDY`** (`STEREO`, `HI-FI`/`LO-FI` quality, `SMEAR`, `GRAIN RND`, `FEEDBACK`, `FREEZE`).
+  - Grouped the FX browser into an alphabetical **9-family two-column menu** with alphabetical secondary sub-mode columns (`BARK`, `BEADY`, `CLOUDY`, `DELAY`, `DRYADS`, `RINGY`, `SAP`) selectable inline via `ALGORITHM` while the `PRESET` list is open.
+- **`BARK` 2-Page Timbre Super-Processor & 4-Mode Filter Drive (`EDIT`):**
+  - Unified `DISTORT` and `RING MOD` into **`BARK`** — a 2-page series stereo processor pairing 7 distortion modes on Page 1 (including new **`DRYAD`** asymmetric triode + West-Coast wavefold + dynamic rail sag) with the full stereo Ring Modulator on Page 2 (`PRE`/`POST` routing, `FREE`/`TRACK`, wave morph, quadrature spread, transparent legacy patch compatibility).
+  - Added 4 selectable filter drive characters on `EDIT → ALGORITHM`: **`DRYAD`** (default), **`FOLD`**, **`TUBE`**, and **`FUZZ`**.
+- **UI Polish, Bug Fixes, DSP Optimization & 16-Preset Factory Bank:**
+  - Moved `KA`/`KS` overlays to the `K1` slot (with instant `K1` snap-back), reflected active `STEP` P-Locks on target knobs, kept live notes sounding seamlessly across `HOME + SAVE` quick-restore & undo, added evocative `COUPLE` / `DRIVE` / `FILTER` labels on `DRYADS` & `TRYADS`, and renamed Costeria `K2` `GROW` → `GROWTH`.
+  - Added SDF anti-aliased `K1` knobs and Wu anti-aliased strokes across `RAINS` (preserving the morphing faceted geode hull and back mushroom cluster) and `DRYADS`/`TRYADS`, plus `RemoteFM1Metadata.json` with the custom Obsidian Amber skin.
+  - Optimized `BEADY`/`CLOUDY` granular, `BARK`, `SAP`, Cloudy Lo-Fi, and Filter Drive DSP loops for lower CPU and tighter Flash footprint.
+  - Updated the built-in first-boot patch **`01 ORGANIC ARP`** and expanded the **[Web Preset Manager (`/presets/`)](https://dr-saff.github.io/crescent/presets/)** Factory Bank to **16 presets** (adding **`16 ABYSSAL TRYTON`**).
+
+---
+
 ## `v2.0.0`
 
 - **Four New Instruments on `SEL` (7 Instruments, 30 Engines Total):**
