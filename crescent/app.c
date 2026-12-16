@@ -531,19 +531,30 @@ static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK
 static const char *const RM_MODE_NAMES[N_RM_MODE] = {"FREE", "TRACK"};
 static const char *const RINGS_MODEL_NAMES[N_RINGS_MODEL] = {"MODAL", "SYMPATH", "STRING", "FM VOICE"};
 static const char *const SAP_MODE_NAMES[N_SAP_MODE] = {"LATEX", "WOUND", "CONE", "SLICE", "BURL"};
+static APP_MINSIZE int fx_sub_list(uint8_t algo, uint8_t dist, const char *const **names_out, int *cur_out)
+{
+    const char *const *names = 0;
+    int n = 0, cur = 0;
+    switch (fx_family(algo)) {
+    case FXFAM_BEADY:    names = BEADY_QUAL_NAMES;  n = N_BEADY_QUAL;  cur = dist < N_BEADY_QUAL ? dist : BEADY_QUAL_COLD; break;
+    case FXFAM_CLOUDY:   names = CLOUDY_SUB_NAMES;  n = 4;             cur = fx_cloudy_sub_idx(algo); break;
+    case FXFAM_DELAY:    names = DELAY_SUB_NAMES;   n = 2;             cur = (algo == FX_TAPE_DELAY) ? 1 : 0; break;
+    case FXFAM_DISTORT:  names = DIST_NAMES;        n = N_DIST;        cur = dist < N_DIST ? dist : DIST_SCURVE; break;
+    case FXFAM_DRYADS:   names = DRYAD_SUB_NAMES;   n = 2;             cur = (algo == FX_TRYAD) ? 1 : 0; break;
+    case FXFAM_RING_MOD: names = RM_MODE_NAMES;     n = N_RM_MODE;     cur = (dist == RM_TRACK) ? RM_TRACK : RM_FREE; break;
+    case FXFAM_RINGY:    names = RINGS_MODEL_NAMES; n = N_RINGS_MODEL; cur = dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL; break;
+    case FXFAM_SAP:      names = SAP_MODE_NAMES;    n = N_SAP_MODE;    cur = dist < N_SAP_MODE ? dist : SAP_LATEX; break;
+    default: break;
+    }
+    if (names_out) *names_out = names;
+    if (cur_out) *cur_out = cur;
+    return n;
+}
 static const char *fx_sub_name(uint8_t algo, uint8_t dist)
 {
-    switch (fx_family(algo)) {
-    case FXFAM_BEADY:    return BEADY_QUAL_NAMES[dist < N_BEADY_QUAL ? dist : BEADY_QUAL_COLD];
-    case FXFAM_CLOUDY:   return CLOUDY_SUB_NAMES[fx_cloudy_sub_idx(algo)];
-    case FXFAM_DELAY:    return DELAY_SUB_NAMES[algo == FX_TAPE_DELAY ? 1 : 0];
-    case FXFAM_DISTORT:  return DIST_NAMES[dist < N_DIST ? dist : DIST_SCURVE];
-    case FXFAM_DRYADS:   return DRYAD_SUB_NAMES[algo == FX_TRYAD ? 1 : 0];
-    case FXFAM_RING_MOD: return RM_MODE_NAMES[dist == RM_TRACK ? RM_TRACK : RM_FREE];
-    case FXFAM_RINGY:    return RINGS_MODEL_NAMES[dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL];
-    case FXFAM_SAP:      return SAP_MODE_NAMES[dist < N_SAP_MODE ? dist : SAP_LATEX];
-    default:             return 0;
-    }
+    const char *const *names = 0;
+    int cur = 0;
+    return fx_sub_list(algo, dist, &names, &cur) ? names[cur] : 0;
 }
 /* Consistent K4 TONE/TEXTURE across DISTORT, BITCRUSH, PING PONG, RING MOD, and CLOUDY*;
  * BEADY follows real Beads front panel (TIME / SIZE / DENSITY / SHAPE on P1; Attenurandomizers + FB + FREEZE on P2). */
@@ -2610,6 +2621,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_
     }
     /* Option C: while FX PRESET list is open, ALGORITHM steps the highlighted family's sub-mode inline. */
     if (k == EN_ALGO && list_open) {
+        ui_turned_at[EN_ALGO] = 0u;
         if (fx_step_sub(slot, algo, dist, freeze, e, other)) {
             touch_list(slot ? "FX2" : "FX1", list_id);
             return 1;
@@ -3123,6 +3135,13 @@ static APP_MINSIZE void input(void)
         perf_cap_on_enc(k, e, now);
         ui_turns[k] += e;
         ui_turned_at[k] = plat_ms();
+        /* Moving K1 immediately restores K1 over any active KS/KA overlay (in Large UI, KA shares K3's slot). */
+        if (!patch.large_ui) {
+            if (k == EN_K1) { ui_turned_at[EN_SELECT] = 0u; ui_turned_at[EN_ALGO] = 0u; }
+        } else {
+            if (k == EN_K1) ui_turned_at[EN_SELECT] = 0u;
+            else if (k == EN_K3) ui_turned_at[EN_ALGO] = 0u;
+        }
         ui_redraw = 1;
         /* PRESET picks each screen's type from a menu (what ALGORITHM did, docs/UI_REDESIGN.md); ALGORITHM holds
          * per-screen secondary controls (DISTORT mode, Cloudy/Beady PITCH, LFO STEPS cursor). */
@@ -4625,27 +4644,35 @@ static APP_MINSIZE void draw_hot_list(void)
         uint8_t other = slot ? patch.fx_algo : patch.fx2_algo;
         int32_t cur_pos = fx_family(cur);
         int32_t visible, top = lui_win(cur_pos, N_FXFAM, lui ? LUI_LIST_VIS : LIST_VISIBLE, &visible), i;
+        const char *ltag = slot ? "FX1" : "FX2";
+        const char *const *sub_names = 0;
+        int sub_cur = 0;
+        int nsub = fx_sub_list(cur, cur_dist, &sub_names, &sub_cur);
         if (lui) lui_list_hdr(slot ? "FX2" : "FX1", cur_pos, N_FXFAM);
         for (i = 0; i < visible; i++) {
             int fam = top + i;
             int on = (fam == cur_pos);
             int locked = (fam == FXFAM_RINGY && other == FX_RINGS);
-            char tagbuf[20];
-            const char *tag = locked ? (slot ? "FX1" : "FX2") : 0;
-            if (on && !locked) {
-                const char *sub = fx_sub_name(cur, cur_dist);
-                if (sub) {
-                    str_set(tagbuf, "<"); str_append(tagbuf, sub); str_append(tagbuf, ">");
-                    tag = tagbuf;
-                }
-            }
             if (lui) {
+                const char *tag = locked ? ltag : (on && nsub > 0 ? sub_names[sub_cur] : 0);
                 lui_list_row(i, on, FXFAM_NAMES[fam], tag, locked ? C_DIM : CR_WHITE, on ? C_BLACK : C_DIM);
             } else {
                 int32_t ry = 36 + i * LIST_ROW_H;
-                if (on) cv_rect(8, ry, 224, LIST_ROW_H - 2, CR_YELLOW);
+                if (on) cv_rect(8, ry, 104, LIST_ROW_H - 2, CR_YELLOW);
                 cv_text(12, ry + 2, &FONT_S, FXFAM_NAMES[fam], on ? C_BLACK : (locked ? C_DIM : CR_YELLOW_DIM));
-                if (tag) cv_text(228 - text_w(&FONT_XS, tag), ry + 4, &FONT_XS, tag, on ? C_BLACK : C_DIM);
+                if (locked) cv_text(108 - text_w(&FONT_XS, ltag), ry + 4, &FONT_XS, ltag, C_DIM);
+            }
+        }
+        if (!lui && nsub > 0) {
+            int j;
+            cv_line(118, 36, 118, 36 + visible * LIST_ROW_H - 2, C_LINE);
+            for (j = 0; j < nsub; j++) {
+                int son = (j == sub_cur);
+                int slocked = (cur_pos == FXFAM_CLOUDY && j == 3 && other == FX_CLOUDY_SPECTRAL);
+                int32_t ry = 36 + j * LIST_ROW_H;
+                if (son) cv_rect(124, ry, 108, LIST_ROW_H - 2, CR_GREEN);
+                cv_text(128, ry + 2, &FONT_S, sub_names[j], son ? C_BLACK : (slocked ? C_DIM : CR_GREEN_DIM));
+                if (slocked) cv_text(228 - text_w(&FONT_XS, ltag), ry + 4, &FONT_XS, ltag, C_DIM);
             }
         }
         break;
