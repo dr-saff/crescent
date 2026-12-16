@@ -236,7 +236,7 @@ ARP_MINSIZE void arp_panic(arp_t *a, voice_t v[POLY])
     for (i = 0; i < RT_MAX_ACTIVE; i++)
         if (a->rt_active[i].note != NOTE_NONE) { voice_note_off(v, a->rt_active[i].note); a->rt_active[i].note = NOTE_NONE; }
     if (a->mode == ARP_RAINTREE) {
-        for (i = 0; i < RT_MAX_BRANCHES; i++) a->rt_branches[i].excitation = 0.0f;
+        for (i = 0; i < RT_MAX_BRANCHES; i++) a->rt_branches[i].excitation = 0u;
     }
     drone_release(a, v);
     for (i = 0; i < ARP_MAX_HELD; i++) a->held[i] = NOTE_NONE;
@@ -251,7 +251,7 @@ ARP_MINSIZE void arp_panic(arp_t *a, voice_t v[POLY])
     a->mb.gate_samples_left = 0.0f;
     a->mb.started = 0;
     a->mb.hit_note = NOTE_NONE;
-    for (i = 0; i < MARBLES_HIT_HIST; i++) { a->mb.hit_notes[i] = NOTE_NONE; a->mb.hit_times[i] = 0u; }
+    for (i = 0; i < (int)MARBLES_HIT_HIST; i++) { a->mb.hit_notes[i] = NOTE_NONE; a->mb.hit_times[i] = 0u; }
 }
 
 /* OP-1 style rhythmic patterns for ARP_ARPEGGIATE (bit i = gate hit on step i, 0 = rest). */
@@ -331,7 +331,6 @@ const char *const RT_TOPOLOGY_NAMES[N_RT_TOPOLOGY] = {
 #define RT_MAX_POINTS 260
 #define RT_MAX_NODES (RT_MAX_BRANCHES + 1)
 typedef struct {
-    float px[RT_MAX_POINTS], py[RT_MAX_POINTS];
     float accx[RT_MAX_NODES], accy[RT_MAX_NODES];
     uint8_t alive[RT_MAX_POINTS];
     uint8_t assoc[RT_MAX_NODES];
@@ -340,10 +339,19 @@ typedef struct {
     float nx[RT_MAX_NODES], ny[RT_MAX_NODES];
     float rp[RT_MAX_NODES];
     int16_t parent[RT_MAX_NODES];
+    int16_t px[RT_MAX_POINTS], py[RT_MAX_POINTS]; /* Q13 attraction points */
     uint8_t has_child[RT_MAX_NODES];
 } rt_grow_p2_t;
 typedef char rt_grow_p1_fits_[(sizeof(rt_grow_p1_t) <= sizeof(((arp_t *)0)->rt_branches)) ? 1 : -1];
 typedef char rt_grow_p2_fits_[(sizeof(rt_grow_p2_t) <= 3840u) ? 1 : -1];
+
+static ARP_NOINLINE ARP_MINSIZE int16_t rt_f2q13(float v)
+{
+    int32_t q = (int32_t)(v * 8192.0f + (v >= 0.0f ? 0.5f : -0.5f));
+    if (q < -32767) q = -32767;
+    if (q >  32767) q =  32767;
+    return (int16_t)q;
+}
 
 static ARP_NOINLINE float rt_randf(uint32_t *rng) { return (float)(tm__xorshift32(rng) & 0xFFFFFFu) * (1.0f / 16777216.0f); }
 
@@ -401,11 +409,17 @@ ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
     }
 
     /* Phase 1 transient scratch lives inside a->rt_branches (unused while rt_n_live == 0) and ui_scratch
-     * (main-loop-only): saves 6,204 B of permanent static SRAM with zero extra stack. */
+     * (main-loop-only): saves permanent static SRAM with zero extra stack. */
     p1 = (rt_grow_p1_t *)(void *)a->rt_branches;
     p2 = (rt_grow_p2_t *)(void *)ui_scratch;
 
-    for (i = 0; i < n_points; i++) { rt_seed_point(t, &rng, &p1->px[i], &p1->py[i]); p1->alive[i] = 1; }
+    for (i = 0; i < n_points; i++) {
+        float sx, sy;
+        rt_seed_point(t, &rng, &sx, &sy);
+        p2->px[i] = rt_f2q13(sx);
+        p2->py[i] = rt_f2q13(sy);
+        p1->alive[i] = 1;
+    }
     p2->nx[0] = 0.0f; p2->ny[0] = 0.0f; p2->parent[0] = -1;
 
     /* initial trunk, straight up (or leaning: trunk_lean), until a point enters the influence radius of the tip --
@@ -417,7 +431,7 @@ ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
         p2->nx[n_nodes] = tx; p2->ny[n_nodes] = ty; p2->parent[n_nodes] = (int16_t)(n_nodes - 1);
         n_nodes++;
         for (i = 0; i < n_points; i++) {
-            float dx = p1->px[i] - tx, dy = p1->py[i] - ty;
+            float dx = (float)p2->px[i] * RT_Q13_INV - tx, dy = (float)p2->py[i] * RT_Q13_INV - ty;
             if (p1->alive[i] && dx * dx + dy * dy <= t->d_i * t->d_i) { has_near = 1; break; }
         }
         if (t->trunk_h > 0.0f ? ty >= t->trunk_h : (has_near || ty > 1.6f)) break;
@@ -429,13 +443,16 @@ ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
         for (j = 0; j < n_nodes; j++) { p1->accx[j] = p1->accy[j] = 0.0f; p1->assoc[j] = 0; }
         for (i = 0; i < n_points; i++) {
             float best_d2 = -1.0f; int best_j = -1;
+            float pxi, pyi;
             if (!p1->alive[i]) continue;
+            pxi = (float)p2->px[i] * RT_Q13_INV;
+            pyi = (float)p2->py[i] * RT_Q13_INV;
             for (j = 0; j < n_nodes; j++) {
-                float dx = p1->px[i] - p2->nx[j], dy = p1->py[i] - p2->ny[j], d2 = dx * dx + dy * dy;
+                float dx = pxi - p2->nx[j], dy = pyi - p2->ny[j], d2 = dx * dx + dy * dy;
                 if (d2 <= t->d_i * t->d_i && (best_j < 0 || d2 < best_d2)) { best_d2 = d2; best_j = j; }
             }
             if (best_j >= 0) {
-                float dx = p1->px[i] - p2->nx[best_j], dy = p1->py[i] - p2->ny[best_j];
+                float dx = pxi - p2->nx[best_j], dy = pyi - p2->ny[best_j];
                 float d = fm_sqrtf(dx * dx + dy * dy); if (d < 1e-6f) d = 1e-6f;
                 p1->accx[best_j] += dx / d; p1->accy[best_j] += dy / d;
                 p1->assoc[best_j]++; any_near = 1;
@@ -456,9 +473,12 @@ ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
             n_nodes++;
         }
         for (i = 0; i < n_points; i++) {
+            float pxi, pyi;
             if (!p1->alive[i]) continue;
+            pxi = (float)p2->px[i] * RT_Q13_INV;
+            pyi = (float)p2->py[i] * RT_Q13_INV;
             for (j = 0; j < n_nodes; j++) {
-                float dx = p1->px[i] - p2->nx[j], dy = p1->py[i] - p2->ny[j];
+                float dx = pxi - p2->nx[j], dy = pyi - p2->ny[j];
                 if (dx * dx + dy * dy <= t->d_k * t->d_k) { p1->alive[i] = 0; break; }
             }
         }
@@ -475,13 +495,18 @@ ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
             int p = p2->parent[i];
             float dx = p2->nx[i] - p2->nx[p], dy = p2->ny[i] - p2->ny[p];
             float seg = fm_sqrtf(dx * dx + dy * dy);
-            b->x0 = p2->nx[p]; b->y0 = p2->ny[p]; b->x1 = p2->nx[i]; b->y1 = p2->ny[i];
+            float yp = p2->rp[p] + seg * 0.5f;
+            int32_t yq = (int32_t)(yp * 4096.0f + 0.5f);
+            if (yq < 0) yq = 0;
+            if (yq > 65535) yq = 65535;
+            b->x0 = rt_f2q13(p2->nx[p]); b->y0 = rt_f2q13(p2->ny[p]);
+            b->x1 = rt_f2q13(p2->nx[i]); b->y1 = rt_f2q13(p2->ny[i]);
             /* Geodesic branch distance from root along the tree (follows hanging willow curtains naturally) */
-            b->y_pos = p2->rp[p] + seg * 0.5f;
+            b->y_pos = (uint16_t)yq;
             p2->rp[i] = p2->rp[p] + seg;
-            if (b->y_pos < ylo) ylo = b->y_pos;
-            if (b->y_pos > yhi) yhi = b->y_pos;
-            b->excitation = 0.0f;
+            if (yp < ylo) ylo = yp;
+            if (yp > yhi) yhi = yp;
+            b->excitation = 0u;
             a->rt_branch_parent[i - 1] = (p <= 0) ? RT_NO_PARENT : (uint8_t)(p - 1);
         }
         if (n_branches <= 0) { ylo = 0.0f; yhi = 1.0f; }
@@ -498,9 +523,12 @@ ARP_MINSIZE void arp_raintree_grow(arp_t *a, int topology)
             p2->rp[i] = r;
             if (r > max_r) max_r = r;
         }
-        inv_max_r = max_r > 0.0f ? (1.0f / max_r) : 1.0f;
+        inv_max_r = max_r > 0.0f ? (255.0f / max_r) : 255.0f;
         for (i = 1; i < n_nodes; i++) {
-            a->rt_branches[i - 1].thickness = p2->rp[i] * inv_max_r;
+            int32_t th = (int32_t)(p2->rp[i] * inv_max_r + 0.5f);
+            if (th < 0) th = 0;
+            if (th > 255) th = 255;
+            a->rt_branches[i - 1].thickness = (uint8_t)th;
         }
     }
     {   /* whole now: app.c reveals it from rt_n_live 0 */
@@ -531,19 +559,19 @@ static ARP_NOINLINE ARP_MINSIZE int rt_pick_weighted(arp_t *a, int live, float y
     int i, chosen = 0, near_i = 0;
     float total = 0.0f, r, acc = 0.0f, near_d = 1e9f;
     for (i = 0; i < live; i++) {
-        float y = a->rt_branches[i].y_pos;
+        float y = rt_branch_ypos(&a->rt_branches[i]);
         float d = fm_fabsf(y - y_target);
         if (d < near_d) { near_d = d; near_i = i; }
-        if (y >= y_lo && y <= y_hi) total += 0.3f + 0.7f * a->rt_branches[i].thickness;
+        if (y >= y_lo && y <= y_hi) total += 0.3f + 0.7f * rt_branch_thick(&a->rt_branches[i]);
     }
     if (total <= 0.0f) return near_i;
     chosen = near_i;
     r = rt_randf(&a->rt_rng) * total;
     for (i = 0; i < live; i++) {
-        float y = a->rt_branches[i].y_pos;
+        float y = rt_branch_ypos(&a->rt_branches[i]);
         if (y < y_lo || y > y_hi) continue;
         chosen = i;
-        acc += 0.3f + 0.7f * a->rt_branches[i].thickness;
+        acc += 0.3f + 0.7f * rt_branch_thick(&a->rt_branches[i]);
         if (r <= acc) break;
     }
     return chosen;
@@ -554,7 +582,7 @@ static ARP_NOINLINE ARP_MINSIZE int rt_pick_range(arp_t *a, int live, float r_lo
 {
     int i, best = -1, count = 0;
     for (i = 0; i < live; i++) {
-        float y = a->rt_branches[i].y_pos;
+        float y = rt_branch_ypos(&a->rt_branches[i]);
         if (i != skip && y >= r_lo && y <= r_hi) {
             count++;
             if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
@@ -570,7 +598,8 @@ static ARP_NOINLINE ARP_MINSIZE void rt_fire_branch(arp_t *a, voice_t v[POLY], u
                            float y_bias, float gate_scale, float vel_bias, float bend_scale)
 {
     rt_branch_t *b = &a->rt_branches[chosen];
-    float yn = yhi - ylo > 1e-3f ? (b->y_pos - ylo) / (yhi - ylo) : 0.5f;
+    float th = rt_branch_thick(b);
+    float yn = yhi - ylo > 1e-3f ? (rt_branch_ypos(b) - ylo) / (yhi - ylo) : 0.5f;
     float half = eff_spread * 0.5f;
     float dev = fm_clampf(yn - eff_centre, -half, half);
     float pitch_y = fm_clampf(eff_centre + dev + y_bias * half, 0.0f, 1.0f);
@@ -589,8 +618,8 @@ static ARP_NOINLINE ARP_MINSIZE void rt_fire_branch(arp_t *a, voice_t v[POLY], u
     if (note < a->rt_note_lo) a->rt_note_lo = note;
     if (note > a->rt_note_hi) a->rt_note_hi = note;
 
-    bend_cents = eff_bend * (1.0f - b->thickness) * rt_branch_xpos(b) * 200.0f * bend_scale;
-    vel01 = fm_clampf((45.0f + b->thickness * 75.0f) / 127.0f + vel_bias, 0.18f, 1.0f);
+    bend_cents = eff_bend * (1.0f - th) * rt_branch_xpos(b) * 200.0f * bend_scale;
+    vel01 = fm_clampf((45.0f + th * 75.0f) / 127.0f + vel_bias, 0.18f, 1.0f);
     gate_ms = (80.0f + rt_branch_len(b) * 900.0f) * (6.0f / (1.0f + speed_hz)) * gate_scale;
     if (gate_ms > 4000.0f) gate_ms = 4000.0f;
     if (gate_ms < 28.0f) gate_ms = 28.0f;
@@ -608,15 +637,15 @@ static ARP_NOINLINE ARP_MINSIZE void rt_fire_branch(arp_t *a, voice_t v[POLY], u
     a->rt_active[slot].note = note;
     a->rt_active[slot].release_at_ms = now_ms + (uint32_t)gate_ms;
 
-    /* Struck branch flashes cleanly; immediate parent/children receive a 0.52 halfway green highlight */
-    b->excitation = 1.0f;
+    /* Struck branch flashes cleanly; immediate parent/children receive a 0.52 (133/255) halfway green highlight */
+    b->excitation = 255u;
     {
         uint8_t par = a->rt_branch_parent[chosen];
-        if (par != RT_NO_PARENT && (int)par < live && a->rt_branches[par].excitation < 0.52f)
-            a->rt_branches[par].excitation = 0.52f;
+        if (par != RT_NO_PARENT && (int)par < live && a->rt_branches[par].excitation < 133u)
+            a->rt_branches[par].excitation = 133u;
         for (i = chosen + 1; i < live; i++)
-            if (a->rt_branch_parent[i] == (uint8_t)chosen && a->rt_branches[i].excitation < 0.52f)
-                a->rt_branches[i].excitation = 0.52f;
+            if (a->rt_branch_parent[i] == (uint8_t)chosen && a->rt_branches[i].excitation < 133u)
+                a->rt_branches[i].excitation = 133u;
     }
 }
 
@@ -700,7 +729,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
 
     if (topo == RT_TALL_CONIFER) {
         /* TALL CONIFER: rising tiered spiral climbs across the active vertical band */
-        float cur_y = (a->rt_cursor >= 0 && a->rt_cursor < live) ? a->rt_branches[a->rt_cursor].y_pos : (y_lo - 0.1f);
+        float cur_y = (a->rt_cursor >= 0 && a->rt_cursor < live) ? rt_branch_ypos(&a->rt_branches[a->rt_cursor]) : (y_lo - 0.1f);
         float want_min = cur_y + zspan * 0.05f;
         float want_max = cur_y + zspan * 0.24f;
         if (cur_y > y_lo + zspan * 0.86f || cur_y < y_lo || a->rt_cursor < 0) {
@@ -712,22 +741,22 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
         gate_scale = 0.85f;
         /* Steadier rhythmic climb pulse; slight breath at the top of the band before restarting */
         next_dt = (0.55f / speed_hz) + 0.55f * base_dt;
-        if (a->rt_branches[chosen].y_pos > y_lo + zspan * 0.86f) next_dt *= 1.55f;
+        if (rt_branch_ypos(&a->rt_branches[chosen]) > y_lo + zspan * 0.86f) next_dt *= 1.55f;
     } else if (topo == RT_WEEPING_WILLOW) {
         /* WEEPING WILLOW: cascades dripping outward along hanging curtains inside the active band */
         int cur = a->rt_cursor;
         if (cur < 0 || cur >= live || a->rt_burst_rem == 0 ||
-            a->rt_branches[cur].y_pos > y_lo + zspan * 0.86f || a->rt_branches[cur].y_pos < y_lo) {
+            rt_branch_ypos(&a->rt_branches[cur]) > y_lo + zspan * 0.86f || rt_branch_ypos(&a->rt_branches[cur]) < y_lo) {
             chosen = rt_pick_range(a, live, y_lo, y_lo + zspan * 0.32f, y_lo, y_hi, y_target, -1);
             a->rt_burst_rem = (uint8_t)(3 + (int)(rt_randf(&a->rt_rng) * 3.9f));
             next_dt = base_dt * 0.62f;
         } else {
             /* Drip outward to a further in-band branch on the same hanging curtain side */
-            float cx = rt_branch_xpos(&a->rt_branches[cur]), cy = a->rt_branches[cur].y_pos;
+            float cx = rt_branch_xpos(&a->rt_branches[cur]), cy = rt_branch_ypos(&a->rt_branches[cur]);
             float best_score = 1e9f;
             int best = -1;
             for (i = 0; i < live; i++) {
-                float y = a->rt_branches[i].y_pos;
+                float y = rt_branch_ypos(&a->rt_branches[i]);
                 float dy = y - cy;
                 if (y >= y_lo && y <= y_hi && dy > zspan * 0.04f && dy < zspan * 0.34f) {
                     float dx = fm_fabsf(rt_branch_xpos(&a->rt_branches[i]) - cx);
@@ -748,7 +777,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
             int cur = a->rt_cursor, best = -1, count = 0;
             uint8_t par = a->rt_branch_parent[cur];
             for (i = 0; i < live; i++) {
-                float y = a->rt_branches[i].y_pos;
+                float y = rt_branch_ypos(&a->rt_branches[i]);
                 if (i != cur && y >= y_lo && y <= y_hi &&
                     (a->rt_branch_parent[i] == (uint8_t)cur ||
                      (par != RT_NO_PARENT && (a->rt_branch_parent[i] == par || (uint8_t)i == par)))) {
@@ -783,7 +812,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
             /* Follow a direct child branch outward while staying in the active band */
             int cur = a->rt_cursor, best = -1, count = 0;
             for (i = cur + 1; i < live; i++) {
-                float y = a->rt_branches[i].y_pos;
+                float y = rt_branch_ypos(&a->rt_branches[i]);
                 if (a->rt_branch_parent[i] == (uint8_t)cur && y >= y_lo && y <= y_hi) {
                     count++;
                     if (best < 0 || rt_randf(&a->rt_rng) * (float)count < 1.0f) best = i;
@@ -791,7 +820,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
             }
             if (best >= 0) chosen = best;
             else {
-                float zig_lo = a->rt_branches[cur].y_pos - zspan * 0.15f;
+                float zig_lo = rt_branch_ypos(&a->rt_branches[cur]) - zspan * 0.15f;
                 if (zig_lo < y_lo) zig_lo = y_lo;
                 chosen = rt_pick_range(a, live, zig_lo, y_hi, y_lo, y_hi, y_target, cur);
             }
@@ -810,10 +839,10 @@ static ARP_NOINLINE ARP_MINSIZE void arp_raintree_tick(arp_t *a, voice_t v[POLY]
             int cur = a->rt_cursor, best = -1;
             float best_d = 1e9f;
             for (i = 0; i < live; i++) {
-                float y = a->rt_branches[i].y_pos;
+                float y = rt_branch_ypos(&a->rt_branches[i]);
                 if (i == cur || y < y_lo || y > y_hi) continue;
                 float dx = rt_branch_xpos(&a->rt_branches[i]) - rt_branch_xpos(&a->rt_branches[cur]);
-                float dy = y - a->rt_branches[cur].y_pos;
+                float dy = y - rt_branch_ypos(&a->rt_branches[cur]);
                 float d = dx * dx + dy * dy + rt_randf(&a->rt_rng) * 0.04f;
                 if (d < best_d) { best_d = d; best = i; }
             }
@@ -849,7 +878,7 @@ static ARP_MINSIZE void marbles_preroll_next(marbles_t *m, float eff_gates, floa
     uint8_t k;
     m->next_beat = (uint8_t)((m->beat + 1u) % eff_len);
     m->next_g = marbles_rseq_next(&m->gate_seq, eff_dejavu, &m->rng);
-    m->viz_g[m->next_beat] = m->next_g;
+    m->viz_g[m->next_beat] = (uint8_t)(m->next_g * 256.0f);
     m->next_u_n = marbles_step_subdiv(m->next_g, m->next_beat, eff_gates);
     if (m->note_len == 0u && m->next_beat == 0u)
         m->note_seq.step = (uint8_t)(m->note_seq.length - 1u);
@@ -867,8 +896,6 @@ static ARP_MINSIZE void arp_marbles_fire(arp_t *a, voice_t v[POLY], uint8_t step
     float shaped_y, eff_bias, eff_spread;
     int8_t note;
 
-    if (step_pos < MARBLES_MAX_LEN && sub_idx < 4u)
-        m->viz_u[step_pos][sub_idx] = u_note;
     m->last_fire_step = step_pos;
     m->last_fire_sub = sub_idx;
 
@@ -925,7 +952,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_marbles_tick(arp_t *a, voice_t v[POLY],
         if (m->started) {
             int i;
             m->hit_note = NOTE_NONE;
-            for (i = 0; i < MARBLES_HIT_HIST; i++) { m->hit_notes[i] = NOTE_NONE; m->hit_times[i] = 0u; }
+            for (i = 0; i < (int)MARBLES_HIT_HIST; i++) { m->hit_notes[i] = NOTE_NONE; m->hit_times[i] = 0u; }
         }
         a->gate_open = 0;
         m->gate_samples_left = 0.0f;
@@ -962,7 +989,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_marbles_tick(arp_t *a, voice_t v[POLY],
             g = m->next_g;
             m->beat = (uint8_t)((m->beat + 1u) % eff_len);
             step_pos = m->beat;
-            m->viz_g[step_pos] = g;
+            m->viz_g[step_pos] = (uint8_t)(g * 256.0f);
             m->cur_subdiv = marbles_step_subdiv(g, step_pos, eff_gates);
             for (k = 0; k < m->cur_subdiv && k < 4u; k++)
                 m->cur_u[k] = (k < m->next_u_n) ? m->next_u[k]
@@ -971,7 +998,7 @@ static ARP_NOINLINE ARP_MINSIZE void arp_marbles_tick(arp_t *a, voice_t v[POLY],
             g = marbles_rseq_next(&m->gate_seq, eff_dejavu, &m->rng);
             m->beat = (uint8_t)((m->beat + 1u) % eff_len);
             step_pos = m->beat; /* the metric position, not gate_seq.step (lib/marbles_seq.h, marbles_t.beat) */
-            m->viz_g[step_pos] = g;
+            m->viz_g[step_pos] = (uint8_t)(g * 256.0f);
             m->cur_subdiv = marbles_step_subdiv(g, step_pos, eff_gates);
             if (m->note_len == 0u && step_pos == 0u)
                 m->note_seq.step = (uint8_t)(m->note_seq.length - 1u);

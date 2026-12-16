@@ -521,40 +521,33 @@ DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_clear_bodies(dryad_body_t *b, float (
 }
 #endif
 
-static inline void dryad_init(dryad_t *d, uint32_t seed)
+#if defined(OSC_DRYAD_EXTERN) && !defined(OSC_DRYAD_IMPL)
+void dryad_init(dryad_t *d, uint32_t seed);
+void dryad_set_params(dryad_t *d, float couple, float drive, float ratio,
+                      float filter, float cycle, float morph);
+#else
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_init(dryad_t *d, uint32_t seed)
 {
-    int b;
-    dryad_clear_bodies(d->b, d->d, 2);
-    for (b = 0; b < 2; b++) {
-        d->b[b].wr = 0u;
-        d->sag1[b] = d->sag2[b] = 0.0f;
-    }
-    d->sag_lfo = 0.0f;
-    d->exc_env = d->exc_atk = d->exc_lp = d->retrig_duck = 0.0f;
+    __builtin_memset(d, 0, sizeof(*d));
     d->sm_len[0] = d->cur_len[0] = 168.0f;
     d->sm_len[1] = d->cur_len[1] = 112.0f;
     d->sm_g[0]   = d->cur_g[0]   = 0.018f;
     d->sm_g[1]   = d->cur_g[1]   = 0.028f;
     d->sm_c[0]   = d->cur_c_bg[0] = 0.30f;
     d->sm_c[1]   = d->cur_c_bg[1] = 0.16f;
-    d->sm_morph = 0.0f;
-    d->sm_drive = 0.30f;
-    d->sm_filter = 0.50f;
+    d->sm_drive = d->k_drive = 0.30f;
+    d->sm_filter = d->k_filter = 0.50f;
     d->k_couple = 0.45f;
-    d->k_drive = 0.30f;
     d->k_ratio = 0.50f;
-    d->k_filter = 0.50f;
     d->k_cycle = 0.20f;
-    d->k_morph = 0.0f;
     d->note = 60.0f;
     d->vel = 1.0f;
     d->rng = seed ? seed : 0x44525941u;
-    d->excited = 0u;
     d->snap_pitch = 1u;
 }
 
-static inline void dryad_set_params(dryad_t *d, float couple, float drive, float ratio,
-                                    float filter, float cycle, float morph)
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void dryad_set_params(dryad_t *d, float couple, float drive, float ratio,
+                                                      float filter, float cycle, float morph)
 {
     d->k_couple = fm_clampf(couple, 0.0f, 1.0f);
     d->k_drive  = fm_clampf(drive,  0.0f, 1.0f);
@@ -563,6 +556,7 @@ static inline void dryad_set_params(dryad_t *d, float couple, float drive, float
     d->k_cycle  = fm_clampf(cycle,  0.0f, 1.0f);
     d->k_morph  = fm_clampf(morph,  0.0f, 1.0f);
 }
+#endif
 
 static inline void dryad_set_note(dryad_t *d, float midi_note)
 {

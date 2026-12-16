@@ -1510,7 +1510,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
                 sm = base_sm;
                 if (any_vmod)
                     voice_mod_eval(p, sr, algo, vm_flags, ftype, base_g_fall,
-                                   lfo_dest, lfo_buf ? lfo_buf[blk_off] : 0.0f, dr_dest, dr0 + dd * (float)blk_off, &sm);
+                                   lfo_dest, lfo_buf ? lfo_buf[blk_off >> 3] : 0.0f, dr_dest, dr0 + dd * (float)blk_off, &sm);
                 if (vv->engine_busy) {
                     uint32_t z;
                     for (z = 0u; z < blk_len; z++) osc_buf[z] = 0.0f;
@@ -1525,7 +1525,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
                     if (sub_vmod && sub_off > 0u) {
                         sm = base_sm;
                         voice_mod_eval(p, sr, algo, (uint8_t)(vm_flags & (uint8_t)~(VMF_OSC | VMF_OSCA)), ftype, base_g_fall,
-                                       lfo_dest, lfo_buf ? lfo_buf[g_off] : 0.0f, dr_dest, dr0 + dd * (float)g_off, &sm);
+                                       lfo_dest, lfo_buf ? lfo_buf[g_off >> 3] : 0.0f, dr_dest, dr0 + dd * (float)g_off, &sm);
                     }
                     voice_render_sub(vv, p, &sm, algo, plaits, env_mod, is_gate, ftype, porta_alpha, sr,
                                      osc_buf + sub_off, out + g_off, sub);
@@ -1543,7 +1543,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
         if (sub_vmod || (any_vmod && (s == 0u || (s & 15u) == 0u))) {
             sm = base_sm;
             voice_mod_eval(p, sr, algo, vm_flags, ftype, base_g_fall,
-                           lfo_dest, lfo_buf ? lfo_buf[s] : 0.0f, dr_dest, dr0 + dd * (float)s, &sm);
+                           lfo_dest, lfo_buf ? lfo_buf[s >> 3] : 0.0f, dr_dest, dr0 + dd * (float)s, &sm);
         }
 
         for (i = v0; i < v1; i++) {

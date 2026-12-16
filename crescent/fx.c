@@ -1489,7 +1489,7 @@ static FX_NOINLINE FX_MINSIZE void fx_env_bypass(fx_slot_t *s, const float *buf_
 static FX_NOINLINE FX_MINSIZE float fx_chunk_mid_mod(float cur_k[4], uint8_t *cur_freeze,
                                                      const float *lfo, int sl, float dr0, float dr1, int sd, uint32_t n)
 {
-    float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
+    float mid_lfo = (lfo && sl >= 0) ? lfo[(n >> 1) >> 3] : 0.0f;
     float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
     if (sl >= 0 && sl < 4) cur_k[sl] = fm_clampf(cur_k[sl] + mid_lfo, 0.0f, 1.0f);
     if (sd >= 0 && sd < 4) cur_k[sd] = fm_clampf(cur_k[sd] + mid_dr, 0.0f, 1.0f);
@@ -1527,7 +1527,7 @@ static FX_NOINLINE FX_MINSIZE void fx_chunk_mix(const fx_mix_ctx_t *__restrict m
         float wl = wet_l[i], wr = wet_r[i];
         if (mod_mix) {
             mix = base_mix;
-            if (sl == 4 && lfo) mix += lfo[off + i];
+            if (sl == 4 && lfo) mix += lfo[(off + i) >> 3];
             if (sd == 4) mix += dr0 + dd * (float)(off + i);
             mix = fx_clamp_in(mix, 0.0f, 1.0f);
         }
@@ -1591,7 +1591,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
     fx_slot_ensure_mode(s, fx_algo, base_dist, cl_p2[1], base_k[0], tempo_bpm, note_seq);
 
     if (fx_algo == FX_REVERB) {
-        float mid_lfo = (lfo && sl >= 0) ? lfo[n >> 1] : 0.0f;
+        float mid_lfo = (lfo && sl >= 0) ? lfo[(n >> 1) >> 3] : 0.0f;
         float mid_dr = sd >= 0 ? 0.5f * (dr0 + dr1) : 0.0f;
         float ma = fx_chunk_mid_mod(cur_k, 0, lfo, sl, dr0, dr1, sd, n);
         float cur_wid = fm_clampf(base_width + ma, 0.0f, 1.0f);
@@ -1815,7 +1815,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
             float in_m = mono_in ? dl : 0.5f * (dl + dr);
             float ol, or_, wet_aud = 0.0f;
             if (has_mod) {
-                float lv = (lfo && sl >= 0) ? lfo[i] : 0.0f;
+                float lv = (lfo && sl >= 0) ? lfo[i >> 3] : 0.0f;
                 float dv = sd >= 0 ? (dr0 + dd * (float)i) : 0.0f;
                 int j;
                 for (j = 0; j < 4; j++) {
@@ -1864,88 +1864,78 @@ FX_MINSIZE void fx_process_block(fx_state_t *fx, const patch_t *p_in, float *dry
         (fx1_algo == FX_RINGS && fx2_algo == FX_RINGS))
         fx2_algo = FX_REVERB;
 
-    if (route == FXROUTE_PARALLEL) {
-        int m1_mod = (s0l == 4 && lfo) || (s0d == 4);
-        int m2_mod = (s1l == 4 && lfo) || (s1d == 4);
-        int run1 = fx1_algo != FX_NONE && (p_in->fx_mix > 0.001f || m1_mod);
-        int run2 = fx2_algo != FX_NONE && (p_in->reverb_send > 0.001f || m2_mod);
-        for (i = 0; i < n; i++) {
-            float d = dry_and_r[i];
-            fx->route_dry[i] = d;
-            out_l[i] = d;
-            fx->route_l[i] = d;
-            fx->route_r[i] = d;
-        }
-        if (run1) {
-            fx_slot_process_block(fx, p_in, 0, fx1_algo, 1.0f, out_l, dry_and_r, 1,
-                                  lfo, s0l == 4 ? -1 : s0l, dr0, dr1, s0d == 4 ? -1 : s0d, n);
-        } else if (fx1_algo == FX_NONE) {
-            fx->slot[0].last_algo = FX_NONE;
-            fx->slot[0].env_in = fx->slot[0].env_wet = 0.0f;
-        } else {
-            fx_env_bypass(&fx->slot[0], 0, 0, n, 1, 0, 0.00112f);
-        }
-        if (run2) {
-            fx_slot_process_block(fx, p_in, 1, fx2_algo, 1.0f, fx->route_l, fx->route_r, 1,
-                                  lfo, s1l == 4 ? -1 : s1l, dr0, dr1, s1d == 4 ? -1 : s1d, n);
-        } else if (fx2_algo == FX_NONE) {
-            fx->slot[1].last_algo = FX_NONE;
-            fx->slot[1].env_in = fx->slot[1].env_wet = 0.0f;
-        } else {
-            fx_env_bypass(&fx->slot[1], 0, 0, n, 1, 0, 0.00112f);
-        }
-        for (i = 0; i < n; i++) {
-            float m1 = 0.0f, m2 = 0.0f, dry_g, d = fx->route_dry[i];
+    {
+        int ser = (route == FXROUTE_SERIES);
+        int par = (route == FXROUTE_PARALLEL);
+        int run1 = ser || (fx1_algo != FX_NONE && (!par || p_in->fx_mix > 0.001f || (s0l == 4 && lfo) || s0d == 4));
+        int run2 = !par || (fx2_algo != FX_NONE && (p_in->reverb_send > 0.001f || (s1l == 4 && lfo) || s1d == 4));
+        uint32_t step = ser ? n : FX_ROUTE_CHUNK;
+        uint32_t off;
+        for (off = 0u; off < n; off += step) {
+            uint32_t ch = n - off;
+            const float *clfo;
+            float cdr0, cdr1;
+            float *ol = out_l + off, *dr_r = dry_and_r + off;
+            if (ch > step) ch = step;
+            clfo = lfo ? (lfo + (off >> 3)) : 0;
+            cdr0 = ser ? dr0 : (dr0 + dd * (float)off);
+            cdr1 = ser ? dr1 : (dr0 + dd * (float)(off + ch));
+            for (i = 0; i < ch; i++) {
+                float d = dr_r[i];
+                ol[i] = d;
+                if (!ser) fx->route_dry[i] = d;
+                if (par) { fx->route_l[i] = d; fx->route_r[i] = d; }
+            }
             if (run1) {
-                m1 = p_in->fx_mix + (s0l == 4 && lfo ? lfo[i] : 0.0f) + (s0d == 4 ? (dr0 + dd * (float)i) : 0.0f);
-                m1 = fm_clampf(m1, 0.0f, 1.0f);
+                fx_slot_process_block(fx, p_in, 0, fx1_algo, ser ? p_in->fx_mix : 1.0f, ol, dr_r, 1,
+                                      clfo, (!ser && s0l == 4) ? -1 : s0l, cdr0, cdr1,
+                                      (!ser && s0d == 4) ? -1 : s0d, ch);
+            } else if (fx1_algo == FX_NONE) {
+                if (!par) for (i = 0; i < ch; i++) { ol[i] = 0.0f; dr_r[i] = 0.0f; }
+                fx->slot[0].last_algo = FX_NONE;
+                fx->slot[0].env_in = fx->slot[0].env_wet = 0.0f;
+            } else {
+                fx_env_bypass(&fx->slot[0], 0, 0, ch, 1, 0, 0.00112f);
             }
             if (run2) {
-                m2 = p_in->reverb_send + (s1l == 4 && lfo ? lfo[i] : 0.0f) + (s1d == 4 ? (dr0 + dd * (float)i) : 0.0f);
-                m2 = fm_clampf(m2, 0.0f, 1.0f);
+                fx_slot_process_block(fx, p_in, 1, fx2_algo, par ? 1.0f : p_in->reverb_send,
+                                      par ? fx->route_l : ol, par ? fx->route_r : dr_r, par,
+                                      clfo, (par && s1l == 4) ? -1 : s1l, cdr0, cdr1,
+                                      (par && s1d == 4) ? -1 : s1d, ch);
+            } else if (fx2_algo == FX_NONE) {
+                fx->slot[1].last_algo = FX_NONE;
+                fx->slot[1].env_in = fx->slot[1].env_wet = 0.0f;
+            } else {
+                fx_env_bypass(&fx->slot[1], 0, 0, ch, 1, 0, 0.00112f);
             }
-            dry_g = 1.0f - (m1 > m2 ? m1 : m2);
-            {
-                float ms = m1 + m2;
-                float ws = (ms > 1.0f) ? (1.0f / (0.5f + 0.5f * ms)) : 1.0f;
-                float w1 = run1 ? (m1 * ws) : 0.0f;
-                float w2 = run2 ? (m2 * ws) : 0.0f;
-                out_l[i]     = d * dry_g + w1 * out_l[i]     + w2 * fx->route_l[i];
-                dry_and_r[i] = d * dry_g + w1 * dry_and_r[i] + w2 * fx->route_r[i];
+            if (!ser) {
+                for (i = 0; i < ch; i++) {
+                    float m1 = 0.0f, d = fx->route_dry[i];
+                    if (run1) {
+                        m1 = p_in->fx_mix + (s0l == 4 && clfo ? clfo[i >> 3] : 0.0f) + (s0d == 4 ? (cdr0 + dd * (float)i) : 0.0f);
+                        m1 = fm_clampf(m1, 0.0f, 1.0f);
+                    }
+                    if (par) {
+                        float m2 = 0.0f, dry_g, ms, ws, w1, w2;
+                        if (run2) {
+                            m2 = p_in->reverb_send + (s1l == 4 && clfo ? clfo[i >> 3] : 0.0f) + (s1d == 4 ? (cdr0 + dd * (float)i) : 0.0f);
+                            m2 = fm_clampf(m2, 0.0f, 1.0f);
+                        }
+                        dry_g = 1.0f - (m1 > m2 ? m1 : m2);
+                        ms = m1 + m2;
+                        ws = (ms > 1.0f) ? (1.0f / (0.5f + 0.5f * ms)) : 1.0f;
+                        w1 = run1 ? (m1 * ws) : 0.0f;
+                        w2 = run2 ? (m2 * ws) : 0.0f;
+                        ol[i]   = d * dry_g + w1 * ol[i]   + w2 * fx->route_l[i];
+                        dr_r[i] = d * dry_g + w1 * dr_r[i] + w2 * fx->route_r[i];
+                    } else {
+                        float dry_g = 1.0f - m1;
+                        ol[i]   = d * dry_g + m1 * ol[i];
+                        dr_r[i] = d * dry_g + m1 * dr_r[i];
+                    }
+                }
             }
         }
-    } else if (route == FXROUTE_FX2_WET) {
-        /* FX2 processes ONLY FX1's pure wet signal; dry bypasses FX2 completely and blends via FX1 MIX. */
-        for (i = 0; i < n; i++) {
-            float d = dry_and_r[i];
-            fx->route_dry[i] = d;
-            out_l[i] = d;
-        }
-        if (fx1_algo != FX_NONE) {
-            fx_slot_process_block(fx, p_in, 0, fx1_algo, 1.0f, out_l, dry_and_r, 1,
-                                  lfo, s0l == 4 ? -1 : s0l, dr0, dr1, s0d == 4 ? -1 : s0d, n);
-        } else {
-            for (i = 0; i < n; i++) { out_l[i] = 0.0f; dry_and_r[i] = 0.0f; }
-            fx->slot[0].last_algo = FX_NONE;
-            fx->slot[0].env_in = fx->slot[0].env_wet = 0.0f;
-        }
-        fx_slot_process_block(fx, p_in, 1, fx2_algo, p_in->reverb_send, out_l, dry_and_r, 0,
-                              lfo, s1l, dr0, dr1, s1d, n);
-        for (i = 0; i < n; i++) {
-            float d = fx->route_dry[i];
-            float m1 = (fx1_algo == FX_NONE) ? 0.0f
-                : fm_clampf(p_in->fx_mix + (s0l == 4 && lfo ? lfo[i] : 0.0f) + (s0d == 4 ? (dr0 + dd * (float)i) : 0.0f), 0.0f, 1.0f);
-            float dry_g = 1.0f - m1;
-            out_l[i]     = d * dry_g + m1 * out_l[i];
-            dry_and_r[i] = d * dry_g + m1 * dry_and_r[i];
-        }
-    } else {
-        /* FXROUTE_SERIES (default): mono dry -> FX1 -> FX2. */
-        for (i = 0; i < n; i++) out_l[i] = dry_and_r[i];
-        fx_slot_process_block(fx, p_in, 0, fx1_algo, p_in->fx_mix, out_l, dry_and_r, 1,
-                              lfo, s0l, dr0, dr1, s0d, n);
-        fx_slot_process_block(fx, p_in, 1, fx2_algo, p_in->reverb_send, out_l, dry_and_r, 0,
-                              lfo, s1l, dr0, dr1, s1d, n);
     }
 
     /* Master 10 Hz stereo DC blocker (runs on Core 2 after FX2 to eliminate asymmetric engine/granular drift). */

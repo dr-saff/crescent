@@ -201,7 +201,7 @@ static uint32_t perf_cap_pack_seq(uint8_t *dst, uint32_t cap)
 
 static int perf_cap_sysex(uint8_t cmd, uint8_t seq_n, const uint8_t *req, uint32_t rlen)
 {
-    static uint8_t rep[220];
+    uint8_t *rep = ui_scratch + 1600u; /* disjoint from preset_buf[0..1023], sx_tx_buf[1024..1343], req[1344..1599] */
 
     if (cmd == 0x0Au) { /* CAP_START -> live context header */
         uint32_t now = plat_ms();

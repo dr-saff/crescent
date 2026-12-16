@@ -3509,7 +3509,8 @@ static uint32_t prof_voice_q8, prof_fx_q8; /* % x 256 */
  * sample-accurate note-ons mid-block). Core 1 writes only voices[0..2] + fx_dry[fx_cur]; Core 2 writes only
  * voices[3] + cpu2_v3 + fx + fx_wet + fx_dry[prev]. One core (host or fallback): the same job runs here. */
 #define FX_BLOCK_MAX 256u
-static float fx_dry[2][FX_BLOCK_MAX], fx_lfo[2][FX_BLOCK_MAX], fx_wet[FX_BLOCK_MAX];
+#define FX_LFO_LEN   (FX_BLOCK_MAX >> 3) /* 1 LFO sample per 8 audio samples: 32 floats/half (-1,792 B SRAM) */
+static float fx_dry[2][FX_BLOCK_MAX], fx_lfo[2][FX_LFO_LEN], fx_wet[FX_BLOCK_MAX];
 static float cpu2_v3[FX_BLOCK_MAX] PLAT_POOL; /* Core 2 scratch buffer for offloaded Voice 3 */
 /* the right channel: written over the dry block the job has just read (no RAM for a buffer of its own) */
 static patch_t fx_job_patch;      /* the patch as the block handed over was rendered */
@@ -3702,10 +3703,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         if (has_arp_plock) plock_arp_push(&arp, &seq, plock_on, &asn);
         for (i = 0u; i < n; i += 8u) {
             uint32_t st = n - i;
-            uint32_t k;
             if (st > 8u) st = 8u;
             lv = lfo_process_n(&lfo_eff, st);
-            for (k = 0u; k < st; k++) fx_lfo[fx_cur][i + k] = lv;
+            fx_lfo[fx_cur][i >> 3] = lv;
             if (dr_dest != LFODEST_NONE) {
                 dr_v = drone_process_n(dr_inc, lv, lfo_dest, st);
                 if (i == 0u) fx_dr0[fx_cur] = dr_v;
@@ -5297,19 +5297,43 @@ static void rt_reveal_update(void)
     arp.rt_n_live = (uint8_t)((float)n * f);
 }
 
-static float rt_ang[RT_MAX_BRANCHES], rt_vel[RT_MAX_BRANCHES];
-static uint8_t rt_prev_exc[RT_MAX_BRANCHES];
+/* Screen-exclusive visual state union (~1,604 B instead of ~5,112 B across 5 mutually-exclusive screens). */
+#define SEL_PREVIEW_N 120
+#define EDIT_RESP_N   96
+#define EDIT_SPEC_N   56
+enum { VIZ_NONE = 0, VIZ_RAINTREE, VIZ_MARBLES, VIZ_SEL_PREV, VIZ_RAINS, VIZ_EDIT };
+static uint8_t viz_owner;
+static union {
+    struct {
+        float ang[RT_MAX_BRANCHES], vel[RT_MAX_BRANCHES];
+        uint8_t prev_exc[RT_MAX_BRANCHES];
+    } rt; /* 1,440 B */
+    struct {
+        uint32_t chg_ms[MARBLES_MAX_LEN];
+        uint8_t sub[MARBLES_MAX_LEN], prev[MARBLES_MAX_LEN];
+    } mb; /* 384 B */
+    float sel_prev[SEL_PREVIEW_N]; /* 480 B */
+    struct {
+        float resp[EDIT_RESP_N], resp_freq[EDIT_RESP_N], resp_gf[EDIT_RESP_N];
+        float spec[EDIT_SPEC_N], spec_edges[EDIT_SPEC_N + 1];
+    } ed; /* 1,604 B */
+    uint8_t raw[1604]; /* also holds Rains rv_state_t (1,204 B) */
+} viz_u;
+static APP_MINSIZE __attribute__((noinline)) int viz_claim(uint8_t id)
+{
+    if (viz_owner == id) return 0;
+    memset(&viz_u, 0, sizeof(viz_u));
+    viz_owner = id;
+    return 1;
+}
+#define sel_preview   viz_u.sel_prev
+
 static uint32_t rt_sway_ms;
 static uint8_t rt_sway_active, rt_whip_dir;
 
 static void rt_sway_reset(void)
 {
-    int i;
-    for (i = 0; i < RT_MAX_BRANCHES; i++) {
-        rt_ang[i] = 0.0f;
-        rt_vel[i] = 0.0f;
-        rt_prev_exc[i] = 0u;
-    }
+    if (viz_owner == VIZ_RAINTREE) viz_owner = VIZ_NONE;
     rt_sway_ms = 0u;
     rt_sway_active = 0u;
 }
@@ -5319,6 +5343,8 @@ static void draw_raintree(void)
     float *rt_buf = (float *)ui_scratch; /* holds cum_ang during draw pass, then rt_prop during decay pass */
     float *rt_tip_x = (float *)(ui_scratch + RT_MAX_BRANCHES * sizeof(float));
     float *rt_tip_y = (float *)(ui_scratch + 2u * RT_MAX_BRANCHES * sizeof(float));
+    float *ang_arr = viz_u.rt.ang, *vel_arr = viz_u.rt.vel;
+    uint8_t *pe_arr = viz_u.rt.prev_exc;
     const float root_x = 120.0f, root_y = 158.0f;
     const float room_x = 104.0f, room_y = 128.0f; /* all 6 topologies start cleanly right above the knobs */
     float max_y = 0.05f, max_x = 0.05f, scale, dt;
@@ -5331,6 +5357,7 @@ static void draw_raintree(void)
     uint32_t now_ms = plat_ms();
     int i, any_sway = 0, n_live = arp.rt_n_live < arp.rt_n_branches ? arp.rt_n_live : arp.rt_n_branches;
 
+    if (viz_claim(VIZ_RAINTREE)) { rt_sway_ms = 0u; rt_sway_active = 0u; }
     if (n_live == 0) {
         rt_sway_reset();
         return;
@@ -5344,27 +5371,29 @@ static void draw_raintree(void)
      * tree as grown (one scale for both axes, its shape kept) so it always fills the room it has */
     for (i = 0; i < arp.rt_n_branches; i++) {
         const rt_branch_t *b = &arp.rt_branches[i];
-        if (b->y1 > max_y) max_y = b->y1;
-        if (b->y0 > max_y) max_y = b->y0;
-        if (fm_fabsf(b->x1) > max_x) max_x = fm_fabsf(b->x1);
-        if (fm_fabsf(b->x0) > max_x) max_x = fm_fabsf(b->x0);
+        float bx0 = fm_fabsf(rt_branch_x0(b)), bx1 = fm_fabsf(rt_branch_x1(b));
+        float by0 = rt_branch_y0(b), by1 = rt_branch_y1(b);
+        if (by1 > max_y) max_y = by1;
+        if (by0 > max_y) max_y = by0;
+        if (bx1 > max_x) max_x = bx1;
+        if (bx0 > max_x) max_x = bx0;
     }
     scale = room_y / max_y < room_x / max_x ? room_y / max_y : room_x / max_x;
 
     /* Pass 1: Detect freshly struck branches and apply wind-whip spring impulses to the limb and its twigs */
     for (i = 0; i < n_live; i++) {
         const rt_branch_t *b = &arp.rt_branches[i];
-        if (b->excitation > 0.85f && rt_prev_exc[i] < 200u) {
+        if (b->excitation > 217u && pe_arr[i] < 200u) {
             const float amp_scale = 1.25f;
-            float sign = (b->x1 >= 0.0f ? 1.0f : -1.0f) * (((rt_whip_dir++) & 3u) == 0u ? -1.0f : 1.0f);
+            float sign = (b->x1 >= 0 ? 1.0f : -1.0f) * (((rt_whip_dir++) & 3u) == 0u ? -1.0f : 1.0f);
             uint8_t p = arp.rt_branch_parent[i];
             int c;
-            rt_vel[i] += sign * 2.1f * (0.35f + 0.85f * (1.0f - b->thickness)) * amp_scale;
+            vel_arr[i] += sign * 2.1f * (0.35f + 0.85f * (1.0f - rt_branch_thick(b))) * amp_scale;
             if (p != RT_NO_PARENT && (int)p < n_live)
-                rt_vel[p] += sign * 1.15f * (0.22f + 0.65f * (1.0f - arp.rt_branches[p].thickness)) * amp_scale;
+                vel_arr[p] += sign * 1.15f * (0.22f + 0.65f * (1.0f - rt_branch_thick(&arp.rt_branches[p]))) * amp_scale;
             for (c = i + 1; c < n_live; c++)
                 if (arp.rt_branch_parent[c] == (uint8_t)i)
-                    rt_vel[c] += sign * (1.45f + ((c & 1) ? 0.35f : -0.35f)) * amp_scale;
+                    vel_arr[c] += sign * (1.45f + ((c & 1) ? 0.35f : -0.35f)) * amp_scale;
         }
     }
 
@@ -5378,38 +5407,40 @@ static void draw_raintree(void)
             int tip = arp.rt_n_live < arp.rt_n_branches && i + 6 >= arp.rt_n_live; /* growing: the newest, green */
             uint8_t p = arp.rt_branch_parent[i];
             int has_p = (p != RT_NO_PARENT && (int)p < n_live);
-            float omega = 22.0f + (1.0f - b->thickness) * 12.0f;
+            float th = rt_branch_thick(b);
+            float omega = 22.0f + (1.0f - th) * 12.0f;
             float omega2 = omega * omega;
-            float c_damp = 4.2f + b->thickness * 1.4f;
+            float c_damp = 4.2f + th * 1.4f;
             float parent_ang, local_scale, ang, sx0, sy0, sx1, sy1, dx, dy, ca, sa;
-            float exc = b->excitation;
-            int in_zone = (b->y_pos >= z_lo && b->y_pos <= z_hi);
+            uint8_t exc_u = b->excitation;
+            float yp = rt_branch_ypos(b);
+            int in_zone = (yp >= z_lo && yp <= z_hi);
             int32_t ix0, iy0, ix1, iy1;
             uint16_t color, sh_col;
             int s;
 
             for (s = 0; s < n_sub; s++) {
-                float acc = -omega2 * rt_ang[i] - c_damp * rt_vel[i];
-                rt_vel[i] += acc * sub_dt;
-                rt_ang[i] = fm_clampf(rt_ang[i] + rt_vel[i] * sub_dt, -0.26f, 0.26f);
+                float acc = -omega2 * ang_arr[i] - c_damp * vel_arr[i];
+                vel_arr[i] += acc * sub_dt;
+                ang_arr[i] = fm_clampf(ang_arr[i] + vel_arr[i] * sub_dt, -0.26f, 0.26f);
             }
-            if (fm_fabsf(rt_ang[i]) < 0.0015f && fm_fabsf(rt_vel[i]) < 0.015f) {
-                rt_ang[i] = 0.0f;
-                rt_vel[i] = 0.0f;
+            if (fm_fabsf(ang_arr[i]) < 0.0015f && fm_fabsf(vel_arr[i]) < 0.015f) {
+                ang_arr[i] = 0.0f;
+                vel_arr[i] = 0.0f;
             } else {
                 any_sway = 1;
             }
 
             parent_ang = has_p ? rt_buf[p] : 0.0f;
-            local_scale = !has_p ? 0.12f : (0.55f + 0.45f * (1.0f - b->thickness));
-            ang = fm_clampf(parent_ang * 0.94f + rt_ang[i] * local_scale, -0.58f, 0.58f);
+            local_scale = !has_p ? 0.12f : (0.55f + 0.45f * (1.0f - th));
+            ang = fm_clampf(parent_ang * 0.94f + ang_arr[i] * local_scale, -0.58f, 0.58f);
             rt_buf[i] = ang;
 
-            sx0 = has_p ? rt_tip_x[p] : (root_x + b->x0 * scale);
-            sy0 = has_p ? rt_tip_y[p] : (root_y - b->y0 * scale);
+            sx0 = has_p ? rt_tip_x[p] : (root_x + rt_branch_x0(b) * scale);
+            sy0 = has_p ? rt_tip_y[p] : (root_y - rt_branch_y0(b) * scale);
             if (sy0 > root_y) sy0 = root_y; /* nothing under the ground: the knobs stay clear */
-            dx = (b->x1 - b->x0) * scale;
-            dy = -(b->y1 - b->y0) * scale;
+            dx = (rt_branch_x1(b) - rt_branch_x0(b)) * scale;
+            dy = -(rt_branch_y1(b) - rt_branch_y0(b)) * scale;
             ca = fm_cosf(ang);
             sa = fm_sinf(ang);
             sx1 = sx0 + dx * ca - dy * sa;
@@ -5419,20 +5450,20 @@ static void draw_raintree(void)
             rt_tip_y[i] = sy1;
 
             if (tip) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
-            else if (exc > 0.76f) { color = CR_WHITE; sh_col = CR_GREEN; }
-            else if (exc > 0.30f) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
-            else if (exc > 0.14f) { color = CR_GREEN_DIM; sh_col = RGB(24, 42, 30); }
-            else if (in_zone) { color = b->thickness > 0.35f ? CR_YELLOW : RGB(180, 128, 0); sh_col = CR_YELLOW_DIM; }
-            else { color = b->thickness > 0.35f ? CR_YELLOW_DIM : C_DIM; sh_col = C_LINE; }
+            else if (exc_u > 194u) { color = CR_WHITE; sh_col = CR_GREEN; }
+            else if (exc_u > 76u) { color = CR_GREEN; sh_col = CR_GREEN_DIM; }
+            else if (exc_u > 36u) { color = CR_GREEN_DIM; sh_col = RGB(24, 42, 30); }
+            else if (in_zone) { color = b->thickness > 89u ? CR_YELLOW : RGB(180, 128, 0); sh_col = CR_YELLOW_DIM; }
+            else { color = b->thickness > 89u ? CR_YELLOW_DIM : C_DIM; sh_col = C_LINE; }
 
             ix0 = (int32_t)sx0; iy0 = (int32_t)sy0; ix1 = (int32_t)sx1; iy1 = (int32_t)sy1;
             /* Subtle 3D shadow edge (+1,+1) behind lit bark face */
             cv_line(ix0 + 1, iy0 + 1, ix1 + 1, iy1 + 1, sh_col);
-            if (b->thickness > 0.70f || exc > 0.80f)
+            if (b->thickness > 178u || exc_u > 204u)
                 cv_line(ix0 + 2, iy0 + 1, ix1 + 2, iy1 + 1, sh_col);
             cv_line(ix0, iy0, ix1, iy1, color);
-            if (b->thickness > 0.35f || exc > 0.42f) {
-                uint16_t hi = (b->thickness > 0.70f && in_zone && exc <= 0.14f) ? CR_WHITE : color;
+            if (b->thickness > 89u || exc_u > 107u) {
+                uint16_t hi = (b->thickness > 178u && in_zone && exc_u <= 36u) ? CR_WHITE : color;
                 cv_line(ix0 - 1, iy0, ix1 - 1, iy1, hi);
             }
         }
@@ -5440,12 +5471,12 @@ static void draw_raintree(void)
     rt_sway_active = (uint8_t)any_sway;
 
     /* Pass 3: Gentle 1-hop propagation & dt-scaled crisp decay (halfway green highlight) */
-    for (i = 0; i < n_live; i++) rt_buf[i] = arp.rt_branches[i].excitation;
+    for (i = 0; i < n_live; i++) rt_buf[i] = (float)arp.rt_branches[i].excitation;
     for (i = 0; i < n_live; i++) {
         uint8_t p = arp.rt_branch_parent[i];
         if (p != RT_NO_PARENT && (int)p < n_live) {
-            float pe = arp.rt_branches[p].excitation * 0.46f;
-            float ce = arp.rt_branches[i].excitation * 0.46f;
+            float pe = (float)arp.rt_branches[p].excitation * 0.46f;
+            float ce = (float)arp.rt_branches[i].excitation * 0.46f;
             if (pe > rt_buf[i]) rt_buf[i] = pe;
             if (ce > rt_buf[p]) rt_buf[p] = ce;
         }
@@ -5454,9 +5485,9 @@ static void draw_raintree(void)
         float exc_decay = fm_exp2f(-5.5f * dt);
         for (i = 0; i < n_live; i++) {
             float e = rt_buf[i] * exc_decay;
-            if (e <= 0.03f) e = 0.0f;
-            arp.rt_branches[i].excitation = e;
-            rt_prev_exc[i] = (uint8_t)(e * 255.0f);
+            uint8_t eu = e <= 8.0f ? 0u : (e >= 255.0f ? 255u : (uint8_t)e);
+            arp.rt_branches[i].excitation = eu;
+            pe_arr[i] = eu;
         }
     }
 }
@@ -5749,9 +5780,9 @@ static void mb_track_pt(float d, float R, float S, float cx_r, float wy,
 static APP_MINSIZE __attribute__((noinline)) void draw_marbles(void)
 {
     static const uint8_t IS_BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
-    static uint8_t mb_viz_sub[MARBLES_MAX_LEN];
-    static uint8_t mb_viz_prev[MARBLES_MAX_LEN];
-    static uint32_t mb_viz_chg_ms[MARBLES_MAX_LEN];
+    uint8_t *mb_viz_sub = viz_u.mb.sub;
+    uint8_t *mb_viz_prev = viz_u.mb.prev;
+    uint32_t *mb_viz_chg_ms = viz_u.mb.chg_ms;
     static uint8_t mb_viz_inited, mb_viz_last_len;
     const float FLIGHT_LEAD = 0.72f;
     const float HALF_PI = 0.5f * FM_PI;
@@ -5791,6 +5822,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_marbles(void)
     int32_t i;
     uint8_t s;
 
+    if (viz_claim(VIZ_MARBLES)) mb_viz_inited = 0;
     if (L > 16u) {
         /* Keep comfortable ~16.5 px compartment spacing as the circle stretches into a conveyor belt */
         float want_P = (float)L * 16.5f;
@@ -5929,7 +5961,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_marbles(void)
             for (s = 0; s < MARBLES_MAX_LEN; s++) mb_viz_chg_ms[s] = 0u;
         }
         for (s = 0; s < L; s++) {
-            float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : m->viz_g[s];
+            float g_s = (m->next_ready && s == m->next_beat) ? m->next_g : ((float)m->viz_g[s] * (1.0f / 256.0f));
             uint8_t subdiv = arp_marbles_step_subdiv(g_s, s, eff_gates);
             float raw_steps = wheel_pos - (float)s;
             float step_mod = raw_steps - fm_floorf(raw_steps / (float)L) * (float)L;
@@ -6549,11 +6581,9 @@ static APP_MINSIZE __attribute__((noinline)) void draw_arp_screen(void)
  * to track whatever's actually playing -- this is a shape preview, not a live monitor); refreshed on
  * ALGORITHM/K1-4 change (sel_preview_dirty), not every frame -- a non-Plaits render is nearly free, but a
  * Plaits engine's is real synthesis, not worth repeating when nothing asked it to change. */
-#define SEL_PREVIEW_N 120
 #define SEL_PREVIEW_TRIG 72u   /* extra samples scanned for rising zero-crossing oscilloscope trigger lock */
 #define SEL_ENV_COLS 60u       /* 60 crisp columns across 224 px for noise/percussion envelopes */
 #define SEL_ENV_COL 16u        /* 16 samples/col -> 960 samples (~22 ms) instead of 4,848 (5x faster) */
-static float sel_preview[SEL_PREVIEW_N];
 static int sel_noisy(int algo)
 {
     return algo == OSC_PLAITS_NOISE || algo == OSC_PLAITS_PARTICLE || algo == OSC_PLAITS_SNARE_DRUM ||
@@ -6611,6 +6641,7 @@ static void sel_render_preview(void)
     float hz = 2.0f * 44100.0f / (float)SEL_PREVIEW_N; /* exactly 2 cycles across the buffer, at any pitch */
     float k[4];
     int i;
+    viz_claim(VIZ_SEL_PREV);
     sel_osc_k_now(k);
     if (osc_is_plaits(patch.osc_algo)) {
         uint8_t eff_algo = sel_eff_plaits_algo();
@@ -6784,6 +6815,7 @@ static void draw_sel_waveform(void)
     int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy;
     float half_h = (float)(y1 - y0) * 0.5f;
     float lo, hi, mid, scale;
+    if (viz_claim(VIZ_SEL_PREV)) sel_preview_dirty = 1;
     if (sel_preview_dirty) sel_render_preview();
     if (sel_noisy(patch.osc_algo)) { /* ~22 ms envelope: 60 crisp 2px bars of +-|peak|, scaled to the loudest */
         float pk = 0.0f;
@@ -7674,10 +7706,6 @@ static APP_MINSIZE __attribute__((noinline)) void draw_env_screen(void)
 /* Exact closed-form frequency response |H(jw)| for all 6 filter types in lib/filter_multi.h over 96 log-spaced
  * points (20 Hz .. 18 kHz). Precomputes freq[i] and tan(pi*f/sr) once, so evaluating all 96 points at any live
  * envelope/LFO-modulated cutoff takes microseconds (no 96k-sample settling simulation, no extra RAM). */
-#define EDIT_RESP_N 96
-static float edit_resp[EDIT_RESP_N];
-static float edit_resp_freq[EDIT_RESP_N];
-static float edit_resp_gf[EDIT_RESP_N];
 static uint8_t edit_resp_init;
 static uint8_t edit_resp_type = 0xFFu;
 static float edit_resp_cutoff = -1.0f, edit_resp_reso = -2.0f;
@@ -7685,6 +7713,7 @@ static float edit_resp_cutoff = -1.0f, edit_resp_reso = -2.0f;
 static void edit_render_response(float cutoff_hz, float reso)
 {
     const patch_t *dp = ui_patch();
+    float *resp = viz_u.ed.resp, *freq = viz_u.ed.resp_freq, *gf = viz_u.ed.resp_gf;
     int i;
     float reso_lo = filter_has_bipolar_reso(dp->filter_type) ? -1.0f : 0.0f;
     reso = fm_clampf(reso, reso_lo, 1.0f);
@@ -7692,14 +7721,14 @@ static void edit_render_response(float cutoff_hz, float reso)
         float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
         for (i = 0; i < EDIT_RESP_N; i++) {
             float f = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(EDIT_RESP_N - 1));
-            edit_resp_freq[i] = f;
-            edit_resp_gf[i] = fm_tanf(FM_PI * f * (1.0f / 44100.0f));
+            freq[i] = f;
+            gf[i] = fm_tanf(FM_PI * f * (1.0f / 44100.0f));
         }
         edit_resp_init = 1;
     }
     if (dp->filter_type == FILTER_COMB) {
         for (i = 0; i < EDIT_RESP_N; i++)
-            edit_resp[i] = filter_multi_comb_mag(cutoff_hz, reso, edit_resp_freq[i], 44100.0f);
+            resp[i] = filter_multi_comb_mag(cutoff_hz, reso, freq[i], 44100.0f);
     } else if (dp->filter_type == FILTER_LP24) {
         float inv_gc = 1.0f / fm_tanf(FM_PI * cutoff_hz * (1.0f / 44100.0f));
         float lad_k = reso * 4.75f;
@@ -7708,12 +7737,12 @@ static void edit_render_response(float cutoff_hz, float reso)
         float taper = reso > 0.65f ? (1.0f - 0.55f * (reso - 0.65f) * (1.0f / 0.35f)) : 1.0f;
         float lad_comp = 1.0f + kc * 0.40f * taper;
         for (i = 0; i < EDIT_RESP_N; i++) {
-            float r = edit_resp_gf[i] * inv_gc;
+            float r = gf[i] * inv_gc;
             float r2 = r * r;
             float re = 1.0f + lad_k_plot - 6.0f * r2 + r2 * r2;
             float im = 4.0f * r * (1.0f - r2);
             float den = fm_sqrtf(re * re + im * im);
-            edit_resp[i] = den > 1e-4f ? (lad_comp / den) : 10.0f;
+            resp[i] = den > 1e-4f ? (lad_comp / den) : 10.0f;
         }
     } else {
         /* Cytomic TPT SVF (LP12, BP12, HP12, NOTCH): exact bilinear-warped magnitude */
@@ -7732,7 +7761,7 @@ static void edit_render_response(float cutoff_hz, float reso)
             notch_c = ramp * pk;
         }
         for (i = 0; i < EDIT_RESP_N; i++) {
-            float r = edit_resp_gf[i] * inv_gc;
+            float r = gf[i] * inv_gc;
             float r2 = r * r;
             float a = 1.0f - r2;
             float kr = k * r;
@@ -7744,7 +7773,7 @@ static void edit_render_response(float cutoff_hz, float reso)
             } else {
                 num = (ft == FILTER_HP12 ? r2 : ft == FILTER_BP12 ? (k_raw > 0.36f ? k_raw : 0.36f) * r : ft == FILTER_NOTCH ? fm_fabsf(a) : 1.0f) * in_g;
             }
-            edit_resp[i] = den > 1e-4f ? (num / den) : 10.0f;
+            resp[i] = den > 1e-4f ? (num / den) : 10.0f;
         }
     }
     edit_resp_type = dp->filter_type;
@@ -7766,6 +7795,7 @@ static uint16_t edit_reso_color(float t)
 static void draw_edit_response(float cutoff_hz)
 {
     const patch_t *dp = ui_patch();
+    const float *resp = viz_u.ed.resp;
     const int32_t x0 = 8, y0 = CONTENT_Y0, x1 = 232, y1 = CONTENT_Y1;
     const float mag_ceiling = 1.6f; /* the resonance peak can exceed unity gain; cap the plot, not the filter */
     float reso_lo = filter_has_bipolar_reso(dp->filter_type) ? -1.0f : 0.0f;
@@ -7778,7 +7808,7 @@ static void draw_edit_response(float cutoff_hz)
         fm_fabsf(edit_resp_reso - reso) > 0.002f) edit_render_response(cutoff_hz, reso);
     for (i = 0; i < EDIT_RESP_N; i++) {
         int32_t x = x0 + (i * (x1 - x0)) / (EDIT_RESP_N - 1);
-        float raw_mag = edit_resp[i];
+        float raw_mag = resp[i];
         float mag = raw_mag > mag_ceiling ? mag_ceiling : raw_mag;
         int32_t y = y1 - (int32_t)(mag / mag_ceiling * (float)(y1 - y0));
         if (i > 0) {
@@ -7829,16 +7859,14 @@ static float edit_live_cutoff_hz(int *live)
 /* Live 512-pt real FFT (via half-size 256-pt complex FFT, UI thread only) of post-filter voice output,
  * mapped onto 56 log-frequency bars aligned 1:1 with draw_edit_response's 20 Hz .. 18 kHz X-axis. */
 #define EDIT_FFT_M 256
-#define EDIT_SPEC_N 56
-#define edit_fft_re ((float *)ui_scratch)
-#define edit_fft_im ((float *)(ui_scratch + EDIT_FFT_M * sizeof(float)))
-static float edit_spec[EDIT_SPEC_N];
-static float edit_spec_edges[EDIT_SPEC_N + 1];
 static uint8_t edit_spec_init, edit_spec_active;
 
 static void draw_edit_spectrum(int live)
 {
     static uint32_t spec_last_ms;
+    float *re = (float *)ui_scratch;
+    float *im = (float *)(ui_scratch + EDIT_FFT_M * sizeof(float));
+    float *spec = viz_u.ed.spec, *edges = viz_u.ed.spec_edges;
     const int32_t x0 = 8, y0 = CONTENT_Y0, y1 = CONTENT_Y1, h = y1 - y0;
     const float inv_s16 = 1.0f / 32768.0f;
     uint32_t now_s = plat_ms();
@@ -7855,7 +7883,7 @@ static void draw_edit_spectrum(int live)
         float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
         for (b = 0; b <= EDIT_SPEC_N; b++) {
             float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)b / (float)EDIT_SPEC_N);
-            edit_spec_edges[b] = freq * ((float)EDIT_FFT_N / 44100.0f);
+            edges[b] = freq * ((float)EDIT_FFT_N / 44100.0f);
         }
         edit_spec_init = 1;
     }
@@ -7875,8 +7903,8 @@ static void draw_edit_spectrum(int live)
             wc = nwc;
             {
                 float w1 = 0.5f * (1.0f - wc);
-                edit_fft_re[i] = (float)edit_cap[i0] * inv_s16 * w0;
-                edit_fft_im[i] = (float)edit_cap[i1] * inv_s16 * w1;
+                re[i] = (float)edit_cap[i0] * inv_s16 * w0;
+                im[i] = (float)edit_cap[i1] * inv_s16 * w1;
                 nwc = wc * wstep_c - ws * wstep_s;
                 ws = wc * wstep_s + ws * wstep_c;
                 wc = nwc;
@@ -7888,8 +7916,8 @@ static void draw_edit_spectrum(int live)
             for (; j & bit; bit >>= 1) j ^= bit;
             j ^= bit;
             if (i < j) {
-                float tr = edit_fft_re[i]; edit_fft_re[i] = edit_fft_re[j]; edit_fft_re[j] = tr;
-                float ti = edit_fft_im[i]; edit_fft_im[i] = edit_fft_im[j]; edit_fft_im[j] = ti;
+                float tr = re[i]; re[i] = re[j]; re[j] = tr;
+                float ti = im[i]; im[i] = im[j]; im[j] = ti;
             }
         }
         for (len = 2; len <= EDIT_FFT_M; len <<= 1) {
@@ -7901,12 +7929,12 @@ static void draw_edit_spectrum(int live)
                 int k;
                 for (k = 0; k < half; k++) {
                     int u = i + k, v = u + half;
-                    float vr = edit_fft_re[v] * wr - edit_fft_im[v] * wi;
-                    float vi = edit_fft_re[v] * wi + edit_fft_im[v] * wr;
-                    edit_fft_re[v] = edit_fft_re[u] - vr;
-                    edit_fft_im[v] = edit_fft_im[u] - vi;
-                    edit_fft_re[u] += vr;
-                    edit_fft_im[u] += vi;
+                    float vr = re[v] * wr - im[v] * wi;
+                    float vi = re[v] * wi + im[v] * wr;
+                    re[v] = re[u] - vr;
+                    im[v] = im[u] - vi;
+                    re[u] += vr;
+                    im[u] += vi;
                     {
                         float nwr = wr * sr - wi * si;
                         wi = wr * si + wi * sr;
@@ -7915,23 +7943,23 @@ static void draw_edit_spectrum(int live)
                 }
             }
         }
-        /* Unpack 512-pt real FFT magnitudes (bins 1..255) in-place into edit_fft_re[] */
-        edit_fft_re[0] = 0.0f;
-        edit_fft_re[128] = fm_sqrtf(edit_fft_re[128] * edit_fft_re[128] + edit_fft_im[128] * edit_fft_im[128]) * (1.0f / 128.0f);
+        /* Unpack 512-pt real FFT magnitudes (bins 1..255) in-place into re[] */
+        re[0] = 0.0f;
+        re[128] = fm_sqrtf(re[128] * re[128] + im[128] * im[128]) * (1.0f / 128.0f);
         {
             float wr = wstep_c, wi = -wstep_s; /* W_512^1 = cos(2pi/512) - j*sin(2pi/512) */
             for (i = 1; i < 128; i++) {
                 int j2 = EDIT_FFT_M - i;
-                float er = 0.5f * (edit_fft_re[i] + edit_fft_re[j2]);
-                float ei = 0.5f * (edit_fft_im[i] - edit_fft_im[j2]);
-                float or_ = 0.5f * (edit_fft_im[i] + edit_fft_im[j2]);
-                float oi = 0.5f * (edit_fft_re[j2] - edit_fft_re[i]);
+                float er = 0.5f * (re[i] + re[j2]);
+                float ei = 0.5f * (im[i] - im[j2]);
+                float or_ = 0.5f * (im[i] + im[j2]);
+                float oi = 0.5f * (re[j2] - re[i]);
                 float tr = wr * or_ - wi * oi;
                 float ti = wr * oi + wi * or_;
                 float xr1 = er + tr, xi1 = ei + ti;
                 float xr2 = er - tr, xi2 = ei - ti;
-                edit_fft_re[i] = fm_sqrtf(xr1 * xr1 + xi1 * xi1) * (1.0f / 128.0f);
-                edit_fft_re[j2] = fm_sqrtf(xr2 * xr2 + xi2 * xi2) * (1.0f / 128.0f);
+                re[i] = fm_sqrtf(xr1 * xr1 + xi1 * xi1) * (1.0f / 128.0f);
+                re[j2] = fm_sqrtf(xr2 * xr2 + xi2 * xi2) * (1.0f / 128.0f);
                 {
                     float nwr = wr * wstep_c + wi * wstep_s;
                     wi = wi * wstep_c - wr * wstep_s;
@@ -7944,7 +7972,7 @@ static void draw_edit_spectrum(int live)
     for (b = 0; b < EDIT_SPEC_N; b++) {
         float h01 = 0.0f;
         if (live) {
-            float b0 = edit_spec_edges[b], b1 = edit_spec_edges[b + 1];
+            float b0 = edges[b], b1 = edges[b + 1];
             int k0 = (int)b0, k1 = (int)b1;
             float m = 0.0f;
             if (k1 <= k0) {
@@ -7953,13 +7981,13 @@ static void draw_edit_spectrum(int live)
                 float fr = bc - (float)ki;
                 if (ki < 0) ki = 0;
                 if (ki > 254) ki = 254;
-                m = edit_fft_re[ki] * (1.0f - fr) + edit_fft_re[ki + 1] * fr;
+                m = re[ki] * (1.0f - fr) + re[ki + 1] * fr;
             } else {
                 int k;
                 if (k0 < 1) k0 = 1;
                 if (k1 > 255) k1 = 255;
                 for (k = k0; k <= k1; k++)
-                    if (edit_fft_re[k] > m) m = edit_fft_re[k];
+                    if (re[k] > m) m = re[k];
             }
             if (m > 0.0015f) {
                 float db = 6.0206f * fm_log2f(m);
@@ -7967,10 +7995,10 @@ static void draw_edit_spectrum(int live)
             }
         }
         {
-            float cur = edit_spec[b];
+            float cur = spec[b];
             cur = h01 >= cur ? h01 : cur * spec_decay + h01 * (1.0f - spec_decay);
             if (cur < 0.01f) cur = 0.0f;
-            edit_spec[b] = cur;
+            spec[b] = cur;
             if (cur > 0.0f) {
                 int32_t bx = x0 + b * 4;
                 int32_t bh = (int32_t)(cur * (float)h * 0.88f);
@@ -8001,6 +8029,12 @@ static APP_MINSIZE __attribute__((noinline)) void draw_edit_screen(void)
     if (!lui_cap) {
         int live;
         float cut = edit_live_cutoff_hz(&live);
+        if (viz_claim(VIZ_EDIT)) {
+            edit_resp_init = 0;
+            edit_resp_type = 0xFFu;
+            edit_resp_cutoff = -1.0f;
+            edit_spec_init = 0;
+        }
         draw_edit_spectrum(live);
         draw_edit_response(cut);
     }
@@ -11270,7 +11304,7 @@ APP_MINSIZE void app_frame(void)
         uint8_t rt_shown = (uint8_t)(screen == SCR_ARP && arp.mode == ARP_RAINTREE && !list_hot);
         if (rt_shown && !rt_was_shown) {
             int bi;
-            for (bi = 0; bi < arp.rt_n_branches; bi++) arp.rt_branches[bi].excitation = 0.0f;
+            for (bi = 0; bi < arp.rt_n_branches; bi++) arp.rt_branches[bi].excitation = 0u;
             rt_sway_reset();
         }
         rt_was_shown = rt_shown;
@@ -11375,7 +11409,7 @@ APP_MINSIZE void app_frame(void)
                     int bi;
                     arp_anim = arp.rt_n_live < arp.rt_n_branches || rt_sway_active;
                     for (bi = 0; !arp_anim && bi < arp.rt_n_live && bi < arp.rt_n_branches; bi++)
-                        if (arp.rt_branches[bi].excitation > 0.04f) arp_anim = 1;
+                        if (arp.rt_branches[bi].excitation > 10u) arp_anim = 1;
                 }
             }
             if (screen == SCR_SEQ) {
@@ -11826,7 +11860,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "rt_excited")) {
         int i; *got = 0;
         if (arp.mode == ARP_RAINTREE)
-            for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 0.05f) { *got = 1; break; }
+            for (i = 0; i < arp.rt_n_branches; i++) if (arp.rt_branches[i].excitation > 12u) { *got = 1; break; }
     }
     else if (!strcmp(what, "costeria_blobs")) *got = seq_costeria_active_blobs(&seq);
     else if (!strcmp(what, "costeria_sel")) *got = seq_costeria_selected_blob(&seq);
