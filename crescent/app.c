@@ -316,6 +316,26 @@ static const char *tryad_filter_label(float f01)
     if (idx > 4) idx = 4;
     return TF_N[idx];
 }
+static const char *dryad_drive_label(float d01)
+{
+    static const char *const DD_N[5] = { "CLEAN", "GLOW", "GRIT", "FOLD", "BURN" };
+    float v = fm_clampf(d01, 0.0f, 1.0f);
+    if (v < 0.04f) return DD_N[0];
+    if (v < 0.38f) return DD_N[1];
+    if (v < 0.63f) return DD_N[2];
+    if (v < 0.88f) return DD_N[3];
+    return DD_N[4];
+}
+static const char *tryad_drive_label(float d01)
+{
+    static const char *const TD_N[5] = { "CLEAN", "SPARK", "BITE", "SNARL", "BLAZE" };
+    float v = fm_clampf(d01, 0.0f, 1.0f);
+    if (v < 0.04f) return TD_N[0];
+    if (v < 0.38f) return TD_N[1];
+    if (v < 0.63f) return TD_N[2];
+    if (v < 0.88f) return TD_N[3];
+    return TD_N[4];
+}
 static int32_t osc_family(uint8_t algo)
 {
     if (algo == OSC_DRYAD) return OSCFAM_DRYAD;
@@ -6633,6 +6653,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         txt = RT_N[clampi((int)(v * 17.0f + 0.5f), 0, 17)];
     } else if (algo == OSC_DRYAD) {
         if (col == 0) txt = dryad_couple_label(v);
+        else if (col == 1) txt = dryad_drive_label(v);
         else if (col == 2) {
             float st = v <= 0.5f ? (-12.0f + 38.0f * v) : (7.0f + 34.0f * (v - 0.5f));
             fmt_ratio_x(t, fm_exp2f(st * (1.0f / 12.0f)));
@@ -6640,6 +6661,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         } else if (col == 3) txt = dryad_filter_label(v);
     } else if (algo == OSC_TRYAD) {
         if (col == 0) txt = tryad_couple_label(v);
+        else if (col == 1) txt = tryad_drive_label(v);
         else if (col == 2) txt = tryad_ratio_label(v);
         else if (col == 3) txt = tryad_filter_label(v);
     } else if (algo == OSC_PLAITS_SPEECH && (col == 1 || col == 2)) {
@@ -9626,7 +9648,7 @@ static void draw_dryad_fx_knobs(int slot)
     int is_try = (fx_slot_algo(slot) == FX_TRYAD);
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k2 = fx_slot_k(slot, 2), k3 = fx_slot_k(slot, 3);
     knob(0, "COUPLE", k0, is_try ? tryad_couple_label(k0) : dryad_couple_label(k0));
-    knob_pct(1, "DRIVE", k1);
+    knob(1, "DRIVE", k1, is_try ? tryad_drive_label(k1) : dryad_drive_label(k1));
     if (is_try) {
         knob(2, "RATIO", k2, tryad_ratio_label(k2));
     } else {

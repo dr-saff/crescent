@@ -645,6 +645,10 @@ static __attribute__((noinline)) void plock_fmt_val(uint8_t dest, uint8_t val, c
         if (patch.osc_algo == OSC_DRYAD) { str_set(out, dryad_couple_label(u)); return; }
         if (patch.osc_algo == OSC_TRYAD) { str_set(out, tryad_couple_label(u)); return; }
         break;
+    case LFODEST_OSCK2:
+        if (patch.osc_algo == OSC_DRYAD) { str_set(out, dryad_drive_label(u)); return; }
+        if (patch.osc_algo == OSC_TRYAD) { str_set(out, tryad_drive_label(u)); return; }
+        break;
     case LFODEST_OSCK3:
         if (patch.osc_algo == OSC_TRYAD) { str_set(out, tryad_ratio_label(u)); return; }
         break;
@@ -681,6 +685,13 @@ static __attribute__((noinline)) void plock_fmt_val(uint8_t dest, uint8_t val, c
         uint8_t fa = (dest == LFODEST_REV_DCY) ? patch.fx2_algo : patch.fx_algo;
         if (fa == FX_DRYAD) { str_set(out, dryad_couple_label(u)); return; }
         if (fa == FX_TRYAD) { str_set(out, tryad_couple_label(u)); return; }
+        break;
+    }
+    case LFODEST_FXK2:
+    case LFODEST_REV_LO: {
+        uint8_t fa = (dest == LFODEST_REV_LO) ? patch.fx2_algo : patch.fx_algo;
+        if (fa == FX_DRYAD) { str_set(out, dryad_drive_label(u)); return; }
+        if (fa == FX_TRYAD) { str_set(out, tryad_drive_label(u)); return; }
         break;
     }
     case LFODEST_FXK3:
