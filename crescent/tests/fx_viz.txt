@@ -5,10 +5,10 @@ tap ARP
 turn PRESET -3
 wait 30
 tap FX
-turn PRESET 3
+turn PRESET -3
 wait 1600
 
-# --- 1. CLIP ---
+# --- 1. BARK ---
 expect fx_algo 0
 # Mild drive (idle): MIX 80%, DRIVE 15%, LEVEL 85%
 turn SELECT -60
@@ -69,7 +69,7 @@ turn SELECT -60
 # --- 3. CLOUDS ---
 tap FX
 wait 30
-turn PRESET -3
+turn PRESET 3
 expect fx_algo 1
 # Crisp granular puffs (REG, low texture): MIX 80%, POS 25%, SIZE 32%, DENSITY 22% REG, TEXTURE 12%
 turn SELECT -60

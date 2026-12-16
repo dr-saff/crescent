@@ -56,8 +56,8 @@ wait 80
 
 press FX
 wait 80
-# Select TRYADS on FX1 (CLOUDY fam 2 -> DRYADS fam 5 = +4 from closed, then Option C ALGO 1 -> TRIO = FX_TRYAD 13)
-turn PRESET 4
+# Select TRYADS on FX1 (CLOUDY fam 3 -> DRYADS fam 5 = +3 from closed, then Option C ALGO 1 -> TRIO = FX_TRYAD 13)
+turn PRESET 3
 turn ALGO 1
 wait 1100
 expect fx_algo 13

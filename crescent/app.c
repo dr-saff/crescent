@@ -99,6 +99,11 @@ static void gate_defaults(patch_t *p)
     p->gate_hold = 0.0f;   /* 0% pure strike/ping; raise to sustain held keys */
     p->gate_ring = 0.55f;  /* 55% organic luminescent CdS tail */
 }
+static void bark_p2_defaults(patch_t *p)
+{
+    p->fx_bark_p2[0]  = 35u; p->fx_bark_p2[1]  = 0u; p->fx_bark_p2[2]  = 50u; p->fx_bark_p2[3]  = 0u; p->fx_bark_p2[4]  = 0u;
+    p->fx2_bark_p2[0] = 35u; p->fx2_bark_p2[1] = 0u; p->fx2_bark_p2[2] = 50u; p->fx2_bark_p2[3] = 0u; p->fx2_bark_p2[4] = 0u;
+}
 static void fx_p2_defaults(patch_t *p)
 {
     int i;
@@ -107,6 +112,7 @@ static void fx_p2_defaults(patch_t *p)
     p->fx_cl_p2[0] = 50u; p->fx_cl_p2[1] = 0u; p->fx_cl_p2[2] = 0u; p->fx_cl_p2[3] = 25u;
     p->fx2_cl_p2[0] = 50u; p->fx2_cl_p2[1] = 0u; p->fx2_cl_p2[2] = 0u; p->fx2_cl_p2[3] = 25u;
     p->fx_cl_fb = 0u; p->fx2_cl_fb = 0u;
+    bark_p2_defaults(p);
 }
 static void patch_defaults(patch_t *p)
 {
@@ -482,18 +488,18 @@ static const uint8_t LFODEST_ORDER[N_LFODEST] = {
     LFODEST_SEQ_LEN, LFODEST_SEQ_RATE
 };
 static const char *const FX_NAMES[N_FX] = {
-    "DISTORT", "CLOUDY", "CLOUDY", "CLOUDY", "CLOUDY",
-    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "RING MOD", "RINGY", "DRYADS", "TRYADS", "SAP"
+    "BARK", "CLOUDY", "CLOUDY", "CLOUDY", "CLOUDY",
+    "BEADY", "PING PONG", "REVERB", "NONE", "TAPE DELAY", "BARK", "RINGY", "DRYADS", "TRYADS", "SAP"
 }; /* Both FX1 (FX) and FX2 (HOME) run all algorithms or NONE (bypass); Cloudy Spectral & Ringy restricted to one slot. */
-/* Grouped 10-entry FX family menu (NONE pinned at top, alphabetical); sub-modes edited inline via Option C (PRESET+ALGO). */
+/* Grouped 9-entry FX family menu (NONE pinned at top, alphabetical); sub-modes edited inline via Option C (PRESET+ALGO). */
 enum {
-    FXFAM_NONE, FXFAM_BEADY, FXFAM_CLOUDY, FXFAM_DELAY, FXFAM_DISTORT,
-    FXFAM_DRYADS, FXFAM_REVERB, FXFAM_RING_MOD, FXFAM_RINGY, FXFAM_SAP,
+    FXFAM_NONE, FXFAM_BARK, FXFAM_BEADY, FXFAM_CLOUDY, FXFAM_DELAY,
+    FXFAM_DRYADS, FXFAM_REVERB, FXFAM_RINGY, FXFAM_SAP,
     N_FXFAM
 };
 static const char *const FXFAM_NAMES[N_FXFAM] = {
-    "NONE", "BEADY", "CLOUDY", "DELAY", "DISTORT",
-    "DRYADS", "REVERB", "RING MOD", "RINGY", "SAP"
+    "NONE", "BARK", "BEADY", "CLOUDY", "DELAY",
+    "DRYADS", "REVERB", "RINGY", "SAP"
 };
 static const char *const BEADY_QUAL_NAMES[N_BEADY_QUAL] = {"COLD", "SUNNY", "TAPE", "SCORCH"};
 static const char *const CLOUDY_SUB_NAMES[4] = {"GRANULAR", "STRETCH", "LOOP DLY", "SPECTRAL"};
@@ -508,13 +514,12 @@ static inline int fx_family(uint8_t algo)
 {
     switch (algo) {
     case FX_NONE: return FXFAM_NONE;
+    case FX_DISTORT: case FX_RING_MOD: return FXFAM_BARK;
     case FX_GRAIN_BEADS: return FXFAM_BEADY;
     case FX_GRAIN_CLOUD: case FX_CLOUDY_STRETCH: case FX_CLOUDY_LOOP: case FX_CLOUDY_SPECTRAL: return FXFAM_CLOUDY;
     case FX_PINGPONG: case FX_TAPE_DELAY: return FXFAM_DELAY;
-    case FX_DISTORT: return FXFAM_DISTORT;
     case FX_DRYAD: case FX_TRYAD: return FXFAM_DRYADS;
     case FX_REVERB: return FXFAM_REVERB;
-    case FX_RING_MOD: return FXFAM_RING_MOD;
     case FX_RINGS: return FXFAM_RINGY;
     case FX_SAP: return FXFAM_SAP;
     default: return FXFAM_CLOUDY;
@@ -527,7 +532,7 @@ static inline int fx_cloudy_sub_idx(uint8_t algo)
     if (algo == FX_CLOUDY_SPECTRAL) return 3;
     return 0;
 }
-static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH"};
+static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH", "DRYAD"};
 static const char *const RM_MODE_NAMES[N_RM_MODE] = {"FREE", "TRACK"};
 static const char *const RINGS_MODEL_NAMES[N_RINGS_MODEL] = {"MODAL", "SYMPATH", "STRING", "FM VOICE"};
 static const char *const SAP_MODE_NAMES[N_SAP_MODE] = {"LATEX", "WOUND", "CONE", "SLICE", "BURL"};
@@ -537,11 +542,10 @@ static APP_MINSIZE int fx_sub_list(uint8_t algo, uint8_t dist, const char *const
     int n = 0, cur = 0;
     switch (fx_family(algo)) {
     case FXFAM_BEADY:    names = BEADY_QUAL_NAMES;  n = N_BEADY_QUAL;  cur = dist < N_BEADY_QUAL ? dist : BEADY_QUAL_COLD; break;
+    case FXFAM_BARK:     names = DIST_NAMES;        n = N_DIST;        cur = dist < N_DIST ? dist : DIST_SCURVE; break;
     case FXFAM_CLOUDY:   names = CLOUDY_SUB_NAMES;  n = 4;             cur = fx_cloudy_sub_idx(algo); break;
     case FXFAM_DELAY:    names = DELAY_SUB_NAMES;   n = 2;             cur = (algo == FX_TAPE_DELAY) ? 1 : 0; break;
-    case FXFAM_DISTORT:  names = DIST_NAMES;        n = N_DIST;        cur = dist < N_DIST ? dist : DIST_SCURVE; break;
     case FXFAM_DRYADS:   names = DRYAD_SUB_NAMES;   n = 2;             cur = (algo == FX_TRYAD) ? 1 : 0; break;
-    case FXFAM_RING_MOD: names = RM_MODE_NAMES;     n = N_RM_MODE;     cur = (dist == RM_TRACK) ? RM_TRACK : RM_FREE; break;
     case FXFAM_RINGY:    names = RINGS_MODEL_NAMES; n = N_RINGS_MODEL; cur = dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL; break;
     case FXFAM_SAP:      names = SAP_MODE_NAMES;    n = N_SAP_MODE;    cur = dist < N_SAP_MODE ? dist : SAP_LATEX; break;
     default: break;
@@ -556,10 +560,10 @@ static const char *fx_sub_name(uint8_t algo, uint8_t dist)
     int cur = 0;
     return fx_sub_list(algo, dist, &names, &cur) ? names[cur] : 0;
 }
-/* Consistent K4 TONE/TEXTURE across DISTORT, BITCRUSH, PING PONG, RING MOD, and CLOUDY*;
+/* Consistent K4 TONE/TEXTURE across BARK, PING PONG, and CLOUDY*;
  * BEADY follows real Beads front panel (TIME / SIZE / DENSITY / SHAPE on P1; Attenurandomizers + FB + FREEZE on P2). */
 static const char *const FX_K_LABELS[N_FX][4] = {
-    {"DRIVE", "LEVEL", "", "TONE"},              /* DISTORT (K3 free; BITCRUSH uses K3 = BITS) */
+    {"DRIVE", "LEVEL", "BIAS", "TONE"},          /* BARK (DRYAD K3 = FOLD; BITCRUSH = RATE/LEVEL/BITS/TONE) */
     {"POSITION", "SIZE", "DENSITY", "TEXTURE"},  /* CLOUDY GRANULAR */
     {"POSITION", "SIZE", "FEEDBACK", "TEXTURE"}, /* CLOUDY STRETCH */
     {"TIME", "SIZE", "FEEDBACK", "TEXTURE"},     /* CLOUDY LOOPING DELAY */
@@ -569,7 +573,7 @@ static const char *const FX_K_LABELS[N_FX][4] = {
     {"DECAY", "LO DAMP", "HI DAMP", "DIFFUSE"},  /* REVERB (KA = WIDTH) */
     {"", "", "", ""},                            /* NONE (bypass) */
     {"TIME", "FEEDBACK", "WEAR", "DRIVE"},       /* TAPE DELAY (KA = TONE) */
-    {"FREQ", "WAVE", "SPREAD", "TONE"},          /* RING MOD */
+    {"DRIVE", "LEVEL", "BIAS", "TONE"},          /* legacy FX_RING_MOD alias (migrated to BARK) */
     {"STRUCT", "BRIGHT", "DAMP", "TUNE"},        /* RINGS */
     {"COUPLE", "DRIVE", "RATIO", "FILTER"},      /* DRYADS (KA = MORPH, OCT-/OCT+ = CYCLE) */
     {"COUPLE", "DRIVE", "RATIO", "FILTER"},      /* TRYADS (KA = MORPH, OCT-/OCT+ = CYCLE) */
@@ -586,6 +590,7 @@ static const char *const SAP_K_LABELS[N_SAP_MODE][4] = {
 static const char *fx_k_label(uint8_t fx_algo, uint8_t dist_type, int idx)
 {
     if (fx_algo == FX_DISTORT && dist_type == DIST_CRUSH) return DIST_CRUSH_LABELS[idx];
+    if (fx_algo == FX_DISTORT && dist_type == DIST_DRYAD && idx == 2) return "FOLD";
     if (fx_algo == FX_SAP) return SAP_K_LABELS[dist_type < N_SAP_MODE ? dist_type : SAP_LATEX][idx];
     return FX_K_LABELS[fx_algo][idx];
 }
@@ -648,6 +653,20 @@ static void osc_handle_sampler_transition(uint8_t prev, uint8_t next)
     }
 }
 
+static APP_MINSIZE void bark_migrate_rm_slot(uint8_t *algo, uint8_t *dist, float *k0, float *k1, float *k2, float *k3, uint8_t bp2[5])
+{
+    if (*algo != FX_RING_MOD) return;
+    bp2[0] = (uint8_t)clampi((int32_t)(*k0 * 100.0f + 0.5f), 0, 100);
+    bp2[1] = (uint8_t)clampi((int32_t)(*k1 * 100.0f + 0.5f), 0, 100);
+    bp2[2] = (uint8_t)clampi((int32_t)(*k2 * 100.0f + 0.5f), 0, 100);
+    bp2[3] = 100u;
+    bp2[4] = (*dist == RM_TRACK) ? 1u : 0u; /* bit0=TRACK, bit1=0 (PRE so Tone filters RM) */
+    *algo = FX_DISTORT;
+    *dist = DIST_DRYAD;
+    *k0 = 0.0f; *k1 = 1.0f; *k2 = 0.0f;
+    *k3 = (*k3 >= 0.98f) ? 0.50f : (*k3 * 0.45f);
+}
+
 /* --------------------------------------------------------------- settings --- */
 static void patch_apply_loaded(int n)
 {
@@ -658,7 +677,7 @@ static void patch_apply_loaded(int n)
         static const uint16_t SZ[] = {
             PATCH_SIZE_V1, PATCH_SIZE_V2, PATCH_SIZE_V3, PATCH_SIZE_V4, PATCH_SIZE_V5,
             PATCH_SIZE_V6, PATCH_SIZE_V7, PATCH_SIZE_V8, PATCH_SIZE_V9, PATCH_SIZE_V10,
-            PATCH_SIZE_V11, (uint16_t)sizeof patch
+            PATCH_SIZE_V11, PATCH_SIZE_V12, (uint16_t)sizeof patch
         };
         int ok = 0, si;
         for (si = 0; si < (int)(sizeof SZ / sizeof SZ[0]); si++) if (n == (int)SZ[si]) ok = 1;
@@ -678,7 +697,8 @@ static void patch_apply_loaded(int n)
                 patch.lfo_sync = 0; patch.lfo_sync_div = LFOSYNC_4TH;
             }
             if (n < (int)PATCH_SIZE_V11) patch.sel_viz = 0;
-            if (n < (int)sizeof patch) fx_p2_defaults(&patch);
+            if (n <= (int)PATCH_SIZE_V11) fx_p2_defaults(&patch);
+            else if (n < (int)sizeof patch) bark_p2_defaults(&patch);
         }
     }
     {
@@ -688,7 +708,11 @@ static void patch_apply_loaded(int n)
             patch.fx2_bd_rnd[pi] = (int8_t)clampi(patch.fx2_bd_rnd[pi], -100, 100);
             if (patch.fx_cl_p2[pi] > 100u) patch.fx_cl_p2[pi] = 0u;
             if (patch.fx2_cl_p2[pi] > 100u) patch.fx2_cl_p2[pi] = 0u;
+            if (patch.fx_bark_p2[pi] > 100u) patch.fx_bark_p2[pi] = 0u;
+            if (patch.fx2_bark_p2[pi] > 100u) patch.fx2_bark_p2[pi] = 0u;
         }
+        patch.fx_bark_p2[4]  &= 3u;
+        patch.fx2_bark_p2[4] &= 3u;
         patch.fx_cl_p2[1] = patch.fx_cl_p2[1] ? 1u : 0u;
         patch.fx2_cl_p2[1] = patch.fx2_cl_p2[1] ? 1u : 0u;
         if (patch.fx_bd_fb > 100u) patch.fx_bd_fb = 30u;
@@ -730,6 +754,10 @@ static void patch_apply_loaded(int n)
             uint8_t *p = base + U8[ui].off;
             if (*p >= U8[ui].lim) *p = U8[ui].def;
         }
+        bark_migrate_rm_slot(&patch.fx_algo, &patch.fx_dist_type,
+                             &patch.fx_k[0], &patch.fx_k[1], &patch.fx_k[2], &patch.fx_k[3], patch.fx_bark_p2);
+        bark_migrate_rm_slot(&patch.fx2_algo, &patch.fx2_dist_type,
+                             &patch.rev_decay, &patch.rev_lo_damp, &patch.rev_hi_damp, &patch.rev_width, patch.fx2_bark_p2);
     }
     if (osc_is_plaits(patch.osc_algo)) last_plaits_algo = patch.osc_algo;
     if (patch.lfo_mb_rate > 101u) patch.lfo_mb_rate = 0u;
@@ -1476,6 +1504,8 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
         if (fx_is_exclusive(next) && patch.fx2_algo == next) break;
         patch.fx_algo = next;
+        bark_migrate_rm_slot(&patch.fx_algo, &patch.fx_dist_type,
+                             &patch.fx_k[0], &patch.fx_k[1], &patch.fx_k[2], &patch.fx_k[3], patch.fx_bark_p2);
         patch.fx_freeze = 0;
         break;
     }
@@ -1488,8 +1518,6 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
     case 94:
         if (patch.fx_algo == FX_DISTORT)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_DIST - 1);
-        else if (patch.fx_algo == FX_RING_MOD)
-            patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx_algo == FX_RINGS)
             patch.fx_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
         else if (patch.fx_algo == FX_SAP)
@@ -1509,14 +1537,14 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         uint8_t next = (uint8_t)clampi((int32_t)val, 0, N_FX - 1);
         if (fx_is_exclusive(next) && patch.fx_algo == next) break;
         patch.fx2_algo = next;
+        bark_migrate_rm_slot(&patch.fx2_algo, &patch.fx2_dist_type,
+                             &patch.rev_decay, &patch.rev_lo_damp, &patch.rev_hi_damp, &patch.rev_width, patch.fx2_bark_p2);
         patch.fx2_freeze = 0;
         break;
     }
     case 101:
         if (patch.fx2_algo == FX_DISTORT)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_DIST - 1);
-        else if (patch.fx2_algo == FX_RING_MOD)
-            patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RM_MODE - 1);
         else if (patch.fx2_algo == FX_RINGS)
             patch.fx2_dist_type = (uint8_t)clampi((int32_t)val, 0, N_RINGS_MODEL - 1);
         else if (patch.fx2_algo == FX_SAP)
@@ -1990,7 +2018,7 @@ static float step_env_time(float cur, int32_t e)
 
 /* PRESET exclusively picks DISABLED/ARP/TURING/RAINTREE/MARBLY/DRONE; SELECT is consistently LENGTH on
  * TURING/MARBLY/DRONE (matching SEQ STEP), PATTERN on ARPEGGIATE, and TREE topology on RAINTREE (KA aliases TREE). */
-static int input_arp(uint32_t k, int32_t e)
+static APP_MINSIZE __attribute__((noinline)) int input_arp(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
         int32_t d = list_step_delta("ARP MODE", LIST_ARPMODE, e);
@@ -2157,7 +2185,7 @@ static __attribute__((noinline)) float step_va_detune(float cur, int32_t e)
     return v;
 }
 
-static int input_sel(uint32_t k, int32_t e)
+static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e)
 {
     if (k == EN_PRESET && e) {
         int32_t d = list_step_delta("INSTRUMENT", LIST_OSC, e);
@@ -2506,6 +2534,7 @@ static uint8_t fx_family_to_algo(int slot, int fam, uint8_t other_algo)
 {
     switch (fam) {
     case FXFAM_NONE:     return FX_NONE;
+    case FXFAM_BARK:     return FX_DISTORT;
     case FXFAM_BEADY:    return FX_GRAIN_BEADS;
     case FXFAM_CLOUDY: {
         uint8_t a = fx_last_cloudy[slot];
@@ -2513,10 +2542,8 @@ static uint8_t fx_family_to_algo(int slot, int fam, uint8_t other_algo)
         return a;
     }
     case FXFAM_DELAY:    return fx_last_delay[slot];
-    case FXFAM_DISTORT:  return FX_DISTORT;
     case FXFAM_DRYADS:   return fx_last_dryad[slot];
     case FXFAM_REVERB:   return FX_REVERB;
-    case FXFAM_RING_MOD: return FX_RING_MOD;
     case FXFAM_RINGY:    return FX_RINGS;
     case FXFAM_SAP:      return FX_SAP;
     default:             return FX_GRAIN_CLOUD;
@@ -2538,9 +2565,8 @@ static uint8_t fx_step_family(int slot, uint8_t cur, int32_t e, uint8_t other_al
 
 static inline uint8_t fx_dist_sub_count(int fam)
 {
+    if (fam == FXFAM_BARK)     return N_DIST;
     if (fam == FXFAM_BEADY)    return N_BEADY_QUAL;
-    if (fam == FXFAM_DISTORT)  return N_DIST;
-    if (fam == FXFAM_RING_MOD) return N_RM_MODE;
     if (fam == FXFAM_RINGY)    return N_RINGS_MODEL;
     if (fam == FXFAM_SAP)      return N_SAP_MODE;
     return 0u;
@@ -2583,10 +2609,9 @@ static int fx_step_sub(int slot, uint8_t *algo, uint8_t *dist, uint8_t *freeze, 
 
 static void fx_toggle_freeze(int slot);
 
-/* PRESET picks FX family (10 grouped entries); while the PRESET list is open, ALGORITHM steps sub-modes inline
- * (Option C). Re-tapping FX/HOME flips Page 1 <-> Page 2 on BEADY/CLOUDY (Combo 2), where Page 2 holds Beads
- * attenurandomizers / Cloudy blend+quality + KS FEEDBACK + KA FREEZE. Direct ALGORITHM still works on single-page
- * multi-mode FX (DISTORT/RING MOD/RINGY/SAP) when the list is closed. */
+/* PRESET picks FX family (9 grouped entries); while the PRESET list is open, ALGORITHM steps sub-modes inline
+ * (Option C). Re-tapping FX/HOME flips Page 1 <-> Page 2 on BARK/BEADY/CLOUDY (Combo 2): BARK P2 holds stereo
+ * Ring Mod (FREQ/WAVE/SPREAD/ORDER + RM MIX + FREE/TRACK); BEADY/CLOUDY P2 holds attenurandomizers / blend + FB + FREEZE. */
 static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_t k, int32_t e)
 {
     uint8_t *algo = slot ? &patch.fx2_algo : &patch.fx_algo;
@@ -2600,6 +2625,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_
     uint8_t *bd_fb  = slot ? &patch.fx2_bd_fb : &patch.fx_bd_fb;
     uint8_t *cl_p2  = slot ? patch.fx2_cl_p2  : patch.fx_cl_p2;
     uint8_t *cl_fb  = slot ? &patch.fx2_cl_fb : &patch.fx_cl_fb;
+    uint8_t *bark_p2 = slot ? patch.fx2_bark_p2 : patch.fx_bark_p2;
     uint8_t list_id = slot ? LIST_FX2 : LIST_FX;
     int list_open = touch_is_list && hot_list == list_id && last_param_at &&
                     (plat_ms() - last_param_at < param_popup_ms());
@@ -2630,8 +2656,35 @@ static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_
     }
     if (*algo == FX_NONE) return 0;
 
-    /* Combo 2 Page 2 editing for BEADY & CLOUDY */
+    /* Combo 2 Page 2 editing for BARK (Ring Mod), BEADY, & CLOUDY */
     if (p2) {
+        if (*algo == FX_DISTORT) {
+            if (k == EN_ALGO) {
+                uint8_t track = (uint8_t)(e > 0 ? 1u : 0u);
+                bark_p2[4] = (uint8_t)((bark_p2[4] & ~1u) | track);
+                touch_param(RM_MODE_NAMES[track]);
+                return 1;
+            }
+            if (k == EN_SELECT) {
+                bark_p2[3] = (uint8_t)clampi((int32_t)bark_p2[3] + e * 2, 0, 100);
+                touch_param("RM MIX");
+                return 1;
+            }
+            if (k >= EN_K1 && k <= EN_K4) {
+                int idx = (int)(k - EN_K1);
+                if (idx < 3) {
+                    static const char *const RM_K[3] = {"FREQ", "WAVE", "SPREAD"};
+                    bark_p2[idx] = (uint8_t)clampi((int32_t)bark_p2[idx] + e * 2, 0, 100);
+                    touch_param((idx == 0 && (bark_p2[4] & 1u)) ? "RATIO" : RM_K[idx]);
+                } else {
+                    uint8_t post = (uint8_t)(e > 0 ? 2u : 0u);
+                    bark_p2[4] = (uint8_t)((bark_p2[4] & ~2u) | post);
+                    touch_param(post ? "POST" : "PRE");
+                }
+                return 1;
+            }
+            return 0;
+        }
         if (k == EN_ALGO) {
             uint8_t want = (uint8_t)(e > 0 ? 1 : 0);
             if (*freeze != want) fx_toggle_freeze(slot);
@@ -2682,7 +2735,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_
         return 1;
     }
     if (k == EN_ALGO) {
-        if (*algo == FX_DISTORT || *algo == FX_RING_MOD || *algo == FX_RINGS || *algo == FX_SAP) {
+        if (*algo == FX_DISTORT || *algo == FX_RINGS || *algo == FX_SAP) {
             fx_step_sub(slot, algo, dist, freeze, e, other);
             touch_param(fx_sub_name(*algo, *dist));
             return 1;
@@ -3667,7 +3720,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             plock_last_sig = psig;
             voice_apply_plock_sync(voices, &eff_patch, 44100.0f, vmask ? vmask : 7u);
         }
-        if (ep->fx_algo == FX_RING_MOD || ep->fx2_algo == FX_RING_MOD ||
+        if ((ep->fx_algo == FX_DISTORT && ep->fx_bark_p2[3] > 0u) ||
+            (ep->fx2_algo == FX_DISTORT && ep->fx2_bark_p2[3] > 0u) ||
             ep->fx_algo == FX_RINGS || ep->fx2_algo == FX_RINGS ||
             ep->fx_algo == FX_DRYAD || ep->fx2_algo == FX_DRYAD ||
             ep->fx_algo == FX_TRYAD || ep->fx2_algo == FX_TRYAD ||
@@ -4410,8 +4464,8 @@ static APP_MINSIZE __attribute__((noinline)) void list_options_ord(const char *c
 static int lfodest_desc(uint8_t d, char *out)
 {
     static const char *const FX_SHORT[N_FX] = {
-        "DIST", "CLOUD", "STRETCH", "LOOP", "SPECTR",
-        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "RINGM", "RINGY", "DRYADS", "TRYADS", "SAP"
+        "BARK", "CLOUD", "STRETCH", "LOOP", "SPECTR",
+        "BEADY", "PINGP", "REVERB", "OFF", "TAPE", "BARK", "RINGY", "DRYADS", "TRYADS", "SAP"
     };
     static const char *const ENV_ADSR_LBL[5] = {"ADSR ATK", "ADSR DCY", "ADSR SUS", "ADSR REL", "ADSR SHAPE"};
     static const char *const ENV_GATE_LBL[5] = {"GATE RISE", "GATE FALL", "GATE HOLD", "GATE RING", "GATE AMT"};
@@ -4815,7 +4869,7 @@ static const uint16_t CS_PAL[4][4] = {
 };
 static APP_MINSIZE __attribute__((noinline)) void draw_costeria(void);
 
-static APP_MINSIZE void draw_seq_screen(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_seq_screen(void)
 {
     int32_t i;
     uint8_t cur, dest;
@@ -7073,7 +7127,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
     else knob_pct(col, lbl, v);
 }
 
-static APP_MINSIZE void draw_sel_screen(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_sel_screen(void)
 {
     const patch_t *dp = ui_patch();
     int32_t i;
@@ -7419,7 +7473,7 @@ static void draw_gate_shape(void)
     }
 }
 
-static APP_MINSIZE void draw_env_screen(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_env_screen(void)
 {
     const patch_t *dp = ui_patch();
     char t[16];
@@ -7789,7 +7843,7 @@ static void draw_edit_spectrum(int live)
 }
 
 static void fmt_hz_short(char *t, float hz);
-static APP_MINSIZE void draw_edit_screen(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_edit_screen(void)
 {
     const patch_t *dp = ui_patch();
     char t[16], sub[16];
@@ -7988,7 +8042,7 @@ static void draw_lfo_waveform(void)
     cv_pset(cursor_x - 1, cursor_y - 1, CR_WHITE);
 }
 
-static APP_MINSIZE void draw_lfo_screen(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_lfo_screen(void)
 {
     const patch_t *dp = ui_patch();
     char t[16];
@@ -8363,7 +8417,7 @@ static void draw_dist_tone_knob(int32_t col, float tone)
     fmt_filter_hz(t, is_hp, fc);
     knob(col, "TONE", tone, t);
 }
-/* FX_DISTORT's knobs: DRIVE/LEVEL/(blank)/TONE on the 5 curves; RATE/LEVEL/BITS/TONE on BITCRUSH. */
+/* BARK Page 1 knobs: DRIVE/LEVEL/(BIAS or FOLD)/TONE on saturation curves; RATE/LEVEL/BITS/TONE on BITCRUSH. */
 static void draw_dist_knobs(int slot)
 {
     uint8_t dt = fx_slot_dist(slot) < N_DIST ? fx_slot_dist(slot) : DIST_SCURVE;
@@ -8390,6 +8444,7 @@ static void draw_dist_knobs(int slot)
         else { t[0] = '+'; itoa_dec(db, t + 1); str_append(t, "dB"); }
         knob(0, "DRIVE", k0, t);
         knob_pct(1, "LEVEL", k1);
+        knob_pct(2, dt == DIST_DRYAD ? "FOLD" : "BIAS", k2);
         draw_dist_tone_knob(3, k3);
     }
 }
@@ -8461,7 +8516,7 @@ static __attribute__((noinline)) void fx_draw_ring_bead(int32_t cx, int32_t cy, 
 /* DISTORT: left = true-square transfer curve of the active Typhon FX1 algorithm (S-CURVE, HARD CLIP, FOLDBACK,
  * TRI CLIP, SHRED, or BITCRUSH staircase) with live green operating dot; right = dry (dim) vs shaped/crushed
  * waveform with dashed LEVEL ceiling rails and green highlights where drive/folding/shredding/crushing bites. */
-static void draw_fx_distort(int slot)
+static __attribute__((noinline)) void draw_fx_distort(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     const int32_t cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
@@ -8571,7 +8626,7 @@ static void draw_fx_distort(int slot)
  * - HI DAMP (K3): removes smallest air satellites (up to 24 micro-satellites at 0% -> 0 at 100%) & softens outer rings
  * - DIFFUSE (K4): vertical spread of grains — flat equatorial plane at 0% (sparse) to full 3D space at 100% (cloud)
  * - WIDTH (KA): tilts rings out of the horizontal plane while orbiting the center (like Ringy's 3D planetary rings) */
-static void draw_fx_reverb(int slot)
+static __attribute__((noinline)) void draw_fx_reverb(int slot)
 {
     enum { MAX_R = 7, MAX_BIG = 14, MAX_SMALL = 30, MAX_GRAINS = 80 };
     static const float TILT_K[MAX_R]   = { 0.08f,  0.85f, -0.92f,  0.52f, -0.68f,  0.98f, -0.40f};
@@ -8734,7 +8789,7 @@ static uint32_t fx_anim_ms;
 /* CLOUDS: calm static yellow cloud body that gently reshapes ONLY when new sound comes in (env_in), while
  * delicate ascending white/green light dust puffs appear ONLY when Clouds is actually playing audible grains
  * (env_wet > threshold, MIX > 0, DENSITY active). Completely still when silent. */
-static void draw_fx_cloud(int slot)
+static __attribute__((noinline)) void draw_fx_cloud(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     const uint8_t frozen = fx_slot_freeze(slot);
@@ -8872,7 +8927,7 @@ static __attribute__((noinline)) void beads_wire_pt(float u, float time01, float
 /* BEADS: tactile, kinetic 3D beads threaded on a sinuous folding wire (contrasting Clouds' gaseous mist).
  * Completely still when silent; incoming audio plucks the wire (env_in); audible granular/delay output (env_wet)
  * pops individual chunky 3D beads sharply in place and marches hollow feedback rings along the folded snake. */
-static void draw_fx_beads(int slot)
+static __attribute__((noinline)) void draw_fx_beads(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     const patch_t *dp = ui_patch();
@@ -9073,7 +9128,7 @@ static void fmt_tape_tone(char *t, float tone)
     else if (tone > 0.55f) fmt_filter_hz(t, 1, 90.0f * fm_exp2f(((tone - 0.55f) / 0.45f) * 4.55f));
     else str_set(t, "WARM");
 }
-static void draw_fx_tape_delay(int slot)
+static __attribute__((noinline)) void draw_fx_tape_delay(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     float time01 = fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f);
@@ -9252,23 +9307,25 @@ static float rm_viz_wave(float a, float wave)
         return tri + (sq - tri) * w;
     }
 }
-static void draw_fx_ring_mod(int slot)
+static __attribute__((noinline)) void draw_fx_ring_mod(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
-    float k0 = fm_clampf(fx_slot_k_eff(slot, 0), 0.0f, 1.0f);
-    float wave = fm_clampf(fx_slot_k_eff(slot, 1), 0.0f, 1.0f);
-    float spread = fm_clampf(fx_slot_k_eff(slot, 2), 0.0f, 1.0f);
-    float tone = fm_clampf(fx_slot_k_eff(slot, 3), 0.0f, 1.0f);
-    int live = fs->env_wet > 0.003f || fs->env_in > 0.002f;
-    float env = fm_sqrtf(fm_clampf((fs->env_wet + fs->env_in) * 6.0f, 0.0f, 1.0f));
+    const patch_t *dp = ui_patch();
+    const uint8_t *bp = slot ? dp->fx2_bark_p2 : dp->fx_bark_p2;
+    float k0 = (float)bp[0] * 0.01f;
+    float wave = (float)bp[1] * 0.01f;
+    float spread = (float)bp[2] * 0.01f;
+    int rm_on = bp[3] > 0u;
+    int live = rm_on && (fs->env_wet > 0.003f || fs->env_in > 0.002f);
+    float env = rm_on ? fm_sqrtf(fm_clampf((fs->env_wet + fs->env_in) * 6.0f, 0.0f, 1.0f)) : 0.0f;
     const int32_t cx = 120, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
     const float r0 = 30.0f;
     float lobes = (float)(2 + (int)(k0 * 7.0f + 0.5f)); /* 2..9 crisp symmetric carrier lobes */
     float mod_d = 6.0f + 13.0f * (0.25f + 0.75f * env);
-    float spin = fx_wet_phase[slot] * (0.4f + 2.2f * k0);
+    float spin = rm_on ? (fx_wet_phase[slot] * (0.4f + 2.2f * k0)) : 0.0f;
     int32_t i, px = 0, py = 0, rxp = 0, ryp = 0;
-    uint16_t col_l = live ? CR_YELLOW : (tone > 0.35f ? CR_YELLOW_DIM : C_GRAY);
-    uint16_t col_r = live ? CR_GREEN : CR_GREEN_DIM;
+    uint16_t col_l = live ? CR_YELLOW : (rm_on ? CR_YELLOW_DIM : C_GRAY);
+    uint16_t col_r = live ? CR_GREEN : (rm_on ? CR_GREEN_DIM : C_DIM);
 
     /* Subtle reference carrier circle + center node */
     for (i = 0; i < 64; i++) {
@@ -9306,8 +9363,10 @@ static void draw_fx_ring_mod(int slot)
 
 static void draw_ring_mod_knobs(int slot)
 {
-    uint8_t rm = (fx_slot_dist(slot) == RM_TRACK) ? RM_TRACK : RM_FREE;
-    float k0 = fx_slot_k(slot, 0);
+    const patch_t *dp = ui_patch();
+    const uint8_t *bp = slot ? dp->fx2_bark_p2 : dp->fx_bark_p2;
+    uint8_t rm = (bp[4] & 1u) ? RM_TRACK : RM_FREE;
+    float k0 = (float)bp[0] * 0.01f;
     char t0[16];
     if (rm == RM_TRACK) {
         float st = fx_rings_tune_st(k0);
@@ -9338,19 +9397,15 @@ static void draw_ring_mod_knobs(int slot)
         knob(0, "FREQ", k0, t0);
     }
     {
-        float w = fx_slot_k(slot, 1), sp = fx_slot_k(slot, 2), tn = fx_slot_k(slot, 3);
+        float w = (float)bp[1] * 0.01f, sp = (float)bp[2] * 0.01f;
+        int post = (bp[4] & 2u) != 0u;
         const char *wn = w < 0.12f ? "SINE" : (w < 0.38f ? "SIN+TRI" : (w < 0.62f ? "TRI" : (w < 0.88f ? "TRI+DIO" : "DIODE")));
-        char ts[16], tt[16];
+        char ts[16];
         knob(1, "WAVE", w, wn);
         if (sp <= 0.01f) str_set(ts, "MONO");
         else { itoa_dec((int32_t)(sp * 180.0f + 0.5f), ts); str_append(ts, " DEG"); }
         knob(2, "SPREAD", sp, ts);
-        if (tn >= 0.98f) str_set(tt, "OPEN");
-        else {
-            float c = 0.04f + 0.94f * tn * tn;
-            fmt_filter_hz(tt, 0, 7018.7f * c / fm_sqrtf(1.0f - c));
-        }
-        knob(3, "TONE", tn, tt);
+        knob(3, "ORDER", post ? 1.0f : 0.0f, post ? "POST" : "PRE");
     }
 }
 
@@ -9852,7 +9907,7 @@ static void draw_fx_cloudy_loop(int slot)
  * spectral memory slots (viz.slot_spec) plus live output (viz.spec) on the active plate(s).
  * K1 SLOT glides front-to-back, K2 WARP bends spire spacing, K3 BLUR adds HOLD trails / SMEAR sparks,
  * K4 TEXTURE quantizes spires (CRUSH) or lights white overtone caps (FOLD), FREEZE locks in green. */
-static void draw_fx_cloudy_spectral(int slot)
+static __attribute__((noinline)) void draw_fx_cloudy_spectral(int slot)
 {
     static uint8_t spec_ghost[2][16];
     const fx_slot_t *fs = &fx.slot[slot];
@@ -10171,23 +10226,30 @@ static APP_MINSIZE void draw_fx_screen(int slot)
     case FX_GRAIN_BEADS:     if (!lui_cap) draw_fx_beads(slot);           if (p2) draw_beads_p2_knobs(slot);        else draw_beads_knobs(slot);           break;
     case FX_PINGPONG:        if (!lui_cap) draw_fx_pingpong(slot);        draw_pingpong_knobs(slot);        break;
     case FX_TAPE_DELAY:      if (!lui_cap) draw_fx_tape_delay(slot);      draw_tape_delay_knobs(slot);      break;
-    case FX_RING_MOD:        if (!lui_cap) draw_fx_ring_mod(slot);        draw_ring_mod_knobs(slot);        break;
     case FX_RINGS:           if (!lui_cap) draw_fx_rings(slot);           draw_rings_knobs(slot);           break;
     case FX_SAP:             if (!lui_cap) draw_fx_sap(slot);             draw_sap_knobs(slot);             break;
     case FX_DRYAD:
     case FX_TRYAD:           if (!lui_cap) draw_fx_dryad_scope(slot);     draw_dryad_fx_knobs(slot);        break;
     case FX_REVERB:          if (!lui_cap) draw_fx_reverb(slot);          draw_reverb_knobs(slot);          break;
-    default:                 if (!lui_cap) draw_fx_distort(slot);         if (algo == FX_DISTORT) draw_dist_knobs(slot); break;
+    default:
+        if (p2) { if (!lui_cap) draw_fx_ring_mod(slot); draw_ring_mod_knobs(slot); }
+        else    { if (!lui_cap) draw_fx_distort(slot);  if (algo == FX_DISTORT) draw_dist_knobs(slot); }
+        break;
     }
     title(FX_NAMES[algo]);
     if (p2) {
         const patch_t *dp = ui_patch();
-        float fb01 = (algo == FX_GRAIN_BEADS)
-                   ? (float)(slot ? dp->fx2_bd_fb : dp->fx_bd_fb) * 0.01f
-                   : ((algo == FX_CLOUDY_STRETCH || algo == FX_CLOUDY_LOOP)
-                      ? fx_slot_k(slot, 2)
-                      : (float)(slot ? dp->fx2_cl_fb : dp->fx_cl_fb) * 0.01f);
-        select_pct("FEEDBACK", fb01);
+        if (algo == FX_DISTORT) {
+            const uint8_t *bp = slot ? dp->fx2_bark_p2 : dp->fx_bark_p2;
+            select_pct("RM MIX", (float)bp[3] * 0.01f);
+        } else {
+            float fb01 = (algo == FX_GRAIN_BEADS)
+                       ? (float)(slot ? dp->fx2_bd_fb : dp->fx_bd_fb) * 0.01f
+                       : ((algo == FX_CLOUDY_STRETCH || algo == FX_CLOUDY_LOOP)
+                          ? fx_slot_k(slot, 2)
+                          : (float)(slot ? dp->fx2_cl_fb : dp->fx_cl_fb) * 0.01f);
+            select_pct("FEEDBACK", fb01);
+        }
     } else {
         select_pct("MIX", fx_slot_mix(slot));
     }
@@ -10197,14 +10259,21 @@ static APP_MINSIZE void draw_fx_screen(int slot)
         float ak_v = 0.0f;
         uint16_t sub_col = CR_WHITE;
         int show_sub = 1;
-        if (p2) {
+        if (p2 && algo == FX_DISTORT) {
+            const patch_t *dp = ui_patch();
+            uint8_t flags = slot ? dp->fx2_bark_p2[4] : dp->fx_bark_p2[4];
+            int trk = (flags & 1u) != 0u;
+            str_set(sub_buf, trk ? "RM TRACK  P2" : "RM FREE  P2");
+            sub_txt = sub_buf; sub_col = CR_YELLOW;
+            ak_lbl = "MODE"; ak_val = RM_MODE_NAMES[trk]; ak_v = trk ? 1.0f : 0.0f;
+        } else if (p2) {
             const char *sn = fx_sub_name(algo, dist);
             str_set(sub_buf, sn ? sn : "");
             if (sub_buf[0]) str_append(sub_buf, "  P2");
             else str_set(sub_buf, "PAGE 2");
             sub_txt = sub_buf; sub_col = CR_YELLOW;
             ak_lbl = "FREEZE"; ak_val = frozen ? "ON" : "OFF"; ak_v = frozen ? 1.0f : 0.0f;
-        } else if (algo == FX_DISTORT || algo == FX_RING_MOD || algo == FX_RINGS || algo == FX_SAP) {
+        } else if (algo == FX_DISTORT || algo == FX_RINGS || algo == FX_SAP) {
             uint8_t nsub = fx_dist_sub_count(fx_family(algo));
             uint8_t si = dist < nsub ? dist : 0u;
             ak_lbl = (algo == FX_RINGS) ? "MODEL" : "MODE";
@@ -10249,12 +10318,18 @@ static APP_MINSIZE void draw_fx_screen(int slot)
                 cv_text(64, 6, &FONT_XS, "P2", CR_YELLOW);
             }
         } else {
+            const patch_t *dp = ui_patch();
+            int bark_rm_on = (algo == FX_DISTORT && (slot ? dp->fx2_bark_p2[3] : dp->fx_bark_p2[3]) > 0u);
             cv_text(8, 6, &FONT_XS, slot ? "FX2" : "FX1", C_GRAY);
             if (p2) {
                 outline(34, 4, 22, 16, CR_YELLOW);
                 cv_text(38, 6, &FONT_XS, "P2", CR_YELLOW);
             } else if (has_p2) {
                 cv_text(34, 6, &FONT_XS, "P1", C_DIM);
+                if (bark_rm_on) {
+                    outline(54, 4, 22, 16, CR_GREEN);
+                    cv_text(58, 6, &FONT_XS, "RM", CR_GREEN);
+                }
             }
         }
     }
@@ -10421,7 +10496,7 @@ static void draw_glo_perf(void)
     perf_pct(70, 204, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX (1 CORE)", (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
     perf_cell(140, 204, "BUILD", bld, CR_WHITE);
 }
-static APP_MINSIZE void draw_glo_screen(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_glo_screen(void)
 {
     char t[24];
     int i;
@@ -10506,7 +10581,7 @@ static void draw_home_screen(void)
 
 /* PRESETS: 00 INIT PATCH + 64 user slots, direct knob control (K1 SLOT, K2 LOAD/REV, K3 RENAME, K4 CLEAR,
  * SAVE to Store/Confirm/Commit Rename). */
-static APP_MINSIZE void draw_preset_screen(void)
+static APP_MINSIZE __attribute__((noinline)) void draw_preset_screen(void)
 {
     char nbuf[4], hdr_r[12];
     preset_hdr_t cur_h;
@@ -11417,6 +11492,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "fx_cl_p2_3")) *got = patch.fx_cl_p2[3];
     else if (!strcmp(what, "fx_cl_fb")) *got = patch.fx_cl_fb;
     else if (!strcmp(what, "fx2_cl_fb")) *got = patch.fx2_cl_fb;
+    else if (!strncmp(what, "fx_bark_p2_", 11)) *got = patch.fx_bark_p2[atoi(what + 11) % 5];
+    else if (!strncmp(what, "fx2_bark_p2_", 12)) *got = patch.fx2_bark_p2[atoi(what + 12) % 5];
     else if (!strcmp(what, "fx_mix_pct")) *got = (int)(patch.fx_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "fx_k1_pct")) *got = (int)(patch.fx_k[0] * 100.0f + 0.5f);
     else if (!strcmp(what, "fx_k2_pct")) *got = (int)(patch.fx_k[1] * 100.0f + 0.5f);

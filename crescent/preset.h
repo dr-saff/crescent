@@ -499,9 +499,9 @@ static APP_MINSIZE __attribute__((noinline)) uint32_t preset_tlv_pack(uint8_t *o
         }
     }
 
-    /* Blob 0xC4: FX1/FX2 Page 2 params (20 bytes) */
+    /* Blob 0xC4: FX1/FX2 Page 2 params (30 bytes: 20 B Beady/Cloudy + 10 B BARK RM) */
     {
-        uint8_t cur[20], def[20];
+        uint8_t cur[30], def[30];
         int diff = !delta_only;
         for (i = 0; i < 4; i++) {
             cur[i]      = (uint8_t)p->fx_bd_rnd[i];  def[i]      = (uint8_t)dp.fx_bd_rnd[i];
@@ -513,11 +513,15 @@ static APP_MINSIZE __attribute__((noinline)) uint32_t preset_tlv_pack(uint8_t *o
         cur[9] = p->fx2_bd_fb;  def[9] = dp.fx2_bd_fb;
         cur[18] = p->fx_cl_fb;  def[18] = dp.fx_cl_fb;
         cur[19] = p->fx2_cl_fb; def[19] = dp.fx2_cl_fb;
-        for (i = 0; i < 20 && !diff; i++) if (cur[i] != def[i]) diff = 1;
-        if (diff && pos + 22u <= cap) {
+        for (i = 0; i < 5; i++) {
+            cur[20 + i] = p->fx_bark_p2[i];  def[20 + i] = dp.fx_bark_p2[i];
+            cur[25 + i] = p->fx2_bark_p2[i]; def[25 + i] = dp.fx2_bark_p2[i];
+        }
+        for (i = 0; i < 30 && !diff; i++) if (cur[i] != def[i]) diff = 1;
+        if (diff && pos + 32u <= cap) {
             out[pos++] = PTAG_FX_P2;
-            out[pos++] = 20u;
-            for (i = 0; i < 20; i++) out[pos++] = cur[i];
+            out[pos++] = 30u;
+            for (i = 0; i < 30; i++) out[pos++] = cur[i];
         }
     }
 
@@ -745,7 +749,7 @@ static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack_ex(const uin
             if (pos + (uint32_t)blen > len) break;
             if (tag == PTAG_LFO_ST_VALS && blen == LFO_STEPS_MAX) {
                 for (i = 0; i < LFO_STEPS_MAX; i++) p->lfo_st_val[i] = (int8_t)in[pos + i];
-            } else if (tag == PTAG_FX_P2 && blen == 20u) {
+            } else if (tag == PTAG_FX_P2 && (blen == 20u || blen == 30u)) {
                 for (i = 0; i < 4; i++) {
                     p->fx_bd_rnd[i]  = (int8_t)in[pos + i];
                     p->fx2_bd_rnd[i] = (int8_t)in[pos + 4 + i];
@@ -756,6 +760,12 @@ static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack_ex(const uin
                 p->fx2_bd_fb = in[pos + 9];
                 p->fx_cl_fb  = in[pos + 18];
                 p->fx2_cl_fb = in[pos + 19];
+                if (blen == 30u) {
+                    for (i = 0; i < 5; i++) {
+                        p->fx_bark_p2[i]  = in[pos + 20 + i];
+                        p->fx2_bark_p2[i] = in[pos + 25 + i];
+                    }
+                }
             } else if (tag == PTAG_ARP_TM_REG64 && blen == 8u) {
                 uint64_t r = 0u;
                 for (i = 0; i < 8u; i++) r |= ((uint64_t)in[pos + i]) << (i * 8u);

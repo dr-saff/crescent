@@ -182,6 +182,21 @@ FX_MINSIZE float fx_crush_bits(float k2)
     return 16.0f * fm_exp2f(-k2 * 3.8f); /* 16b -> ~8.3b @25% -> ~4.3b @50% -> ~2.2b @75% -> ~1.15b @100% */
 }
 
+/* Division-free C1 tanh-matched soft-clipper: unity slope at 0, smooth knee to +-1.0 at |x| = 2.5, NaN->0. */
+static inline float fx_soft_clip(float x)
+{
+    float ax = fm_fabsf(x);
+    if (ax < 2.5f) return x * (1.0f - ax * (0.32f - 0.032f * ax));
+    return (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
+}
+
+static inline float fx_tri_fold(float xf)
+{
+    float y = fm_fabsf(xf + 1.0f);
+    y -= 4.0f * fm_floorf(y * 0.25f);
+    return y <= 2.0f ? (y - 1.0f) : (3.0f - y);
+}
+
 FX_MINSIZE float fx_dist_drive(uint8_t dist_type, float k0)
 {
     switch (dist_type) {
@@ -189,6 +204,7 @@ FX_MINSIZE float fx_dist_drive(uint8_t dist_type, float k0)
     case DIST_FOLD:  return fm_exp2f(k0 * 5.2f); /* 1x .. 36.8x  (many folds around even on a single voice) */
     case DIST_TRI:   return fm_exp2f(k0 * 5.5f); /* 1x .. 45.3x  (aggressive spiky peak reflection) */
     case DIST_SHRED: return fm_exp2f(k0 * 5.8f); /* 1x .. 55.7x  (violent multi-wrap sawtooth shredder) */
+    case DIST_DRYAD: return 1.0f + 3.0f * k0 + 5.2f * k0 * k0; /* 1x .. 9.2x (~0..+19 dB warm resonant drive) */
     default:         return fm_exp2f(k0 * 6.0f); /* DIST_SCURVE: 1x .. 64x (thick saturated fuzz wall) */
     }
 }
@@ -215,21 +231,19 @@ FX_MINSIZE float fx_dist_tone_hz(float tone, int *is_hp)
     return 0.0f;
 }
 
-static FX_NOINLINE FX_MINSIZE float fx_dist_shape_driven(uint8_t dist_type, float x, float drive)
+static FX_NOINLINE FX_MINSIZE float fx_dist_curve(uint8_t dist_type, float v)
 {
     switch (dist_type) {
     case DIST_HARD:
-        return fm_clampf(x * drive, -1.0f, 1.0f);
+        return fm_clampf(v, -1.0f, 1.0f);
     case DIST_FOLD: {
         /* Continuous symmetric triangle wavefolder: unity slope inside [-1, 1], many clean folds beyond */
-        float v = x * drive;
         float t = (v + 1.0f) * 0.25f;
         t -= fm_floorf(t);
         return 1.0f - 4.0f * fm_fabsf(t - 0.5f);
     }
     case DIST_TRI: {
         /* Triangle clipping: linear to +-1, reflects linearly back to 0 across 1..2, clamps at 0 beyond */
-        float v = x * drive;
         float av = fm_fabsf(v);
         if (av <= 1.0f) return v;
         if (av < 2.0f) return v > 0.0f ? (2.0f - av) : (av - 2.0f);
@@ -237,7 +251,6 @@ static FX_NOINLINE FX_MINSIZE float fx_dist_shape_driven(uint8_t dist_type, floa
     }
     case DIST_SHRED: {
         /* Sinevibes-inspired jagged sawtooth-wrap wave shredder (clean at 0, violent multi-wrap teeth past 0.65) */
-        float v = x * drive;
         float av = fm_fabsf(v);
         if (av <= 0.65f) return v;
         {
@@ -248,12 +261,40 @@ static FX_NOINLINE FX_MINSIZE float fx_dist_shape_driven(uint8_t dist_type, floa
         }
     }
     default: /* DIST_SCURVE */
-        return fm_tanhf(x * drive);
+        return fm_tanhf(v);
+    }
+}
+
+static FX_NOINLINE FX_MINSIZE float fx_dist_dryad_eval(float x, float d_drive, float k0, float k2, int ch, float sag)
+{
+    if (k0 < 0.005f && k2 < 0.005f) return x;
+    {
+        float sign = ch ? -1.0f : 1.0f;
+        float bias = sign * (0.34f * k0 + 0.14f * k2);
+        float dc = fx_soft_clip(bias);
+        float sag_g = 1.0f - 0.28f * fm_clampf(sag, 0.0f, 1.2f);
+        float dr = x * d_drive * sag_g;
+        float tri = fx_soft_clip(dr + bias) - dc;
+        float fmix = fm_clampf(0.18f * k0 * k0 + 0.72f * k2, 0.0f, 0.85f);
+        float fld = fmix > 0.005f ? fx_soft_clip(fx_tri_fold(dr * 0.55f) * 1.45f) : 0.0f;
+        float norm = 1.0f - 0.28f * fm_fabsf(dc);
+        return fx_soft_clip((tri * (1.0f - 0.52f * fmix) + fld * (0.78f * fmix)) * norm);
+    }
+}
+
+static FX_NOINLINE FX_MINSIZE float fx_dist_shape_ch(uint8_t dt, float x, float drive, float k2, int ch)
+{
+    if (k2 <= 0.005f) return fx_dist_curve(dt, x * drive);
+    {
+        float b = (ch ? -0.45f : 0.45f) * k2;
+        return fm_clampf(fx_dist_curve(dt, x * drive + b) - fx_dist_curve(dt, b), -1.0f, 1.0f);
     }
 }
 
 FX_MINSIZE float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2)
 {
+    if (dist_type == DIST_DRYAD)
+        return fx_dist_dryad_eval(x, fx_dist_drive(DIST_DRYAD, k0), k0, k2, 0, 0.0f);
     if (dist_type == DIST_CRUSH) {
         if (k2 < 0.01f) return fm_clampf(x, -1.0f, 1.0f);
         {
@@ -263,7 +304,7 @@ FX_MINSIZE float fx_dist_shape(uint8_t dist_type, float x, float k0, float k2)
             return fm_clampf(fm_floorf(xs * levels + 0.5f) / levels, -1.0f, 1.0f);
         }
     }
-    return fx_dist_shape_driven(dist_type, x, fx_dist_drive(dist_type, k0));
+    return fx_dist_shape_ch(dist_type, x, fx_dist_drive(dist_type, k0), k2, 0);
 }
 
 FX_MINSIZE int fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2)
@@ -277,57 +318,10 @@ FX_MINSIZE int fx_dist_overdriven(uint8_t dist_type, float x, float k0, float k2
         case DIST_FOLD:  return ax * d > 1.0f;
         case DIST_TRI:   return ax * d > 1.0f;
         case DIST_SHRED: return ax * d > 0.65f;
+        case DIST_DRYAD: return (k0 >= 0.02f || k2 >= 0.02f) && (ax * d > 0.72f || k2 > 0.25f);
         default:         return ax * d > 1.15f;
         }
     }
-}
-
-static FX_NOINLINE FX_MINSIZE float fx_distort_ch(fx_slot_t *s, int ch, uint8_t dt, float d_drive, float level, float mix,
-                           int is_hp, float tone_a, float crush_step, float crush_levels, float crush_inv_levels,
-                           float crush_gain, float in)
-{
-    float x = in, wet;
-
-    /* Pre-distortion 2-pole HPF (Typhon FX1 style) when TONE > 55% */
-    if (is_hp && tone_a > 0.0f) {
-        s->dist_hp1[ch] += tone_a * (x - s->dist_hp1[ch]);
-        x -= s->dist_hp1[ch];
-        s->dist_hp2[ch] += tone_a * (x - s->dist_hp2[ch]);
-        x -= s->dist_hp2[ch];
-    }
-
-    if (dt == DIST_CRUSH) {
-        s->crush_phase[ch] += crush_step;
-        if (s->crush_phase[ch] >= 1.0f) {
-            s->crush_phase[ch] -= 1.0f;
-            if (s->crush_phase[ch] >= 1.0f) s->crush_phase[ch] = 0.0f;
-            if (crush_levels <= 0.0f) {
-                s->crush_hold[ch] = fm_clampf(x, -1.0f, 1.0f);
-            } else {
-                float xs = fm_clampf(x * crush_gain, -1.0f, 1.0f);
-                s->crush_hold[ch] = fm_clampf(fm_floorf(xs * crush_levels + 0.5f) * crush_inv_levels, -1.0f, 1.0f);
-            }
-        }
-        wet = s->crush_hold[ch];
-    } else {
-        wet = fx_dist_shape_driven(dt, x, d_drive);
-    }
-
-    /* Post-distortion 1-pole LPF when TONE < 45% */
-    if (!is_hp && tone_a > 0.0f) {
-        s->dist_lp[ch] += tone_a * (wet - s->dist_lp[ch]);
-        wet = s->dist_lp[ch];
-    }
-
-    return in * (1.0f - mix) + wet * level * mix;
-}
-
-/* Division-free C1 tanh-matched soft-clipper: unity slope at 0, smooth knee to +-1.0 at |x| = 2.5, NaN->0. */
-static inline float fx_soft_clip(float x)
-{
-    float ax = fm_fabsf(x);
-    if (ax < 2.5f) return x * (1.0f - ax * (0.32f - 0.032f * ax));
-    return (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
 }
 
 /* ------------------------------------------------------------------------------- ping-pong delay --- */
@@ -618,29 +612,6 @@ FX_ALWAYS_INLINE float fx_rm_ch(float in, float ph, float wave)
         diode_v = 0.65f * (fx_rm_diode(fm_fabsf(in + car)) - fx_rm_diode(fm_fabsf(in - car)));
         return ideal + (diode_v - ideal) * w;
     }
-}
-static FX_NOINLINE FX_MINSIZE void fx_ring_mod(fx_slot_t *s, float ph_inc, float wave, float spread, float c_lp, float mix,
-                        float dry_l, float dry_r, float *l_out, float *r_out, float *wet_aud)
-{
-    float ph[2], in[2], w[2];
-    int ch;
-    ph[0] = s->rm_phase;
-    ph[1] = ph[0] + 0.5f * spread;
-    if (ph[1] >= 1.0f) ph[1] -= 1.0f;
-    s->rm_phase += ph_inc;
-    if (s->rm_phase >= 1.0f) s->rm_phase -= fm_floorf(s->rm_phase);
-    in[0] = dry_l; in[1] = dry_r;
-    for (ch = 0; ch < 2; ch++) {
-        float y = fx_rm_ch(in[ch], ph[ch], wave);
-        if (c_lp < 0.99f) {
-            s->rm_lp[ch] += c_lp * (y - s->rm_lp[ch]);
-            y = s->rm_lp[ch];
-        }
-        w[ch] = y;
-    }
-    *wet_aud = 0.5f * (fm_fabsf(w[0]) + fm_fabsf(w[1])) * mix;
-    *l_out = dry_l + (w[0] - dry_l) * mix;
-    *r_out = dry_r + (w[1] - dry_r) * mix;
 }
 
 /* ----------------------------------------- upgraded stereo granular & Beady/Cloudy engine --- */
@@ -1200,10 +1171,9 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
         for (c = 0; c < 2; c++) {
             s->dist_hp1[c] = s->dist_hp2[c] = s->dist_lp[c] = 0.0f;
             s->crush_phase[c] = s->crush_hold[c] = 0.0f;
+            s->bark_sag[c] = 0.0f;
         }
-    } else if (algo == FX_RING_MOD) {
         s->rm_phase = 0.0f;
-        s->rm_lp[0] = s->rm_lp[1] = 0.0f;
     } else if (algo == FX_GRAIN_BEADS || algo == FX_GRAIN_CLOUD) {
         fx_gm_reset(s, want_qual, fx_beads_time_s(k0, bpm, want_qual), note_seq);
     } else {
@@ -1276,15 +1246,15 @@ typedef struct {
     float c_rate, c_back_s, c_pitch_st, c_pitch;
     float pp_target, pp_fb, pp_c, pp_w;
     fx_td_p_t td;
-    float rm_inc, rm_wave, rm_spread, rm_clp;
-    int d_hp;
+    float rm_inc, rm_wave, rm_spread, rm_mix;
+    int d_hp, rm_post;
     float d_tone_a, d_drive, d_cstep, d_clevels, d_cinv_levels, d_cgain;
     uint8_t cur_dist;
 } fx_prep_t;
 
 static FX_NOINLINE FX_MINSIZE void fx_slot_prep(fx_prep_t *pr, uint8_t fx_algo, uint8_t base_dist, float base_pitch,
                                                 float base_width, float tempo_bpm, float track_hz,
-                                                const float k[4], float ma)
+                                                const float k[4], const uint8_t bark_p2[5], float ma)
 {
     float pitch_st = ma != 0.0f ? fm_clampf(base_pitch + ma * 24.0f, -24.0f, 24.0f) : base_pitch;
     if (fx_algo == FX_DISTORT) {
@@ -1298,6 +1268,15 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_prep(fx_prep_t *pr, uint8_t fx_algo, 
         }
         fx_dist_prep(pr->cur_dist, k[0], k[2], k[3],
                      &pr->d_hp, &pr->d_tone_a, &pr->d_drive, &pr->d_cstep, &pr->d_clevels, &pr->d_cinv_levels, &pr->d_cgain);
+        pr->rm_mix = (float)bark_p2[3] * 0.01f;
+        pr->rm_post = (bark_p2[4] & 2u) != 0u;
+        if (pr->rm_mix > 0.001f) {
+            float rk0 = (float)bark_p2[0] * 0.01f;
+            float hz = (bark_p2[4] & 1u) ? (track_hz * fx_rm_track_ratio(rk0)) : fx_rm_free_hz(rk0);
+            pr->rm_inc = fm_clampf(hz, 0.5f, 16000.0f) * (1.0f / 44100.0f);
+            pr->rm_wave = (float)bark_p2[1] * 0.01f;
+            pr->rm_spread = (float)bark_p2[2] * 0.01f;
+        }
     } else if (fx_algo == FX_GRAIN_CLOUD) {
         pr->c_rate = fx_density_hz(k[2]);
         pr->c_pitch_st = pitch_st;
@@ -1316,14 +1295,70 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_prep(fx_prep_t *pr, uint8_t fx_algo, 
         pr->pp_w = fm_clampf(base_width + ma, 0.0f, 1.0f);
     } else if (fx_algo == FX_TAPE_DELAY) {
         fx_td_prep(&pr->td, k[0], k[1], k[2], k[3], fm_clampf(base_width + ma, 0.0f, 1.0f), tempo_bpm);
-    } else if (fx_algo == FX_RING_MOD) {
-        float hz = (base_dist == RM_TRACK) ? (track_hz * fx_rm_track_ratio(k[0])) : fx_rm_free_hz(k[0]);
-        float tone = fm_clampf(k[3], 0.0f, 1.0f);
-        pr->rm_inc = fm_clampf(hz, 0.5f, 16000.0f) * (1.0f / 44100.0f);
-        pr->rm_wave = fm_clampf(k[1], 0.0f, 1.0f);
-        pr->rm_spread = fm_clampf(k[2], 0.0f, 1.0f);
-        pr->rm_clp = tone >= 0.98f ? 1.0f : (0.04f + 0.94f * tone * tone);
     }
+}
+
+static FX_NOINLINE FX_MINSIZE void fx_ring_mod(fx_slot_t *s, const fx_prep_t *pr, float sig[2])
+{
+    float ph[2];
+    int ch;
+    ph[0] = s->rm_phase;
+    ph[1] = ph[0] + 0.5f * pr->rm_spread;
+    if (ph[1] >= 1.0f) ph[1] -= 1.0f;
+    s->rm_phase += pr->rm_inc;
+    if (s->rm_phase >= 1.0f) s->rm_phase -= fm_floorf(s->rm_phase);
+    for (ch = 0; ch < 2; ch++)
+        sig[ch] += (fx_rm_ch(sig[ch], ph[ch], pr->rm_wave) - sig[ch]) * pr->rm_mix;
+}
+
+static FX_NOINLINE FX_MINSIZE void fx_bark_step(fx_slot_t *s, const fx_prep_t *pr, const float k[4], float mix,
+                                                float dl, float dr, int mono_in, float *ol, float *or_, float *wet_aud)
+{
+    float sig[2];
+    int has_rm = pr->rm_mix > 0.001f;
+    int nch = (!mono_in || has_rm || pr->cur_dist == DIST_DRYAD || k[2] > 0.005f) ? 2 : 1;
+    int ch;
+    sig[0] = dl; sig[1] = dr;
+    if (has_rm && !pr->rm_post) fx_ring_mod(s, pr, sig);
+    for (ch = 0; ch < nch; ch++) {
+        float x = sig[ch], wet;
+        if (pr->d_hp && pr->d_tone_a > 0.0f) {
+            s->dist_hp1[ch] += pr->d_tone_a * (x - s->dist_hp1[ch]);
+            x -= s->dist_hp1[ch];
+            s->dist_hp2[ch] += pr->d_tone_a * (x - s->dist_hp2[ch]);
+            x -= s->dist_hp2[ch];
+        }
+        if (pr->cur_dist == DIST_DRYAD) {
+            float ax = fm_fabsf(x);
+            s->bark_sag[ch] += (ax > s->bark_sag[ch] ? 0.012f : 0.0005f) * (ax - s->bark_sag[ch]);
+            wet = fx_dist_dryad_eval(x, pr->d_drive, k[0], k[2], ch, s->bark_sag[ch]);
+        } else if (pr->cur_dist == DIST_CRUSH) {
+            s->crush_phase[ch] += pr->d_cstep;
+            if (s->crush_phase[ch] >= 1.0f) {
+                s->crush_phase[ch] -= 1.0f;
+                if (s->crush_phase[ch] >= 1.0f) s->crush_phase[ch] = 0.0f;
+                if (pr->d_clevels <= 0.0f) {
+                    s->crush_hold[ch] = fm_clampf(x, -1.0f, 1.0f);
+                } else {
+                    float xs = fm_clampf(x * pr->d_cgain, -1.0f, 1.0f);
+                    s->crush_hold[ch] = fm_clampf(fm_floorf(xs * pr->d_clevels + 0.5f) * pr->d_cinv_levels, -1.0f, 1.0f);
+                }
+            }
+            wet = s->crush_hold[ch];
+        } else {
+            wet = fx_dist_shape_ch(pr->cur_dist, x, pr->d_drive, k[2], ch);
+        }
+        if (!pr->d_hp && pr->d_tone_a > 0.0f) {
+            s->dist_lp[ch] += pr->d_tone_a * (wet - s->dist_lp[ch]);
+            wet = s->dist_lp[ch];
+        }
+        sig[ch] = wet * k[1];
+    }
+    if (nch == 1) sig[1] = sig[0];
+    if (has_rm && pr->rm_post) fx_ring_mod(s, pr, sig);
+    *wet_aud = 0.5f * (fm_fabsf(sig[0]) + fm_fabsf(sig[1])) * mix;
+    *ol = dl + (sig[0] - dl) * mix;
+    *or_ = dr + (sig[1] - dr) * mix;
 }
 
 static FX_NOINLINE FX_MINSIZE void fx_env_bypass(fx_slot_t *s, const float *buf_l, const float *buf_r,
@@ -1399,6 +1434,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
     uint8_t        bd_fb  = slot_idx ? p_in->fx2_bd_fb  : p_in->fx_bd_fb;
     const uint8_t *cl_p2  = slot_idx ? p_in->fx2_cl_p2  : p_in->fx_cl_p2;
     uint8_t        cl_fb  = slot_idx ? p_in->fx2_cl_fb  : p_in->fx_cl_fb;
+    const uint8_t *bark_p2 = slot_idx ? p_in->fx2_bark_p2 : p_in->fx_bark_p2;
     float base_k[4];
     float cur_k[4];
     float cur_mix = base_mix;
@@ -1606,12 +1642,12 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
             s->mem.grain.last_note_seq = note_seq;
             note_trig_blk = 1;
         }
-        if ((fx_algo == FX_DISTORT || fx_algo == FX_RING_MOD) && !has_mod && base_mix <= 0.001f) {
-            /* Zero-CPU fast bypass for Distortion/Ring Mod when MIX == 0 and unmodulated */
+        if (fx_algo == FX_DISTORT && !has_mod && base_mix <= 0.001f) {
+            /* Zero-CPU fast bypass for BARK when MIX == 0 and unmodulated */
             fx_env_bypass(s, buf_l, buf_r, n, mono_in, 1, 0.00144f);
             return;
         }
-        fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, base_k, 0.0f);
+        fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, base_k, bark_p2, 0.0f);
         for (i = 0; i < n; i++) {
             float dl = buf_l[i], dr = mono_in ? dl : buf_r[i];
             float in_m = mono_in ? dl : 0.5f * (dl + dr);
@@ -1636,7 +1672,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
                 }
                 if ((i & 15u) == 0u) {
                     float ma = (sl == 5 ? lv : 0.0f) + (sd == 5 ? dv : 0.0f);
-                    fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, ma);
+                    fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, bark_p2, ma);
                 }
             }
             switch (fx_algo) {
@@ -1662,17 +1698,8 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
                 fx_tape_delay(s, &pr.td, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
                 wet_rel = 0.00096f;
                 break;
-            case FX_RING_MOD:
-                fx_ring_mod(s, pr.rm_inc, pr.rm_wave, pr.rm_spread, pr.rm_clp, cur_mix, dl, dr, &ol, &or_, &wet_aud);
-                stereo_env = 1;
-                break;
             default:
-                ol = fx_distort_ch(s, 0, pr.cur_dist, pr.d_drive, cur_k[1], cur_mix,
-                                   pr.d_hp, pr.d_tone_a, pr.d_cstep, pr.d_clevels, pr.d_cinv_levels, pr.d_cgain, dl);
-                or_ = mono_in ? ol
-                    : fx_distort_ch(s, 1, pr.cur_dist, pr.d_drive, cur_k[1], cur_mix,
-                                    pr.d_hp, pr.d_tone_a, pr.d_cstep, pr.d_clevels, pr.d_cinv_levels, pr.d_cgain, dr);
-                wet_aud = mono_in ? fm_fabsf(ol) : 0.5f * (fm_fabsf(ol) + fm_fabsf(or_));
+                fx_bark_step(s, &pr, cur_k, cur_mix, dl, dr, mono_in, &ol, &or_, &wet_aud);
                 stereo_env = 1;
                 break;
             }

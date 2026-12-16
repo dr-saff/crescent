@@ -56,8 +56,8 @@ wavstop
 # Dual generic FX2 on HOME: PRESET switches FX2 to Ping Pong (6), Distort (0), Cloudy Loop (3),
 # and skips Cloudy Spectral (4) when FX1 holds Spectral.
 expect fx2_algo 7
-# REVERB (fam 6) -> DELAY / PING PONG (fam 3) is -3 steps (-4 from closed)
-turn PRESET -4
+# REVERB (fam 6) -> DELAY / PING PONG (fam 4) is -2 steps (-3 from closed)
+turn PRESET -3
 wait 30
 expect fx2_algo 6
 shot home_fx2_pingpong.png
@@ -67,7 +67,7 @@ wait 800
 expect peak_db_max -0.3
 expect peak_db_min -40
 # Put FX1 on Cloudy Spectral (open CLOUDY list + Option C ALGO -1 wraps GRANULAR -> SPECTRAL),
-# then switch FX2 from DELAY (fam 3) -> CLOUDY (fam 2, -2 from closed) + Option C ALGO +2 -> LOOP DLY (fx_algo 3)
+# then switch FX2 from DELAY (fam 4) -> CLOUDY (fam 3, -2 from closed) + Option C ALGO +2 -> LOOP DLY (fx_algo 3)
 tap FX
 turn PRESET 1
 turn ALGO -1
@@ -107,13 +107,13 @@ tapkey 7
 wait 1200
 expect peak_db_max -0.3
 expect peak_db_min -40
-# Put FX1 on Reverb (fam 6, +4 steps from CLOUDY fam 2 -> +5 from closed) and FX2 on Distort (fam 4, +2 steps from CLOUDY fam 2 -> +3 from closed)
+# Put FX1 on Reverb (fam 6, +3 steps from CLOUDY fam 3 -> +4 from closed) and FX2 on BARK (fam 1, -2 steps from CLOUDY fam 3 -> -3 from closed)
 tap FX
-turn PRESET 5
+turn PRESET 4
 wait 30
 expect fx_algo 7
 tap HOME
-turn PRESET 3
+turn PRESET -3
 wait 30
 expect fx2_algo 0
 peakreset
@@ -150,14 +150,14 @@ expect fx_route 0
 
 # Both FX2 (HOME) and FX1 (FX) can be disabled via PRESET -> NONE (fam 0, fx_algo 8), passing clean dry audio through
 tap HOME
-turn PRESET -5
+turn PRESET -2
 wait 30
 expect fx2_algo 8
 shot home_fx2_menu.png
 wait 1100
 shot home_fx2_none.png
 tap FX
-turn PRESET 5
+turn PRESET 4
 wait 30
 expect fx_algo 8
 peakreset

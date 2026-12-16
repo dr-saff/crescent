@@ -80,9 +80,9 @@ wait 1100
 expect osc_algo 0
 
 # --- 2. Rings FX Mode (FX_RINGS = 11) ---
-# Open FX1 (default CLOUDY at fam 2) and wrap backward 4 steps (incl peek -> -5) -> fam 8 (FX_RINGS = 11)
+# Open FX1 (default CLOUDY at fam 3) and step forward 4 steps (incl peek -> +5) -> fam 7 (FX_RINGS = 11)
 tap FX
-turn PRESET -5
+turn PRESET 5
 wait 30
 expect fx_algo 11
 shot fx_rings_menu.png
@@ -143,12 +143,9 @@ wait 400
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# One-slot exclusivity: FX1 holds FX_RINGS (pos 11), so FX2 scrolling forward from REVERB (pos 9) -> RING MOD (pos 10) -> skips RINGY (pos 11) -> lands on SAP (pos 12 = fx_algo 14)!
+# One-slot exclusivity: FX1 holds FX_RINGS (fam 7), so FX2 scrolling forward from REVERB (fam 6) skips RINGY (fam 7) -> lands on SAP (fam 8 = fx_algo 14)!
 tap HOME
 turn PRESET 2
-wait 30
-expect fx2_algo 10
-turn PRESET 1
 wait 30
 expect fx2_algo 14
 

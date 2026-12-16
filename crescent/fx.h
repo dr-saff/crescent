@@ -71,7 +71,7 @@ static inline int fx_has_pitch_freeze(uint8_t algo)
 }
 static inline int fx_has_page2(uint8_t algo)
 {
-    return fx_has_pitch_freeze(algo);
+    return fx_has_pitch_freeze(algo) || algo == FX_DISTORT;
 }
 static inline int fx_has_freeze(uint8_t algo)
 {

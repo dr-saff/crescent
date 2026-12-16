@@ -91,10 +91,9 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
        FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, FX_DRYAD, FX_TRYAD, FX_SAP, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
     both able to run all effects or bypass (FX_NONE); Cloudy Spectral and Rings restricted to at most one slot. */
-/* FX_DISTORT modes (inspired by Dreadbox Typhon / Sinevibes FX1), picked by ALGORITHM; S-CURVE first so older
- * saved patches (0 in the alignment-padding slot) keep their exact tanh saturation. */
-enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DIST };
-/* FX_RING_MOD modes, picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type byte). */
+/* FX_DISTORT ("BARK") modes, picked by ALGORITHM; S-CURVE first so older saved patches (0) keep tanh saturation. */
+enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, DIST_DRYAD, N_DIST };
+/* BARK Page 2 Ring Modulator modes (stored in fx_bark_p2[4] bit 0; RM_FREE=0, RM_TRACK=1). */
 enum { RM_FREE, RM_TRACK, N_RM_MODE };
 /* FX_SAP modes (unconventional stereo phase/chorus hybrids), picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type). */
 enum { SAP_LATEX, SAP_WOUND, SAP_CONE, SAP_SLICE, SAP_BURL, N_SAP_MODE };
@@ -454,8 +453,9 @@ typedef struct {
     float env_wet;                     /* live FX output/tail envelope (for FX screen visualizations) */
     uint32_t grain_spawn_count;        /* monotonic grain spawn counter (CLOUDS/BEADS UI sync) */
     uint8_t last_grain;                /* index 0..FX_N_GRAINS-1 of the most recently spawned grain */
-    float dist_hp1[2], dist_hp2[2], dist_lp[2]; /* FX_DISTORT: stereo 2-pole pre-HPF / 1-pole post-LPF states */
+    float dist_hp1[2], dist_hp2[2], dist_lp[2]; /* FX_DISTORT ("BARK"): stereo 2-pole pre-HPF / 1-pole post-LPF states */
     float crush_phase[2], crush_hold[2];        /* DIST_CRUSH: stereo decimation accumulator + held sample */
+    float bark_sag[2];                          /* DIST_DRYAD: stereo envelope-tracked dynamic rail sag */
     float rv_lc[2];                    /* FX_REVERB's LO DAMP: the tail's one-pole low-pass, L and R (subtracted) */
     float pp_back, pp_lp[2];           /* FX_PINGPONG: the slewed delay time (samples), the loop's TONE, L and R */
     uint32_t pp_write;                 /* FX_PINGPONG: the write index into each half of grain_buf (L, then R) */
@@ -584,6 +584,11 @@ typedef struct {
     uint8_t fx2_cl_p2[4];             /* FX2 CLOUDY P2 K1..K4 */
     uint8_t fx_cl_fb, fx2_cl_fb;      /* CLOUDY P2 KS FEEDBACK (0..100, Granular/Spectral; default 0) */
     uint8_t filter_drive_type;        /* FDRV_* (EDIT ALGORITHM / KA: DRYAD, FOLD, TUBE, FUZZ; default 0 = DRYAD) */
+    /* BARK (FX_DISTORT) Page 2 Ring Modulator:
+     * [0]=rm_freq (0..100), [1]=rm_wave (0..100), [2]=rm_spread (0..100), [3]=rm_mix (0..100, 0=OFF),
+     * [4]=flags (bit 0 = RM_TRACK 0:FREE/1:TRACK, bit 1 = RM_POST 0:PRE/1:POST). */
+    uint8_t fx_bark_p2[5];
+    uint8_t fx2_bark_p2[5];
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
@@ -596,5 +601,6 @@ typedef struct {
 #define PATCH_SIZE_V9 ((__builtin_offsetof(patch_t, lfo_fade) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V10 ((__builtin_offsetof(patch_t, lfo_sync_div) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V11 ((__builtin_offsetof(patch_t, large_ui) + 1u + 3u) & ~3u)
+#define PATCH_SIZE_V12 ((__builtin_offsetof(patch_t, filter_drive_type) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

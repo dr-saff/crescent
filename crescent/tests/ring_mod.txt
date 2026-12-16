@@ -1,5 +1,6 @@
-# Ring Modulator FX (FX_RING_MOD = 10): FREE (1 Hz..4 kHz) & TRACK (key-tracked carrier ratio),
-# sine -> triangle -> diode-bridge wave morph, stereo quadrature spread, post-LPF tone, and SAVE+reboot.
+# BARK Page 2 Ring Modulator (folded into FX_DISTORT = 0):
+# FREE (1 Hz..4 kHz) & TRACK (key-tracked carrier ratio), sine -> tri -> diode wave morph,
+# stereo quadrature spread, PRE/POST drive routing, simultaneous DRYAD saturation + RM, and SAVE+reboot.
 wait 2200
 
 # Turn off default MARBLY arp and key hold for clean manual notes
@@ -11,20 +12,35 @@ tap SEQ
 turn K4 -1
 wait 30
 
-# Open FX1 (default CLOUDY at fam 2) and wrap backward 5 steps (incl peek -> -6) -> fam 7 (FX_RING_MOD = 10)
+# Open FX1 (default CLOUDY at fam 3) -> BARK (fam 1: -2 steps, -3 incl peek)
 tap FX
-turn PRESET -6
+turn PRESET -3
 wait 30
-expect fx_algo 10
+expect fx_algo 0
 shot fx_ring_mod_menu.png
 wait 1100
 
-# Set MIX 80% (+20 clicks from 40%), FREQ ~55% (audio-rate), WAVE 0% (pure sine), SPREAD 50% (90 deg quad), TONE 80%
+# Select DRYAD mode (ALGO -1 wraps S-CURVE 0 -> DRYAD 6), set MIX 80%, DRIVE 45%, LEVEL 85%, FOLD 35%
+turn ALGO -1
+expect fx_dist_type 6
 turn SELECT 20
-turn K1 25
-turn K2 -45
-turn K3 -20
-turn K4 20
+turn K1 15
+turn K2 40
+turn K3 -35
+wait 30
+
+# Flip to BARK Page 2 (Ring Mod) via FX re-tap
+tap FX
+wait 30
+expect fx_page 1
+expect fx_bark_p2_3 0
+expect fx_bark_p2_4 0
+
+# Set RM MIX 80% (+40 clicks), FREQ 55% (+10 from 35%), WAVE 0% (SINE), SPREAD 50% (90 deg), ORDER PRE
+turn SELECT 40
+turn K1 10
+expect fx_bark_p2_0 55
+expect fx_bark_p2_3 80
 wait 1100
 peakreset
 key 7 down
@@ -35,10 +51,14 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Morph WAVE to 100% (soft-clipped square + vintage diode bridge), high FREQ, full SPREAD
-turn K1 25
-turn K2 100
-turn K3 50
+# Morph WAVE to 100% (DIODE), full SPREAD (100% = 180 deg), flip ORDER to POST (K4 +1 -> bit 1 = 2)
+turn K1 15
+turn K2 50
+turn K3 25
+turn K4 1
+expect fx_bark_p2_1 100
+expect fx_bark_p2_2 100
+expect fx_bark_p2_4 2
 wait 1100
 peakreset
 key 12 down
@@ -49,10 +69,11 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Toggle TRACK mode via ALGORITHM encoder (tracks last played MIDI note ratio)
+# Toggle TRACK mode via ALGORITHM encoder (bit 0 = 1 -> flags = 3: TRACK + POST)
 turn ALGO 1
 wait 30
-turn K1 -30
+expect fx_bark_p2_4 3
+turn K1 -15
 wait 1100
 peakreset
 key 0 down
@@ -66,12 +87,24 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Verify FX_RING_MOD in FX2 (HOME): REVERB (pos 9) -> +2 clicks (incl peek) -> RING MOD (pos 10)
-tap HOME
-turn PRESET 2
+# Flip back to Page 1 and capture DRYAD P1 with green RM active badge
+tap FX
 wait 30
-expect fx2_algo 10
-turn SELECT 20
+expect fx_page 0
+wait 1100
+shot fx_bark_p1_rm_badge.png
+
+# Verify BARK Page 2 Ring Mod in FX2 (HOME): REVERB (fam 6) -> BARK (fam 1: -5 steps, -6 incl peek)
+tap HOME
+turn PRESET -6
+wait 30
+expect fx2_algo 0
+turn SELECT 25
+tap HOME
+wait 30
+expect fx2_page 1
+turn SELECT 35
+expect fx2_bark_p2_3 70
 wait 1100
 peakreset
 tapkey 7
@@ -79,7 +112,7 @@ wait 600
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# SAVE + reboot preserves FX_RING_MOD on both slots
+# SAVE + reboot preserves BARK & Page 2 Ring Mod params on both slots
 press SAVE
 wait 500
 release SAVE
@@ -87,5 +120,9 @@ wait 50
 expect dirty 0
 reboot
 wait 50
-expect fx_algo 10
-expect fx2_algo 10
+expect fx_algo 0
+expect fx_dist_type 6
+expect fx_bark_p2_3 80
+expect fx_bark_p2_4 3
+expect fx2_algo 0
+expect fx2_bark_p2_3 70

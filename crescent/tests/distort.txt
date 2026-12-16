@@ -1,4 +1,4 @@
-# FX_DISTORT: Dreadbox Typhon / Sinevibes FX1 distortion + bitcrush suite (ALGORITHM switches between all 6 modes).
+# BARK (FX_DISTORT = 0): 7-mode timbre/distortion/bitcrush suite (ALGORITHM switches S-CURVE..DRYAD).
 wait 2100
 tap ARP
 turn PRESET -3
@@ -10,12 +10,13 @@ tap SEL
 turn PRESET 15
 wait 30
 tap FX
-turn PRESET 3
+# Default CLOUDY (fam 3) -> BARK (fam 1): -2 steps (-3 incl peek)
+turn PRESET -3
 wait 1600
 expect fx_algo 0
 expect fx_dist_type 0
 
-# Wet 90%, DRIVE 70%, LEVEL 80%, TONE FLAT (50%)
+# Wet 90%, DRIVE 70%, LEVEL 80%, BIAS 0%, TONE FLAT (50%)
 turn SELECT -60
 turn SELECT 45
 turn K1 -110
@@ -23,10 +24,13 @@ turn K1 70
 turn K2 -110
 turn K2 80
 turn K3 -110
-turn K3 50
+turn K4 -110
+turn K4 50
 wait 1600
 
-# 0: S-CURVE
+# 0: S-CURVE (with K3 BIAS 35%)
+turn K3 35
+wait 1600
 peakreset
 key 12 down
 wait 200
@@ -67,7 +71,7 @@ expect peak_db_min -40
 # 3: TRI CLIP (with pre-HPF engaged: TONE 75%)
 turn ALGO 1
 expect fx_dist_type 3
-turn K3 25
+turn K4 25
 wait 1550
 peakreset
 key 12 down
@@ -81,7 +85,7 @@ expect peak_db_min -40
 # 4: SHRED (with post-LPF smoothing: TONE 25%)
 turn ALGO 1
 expect fx_dist_type 4
-turn K3 -50
+turn K4 -50
 wait 1550
 peakreset
 key 12 down
@@ -113,6 +117,23 @@ wait 160
 expect peak_db_max -0.3
 expect peak_db_min -40
 
+# 6: DRYAD (asymmetric triode + West-Coast wavefold + dynamic stereo rail sag: DRIVE 65%, LEVEL 85%, FOLD 55%, TONE 50%)
+turn ALGO 1
+expect fx_dist_type 6
+turn K1 -110
+turn K1 65
+turn K3 -110
+turn K3 55
+wait 1550
+peakreset
+key 12 down
+wait 200
+shot distort_6_dryad.png
+key 12 up
+wait 160
+expect peak_db_max -0.3
+expect peak_db_min -40
+
 # Persistence across SAVE + reboot
 press SAVE
 wait 500
@@ -122,4 +143,4 @@ expect dirty 0
 reboot
 wait 2100
 expect fx_algo 0
-expect fx_dist_type 5
+expect fx_dist_type 6
