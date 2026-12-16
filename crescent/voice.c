@@ -1,10 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 the Crescent project */
-#include "voice.h"
 #include "fastmath.h"
-#include "osc_riftia.h"
-#include "osc_rains.h"
-typedef char osc_rains_fits_storage_[(sizeof(osc_rains_t) <= PLAITS_VOICE_BYTES) ? 1 : -1];
 
 #if defined(__GNUC__) || defined(__clang__)
 #define V_NOINLINE __attribute__((noinline))
@@ -21,8 +17,20 @@ typedef char osc_rains_fits_storage_[(sizeof(osc_rains_t) <= PLAITS_VOICE_BYTES)
 #endif
 V_NOINLINE float cr_exp2f(float x) { return fm_exp2f(x); }
 V_NOINLINE float cr_log2f(float x) { return fm_log2f(x); }
+V_NOINLINE float cr_sinf(float x)  { return fm_sinf(x); }
+V_NOINLINE float cr_cosf(float x)  { return fm_cosf(x); }
+V_NOINLINE float cr_tanhf(float x) { return fm_tanhf(x); }
+V_NOINLINE float cr_powf(float a, float b) { return fm_powf(a, b); }
 #define fm_exp2f cr_exp2f
 #define fm_log2f cr_log2f
+#define fm_sinf  cr_sinf
+#define fm_cosf  cr_cosf
+#define fm_tanhf cr_tanhf
+#define fm_powf  cr_powf
+#include "voice.h"
+#include "osc_riftia.h"
+#include "osc_rains.h"
+typedef char osc_rains_fits_storage_[(sizeof(osc_rains_t) <= PLAITS_VOICE_BYTES) ? 1 : -1];
 #define OSC_DRYAD_EXTERN
 #define OSC_DRYAD_IMPL
 #include "osc_dryad.h"
@@ -1164,19 +1172,28 @@ static V_NOINLINE V_MINSIZE void voice_drive_coeffs(float drive, uint8_t type, v
                                     : (1.0f / (1.0f + c[10] * drive + c[11] * d->post_dc));
 }
 
-static V_NOINLINE void voice_sat_stage(float *vb, uint32_t sub, float g, float a, float dc,
-                                       float dry, float fld, int final_tanh)
+static V_NOINLINE void voice_sat_stage(float *__restrict vb, float *__restrict dst, const float *__restrict env,
+                                       uint32_t sub, float g, float a, float dc, float dry, float fld, float pg,
+                                       int final_tanh)
 {
     uint32_t k;
     if (fld <= 0.001f) {
-        for (k = 0u; k < sub; k++)
-            vb[k] = (voice_tanh(vb[k] * g + a) - dc) * dry;
+        if (dst) {
+            float sc = dry * pg;
+            for (k = 0u; k < sub; k++)
+                dst[k] += (voice_tanh(vb[k] * g + a) - dc) * sc * env[k];
+        } else {
+            for (k = 0u; k < sub; k++)
+                vb[k] = (voice_tanh(vb[k] * g + a) - dc) * dry;
+        }
     } else {
         for (k = 0u; k < sub; k++) {
             float dr = vb[k] * g;
             float s = (voice_tanh(dr + a) - dc) * dry
                     + voice_tanh(voice_tri_fold(dr * 0.52f) * 1.45f) * fld;
-            vb[k] = final_tanh ? voice_tanh(s) : s;
+            if (final_tanh) s = voice_tanh(s);
+            if (dst) dst[k] += s * pg * env[k];
+            else vb[k] = s;
         }
     }
 }
@@ -1383,7 +1400,7 @@ static V_NOINLINE void voice_render_sub(voice_t *__restrict vv, const patch_t *_
             dc = &acc_dc;
         }
         if (has_drv)
-            voice_sat_stage(vb, sub, dc->pre_g, dc->pre_a, dc->pre_dc, dc->pre_dry, dc->pre_fld, 0);
+            voice_sat_stage(vb, 0, 0, sub, dc->pre_g, dc->pre_a, dc->pre_dc, dc->pre_dry, dc->pre_fld, 1.0f, 0);
 
         if (do_filter)
             voice_filter_update(vv, p, sm->eff_reso, sm->eff_keytrack, sm->eff_env_amt, flt_env, sm->lfo_cutoff_hz,
@@ -1392,10 +1409,8 @@ static V_NOINLINE void voice_render_sub(voice_t *__restrict vv, const patch_t *_
 
         if (has_drv) {
             float pg = dc->post_norm * vgain;
-            voice_sat_stage(vb, sub, dc->post_g, dc->post_a, dc->post_dc, dc->post_dry, dc->post_fld,
-                            dc->post_fld > 0.001f);
-            for (k = 0u; k < sub; k++)
-                dst[k] += vb[k] * pg * env_buf[k];
+            voice_sat_stage(vb, dst, env_buf, sub, dc->post_g, dc->post_a, dc->post_dc, dc->post_dry, dc->post_fld,
+                            pg, dc->post_fld > 0.001f);
         } else if (fm_fabsf(sm->eff_reso) > 0.70f) {
             float rg = 1.25f * vgain;
             for (k = 0u; k < sub; k++)

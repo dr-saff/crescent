@@ -383,6 +383,10 @@ float mod_at(const mod_t *m, uint8_t dest);
 int   mod_targets(const mod_t *m, uint8_t dest);
 float cr_exp2f(float x);
 float cr_log2f(float x);
+float cr_sinf(float x);
+float cr_cosf(float x);
+float cr_tanhf(float x);
+float cr_powf(float a, float b);
 
 /* ------------------------------------------------------------------------- fx --- */
 /* Two full generic stereo FX slots in series: slot[0] = FX (FX1), slot[1] = HOME (FX2).

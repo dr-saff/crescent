@@ -354,14 +354,20 @@ static CW_MINSIZE void stretch_init(void *base, size_t bytes) {
   }
 }
 
-static __attribute__((noinline)) void apply_lofi_crunch(clouds::FloatFrame *blk, size_t size) {
-  // 2:1 sample-hold + nonlinear 8-bit mu-law-style companding for classic Clouds Lo-Fi grit.
+static __attribute__((noinline)) void apply_lofi_crunch(clouds::FloatFrame *__restrict blk, size_t size) {
+  // 2:1 sample-hold + nonlinear mu-law companding for classic Clouds Lo-Fi grit (17-entry exact decode LUT).
+  static const float kLofiDec[17] = {
+    0.00000000f, 0.00826446f, 0.01754386f, 0.02803738f, 0.04000000f,
+    0.05376344f, 0.06976744f, 0.08860759f, 0.11111111f, 0.13846154f,
+    0.17241379f, 0.21568627f, 0.27272727f, 0.35135135f, 0.46666667f,
+    0.65217391f, 1.00000000f
+  };
   for (size_t i = 0; i < size; i += 2) {
-    float x = stmlib::SoftLimit(blk[i].l * 1.35f);
+    float x = cloudy_soft_limit(blk[i].l * 1.35f);
     float ax = x < 0.0f ? -x : x;
-    float q = (ax > 0.001f) ? (ax / (1.0f + 7.0f * ax)) * 8.0f : 0.0f;
-    q = static_cast<float>(static_cast<int32_t>(q * 16.0f + 0.5f)) * (1.0f / 16.0f);
-    float y = (q < 0.999f) ? (q / (8.0f - 7.0f * q)) : 1.0f;
+    int32_t qi = (ax > 0.001f) ? static_cast<int32_t>((ax * 128.0f) / (1.0f + 7.0f * ax) + 0.5f) : 0;
+    if (qi > 16) qi = 16;
+    float y = kLofiDec[qi];
     if (x < 0.0f) y = -y;
     blk[i].l = y;
     if (i + 1 < size) blk[i + 1].l = y;
@@ -404,13 +410,15 @@ static void apply_tone_and_diffuser(
     hp_filter[1].set(hp_filter[0]);
     hp_filter[1].Process<stmlib::FILTER_MODE_HIGH_PASS>(&out[0].r, &out[0].r, size, 2);
   }
-  // Page 2 STEREO M/S width: 0.0 = mono, 0.5 = natural, 1.0 = wide stereo decorrelation
-  float side_g = stereo * 2.0f;
-  for (size_t i = 0; i < size; ++i) {
-    float m = 0.5f * (out[i].l + out[i].r);
-    float s = 0.5f * (out[i].l - out[i].r) * side_g;
-    out[i].l = m + s;
-    out[i].r = m - s;
+  // Page 2 STEREO M/S width: 0.0 = mono, 0.5 = natural (identity), 1.0 = wide stereo decorrelation
+  if (stereo < 0.495f || stereo > 0.505f) {
+    float side_g = stereo * 2.0f;
+    for (size_t i = 0; i < size; ++i) {
+      float m = 0.5f * (out[i].l + out[i].r);
+      float s = 0.5f * (out[i].l - out[i].r) * side_g;
+      out[i].l = m + s;
+      out[i].r = m - s;
+    }
   }
 }
 

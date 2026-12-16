@@ -103,11 +103,16 @@ static SAPV_ATTR void sapv_ring(float cx, float cy, float rx, float ry, int segs
     int a;
     int32_t lx = 0, ly = 0;
     float inv = FM_TWO_PI / (float)segs;
+    float dc = pv_cos(inv), ds = pv_sin(inv);
+    float c = pv_cos(rot), s = pv_sin(rot);
     for (a = 0; a <= segs; a++) {
         float th = (float)a * inv + rot;
         float w = 1.0f + a1 * pv_sin(th * f1 + p1) + a2 * pv_cos(th * f2 + p2);
-        int32_t nx = pv_irnd(cx + pv_cos(th) * rx * w);
-        int32_t ny = pv_irnd(cy + pv_sin(th) * ry * w);
+        int32_t nx = pv_irnd(cx + c * rx * w);
+        int32_t ny = pv_irnd(cy + s * ry * w);
+        float nc = c * dc - s * ds;
+        float ns = s * dc + c * ds;
+        c = nc; s = ns;
         if (a > 0) sapv_line2(lx, ly, nx, ny, col, thick);
         lx = nx; ly = ny;
     }
