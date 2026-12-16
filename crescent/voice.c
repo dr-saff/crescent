@@ -1110,19 +1110,75 @@ static V_NOINLINE V_MINSIZE int voice_block_prep(voice_t v[POLY], int v0, int v1
 }
 
 typedef struct {
-    float pre_g, pre_a, pre_dc;
-    float post_g, post_a, post_dc, post_norm;
+    uint8_t type;
+    float pre_g, pre_a, pre_dc, pre_dry, pre_fld;
+    float post_g, post_a, post_dc, post_dry, post_fld, post_norm;
 } voice_drive_t;
 
-static V_NOINLINE V_MINSIZE void voice_drive_coeffs(float drive, voice_drive_t *d)
+static inline float voice_tri_fold(float xf)
 {
-    d->pre_g = 1.0f + 4.5f * drive;
-    d->pre_a = 0.16f * drive;
+    float af;
+    if (!(xf > -16.0f && xf < 16.0f))
+        xf = (xf >= 16.0f) ? 16.0f : ((xf <= -16.0f) ? -16.0f : 0.0f);
+    af = fm_fabsf(xf);
+    if (af > 1.0f) {
+        int k = (int)((af + 1.0f) * 0.5f);
+        float m = af - 2.0f * (float)k;
+        float tri = (xf >= 0.0f ? m : -m);
+        return (k & 1) ? -tri : tri;
+    }
+    return xf;
+}
+
+static V_NOINLINE V_MINSIZE void voice_drive_coeffs(float drive, uint8_t type, voice_drive_t *d)
+{
+    static const float DRV_C[N_FDRV][12] = {
+        /* pre_g1, pre_g2, pre_a, pf1, pf2, hd0, hd1, post_g1, post_g2, post_a, pn1, pn_dc */
+        { 2.2f, 2.0f, 0.34f, 0.14f, 0.60f, 1.00f, 0.48f, 1.6f, 2.0f, 0.28f, 0.20f, 0.35f }, /* DRYAD */
+        { 2.2f, 1.4f, 0.22f, 0.00f, 0.00f, 1.00f, 0.35f, 2.6f, 4.2f, 0.32f, 0.12f, 0.00f }, /* FOLD  */
+        { 2.8f, 2.8f, 0.28f, 0.00f, 0.00f, 1.00f, 0.60f, 1.4f, 1.0f, 0.20f, 0.22f, 0.30f }, /* TUBE  */
+        { 4.5f, 0.0f, 0.16f, 0.00f, 0.00f, 0.58f, 0.00f, 0.0f, 0.0f, 0.28f, 0.00f, 0.00f }, /* FUZZ  */
+    };
+    const float *c;
+    float d2 = drive * drive, pf, head, qf;
+    uint8_t t = type < N_FDRV ? type : FDRV_DRYAD;
+    c = DRV_C[t];
+    d->type = t;
+    d->pre_g = 1.0f + c[0] * drive + c[1] * d2;
+    d->pre_a = c[2] * drive;
     d->pre_dc = drive > 0.0f ? voice_tanh(d->pre_a) : 0.0f;
-    d->post_g = drive > 0.0f ? fm_exp2f(drive * 4.5f) : 1.0f;
-    d->post_a = 0.28f * drive;
+    pf = c[3] * drive + c[4] * d2;
+    if (pf > 0.85f) pf = 0.85f;
+    head = c[5] + c[6] * drive;
+    d->pre_dry = (1.0f - 0.56f * pf) * head;
+    d->pre_fld = 0.72f * pf * head;
+    d->post_g = (t == FDRV_FUZZ) ? (drive > 0.0f ? fm_exp2f(drive * 4.5f) : 1.0f)
+                                 : (1.0f + c[7] * drive + c[8] * d2);
+    d->post_a = c[9] * drive;
     d->post_dc = drive > 0.0f ? voice_tanh(d->post_a) : 0.0f;
-    d->post_norm = (1.0f + 0.35f * drive) / (1.0f + d->post_dc);
+    qf = (t == FDRV_FOLD) ? (0.16f * drive + 0.64f * d2) : 0.0f;
+    if (qf > 0.86f) qf = 0.86f;
+    d->post_dry = (t == FDRV_FOLD) ? ((1.0f - 0.58f * qf) / (1.0f + 0.16f * drive)) : 1.0f;
+    d->post_fld = 0.72f * qf;
+    d->post_norm = (t == FDRV_FUZZ) ? ((1.0f + 0.35f * drive) / (1.0f + d->post_dc))
+                                    : (1.0f / (1.0f + c[10] * drive + c[11] * d->post_dc));
+}
+
+static V_NOINLINE void voice_sat_stage(float *vb, uint32_t sub, float g, float a, float dc,
+                                       float dry, float fld, int final_tanh)
+{
+    uint32_t k;
+    if (fld <= 0.001f) {
+        for (k = 0u; k < sub; k++)
+            vb[k] = (voice_tanh(vb[k] * g + a) - dc) * dry;
+    } else {
+        for (k = 0u; k < sub; k++) {
+            float dr = vb[k] * g;
+            float s = (voice_tanh(dr + a) - dc) * dry
+                    + voice_tanh(voice_tri_fold(dr * 0.52f) * 1.45f) * fld;
+            vb[k] = final_tanh ? voice_tanh(s) : s;
+        }
+    }
 }
 
 static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int plaits, float porta_alpha, float sr)
@@ -1244,7 +1300,7 @@ static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int 
         md = mod_at(&sm->m, LFODEST_FLT_DRIVE);
         if (md != 0.0f) {
             sm->eff_drive = fm_clampf(sm->eff_drive + md, 0.0f, 1.0f);
-            voice_drive_coeffs(sm->eff_drive, &sm->dc);
+            voice_drive_coeffs(sm->eff_drive, p->filter_drive_type, &sm->dc);
         }
         sm->eff_keytrack = fm_clampf(sm->eff_keytrack + mod_at(&sm->m, LFODEST_FLT_KEY), 0.0f, 1.0f);
         sm->eff_env_amt = fm_clampf(sm->eff_env_amt + mod_at(&sm->m, LFODEST_FLT_ENV) +
@@ -1317,34 +1373,37 @@ static V_NOINLINE void voice_render_sub(voice_t *__restrict vv, const patch_t *_
         if (!vv->gate_on && !envelope_adsr_active(&vv->env)) vv->note = NOTE_NONE;
     }
 
-    if (sm->eff_drive > 0.0f || vv->accent > 0.0f) {
-        float pre_g = sm->dc.pre_g + 2.5f * vv->accent;
-        float pre_a = sm->dc.pre_a + 0.08f * vv->accent;
-        float pre_dc = vv->accent > 0.0f ? voice_tanh(pre_a) : sm->dc.pre_dc;
-        for (k = 0u; k < sub; k++)
-            vb[k] = 0.58f * (voice_tanh(vb[k] * pre_g + pre_a) - pre_dc);
-    }
+    {
+        voice_drive_t acc_dc;
+        const voice_drive_t *dc = &sm->dc;
+        int has_drv = (sm->eff_drive > 0.0f || vv->accent > 0.0f);
+        if (has_drv && vv->accent > 0.0f) {
+            float ad = fm_clampf(sm->eff_drive + 0.45f * vv->accent, 0.0f, 1.0f);
+            voice_drive_coeffs(ad, p->filter_drive_type, &acc_dc);
+            dc = &acc_dc;
+        }
+        if (has_drv)
+            voice_sat_stage(vb, sub, dc->pre_g, dc->pre_a, dc->pre_dc, dc->pre_dry, dc->pre_fld, 0);
 
-    if (do_filter)
-        voice_filter_update(vv, p, sm->eff_reso, sm->eff_keytrack, sm->eff_env_amt, flt_env, sm->lfo_cutoff_hz,
-                            is_gate, sm->eff_g_ring, ftype, sr);
-    voice_filter_proc_block(&vv->filter, vb, sub);
+        if (do_filter)
+            voice_filter_update(vv, p, sm->eff_reso, sm->eff_keytrack, sm->eff_env_amt, flt_env, sm->lfo_cutoff_hz,
+                                is_gate, sm->eff_g_ring, ftype, sr);
+        voice_filter_proc_block(&vv->filter, vb, sub);
 
-    if (sm->eff_drive > 0.0f || vv->accent > 0.0f) {
-        float post_g = sm->dc.post_g * (1.0f + 1.5f * vv->accent);
-        float post_a = sm->dc.post_a + 0.12f * vv->accent;
-        float post_dc = vv->accent > 0.0f ? voice_tanh(post_a) : sm->dc.post_dc;
-        float post_norm = vv->accent > 0.0f ? ((1.0f + 0.35f * sm->eff_drive + 0.15f * vv->accent) / (1.0f + post_dc)) : sm->dc.post_norm;
-        float pg = post_norm * vgain;
-        for (k = 0u; k < sub; k++)
-            dst[k] += (voice_tanh(vb[k] * post_g + post_a) - post_dc) * pg * env_buf[k];
-    } else if (fm_fabsf(sm->eff_reso) > 0.70f) {
-        float rg = 1.25f * vgain;
-        for (k = 0u; k < sub; k++)
-            dst[k] += voice_tanh(vb[k] * 0.8f) * rg * env_buf[k];
-    } else {
-        for (k = 0u; k < sub; k++)
-            dst[k] += vb[k] * vgain * env_buf[k];
+        if (has_drv) {
+            float pg = dc->post_norm * vgain;
+            voice_sat_stage(vb, sub, dc->post_g, dc->post_a, dc->post_dc, dc->post_dry, dc->post_fld,
+                            dc->post_fld > 0.001f);
+            for (k = 0u; k < sub; k++)
+                dst[k] += vb[k] * pg * env_buf[k];
+        } else if (fm_fabsf(sm->eff_reso) > 0.70f) {
+            float rg = 1.25f * vgain;
+            for (k = 0u; k < sub; k++)
+                dst[k] += voice_tanh(vb[k] * 0.8f) * rg * env_buf[k];
+        } else {
+            for (k = 0u; k < sub; k++)
+                dst[k] += vb[k] * vgain * env_buf[k];
+        }
     }
 }
 
@@ -1386,7 +1445,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     base_sm.eff_drive = p->filter_drive;
     base_sm.eff_keytrack = p->filter_keytrack;
     base_sm.eff_env_amt = p->filter_env_amt;
-    voice_drive_coeffs(base_sm.eff_drive, &base_sm.dc);
+    voice_drive_coeffs(base_sm.eff_drive, p->filter_drive_type, &base_sm.dc);
     if (is_gate) {
         base_g_fall = fm_clampf(p->gate_fall, 0.015f, 4.0f);
         base_sm.eff_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);

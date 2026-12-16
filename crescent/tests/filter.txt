@@ -216,3 +216,73 @@ wait 2200
 expect filter_type 5
 expect filter_reso_pct -80
 expect filter_env_amt_pct -60
+
+# EDIT ALGORITHM (KA): 4 filter drive types (0=DRYAD, 1=FOLD, 2=TUBE, 3=FUZZ)
+tap EDIT
+wait 30
+# Switch back to LP 24 (from COMB pos 1 -> +3 = LP24 pos 4; +4 from closed list)
+turn PRESET 4
+wait 1050
+expect filter_type 1
+turn SELECT 35
+turn K1 100
+turn K2 -40
+turn K3 35
+wait 30
+expect filter_drive_pct 70
+expect filter_drive_type 0
+shot filter_drv_dryad.png
+peakreset
+key 7 down
+wait 200
+key 7 up
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+turn ALGO 1
+wait 30
+expect filter_drive_type 1
+shot filter_drv_fold_ka.png
+peakreset
+key 7 down
+wait 200
+key 7 up
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+turn ALGO 1
+wait 30
+expect filter_drive_type 2
+peakreset
+key 7 down
+wait 200
+key 7 up
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+turn ALGO 1
+wait 30
+expect filter_drive_type 3
+peakreset
+key 7 down
+wait 200
+key 7 up
+wait 150
+expect peak_db_max -0.3
+expect peak_db_min -40
+
+# Save FOLD (1) and confirm reboot persistence
+turn ALGO -2
+wait 30
+expect filter_drive_type 1
+press SAVE
+wait 500
+release SAVE
+wait 30
+reboot
+wait 2200
+expect filter_drive_type 1
+expect filter_drive_pct 70

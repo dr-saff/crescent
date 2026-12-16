@@ -146,6 +146,7 @@ static void patch_defaults(patch_t *p)
     p->midi_channel = 0;
     p->voice_mode = VMODE_POLY;
     p->filter_type = FILTER_LP12;
+    p->filter_drive_type = FDRV_DRYAD;
     lfo_steps_defaults(p);
     reverb_defaults(p);
     fx2_defaults(p);
@@ -382,6 +383,7 @@ static __attribute__((noinline)) int32_t order_pos(const uint8_t *ord, int n, ui
 }
 static const char *const ENVMODE_NAMES[N_ENVMODE] = {"ADSR", "GATE"};
 static const char *const FILTER_NAMES[N_FILTER] = {"LP 12", "LP 24", "BP 12", "HP 12", "NOTCH", "COMB"};
+static const char *const FDRV_NAMES[N_FDRV] = {"DRYAD", "FOLD", "TUBE", "FUZZ"};
 static const uint8_t FILTER_ORDER[N_FILTER] = {
     FILTER_BP12, FILTER_COMB, FILTER_HP12, FILTER_LP12, FILTER_LP24, FILTER_NOTCH
 };
@@ -702,6 +704,7 @@ static void patch_apply_loaded(int n)
             { (uint16_t)__builtin_offsetof(patch_t, lfo_sync_div),  N_LFOSYNC, LFOSYNC_4TH },
             { (uint16_t)__builtin_offsetof(patch_t, voice_mode),    N_VMODE, VMODE_POLY },
             { (uint16_t)__builtin_offsetof(patch_t, filter_type),   N_FILTER, FILTER_LP12 },
+            { (uint16_t)__builtin_offsetof(patch_t, filter_drive_type), N_FDRV, FDRV_DRYAD },
             { (uint16_t)__builtin_offsetof(patch_t, fx_algo),       N_FX, FX_DISTORT },
             { (uint16_t)__builtin_offsetof(patch_t, fx_dist_type),  N_DIST, DIST_SCURVE },
             { (uint16_t)__builtin_offsetof(patch_t, fx2_algo),      N_FX, FX_REVERB },
@@ -2358,6 +2361,11 @@ static int input_edit(uint32_t k, int32_t e)
         }
     }
     if (k == EN_SELECT && e) { patch.filter_env_amt = step_bipolar_fine_zero(patch.filter_env_amt, e); touch_param("ENV AMOUNT"); return 1; }
+    if (k == EN_ALGO && e) {
+        patch.filter_drive_type = (uint8_t)clampi((int32_t)patch.filter_drive_type + e, 0, N_FDRV - 1);
+        touch_param(FDRV_NAMES[patch.filter_drive_type]);
+        return 1;
+    }
     if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 5.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
     if (k == EN_K2) {
         patch.filter_reso = filter_has_bipolar_reso(patch.filter_type)
@@ -7757,10 +7765,15 @@ static void fmt_hz_short(char *t, float hz);
 static APP_MINSIZE void draw_edit_screen(void)
 {
     const patch_t *dp = ui_patch();
-    char t[16];
+    char t[16], sub[16];
+    uint8_t fdt = dp->filter_drive_type < N_FDRV ? dp->filter_drive_type : FDRV_DRYAD;
     float cutoff01 = (fm_log2f(dp->filter_cutoff_hz) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f));
+    str_set(sub, "DRV ");
+    str_append(sub, FDRV_NAMES[fdt]);
     title(FILTER_NAMES[dp->filter_type]);
+    draw_subtitle(sub, dp->filter_drive > 0.005f ? CR_WHITE : C_GRAY);
     select_bipolar_pct("AMT", dp->filter_env_amt);
+    algo_knob("DRIVE", (float)fdt / (float)(N_FDRV - 1), FDRV_NAMES[fdt]);
     if (!lui_cap) {
         int live;
         float cut = edit_live_cutoff_hz(&live);
@@ -7781,7 +7794,7 @@ static APP_MINSIZE void draw_edit_screen(void)
         knob_pct(1, "RES", dp->filter_reso);
         if (lfo_mods(LFODEST_FLT_RESO)) mod_dot(1, dp->filter_reso + mod_now(LFODEST_FLT_RESO));
     }
-    knob_pct(2, "DRIVE", dp->filter_drive);
+    knob_pct(2, lui_cap ? sub : "DRIVE", dp->filter_drive);
     if (lfo_mods(LFODEST_FLT_DRIVE)) mod_dot(2, dp->filter_drive + mod_now(LFODEST_FLT_DRIVE));
     knob_pct(3, "KEY", dp->filter_keytrack);
     if (lfo_mods(LFODEST_FLT_KEY)) mod_dot(3, dp->filter_keytrack + mod_now(LFODEST_FLT_KEY));
@@ -11391,6 +11404,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "filter_cutoff_hz")) *got = (int)(patch.filter_cutoff_hz + 0.5f);
     else if (!strcmp(what, "filter_reso_pct")) *got = (int)(patch.filter_reso * 100.0f + (patch.filter_reso < 0.0f ? -0.5f : 0.5f));
     else if (!strcmp(what, "filter_drive_pct")) *got = (int)(patch.filter_drive * 100.0f + 0.5f);
+    else if (!strcmp(what, "filter_drive_type")) *got = patch.filter_drive_type;
     else if (!strcmp(what, "filter_keytrack_pct")) *got = (int)(patch.filter_keytrack * 100.0f + 0.5f);
     else if (!strcmp(what, "filter_env_amt_pct")) *got = (int)(patch.filter_env_amt * 100.0f + (patch.filter_env_amt < 0.0f ? -0.5f : 0.5f));
     else if (!strcmp(what, "edit_live_cutoff_hz")) { int live = 0; *got = (int)(edit_live_cutoff_hz(&live) + 0.5f); }

@@ -25,6 +25,7 @@ enum { SCR_HOME, SCR_SEQ, SCR_ARP, SCR_SEL, SCR_ENV, SCR_EDIT, SCR_LFO, SCR_FX, 
 
 enum { SEQ_KEYS, SEQ_STEP, SEQ_TAPE, SEQ_COSTERIA, N_SEQMODE };
 enum { HOLD_OFF, HOLD_NOTE, HOLD_CHORD, N_HOLDMODE };
+enum { FDRV_DRYAD, FDRV_FOLD, FDRV_TUBE, FDRV_FUZZ, N_FDRV };
 enum { ARP_DISABLED, ARP_ARPEGGIATE, ARP_TURING, ARP_RAINTREE, ARP_MARBLES, ARP_DRONE, N_ARPMODE };
 /* RAINTREE: docs/raintree_midi_arpeggiator_specification.md, adapted to drive this engine's own voices directly
  * (not real MIDI/MPE -- see docs/ALPHA.md for exactly what changed). ALGORITHM both picks and (re)grows one of
@@ -582,6 +583,7 @@ typedef struct {
     uint8_t fx_cl_p2[4];              /* FX1 CLOUDY P2 K1..K4: STEREO(0..100), QUALITY(0/1), SMEAR(0..100), RND(0..100) */
     uint8_t fx2_cl_p2[4];             /* FX2 CLOUDY P2 K1..K4 */
     uint8_t fx_cl_fb, fx2_cl_fb;      /* CLOUDY P2 KS FEEDBACK (0..100, Granular/Spectral; default 0) */
+    uint8_t filter_drive_type;        /* FDRV_* (EDIT ALGORITHM / KA: DRYAD, FOLD, TUBE, FUZZ; default 0 = DRYAD) */
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

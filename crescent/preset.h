@@ -65,6 +65,7 @@ enum {
     PTAG_SEQ_RATE       = 0x2F,
     PTAG_ARP_CS_DESTX   = 0x30,
     PTAG_ARP_CS_DESTY   = 0x31,
+    PTAG_FLT_DRIVE_TYPE = 0x32,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -347,6 +348,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_VOICE_MODE,    voice_mode),
     PD_P(PTAG_ENV_MODE,      env_mode),
     PD_P(PTAG_FILTER_TYPE,   filter_type),
+    PD_P(PTAG_FLT_DRIVE_TYPE, filter_drive_type),
     PD_P(PTAG_LFO_SHAPE,     lfo_shape),
     PD_P(PTAG_LFO_DEST,      lfo_dest),
     PD_P(PTAG_LFO_DIV,       lfo_div),

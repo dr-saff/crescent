@@ -71,9 +71,12 @@ Full second stereo FX slot running after `FX` (FX1; routing configurable via `GL
 way below the audible band on `LP 12`/`LP 24`), `K2` Resonance (pushes into
 screaming self-oscillation at high settings, lighting the filter curve electric green with live key-tracked resonance
 cutoff position; **bipolar `-100%..+100%`** on `COMB` for hollow odd-harmonic clarinet resonances and on `NOTCH` for
-inverted resonant formant peaks), `K3` Drive (split pre+post analogue overdrive so screaming resonance feeds directly
-into asymmetric grit), `K4` Key Tracking; `SELECT` sets **bipolar Filter Envelope Amount (`-100%..+100%`)** with fine
-`0.5%`/`1%` stepping around `0%` and musical exponential V/Oct sweeps for both upward and inverted/ducking filter sweeps.
+inverted resonant formant peaks), `K3` Drive (`0–100%`), `K4` Key Tracking; `SELECT` sets **bipolar Filter Envelope Amount (`-100%..+100%`)** with fine
+`0.5%`/`1%` stepping around `0%` and musical exponential V/Oct sweeps for both upward and inverted/ducking filter sweeps; **`ALGORITHM` (`KA`)** selects the **Drive Character**:
+- **`DRYAD` (default):** Pre-filter asymmetric triode + West-Coast triangle wavefold sculpted by the filter, followed by warm post-triode saturation.
+- **`FOLD`:** Pre-filter warm triode into the filter, followed by Dryad's post-filter West-Coast wavefolder (cutoff/resonance sweeps modulate fold depth).
+- **`TUBE`:** Pure hot asymmetric analog triode driving straight into `LP 24`'s ladder saturators and SVF nonlinear resonance (zero wavefold).
+- **`FUZZ`:** Crescent's original heavy post-filter overdrive for thick squashed saturation.
 
 ### LFO — 5-Shape Modulator
 `PRESET` picks **`ASR`**, **`SQUARE`**, **`STEPS`**, **`TRIANGLE`**, or **`WARBLY`**. `SELECT` picks destination from an alphabetical list (`NONE` at top; **43 destinations** across Oscillator, Filter, Envelope, LFO, FX1 incl. `FX1 FRZ`, FX2 incl. `FX2 FRZ`, Arp/Drone, and Step Sequencer — freeze targets engage when modulation is `≥ 0` and release when `< 0`); `K4` sets Depth (or `SPREAD` on `WARBLY`, with fine 0.5% low-end stepping below 6%):
