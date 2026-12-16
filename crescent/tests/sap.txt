@@ -16,9 +16,9 @@ turn K3 25
 turn K4 12
 wait 30
 
-# Open FX1 (default CLOUDY GRAN at pos 2) and wrap backward 5 steps (incl peek -> -6) -> pos 12 (FX_SAP = 14)
+# Open FX1 (default CLOUDY at fam 2) and wrap backward 3 steps (incl peek -> -4) -> fam 9 (FX_SAP = 14)
 tap FX
-turn PRESET -6
+turn PRESET -4
 wait 30
 expect fx_algo 14
 expect fx_dist_type 0

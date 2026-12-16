@@ -80,9 +80,9 @@ wait 1100
 expect osc_algo 0
 
 # --- 2. Rings FX Mode (FX_RINGS = 11) ---
-# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward -6 (incl peek -> -7) -> pos 11 (FX_RINGS = 11)
+# Open FX1 (default CLOUDY at fam 2) and wrap backward 4 steps (incl peek -> -5) -> fam 8 (FX_RINGS = 11)
 tap FX
-turn PRESET -7
+turn PRESET -5
 wait 30
 expect fx_algo 11
 shot fx_rings_menu.png

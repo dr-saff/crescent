@@ -53,10 +53,13 @@ float fx_dist_tone_hz(float tone, int *is_hp); /* 0.0f = flat bypass; *is_hp=1 p
 float fx_reverb_diffuse(float k3);
 /* BEADY's knobs in their units (the FX screen shows them): K2 at FX_BEADS_DELAY_K and up is its delay mode */
 #define FX_BEADS_DELAY_K 0.97f
-float fx_beads_time_s(float k1, float bpm);
-float fx_beads_size_s(float k2);
-float fx_density_hz(float k3);   /* BEADY's and CLOUDY GRANULAR's bipolar DENSITY: 0 at noon */
+float fx_beads_max_s(uint8_t qual);
+float fx_beads_time_s(float k1, float bpm, uint8_t qual);
+float fx_beads_size_s(float k2, int *is_rev);
+int   fx_density_is_note(float k3); /* noon detent: MIDI/Seq/Arp note-on seeds grains */
+float fx_density_hz(float k3);      /* BEADY's and CLOUDY GRANULAR's bipolar DENSITY: NOTE at noon */
 float fx_cloud_size_s(float k2);
+void  fx_note_seed(fx_state_t *fx);
 static inline int fx_is_cloudy_wrap(uint8_t algo)
 {
     return algo == FX_CLOUDY_STRETCH || algo == FX_CLOUDY_LOOP || algo == FX_CLOUDY_SPECTRAL;
@@ -65,6 +68,10 @@ static inline int fx_has_pitch_freeze(uint8_t algo)
 {
     return algo == FX_GRAIN_CLOUD || algo == FX_CLOUDY_STRETCH || algo == FX_CLOUDY_LOOP
         || algo == FX_CLOUDY_SPECTRAL || algo == FX_GRAIN_BEADS;
+}
+static inline int fx_has_page2(uint8_t algo)
+{
+    return fx_has_pitch_freeze(algo);
 }
 static inline int fx_has_freeze(uint8_t algo)
 {

@@ -26,8 +26,12 @@ typedef struct {
     float k3;           /* 0..1: K3 (Stretch & Loop: feedback; Spectral: density/refresh+phase) */
     float texture;      /* 0..1: K4 (Stretch & Loop: LP/HP + diffuser; Spectral: quantization) */
     float pitch_st;     /* -24..+24 semitones (ALGORITHM encoder) */
-    uint8_t freeze;     /* 0/1 (OCT- + OCT+ chord toggle) */
+    float stereo;       /* 0..1: Page 2 K1 STEREO spread/decorrelation */
+    float smear;        /* 0..1: Page 2 K3 extra diffusion wash */
+    float extra_fb;     /* 0..1: Page 2 KS feedback (Spectral frame feedback) */
+    uint8_t freeze;     /* 0/1 (Page 2 KA or OCT- + OCT+ toggle) */
     uint8_t mode;       /* CLOUDY_MODE_* */
+    uint8_t lofi;       /* 0=HI-FI 16-bit, 1=LO-FI 8-bit u-law half-rate (Stretch/Loop) */
 } cloudy_params_t;
 
 #define CLOUDY_WAVE_BINS 108

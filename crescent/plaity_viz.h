@@ -1539,17 +1539,20 @@ static void pv_noise(const pv_ctx_t *p)
         cosX[ncols] = pv_cos(ax);
         ncols++;
     }
-    for (py = 2; py < 46; py += cell) {
-        for (px = 103; px < 137; px += cell) {
-            int32_t lx = ((px + cell / 2 - 103) * CRESCENT_LOGO_W) / 34;
-            int32_t ly = ((py + cell / 2 - 2) * CRESCENT_LOGO_H) / 44;
-            int32_t lit = 0, dx, dy;
-            for (dy = 0; dy < 3 && !lit && ly + dy < CRESCENT_LOGO_H; dy++)
-                for (dx = 0; dx < 3 && !lit && lx + dx < CRESCENT_LOGO_W; dx++) {
-                    int32_t idx = (ly + dy) * CRESCENT_LOGO_W + (lx + dx);
-                    if (crescent_logo_bits[idx >> 3] & (0x80 >> (idx & 7))) lit = 1;
-                }
-            if (lit) pv_rect(px, py, cell, cell, PV_W_C);
+    {
+        const uint8_t *logo_bits = crescent_logo_unpack();
+        for (py = 2; py < 46; py += cell) {
+            for (px = 103; px < 137; px += cell) {
+                int32_t lx = ((px + cell / 2 - 103) * CRESCENT_LOGO_W) / 34;
+                int32_t ly = ((py + cell / 2 - 2) * CRESCENT_LOGO_H) / 44;
+                int32_t lit = 0, dx, dy;
+                for (dy = 0; dy < 3 && !lit && ly + dy < CRESCENT_LOGO_H; dy++)
+                    for (dx = 0; dx < 3 && !lit && lx + dx < CRESCENT_LOGO_W; dx++) {
+                        int32_t idx = (ly + dy) * CRESCENT_LOGO_W + (lx + dx);
+                        if (logo_bits[idx >> 3] & (0x80 >> (idx & 7))) lit = 1;
+                    }
+                if (lit) pv_rect(px, py, cell, cell, PV_W_C);
+            }
         }
     }
     for (py = 48; py < PV_H; py += cell) {

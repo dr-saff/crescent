@@ -29,6 +29,17 @@ V_NOINLINE float cr_log2f(float x) { return fm_log2f(x); }
 #include "osc_tryad.h"
 typedef char osc_dryad_fits_storage_[(sizeof(dryad_t) <= PLAITS_VOICE_BYTES) ? 1 : -1];
 typedef char osc_tryad_fits_storage_[(sizeof(tryad_t) <= PLAITS_VOICE_BYTES) ? 1 : -1];
+static V_NOINLINE V_MINSIZE float v_clampf(float x, float lo, float hi)
+{
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+static V_NOINLINE V_MINSIZE float v_clamp01(float x)
+{
+    return v_clampf(x, 0.0f, 1.0f);
+}
+#define fm_clampf(x, lo, hi) \
+    ((__builtin_constant_p(lo) && __builtin_constant_p(hi) && (lo) == 0.0f && (hi) == 1.0f) \
+        ? v_clamp01(x) : v_clampf((x), (lo), (hi)))
 
 V_NOINLINE float mod_at(const mod_t *m, uint8_t dest)
 {

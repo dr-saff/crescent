@@ -25,7 +25,7 @@ expect arp_mode 0
 tap FX
 wait 30
 expect fx_algo 1
-turn PRESET 5
+turn PRESET 3
 wait 1550
 expect fx_algo 0
 turn SELECT -50
@@ -239,7 +239,7 @@ wait 500
 wavstop
 expect peak_db_max -60
 
-turn PRESET -5
+turn PRESET -3
 wait 1550
 expect fx_algo 1
 tap HOME
@@ -259,13 +259,13 @@ tap HOME
 turn SELECT -50
 tap FX
 wait 30
-turn PRESET 5
+turn PRESET 3
 wait 1550
 expect fx_algo 0
 
 # FX: Cloudy Granular (fx_algo 1) and Beady (fx_algo 5) -- cycle PRESET to each, screenshot their per-algo knob
 # labels, then play a sustained note through each and confirm real, non-clipping audio.
-turn PRESET -5
+turn PRESET -3
 wait 1550
 expect fx_algo 1
 shot fx_grain_cloud.png
@@ -309,7 +309,7 @@ wait 30
 turn PRESET -2
 wait 30
 expect fx_algo 8
-turn PRESET 6
+turn PRESET 4
 wait 30
 expect fx_algo 0
 

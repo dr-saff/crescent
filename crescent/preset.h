@@ -144,6 +144,7 @@ enum {
     PTAG_SEQ_STEPS      = 0xC2, /* sparse packed STEP notes + P-Locks + probs (repeatable chunk) */
     PTAG_TAPE_EV        = 0xC3, /* packed TAPE events: 5 B/ev [pos_lo, pos_hi, type, a, b] (repeatable chunk) */
     PTAG_CS_DESTS       = 0xC4, /* 8 bytes: 4 Costeria blob slots x [dest_x, dest_y] (no other blob state) */
+    PTAG_FX_P2          = 0xC5, /* 20 bytes: FX1/FX2 Beady attenurandomizers/fb & Cloudy stereo/qual/smear/rnd/fb */
     PTAG_ACTIVE_NAME    = 0xF8  /* up to 15 bytes ASCII (global, save_log only) */
 };
 
@@ -496,6 +497,28 @@ static APP_MINSIZE __attribute__((noinline)) uint32_t preset_tlv_pack(uint8_t *o
         }
     }
 
+    /* Blob 0xC4: FX1/FX2 Page 2 params (20 bytes) */
+    {
+        uint8_t cur[20], def[20];
+        int diff = !delta_only;
+        for (i = 0; i < 4; i++) {
+            cur[i]      = (uint8_t)p->fx_bd_rnd[i];  def[i]      = (uint8_t)dp.fx_bd_rnd[i];
+            cur[4 + i]  = (uint8_t)p->fx2_bd_rnd[i]; def[4 + i]  = (uint8_t)dp.fx2_bd_rnd[i];
+            cur[10 + i] = p->fx_cl_p2[i];            def[10 + i] = dp.fx_cl_p2[i];
+            cur[14 + i] = p->fx2_cl_p2[i];           def[14 + i] = dp.fx2_cl_p2[i];
+        }
+        cur[8] = p->fx_bd_fb;   def[8] = dp.fx_bd_fb;
+        cur[9] = p->fx2_bd_fb;  def[9] = dp.fx2_bd_fb;
+        cur[18] = p->fx_cl_fb;  def[18] = dp.fx_cl_fb;
+        cur[19] = p->fx2_cl_fb; def[19] = dp.fx2_cl_fb;
+        for (i = 0; i < 20 && !diff; i++) if (cur[i] != def[i]) diff = 1;
+        if (diff && pos + 22u <= cap) {
+            out[pos++] = PTAG_FX_P2;
+            out[pos++] = 20u;
+            for (i = 0; i < 20; i++) out[pos++] = cur[i];
+        }
+    }
+
     /* Blob 0xC1: arp.tm_reg64 (8 bytes LE) */
     if ((!delta_only || as->tm_reg64 != da.tm_reg64) && pos + 10u <= cap) {
         uint64_t r = as->tm_reg64;
@@ -720,6 +743,17 @@ static APP_MINSIZE __attribute__((noinline)) void preset_tlv_unpack_ex(const uin
             if (pos + (uint32_t)blen > len) break;
             if (tag == PTAG_LFO_ST_VALS && blen == LFO_STEPS_MAX) {
                 for (i = 0; i < LFO_STEPS_MAX; i++) p->lfo_st_val[i] = (int8_t)in[pos + i];
+            } else if (tag == PTAG_FX_P2 && blen == 20u) {
+                for (i = 0; i < 4; i++) {
+                    p->fx_bd_rnd[i]  = (int8_t)in[pos + i];
+                    p->fx2_bd_rnd[i] = (int8_t)in[pos + 4 + i];
+                    p->fx_cl_p2[i]   = in[pos + 10 + i];
+                    p->fx2_cl_p2[i]  = in[pos + 14 + i];
+                }
+                p->fx_bd_fb  = in[pos + 8];
+                p->fx2_bd_fb = in[pos + 9];
+                p->fx_cl_fb  = in[pos + 18];
+                p->fx2_cl_fb = in[pos + 19];
             } else if (tag == PTAG_ARP_TM_REG64 && blen == 8u) {
                 uint64_t r = 0u;
                 for (i = 0; i < 8u; i++) r |= ((uint64_t)in[pos + i]) << (i * 8u);

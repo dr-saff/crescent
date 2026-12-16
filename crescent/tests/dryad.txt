@@ -82,10 +82,10 @@ turn PRESET 2
 wait 1100
 expect osc_algo 7
 
-# Select DRYAD on FX1 (from default CLOUDY GRAN pos 2 -> pos 7 = +5 steps -> +6 from closed)
+# Select DRYADS (DUO) on FX1 (from default CLOUDY fam 2 -> DRYADS fam 5 = +3 steps -> +4 from closed)
 tap FX
 wait 30
-turn PRESET 6
+turn PRESET 4
 wait 1100
 expect fx_algo 12
 expect fx_freeze 0

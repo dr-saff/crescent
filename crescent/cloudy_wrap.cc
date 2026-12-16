@@ -354,6 +354,20 @@ static CW_MINSIZE void stretch_init(void *base, size_t bytes) {
   }
 }
 
+static __attribute__((noinline)) void apply_lofi_crunch(clouds::FloatFrame *blk, size_t size) {
+  // 2:1 sample-hold + nonlinear 8-bit mu-law-style companding for classic Clouds Lo-Fi grit.
+  for (size_t i = 0; i < size; i += 2) {
+    float x = stmlib::SoftLimit(blk[i].l * 1.35f);
+    float ax = x < 0.0f ? -x : x;
+    float q = (ax > 0.001f) ? (ax / (1.0f + 7.0f * ax)) * 8.0f : 0.0f;
+    q = static_cast<float>(static_cast<int32_t>(q * 16.0f + 0.5f)) * (1.0f / 16.0f);
+    float y = (q < 0.999f) ? (q / (8.0f - 7.0f * q)) : 1.0f;
+    if (x < 0.0f) y = -y;
+    blk[i].l = y;
+    if (i + 1 < size) blk[i + 1].l = y;
+  }
+}
+
 static void apply_tone_and_diffuser(
     clouds::Diffuser &diffuser,
     stmlib::Svf lp_filter[2],
@@ -361,10 +375,13 @@ static void apply_tone_and_diffuser(
     clouds::FloatFrame *out,
     size_t size,
     float texture,
-    float feedback) {
+    float feedback,
+    float smear,
+    float stereo) {
   // Lower 75% of TEXTURE: Clouds' resonant LP (<0.375) -> flat -> HP (>0.375..0.75).
-  // Upper 25% of TEXTURE: engages Clouds' 4-allpass stereo diffuser wash.
-  float diff = texture > 0.75f ? (texture - 0.75f) * 4.0f : 0.0f;
+  // Upper 25% of TEXTURE + Page 2 SMEAR: engages Clouds' 4-allpass stereo diffuser wash.
+  float diff = (texture > 0.75f ? (texture - 0.75f) * 4.0f : 0.0f) + smear * 0.85f;
+  if (diff > 1.0f) diff = 1.0f;
   if (diff > 0.005f) {
     diffuser.set_amount(diff * 0.85f);
     diffuser.Process(out, size);
@@ -387,6 +404,14 @@ static void apply_tone_and_diffuser(
     hp_filter[1].set(hp_filter[0]);
     hp_filter[1].Process<stmlib::FILTER_MODE_HIGH_PASS>(&out[0].r, &out[0].r, size, 2);
   }
+  // Page 2 STEREO M/S width: 0.0 = mono, 0.5 = natural, 1.0 = wide stereo decorrelation
+  float side_g = stereo * 2.0f;
+  for (size_t i = 0; i < size; ++i) {
+    float m = 0.5f * (out[i].l + out[i].r);
+    float s = 0.5f * (out[i].l - out[i].r) * side_g;
+    out[i].l = m + s;
+    out[i].r = m - s;
+  }
 }
 
 static void stretch_render_block(StretchState *__restrict st, const cloudy_params_t *__restrict p) {
@@ -397,6 +422,7 @@ static void stretch_render_block(StretchState *__restrict st, const cloudy_param
   params.pitch = p->pitch_st;
   params.texture = p->texture;
   params.feedback = p->k3;
+  params.stereo_spread = p->stereo;
   params.freeze = p->freeze != 0;
 
   ONE_POLE(st->freeze_lp, params.freeze ? 1.0f : 0.0f, 0.015f);
@@ -421,6 +447,7 @@ static void stretch_render_block(StretchState *__restrict st, const cloudy_param
       if (ax > blk_peak) blk_peak = ax;
     }
   }
+  if (p->lofi) apply_lofi_crunch(st->in_blk, kSubBlock);
 
   st->buffer.WriteFade(&st->in_blk[0].l, kSubBlock, 2, !params.freeze);
   if (!params.freeze && st->audio_samples > 0) {
@@ -452,7 +479,8 @@ static void stretch_render_block(StretchState *__restrict st, const cloudy_param
     st->correlator.EvaluateNextCandidate();
   }
 
-  apply_tone_and_diffuser(st->diffuser, st->lp_filter, st->hp_filter, st->out_blk, kSubBlock, params.texture, fb);
+  apply_tone_and_diffuser(st->diffuser, st->lp_filter, st->hp_filter, st->out_blk, kSubBlock,
+                          params.texture, fb, p->smear, p->stereo);
   cloudy_finish_out(st->out_blk, st->fb_blk, kSubBlock);
 
   int32_t sz = st->buffer.size();
@@ -550,6 +578,7 @@ static void loop_render_block(LoopState *__restrict st, const cloudy_params_t *_
     }
   }
 
+  if (p->lofi) apply_lofi_crunch(st->in_blk, kSubBlock);
   st->buffer.WriteFade(&st->in_blk[0].l, kSubBlock, 2, !params.freeze);
   st->looper.Play(&st->buffer, params, &st->out_blk[0].l, kSubBlock);
 
@@ -560,7 +589,8 @@ static void loop_render_block(LoopState *__restrict st, const cloudy_params_t *_
     st->pitch_shifter.Process(st->out_blk, kSubBlock);
   }
 
-  apply_tone_and_diffuser(st->diffuser, st->lp_filter, st->hp_filter, st->out_blk, kSubBlock, params.texture, fb);
+  apply_tone_and_diffuser(st->diffuser, st->lp_filter, st->hp_filter, st->out_blk, kSubBlock,
+                          params.texture, fb, p->smear, p->stereo);
   cloudy_finish_out(st->out_blk, st->fb_blk, kSubBlock);
 
   // Update lightweight playhead/loop telemetry for UI.
@@ -733,7 +763,10 @@ static void spectral_run_stage(SpectralState *__restrict st, int stage) {
 
 static void spectral_step_sample(SpectralState *__restrict st, const cloudy_params_t *__restrict p,
                                  float in, float *__restrict out_l, float *__restrict out_r) {
-  // Gentle 1-pole anti-aliasing pre-LPF (~9 kHz at 44.1 kHz)
+  // Optional Page 2 spectral feedback + gentle 1-pole anti-aliasing pre-LPF (~9 kHz at 44.1 kHz)
+  if (!p->freeze && p->extra_fb > 0.005f) {
+    in = cloudy_soft_limit(in + st->up_lp * p->extra_fb * 0.72f);
+  }
   st->dec_lp += 0.65f * (in - st->dec_lp);
 
   float y = 0.0f;
@@ -761,11 +794,11 @@ static void spectral_step_sample(SpectralState *__restrict st, const cloudy_para
       lp.freeze = p->freeze != 0;
       lp.gate = false;
       lp.spectral.quantization = p->texture;
-      lp.spectral.refresh_rate = 0.01f + 0.99f * p->k3;
+      lp.spectral.refresh_rate = (0.01f + 0.99f * p->k3) * (1.0f - 0.65f * p->smear);
       float w = p->size - 0.5f;
       lp.spectral.warp = 4.0f * w * w * w + 0.5f;
       float rnd = p->k3 - 0.5f;
-      rnd = rnd * rnd * 4.2f - 0.05f;
+      rnd = rnd * rnd * 4.2f - 0.05f + p->smear * 0.45f;
       CONSTRAIN(rnd, 0.0f, 1.0f);
       lp.spectral.phase_randomization = rnd;
 
@@ -792,14 +825,14 @@ static void spectral_step_sample(SpectralState *__restrict st, const cloudy_para
     y = dec_out;
   }
 
-  // Smooth upsampled output + subtle stereo allpass offset on R for wide ghostly shimmer
+  // Smooth upsampled output + Page 2 STEREO allpass offset on R for wide ghostly shimmer
   st->up_lp += 0.72f * (y - st->up_lp);
   float wl = cloudy_soft_limit(st->up_lp);
-  float ap_in = wl;
-  float wr = 0.55f * ap_in + st->stereor_ap;
-  st->stereor_ap = ap_in - 0.55f * wr;
+  float ap_c = p->stereo * 0.85f;
+  float wr = ap_c * wl + st->stereor_ap;
+  st->stereor_ap = wl - ap_c * wr;
   *out_l = wl;
-  *out_r = cloudy_soft_limit(wr);
+  *out_r = (ap_c > 0.01f) ? cloudy_soft_limit(wl + (wr - wl) * (p->stereo > 0.5f ? 1.0f : p->stereo * 2.0f)) : wl;
 }
 
 // Compile-time check that all three mode structs + minimum buffers fit in each FX slot's 96,000 B workspace.

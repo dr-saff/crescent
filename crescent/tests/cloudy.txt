@@ -131,9 +131,10 @@ turn ALGO -11
 wait 30
 expect fx_pitch 0
 
-# --- 3. CLOUDY STRETCH (fx_algo 2): live WSOLA pitch shift + frozen scrub ---
-# CLOUDY GRAN (pos 1) -> CLOUDY STRETCH (pos 4) is +3 steps (+4 clicks from closed)
-turn PRESET 4
+# --- 3. CLOUDY STRETCH (fx_algo 2): Option C inline sub-mode + Page 2 STEREO/LO-FI/SMEAR ---
+# Open CLOUDY menu (PRESET 1), then ALGO 1 steps GRANULAR -> STRETCH inline!
+turn PRESET 1
+turn ALGO 1
 wait 1100
 expect fx_algo 2
 expect fx_freeze 0
@@ -149,6 +150,22 @@ turn K4 40
 turn ALGO 9
 wait 30
 expect fx_pitch 5
+# Toggle Page 2 on CLOUDY STRETCH via FX re-tap; set STEREO=80%, QUALITY=LO-FI, SMEAR=40%
+tap FX
+wait 30
+expect fx_page 1
+turn K1 15
+turn K2 1
+turn K3 20
+wait 30
+expect fx_cl_p2_0 80
+expect fx_cl_p2_1 1
+expect fx_cl_p2_2 40
+shot cloudy_stretch_p2.png
+# Return to Page 1 via FX re-tap
+tap FX
+wait 30
+expect fx_page 0
 peakreset
 key 4 down
 wait 500
@@ -159,17 +176,17 @@ wavstop
 expect peak_db_max -0.2
 expect peak_db_min -40
 
-# Freeze Cloudy Stretch and verify sustained output after key release
-press OCT-
-wait 20
-press OCT+
-wait 20
-release OCT-
-wait 20
-release OCT+
+# Freeze Cloudy Stretch via Page 2 KA FREEZE (1 click CW = ON) and verify sustained output after key release
+tap FX
+wait 30
+expect fx_page 1
+turn ALGO 1
 wait 30
 expect fx_freeze 1
-expect octave 0
+expect oct_both_lit 1
+tap FX
+wait 30
+expect fx_page 0
 key 4 up
 wait 500
 turn K1 20
@@ -184,9 +201,9 @@ turn ALGO -9
 wait 30
 expect fx_pitch 0
 
-# --- 4. CLOUDY LOOPING DELAY (fx_algo 3): hybrid SYNC/FREE pitched delay + frozen micro-looper ---
-# CLOUDY STRETCH (pos 4) -> CLOUDY LOOPING DELAY (pos 2) is -2 steps (-3 clicks from closed)
-turn PRESET -3
+# --- 4. CLOUDY LOOPING DELAY (fx_algo 3): Option C inline ALGO +1 -> LOOP DLY ---
+turn PRESET 1
+turn ALGO 1
 wait 1100
 expect fx_algo 3
 expect fx_freeze 0
@@ -219,7 +236,7 @@ shot cloudy_loop_free.png
 turn K1 -50
 wait 100
 
-# Freeze into seamless micro-looper
+# Freeze into seamless micro-looper via OCT- + OCT+
 press OCT-
 wait 20
 press OCT+
@@ -239,8 +256,9 @@ wait 400
 expect peak_db_max -0.2
 expect peak_db_min -45
 
-# --- 5. CLOUDY SPECTRAL (fx_algo 4): 22.05 kHz 1024-pt pipelined STFT + spectral freeze ---
-turn PRESET 2
+# --- 5. CLOUDY SPECTRAL (fx_algo 4): Option C inline ALGO +1 -> SPECTRAL ---
+turn PRESET 1
+turn ALGO 1
 wait 1100
 expect fx_algo 4
 expect fx_freeze 0
@@ -288,62 +306,163 @@ wavstop
 expect peak_db_max -0.2
 expect peak_db_min -45
 
-# --- 6. BEADY (fx_algo 5): pos 0, -3 steps from CLOUDY SPECTRAL (pos 3) ---
-turn PRESET -4
+# --- 6. BEADY (fx_algo 5): fam 1 (-1 step = -2 clicks from CLOUDY fam 2) ---
+# Full Beads upgrade: 4 Quality modes (COLD/SUNNY/TAPE/SCORCH), bipolar reverse SIZE, NOTE seeding,
+# SHAPE envelope, Delay Mode (SIZE max), and Page 2 Attenurandomizers + FEEDBACK + FREEZE.
+turn PRESET -2
 wait 1100
 expect fx_algo 5
 expect fx_freeze 0
+expect fx_page 0
 
-# --- 7. Re-tapping FX on SCR_FX toggles FX1 freeze when supported, no-op otherwise ---
+# Select SCORCH quality (0 COLD -> 3 SCORCH via Option C inline ALGO +3)
+turn PRESET 1
+turn ALGO 3
+wait 1100
+expect fx_dist_type 3
+
+# Set MIX 80%, TIME 40%, bipolar REVERSE SIZE (15%), DENSITY NOTE (noon = 50%), SHAPE BELL (65%)
+turn SELECT 20
+turn K1 -100
+turn K1 40
+turn K2 -100
+turn K2 15
+turn K3 -100
+turn K3 50
+turn K4 -100
+turn K4 65
+wait 30
+# Toggle Page 2 on BEADY via FX re-tap; set Attenurandomizers (4%/click bipolar) & FEEDBACK (default 30% + 10*2% = 50%)
 tap FX
 wait 30
+expect fx_page 1
+turn K1 20
+turn K2 -15
+turn K3 10
+turn K4 25
+turn SELECT 10
+wait 30
+expect fx_bd_rnd0 80
+expect fx_bd_rnd1 -60
+expect fx_bd_rnd2 40
+expect fx_bd_rnd3 100
+expect fx_bd_fb 50
+shot beady_p2.png
+# Verify KA on Page 2 toggles FREEZE ON then OFF cleanly
+turn ALGO 1
+wait 30
 expect fx_freeze 1
-expect fx2_freeze 0
 expect oct_both_lit 1
-tap FX
+turn ALGO -1
 wait 30
 expect fx_freeze 0
 expect oct_both_lit 0
+# Return to Page 1
+tap FX
+wait 30
+expect fx_page 0
+# Play notes in SCORCH reverse-grain NOTE-seeded mode and verify real stereo audio
+peakreset
+key 7 down
+wait 400
+key 7 up
+wait 120
+key 11 down
+wait 400
+shot beady_scorch_rev.png
+key 11 up
+wait 200
+expect peak_db_max -0.2
+expect peak_db_min -45
 
-# Switch FX1 from BEADY (pos 1) to NONE (pos 0, FX_NONE = 8): re-tapping FX must not toggle freeze
+# Smooth transition into Beady Pitched Stereo Delay Mode (SIZE = 100%, DIV/SPREAD + SHAPE + PITCH +7 ST)
+turn K2 100
+turn K3 25
+turn ALGO 11
+wait 30
+expect fx_pitch 7
+peakreset
+key 7 down
+wait 500
+key 7 up
+wait 500
+shot beady_delay_mode.png
+expect peak_db_max -0.2
+expect peak_db_min -45
+
+# Verify SAVE + reboot persists BEADY quality & Page 2 params
+press SAVE
+wait 500
+release SAVE
+wait 50
+reboot
+wait 2100
+expect fx_algo 5
+expect fx_dist_type 3
+expect fx_bd_rnd0 80
+expect fx_bd_rnd1 -60
+expect fx_bd_rnd2 40
+expect fx_bd_rnd3 100
+expect fx_bd_fb 50
+expect fx_cl_p2_0 80
+expect fx_cl_p2_1 1
+expect fx_cl_p2_2 40
+
+# --- 7. Combo 2 Page 1 <-> Page 2 navigation & single-page FX behavior ---
+# Reboot restored SCR_FX on Page 1; tapping FX flips to Page 2, leaving SCR_FX resets back to Page 1
+expect fx_page 0
+tap FX
+wait 30
+expect fx_page 1
+# Leaving SCR_FX resets fx_page back to 0
+tap SEL
+wait 30
+expect fx_page 0
+tap FX
+wait 30
+expect fx_page 0
+
+# Switch FX1 from BEADY (fam 1) to NONE (fam 0, FX_NONE = 8): re-tapping FX is a no-op
 turn PRESET -2
 wait 1100
 expect fx_algo 8
 tap FX
 wait 30
+expect fx_page 0
 expect fx_freeze 0
 
-# --- 8. Re-tapping HOME on SCR_HOME toggles FX2 freeze without breaking HOME + SAVE ---
+# --- 8. Re-tapping HOME on SCR_HOME flips FX2 Page 1 <-> Page 2 without breaking HOME + SAVE ---
 tap HOME
 wait 30
-# Default FX2 is REVERB (no freeze): tapping HOME again is a no-op
+# Default FX2 is REVERB (single-page, no freeze): tapping HOME again is a no-op
 tap HOME
 wait 30
+expect fx2_page 0
 expect fx2_freeze 0
 
-# Switch FX2 from REVERB (pos 9) to CLOUDY GRANULAR (pos 2): -7 steps (-8 clicks from closed)
-turn PRESET -8
+# Switch FX2 from REVERB (fam 6) to CLOUDY (fam 2): -4 steps (-5 clicks from closed)
+turn PRESET -5
 wait 1100
+expect fx2_algo 1
+expect fx2_page 0
 expect fx2_freeze 0
 
-# Navigating into HOME from another screen must NOT toggle freeze
+# Navigating into HOME from another screen must NOT flip fx2_page
 tap SEL
 wait 30
 tap HOME
 wait 30
-expect fx2_freeze 0
+expect fx2_page 0
 
-# Tapping HOME while already on SCR_HOME toggles FX2 freeze
+# Tapping HOME while already on SCR_HOME flips fx2_page 0 -> 1 -> 0
 tap HOME
 wait 30
-expect fx2_freeze 1
-expect oct_both_lit 1
+expect fx2_page 1
 tap HOME
 wait 30
-expect fx2_freeze 0
-expect oct_both_lit 0
+expect fx2_page 0
 
-# HOME + SAVE quick-restore on SCR_HOME must NOT toggle FX2 freeze on HOME release
+# HOME + SAVE quick-restore on SCR_HOME must NOT flip fx2_page on HOME release
 press SAVE
 wait 500
 release SAVE
@@ -354,9 +473,9 @@ tap SAVE
 wait 20
 release HOME
 wait 30
-expect fx2_freeze 0
+expect fx2_page 0
 
-# Holding HOME while pressing OCT- + OCT+ toggles once (not twice on HOME release)
+# Holding HOME while pressing OCT- + OCT+ toggles FX2 freeze without flipping fx2_page on HOME release
 press HOME
 wait 20
 press OCT-
@@ -370,7 +489,15 @@ wait 20
 release HOME
 wait 30
 expect fx2_freeze 1
+expect fx2_page 0
+# Unfreeze FX2 via Page 2 KA FREEZE
 tap HOME
 wait 30
+expect fx2_page 1
+turn ALGO -1
+wait 30
 expect fx2_freeze 0
+tap HOME
+wait 30
+expect fx2_page 0
 

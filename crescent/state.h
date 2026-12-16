@@ -97,6 +97,8 @@ enum { DIST_SCURVE, DIST_HARD, DIST_FOLD, DIST_TRI, DIST_SHRED, DIST_CRUSH, N_DI
 enum { RM_FREE, RM_TRACK, N_RM_MODE };
 /* FX_SAP modes (unconventional stereo phase/chorus hybrids), picked by ALGORITHM (reuses fx_dist_type / fx2_dist_type). */
 enum { SAP_LATEX, SAP_WOUND, SAP_CONE, SAP_SLICE, SAP_BURL, N_SAP_MODE };
+/* FX_GRAIN_BEADS quality/media models, picked via Option C inline PRESET+ALGO sub-mode (reuses fx_dist_type / fx2_dist_type). */
+enum { BEADY_QUAL_COLD, BEADY_QUAL_SUNNY, BEADY_QUAL_TAPE, BEADY_QUAL_SCORCH, N_BEADY_QUAL };
 /* EXTERNAL: MIDI clock (not followed yet); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a
  * quarter note (a pulse a 1/4, a 1/8 as Pocket Operators and Volcas, a 1/16, DIN sync's 24) */
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, CLOCK_SYNC24, N_CLOCKSRC };
@@ -392,28 +394,61 @@ float cr_log2f(float x);
 #define FX_DIFF_LEN (113 + 162 + 241 + 399) /* CLOUD TEXTURE's diffuser, its four allpasses (fx.c) */
 #define FX_CLOUD_RING_LEN (FX_GRAIN_BUF_LEN - FX_DIFF_LEN) /* 47,085 samples (1.068 s); last 915 samples hold diff_buf */
 typedef struct {
-    float pos;      /* fractional read position into grain_buf, in samples */
-    float pitch;    /* playback rate (1.0 = unison) */
-    float age;      /* samples rendered so far, 0..len */
-    float len;      /* grain length in samples */
-    float wc, ws;   /* the Hann window's phasor (cos, sin of 2 pi age/len), rotated a step a sample: no cosine call */
-    float rc, rs;   /* that step's rotation, cos and sin of 2 pi / len, set once at the spawn */
+    float pos;        /* fractional read position into ring buffer, in buffer samples */
+    float pitch;      /* signed playback rate (>0 forward, <0 reverse, scaled to buffer rate) */
+    float age;        /* 44.1 kHz samples rendered so far, 0..len */
+    float len;        /* grain length in 44.1 kHz samples */
+    float env_ph;     /* Beads GrainEnvelope stage phase (0..1) */
+    float env_inc[3]; /* attack, sustain, release phase increments */
+    float smooth;     /* Beads GrainEnvelope smoothness (0..1) */
+    float pan_l;      /* stereo L amplitude */
+    float pan_r;      /* stereo R amplitude */
+    uint8_t stage;    /* 0=atk, 1=sus, 2=rel, 3=done */
+    uint8_t rev;      /* 1 = reverse grain */
+    uint8_t pad_[2];
 } fx_grain_t;
+
+#define FX_GRAIN_RING_LEN 46080 /* 92,160 B: 1.045 s @ 44.1k 16b, 2.09 s @ 22k 16b, 4.18 s @ 22k 8b u-law */
+
+typedef struct {
+    int16_t buf[FX_GRAIN_RING_LEN]; /* 92,160 B: 16-bit ring OR 92,160-byte 8-bit u-law ring */
+    int16_t diff_buf[FX_DIFF_LEN];  /* 1,830 B: 4-allpass diffuser */
+    fx_grain_t grains[FX_N_GRAINS]; /* 384 B: 8 stereo-panned grains with Beads GrainEnvelope */
+    uint16_t diff_pos[4];
+    uint32_t write_pos;             /* write cursor in active ring samples (0..buf_cap-1) */
+    uint32_t buf_cap;               /* active ring length in samples (46080 or 92160 for 8-bit u-law) */
+    uint32_t last_note_seq;         /* last seen fx_state_t.note_seed_seq for NOTE grain seeding */
+    float next_spawn;
+    float gain;
+    float fb_l, fb_r;               /* stereo feedback state */
+    float dc_x[2], dc_y[2];         /* feedback DC blocker */
+    float lp_fb[2];                 /* per-media feedback LPF */
+    float aa_in, aa_out[2];         /* 22 kHz anti-alias / reconstruction 1-pole filters */
+    float lim_env;                  /* smooth feedback/output limiter envelope */
+    float delay_xfade;              /* 0 = granular, 1 = delay mode (smooth Beads transition) */
+    float bd_back[2];               /* 2 crossfaded pitched delay read heads (in buffer samples) */
+    float bd_head_ph;               /* pitch-shifter dual-head crossfade phase (0..1) */
+    float bd_tap_ph;                /* delay tap envelope phase (0..1) */
+    float bd_wow_ph, bd_flut_ph;    /* Scorched Cassette wow & flutter LFO phases (0..1) */
+    float rw_phase[4];              /* slow random-walk modulators (CCW attenurandomizers) */
+    float rw_from[4], rw_to[4];
+    float tone_lp[2];               /* Delay-mode bandwidth/tone filter */
+    uint8_t half_phase;             /* 2:1 decimation toggle for 22.05 kHz Tape/Scorched/Lo-Fi */
+    uint8_t sunny_phase;            /* 3:4 decimation counter for Sunny 12-bit (~33.075 kHz) */
+    uint8_t active_qual;            /* active media/quality mode to detect mode switches cleanly */
+    uint8_t pad_;
+} fx_grain_mem_t;
+typedef char fx_grain_mem_fits_[(sizeof(fx_grain_mem_t) <= sizeof(int16_t) * FX_GRAIN_BUF_LEN) ? 1 : -1];
 
 typedef struct {
     union {
-        int16_t grain_buf[FX_GRAIN_BUF_LEN]; /* 96,000 B: Granular/Beads/PingPong ring OR Cloudy Stretch/Loop/Spectral */
+        int16_t grain_buf[FX_GRAIN_BUF_LEN]; /* 96,000 B: PingPong/TapeDelay OR Cloudy Stretch/Loop/Spectral/Rings/Sap */
+        fx_grain_mem_t grain;                /* ~94.6 KiB: shared upgraded Beady & Cloudy Granular stereo engine */
         clouds_reverb_t reverb;              /* ~32 KiB: Cloudy Reverb delay lines when algo == FX_REVERB */
         double align_d;
     } mem;
-    uint32_t grain_write;
-    fx_grain_t grains[FX_N_GRAINS];
-    float grain_next_spawn;            /* samples until the next grain is spawned */
+    uint32_t grain_write;              /* FX_TAPE_DELAY write index into mem.grain_buf */
     uint32_t grain_rng;
-    float grain_fb;                    /* FX_GRAIN_BEADS only: last wet sample, fed back into the capture ring */
-    float bd_back;                     /* FX_GRAIN_BEADS' delay mode: the tap's distance, slewed toward TIME */
-    float grain_gain;                  /* the grains' output level, eased toward 1/sqrt(their overlap) */
-    uint16_t diff_pos[4];              /* CLOUD TEXTURE's diffuser write heads (buffer lives at grain_buf + FX_CLOUD_RING_LEN) */
     float env_in;                      /* live input amplitude envelope (for FX screen visualizations) */
     float env_wet;                     /* live FX output/tail envelope (for FX screen visualizations) */
     uint32_t grain_spawn_count;        /* monotonic grain spawn counter (CLOUDS/BEADS UI sync) */
@@ -436,6 +471,7 @@ typedef struct {
     float dc_x[2], dc_y[2];            /* 10 Hz stereo master DC blocker (runs on Core 2 after FX2) */
     float rm_track_hz;                 /* last played MIDI note frequency (Hz) for FX_RING_MOD TRACK mode */
     float rm_track_note;               /* last played MIDI note number (default 60.0f) for FX_RINGS tuning */
+    volatile uint32_t note_seed_seq;   /* incremented on note-on for Beady/Cloudy NOTE-seeded grains */
 } fx_state_t;
 
 /* ---------------------------------------------------------------------- patch --- */
@@ -538,6 +574,14 @@ typedef struct {
     /* GLO LARGE UI: 0 = OFF (standard UI), 1 = ON (high-contrast Large UI + zero animations).
      * Fits in existing tail padding (0 B sizeof(patch_t) growth). */
     uint8_t large_ui;
+    /* FX Page 2 parameters (BEADY 4 attenurandomizers + feedback; CLOUDY stereo/quality/smear/grain_rnd + feedback).
+     * Older saved patches (< PATCH_SIZE_V11) initialize these cleanly to defaults. */
+    int8_t  fx_bd_rnd[4];             /* FX1 BEADY P2 K1..K4: TIME/SIZE/PITCH/SHAPE attenurandomizers (-100..+100) */
+    int8_t  fx2_bd_rnd[4];            /* FX2 BEADY P2 K1..K4 (-100..+100) */
+    uint8_t fx_bd_fb, fx2_bd_fb;      /* BEADY P2 KS FEEDBACK (0..100, default 30) */
+    uint8_t fx_cl_p2[4];              /* FX1 CLOUDY P2 K1..K4: STEREO(0..100), QUALITY(0/1), SMEAR(0..100), RND(0..100) */
+    uint8_t fx2_cl_p2[4];             /* FX2 CLOUDY P2 K1..K4 */
+    uint8_t fx_cl_fb, fx2_cl_fb;      /* CLOUDY P2 KS FEEDBACK (0..100, Granular/Spectral; default 0) */
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
@@ -549,5 +593,6 @@ typedef struct {
 #define PATCH_SIZE_V8 ((__builtin_offsetof(patch_t, lfo_mb_bias) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V9 ((__builtin_offsetof(patch_t, lfo_fade) + sizeof(float) + 3u) & ~3u)
 #define PATCH_SIZE_V10 ((__builtin_offsetof(patch_t, lfo_sync_div) + 1u + 3u) & ~3u)
+#define PATCH_SIZE_V11 ((__builtin_offsetof(patch_t, large_ui) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

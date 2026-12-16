@@ -10,7 +10,7 @@ tap SEL
 turn PRESET 15
 wait 30
 tap FX
-turn PRESET 5
+turn PRESET 3
 wait 1600
 expect fx_algo 0
 expect fx_dist_type 0

@@ -11,9 +11,10 @@ tap SEQ
 turn K4 -1
 wait 30
 
-# Open FX1 (default FX_GRAIN_CLOUD at pos 2) and wrap backward to FX_TAPE_DELAY (pos 11 -> -4 clicks incl peek)
+# Open FX1 (default CLOUDY at fam 2) -> DELAY (fam 3, +2 from closed) + Option C ALGO 1 -> TAPE (FX_TAPE_DELAY = 9)
 tap FX
-turn PRESET -5
+turn PRESET 2
+turn ALGO 1
 wait 30
 expect fx_algo 9
 shot fx_tape_delay_menu.png
@@ -63,9 +64,10 @@ wait 1500
 expect peak_db_max -0.3
 expect peak_db_min -45
 
-# Also verify FX_TAPE_DELAY works in FX2 (HOME): REVERB (pos 9) -> +5 clicks (incl peek) -> TAPE DELAY (pos 13)
+# Also verify FX_TAPE_DELAY works in FX2 (HOME): REVERB (fam 6) -> DELAY (fam 3, -4 from closed) + Option C ALGO 1 -> TAPE
 tap HOME
-turn PRESET 5
+turn PRESET -4
+turn ALGO 1
 wait 30
 expect fx2_algo 9
 turn SELECT 20

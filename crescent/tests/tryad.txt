@@ -56,9 +56,10 @@ wait 80
 
 press FX
 wait 80
-# Select TRYADS on FX1 (from default CLOUDY GRAN pos 2 -> pos 14 = +12 steps -> +13 from closed)
-turn PRESET 13
-wait 80
+# Select TRYADS on FX1 (CLOUDY fam 2 -> DRYADS fam 5 = +4 from closed, then Option C ALGO 1 -> TRIO = FX_TRYAD 13)
+turn PRESET 4
+turn ALGO 1
+wait 1100
 expect fx_algo 13
 
 # Sweep KA MORPH on FX_TRYAD, raise MIX & COUPLE & toggle CYCLE via OCT-/OCT+
