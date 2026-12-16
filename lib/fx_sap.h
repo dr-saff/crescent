@@ -76,14 +76,14 @@ typedef struct {
 #endif
 
 /* Division-free C1-continuous cubic soft-clipper in [-1, +1] (NaN-safe, unity slope at 0, 0 fdiv). */
-SAP_INLINE float sap_tanh(float x)
+static SAP_NOINLINE SAP_MINSIZE float sap_tanh(float x)
 {
     if (fm_fabsf(x) < 1.5f)
         return x * (1.0f - (4.0f / 27.0f) * x * x);
     return (x >= 1.5f) ? 1.0f : ((x <= -1.5f) ? -1.0f : 0.0f);
 }
 
-SAP_INLINE float sap_fold_tri(float x)
+static SAP_NOINLINE SAP_MINSIZE float sap_fold_tri(float x)
 {
     float t = (x + 1.0f) * 0.25f;
     t -= fm_floorf(t);
@@ -97,7 +97,7 @@ SAP_INLINE float sap_rand(uint32_t *rng)
     return (float)(int32_t)(s >> 8) * (1.0f / 8388608.0f);
 }
 
-SAP_INLINE float sap_read_delay(const float *buf, uint32_t mask, uint32_t w, float d)
+static SAP_NOINLINE SAP_MINSIZE float sap_read_delay(const float *buf, uint32_t mask, uint32_t w, float d)
 {
     float max_d = (float)(mask - 2u);
     uint32_t di, i0, i1;
@@ -626,27 +626,37 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_burl(sap_state_t *__restrict st,
     float morph = k2;
     int hi_morph = morph >= 0.5f;
     float morph_u = hi_morph ? (morph - 0.5f) * 2.0f : morph * 2.0f;
-    float env_bend = (k3 - 0.5f) * 140.0f;
+    float whip = (k3 - 0.5f) * 2.0f;
+    float abs_whip = fm_fabsf(whip);
     float fold_drv = 1.0f + morph * 3.5f;
-    float lp_l = st->lp_l, lp_r = st->lp_r, env = st->env;
+    float lp_l = st->lp_l, lp_r = st->lp_r, env = st->env, env_slow = st->a_l;
+    float whip_vis = st->a_r;
     uint32_t w = st->w, i;
     float c_l = st->burl_cl, s_l = st->burl_sl;
     float c_r = st->burl_cr, s_r = st->burl_sr;
     float rc_l = 1.0f, rs_l = 0.0f, rc_r = 1.0f, rs_r = 0.0f;
-    float norm = 2.0f / (0.20f + env * 1.4f);
+    float norm = 2.0f, fold_eff = fold_drv;
 
     for (i = 0; i < n; i++) {
         float xl = in_l[i], xr = in_r[i];
         float ax = 0.5f * (fm_fabsf(xl) + fm_fabsf(xr));
         float il, ql, ir, qr, ssb_l, ssb_r, fold_l, fold_r, proc_l, proc_r;
-        env += (ax > env ? 0.012f : 0.0004f) * (ax - env);
+        env += (ax > env ? 0.025f : 0.00045f) * (ax - env);
+        env_slow += (env > env_slow ? 0.00024f : 0.00018f) * (env - env_slow);
 
         if ((i & 15u) == 0u) {
-            float dyn_shift = fm_clampf(base_shift + env_bend * env * 2.2f, -450.0f, 450.0f);
+            float env_n = fm_clampf(env * 3.4f, 0.0f, 1.5f);
+            float snap = fm_clampf((env - env_slow) * 7.5f, -0.8f, 1.5f);
+            /* Explosive bullwhip frequency-shift swoop on note attacks + recoil as env_slow catches up */
+            float whip_hz = whip * (165.0f * env_n + 420.0f * snap);
+            float dyn_shift = fm_clampf(base_shift + whip_hz, -600.0f, 600.0f);
             float dpl = FM_TWO_PI * dyn_shift * (1.0f / 44100.0f);
+            float r_mul = -(1.07f + 0.30f * abs_whip * env_n);
             sap_small_sincos(dpl, &rc_l, &rs_l);
-            sap_small_sincos(-dpl * 1.07f, &rc_r, &rs_r);
+            sap_small_sincos(dpl * r_mul, &rc_r, &rs_r);
             norm = 2.0f / (0.20f + env * 1.4f);
+            fold_eff = fold_drv + abs_whip * (snap > 0.0f ? snap : 0.0f) * 1.6f;
+            whip_vis = fm_clampf(whip * (0.40f * env_n + 0.85f * snap), -1.5f, 1.5f);
         }
         {
             float ncl = c_l * rc_l - s_l * rs_l, nsl = s_l * rc_l + c_l * rs_l;
@@ -660,8 +670,8 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_burl(sap_state_t *__restrict st,
         ssb_l = il * c_l + ql * s_l;
         ssb_r = ir * c_r + qr * s_r;
 
-        fold_l = sap_fold_tri(ssb_l * fold_drv);
-        fold_r = sap_fold_tri(ssb_r * fold_drv);
+        fold_l = sap_fold_tri(ssb_l * fold_eff);
+        fold_r = sap_fold_tri(ssb_r * fold_eff);
 
         if (!hi_morph) {
             proc_l = ssb_l + (fold_l - ssb_l) * morph_u;
@@ -686,7 +696,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_burl(sap_state_t *__restrict st,
     sap_renorm(&c_r, &s_r);
     st->burl_cl = c_l; st->burl_sl = s_l;
     st->burl_cr = c_r; st->burl_sr = s_r;
-    st->lp_l = lp_l; st->lp_r = lp_r; st->env = env; st->w = w;
+    st->lp_l = lp_l; st->lp_r = lp_r; st->env = env; st->a_l = env_slow; st->a_r = whip_vis; st->w = w;
 }
 
 static SAP_NOINLINE SAP_MINSIZE void sap_process_chunk(sap_state_t *__restrict st, uint8_t mode,

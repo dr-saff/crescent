@@ -579,14 +579,34 @@ static SAPV_ATTR void sapv_burl_eye(float th, float *ex, float *ey)
     *ey = 77.0f + pv_sin(th) * 15.0f * crag;
 }
 
-static SAPV_ATTR void sapv_draw_burl(float t, float k0, float k1, float k2, float k3, float hit)
+static SAPV_ATTR void sapv_draw_burl(const sap_state_t *sap, float t, float k0, float k1, float k2, float k3, float hit)
 {
+    static float s_bt = -1.0f, s_rad = 0.0f, s_rot = 0.0f;
     const float cx = 120.0f, cy = 77.0f;
-    float dir = k0 >= 0.5f ? 1.0f : -1.0f;
-    float spd = 0.35f + fm_fabsf(k0 - 0.5f) * 2.5f + fm_fabsf(k3 - 0.5f) * hit * 2.0f;
-    float fold = k2;
+    float spin_s = (k0 - 0.5f) * 2.0f;
+    float aspin = fm_fabsf(spin_s);
+    float spin_v = aspin < 0.03f ? 0.0f : (spin_s * (0.10f + 0.90f * aspin));
+    float vort = (k1 - 0.5f) * 2.0f;
+    float avort = fm_fabsf(vort);
+    float fold_u = k2 < 0.5f ? (k2 * 2.0f) : 1.0f;
+    float xrm_u = k2 > 0.5f ? ((k2 - 0.5f) * 2.0f) : 0.0f;
+    float whip_u = (k3 - 0.5f) * 2.0f;
+    float awhip = fm_fabsf(whip_u);
+    float whip_live = sap ? sap->a_r : (whip_u * hit);
+    float awl = fm_fabsf(whip_live);
+    float dt = t - s_bt;
+    int n_rings = 3 + (int)(avort * 6.0f + 0.5f);
+    float inv_n = 1.0f / (float)n_rings;
+    float rad_flare = 1.0f + fm_clampf(whip_live * 0.16f, -0.22f, 0.26f);
     int r, m, i;
-    (void)k1;
+
+    if (dt < 0.0f || dt > 0.5f) dt = 0.0f;
+    s_bt = t;
+    /* Smoothly integrated radial drain & angular spin: 0 at SPIN=0 Hz, fast swirl at +/-90 Hz, plus live WHIP surge */
+    s_rad = pv_frac(s_rad + dt * (spin_v * 0.52f + whip_live * 0.28f));
+    s_rot += dt * (spin_v * 4.2f + whip_live * 3.8f);
+    if (s_rot > FM_TWO_PI) s_rot -= FM_TWO_PI;
+    if (s_rot < -FM_TWO_PI) s_rot += FM_TWO_PI;
 
     /* 1. Gnarled outer tree-burl bark grain wires & checks around basin (pure black background) */
     for (r = 10; r >= 6; r--) {
@@ -598,23 +618,51 @@ static SAPV_ATTR void sapv_draw_burl(float t, float k0, float k1, float k2, floa
     for (m = 0; m < 14; m++) {
         float ang = (float)m * 0.45f + 0.1f;
         float dist = 78.0f + pv_hash(m * 13) * 42.0f;
-        int32_t mx = pv_irnd(cx + pv_cos(ang) * dist * 1.25f);
-        int32_t my = pv_irnd(cy + pv_sin(ang) * dist * 0.85f);
-        pv_line(mx, my, mx + pv_irnd(pv_cos(ang + 1.2f) * 14.0f), my + pv_irnd(pv_sin(ang + 1.2f) * 10.0f), SAP_BK_LO);
+        float ca = pv_cos(ang), sa = pv_sin(ang);
+        int32_t mx = pv_irnd(cx + ca * dist * 1.25f);
+        int32_t my = pv_irnd(cy + sa * dist * 0.85f);
+        pv_line(mx, my, mx + pv_irnd(-sa * 14.0f), my + pv_irnd(ca * 10.0f), SAP_BK_LO);
     }
 
     /* Recessed pure-black basin inside the knotted burl + warm-wood wireframe rim */
     sapv_ellip(120, 77, 94, 63, PV_BG);
     sapv_ring(cx, cy, 95.0f, 64.0f, 48, 0.10f, 4.0f, 0.7f, 0.06f, 7.0f, 0.0f, 0.0f, SAP_BK_HI, 1);
 
-    /* 2. 9 endless barberpole swirling amber resin rings warped by wavefold (K3) */
-    for (r = 0; r < 9; r++) {
-        float u = pv_frac((float)r * (1.0f / 9.0f) + dir * t * spd);
-        float rad = 14.0f + u * u * 78.0f;
-        uint16_t col = u < 0.25f ? PV_G : (u < 0.65f ? PV_Y : PV_YD);
-        sapv_ring(cx, cy, rad * 1.22f, rad * 0.78f, 40,
-                  0.08f, 3.0f, 0.4f, fold * 0.22f, 5.0f, -t * 6.0f * dir - 1.5707963f, u * dir * 3.2f,
-                  col, (u > 0.48f && u < 0.78f) ? 2 : 1);
+    /* 2. Unified whirlpool rings: SPIN (K1) drives smooth speed/dir, VORTEX (K2) drives ring count/twist/polarity,
+     * MORPH (K3) morphs FOLD pleats -> counter-rotating 7-lobe X-RM rings, WHIP (K4) adds live lash halo & flare */
+    for (r = 0; r <= n_rings; r++) {
+        int is_whip = (r == n_rings);
+        int is_xrm = (!is_whip && xrm_u > 0.05f && (r % 3) == 2);
+        float u = pv_frac((float)r * inv_n + (is_xrm ? -s_rad * 1.15f : s_rad));
+        float rad = (15.0f + u * u * 75.0f) * rad_flare;
+        float a1, f1, p1, a2, f2, p2, rot;
+        uint16_t col;
+        int thk = 1;
+        if (is_whip) {
+            if (awhip <= 0.05f) break;
+            rad = (28.0f + awhip * 36.0f + awl * 20.0f) * rad_flare;
+            a1 = 0.16f + awhip * 0.16f + awl * 0.14f;
+            f1 = 2.0f; p1 = s_rot * (whip_u >= 0.0f ? 1.8f : -1.8f);
+            a2 = 0.10f * awhip; f2 = 3.0f; p2 = -p1;
+            rot = p1 * 0.5f;
+            col = awl > 0.40f ? PV_W_C : (whip_u >= 0.0f ? PV_Y : PV_G);
+            thk = 2;
+        } else if (is_xrm) {
+            a1 = 0.09f + xrm_u * 0.16f; f1 = 7.0f; p1 = -s_rot * 1.6f;
+            a2 = 0.08f * xrm_u; f2 = 4.0f; p2 = s_rot;
+            rot = -s_rot * 0.85f;
+            col = (xrm_u > 0.55f && u < 0.45f) ? PV_W_C : PV_G;
+        } else {
+            a1 = 0.07f + avort * 0.06f; f1 = 3.0f; p1 = 0.4f + s_rot;
+            a2 = 0.03f + fold_u * 0.28f; f2 = 5.0f; p2 = -s_rot * 1.35f;
+            rot = u * vort * 4.2f + s_rot * 0.55f;
+            col = (vort >= -0.05f)
+                ? (u < 0.25f ? PV_G : (u < 0.65f ? PV_Y : PV_YD))
+                : (u < 0.22f ? PV_W_C : (u < 0.58f ? PV_G : SAP_YM));
+            if (u > 0.45f && u < 0.78f) thk = 2;
+        }
+        if (rad > 91.0f) rad = 91.0f;
+        sapv_ring(cx, cy, rad * 1.20f, rad * 0.77f, 38, a1, f1, p1, a2, f2, p2, rot, col, thk);
     }
 
     /* 3. Irregular bark-lipped central hollow eye (pure wireframe) */
@@ -628,14 +676,13 @@ static SAPV_ATTR void sapv_draw_burl(float t, float k0, float k1, float k2, floa
         static const float E_MUL[4] = {0.78f,   1.00f,  0.66f,  0.88f};
         static const float E_LEN[4] = {13.0f,  18.0f,  14.0f,  11.0f};
         static const float E_PH[4]  = {0.18f,   0.02f,  0.57f,  0.33f};
-        float dr = 0.42f + fm_fabsf(k0 - 0.5f) * 0.85f;
         for (i = 0; i < 4; i++) {
             float lx, ly, cyc, sway;
             sapv_burl_eye(E_TH[i], &lx, &ly);
             sapv_ellip(pv_irnd(lx), pv_irnd(ly) + 1, 3, 2, PV_YD);
             pv_rect(pv_irnd(lx), pv_irnd(ly), 2, 2, PV_Y);
-            cyc = pv_frac(t * dr * E_MUL[i] + E_PH[i]);
-            sway = pv_sin(t * 5.0f + (float)i * 2.0f) * fold * 2.2f;
+            cyc = pv_frac(t * 0.48f * E_MUL[i] + E_PH[i]);
+            sway = pv_sin(t * 5.0f + (float)i * 2.0f) * fold_u * 2.2f;
             if (cyc < 0.68f) {
                 float st = cyc * (1.0f / 0.68f);
                 float len = 2.0f + st * E_LEN[i];
@@ -670,6 +717,6 @@ static SAPV_ATTR void draw_sap_viz(uint8_t mode, const sap_state_t *sap, float t
     case SAP_WOUND: sapv_draw_wound(t, k0, k1, k2, k3, hit); break;
     case SAP_CONE:  sapv_draw_cone(t, k0, k1, k2, k3, hit); break;
     case SAP_SLICE: sapv_draw_slice(sap, t, k0, k1, k2, k3, hit); break;
-    default:        sapv_draw_burl(t, k0, k1, k2, k3, hit); break;
+    default:        sapv_draw_burl(sap, t, k0, k1, k2, k3, hit); break;
     }
 }
