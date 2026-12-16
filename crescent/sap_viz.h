@@ -528,30 +528,37 @@ static SAPV_ATTR void sapv_draw_slice(const sap_state_t *sap, float t, float k0,
         sapv_ellip(lx, ly, 2, 2, PV_G);
     }
 
-    /* 5. Sap rivers locked directly inside irregular bark furrows (non-elastic, monotonic downward flow!) */
+    /* 5. Sap rivers locked directly inside irregular bark furrows (non-elastic, monotonic downward flow;
+     * amount & furrow reach scale smoothly with SPUTTR k3, independent of CHAOS k0!) */
     {
-        static const uint8_t RV_B[8]   = {2, 4, 8, 10, 11, 14, 16, 18};
-        static const float   RV_SPD[8] = {0.14f, 0.21f, 0.12f, 0.24f, 0.16f, 0.19f, 0.13f, 0.18f};
-        static const float   RV_LEN[8] = {0.76f, 0.96f, 0.64f, 1.00f, 0.54f, 0.92f, 0.70f, 0.84f};
-        static const float   RV_PH[8]  = {0.12f, 0.53f, 0.81f, 0.22f, 0.64f, 0.09f, 0.44f, 0.88f};
-        static const uint8_t RV_THK[8] = {1, 2, 1, 2, 1, 2, 1, 2};
-        float flow_mul = 0.75f + k0 * 0.90f;
+        /* Balanced center-out emergence order so sap bleeds symmetrically across the stump as SPUTTR rises */
+        static const uint8_t RV_B[8]   = {10, 4, 16, 8, 14, 2, 18, 11};
+        static const float   RV_SPD[8] = {0.24f, 0.21f, 0.13f, 0.12f, 0.19f, 0.14f, 0.18f, 0.16f};
+        static const float   RV_LEN[8] = {1.00f, 0.96f, 0.70f, 0.64f, 0.92f, 0.76f, 0.84f, 0.54f};
+        static const float   RV_PH[8]  = {0.22f, 0.53f, 0.44f, 0.81f, 0.09f, 0.12f, 0.88f, 0.64f};
+        static const uint8_t RV_THK[8] = {2, 2, 1, 1, 2, 1, 2, 1};
+        float sap_lvl = k3 * 8.0f;
         int16_t bedx[13], bedy[13];
+        (void)k0;
         for (i = 0; i < 8; i++) {
-            float th = 0.06f + (float)RV_B[i] * ((FM_PI - 0.12f) / 20.0f);
-            float rx, ry;
-            int sput_dim = (k3 > 0.5f && pv_hash(i * 19 + (int32_t)(t * 7.0f)) > 0.86f);
+            float amt = fm_clampf(sap_lvl - (float)i, 0.0f, 1.0f);
+            float th, rx, ry, rlen;
+            int sput_dim;
+            if (amt <= 0.02f) continue;
+            th = 0.06f + (float)RV_B[i] * ((FM_PI - 0.12f) / 20.0f);
+            rlen = RV_LEN[i] * (0.18f + 0.82f * amt);
+            sput_dim = (k3 > 0.45f && pv_hash(i * 19 + (int32_t)(t * 7.0f)) > (0.94f - k3 * 0.16f));
             sapv_slice_rim(th, &rx, &ry);
             bedx[0] = (int16_t)pv_irnd(120.0f + (rx - 120.0f) * 0.91f);
             bedy[0] = (int16_t)pv_irnd(54.0f + (ry - 54.0f) * 0.91f);
             for (s = 0; s < 12; s++) {
                 float wx, wy;
-                sapv_slice_wall(th, ((float)s * (1.0f / 11.0f)) * RV_LEN[i], &wx, &wy);
+                sapv_slice_wall(th, ((float)s * (1.0f / 11.0f)) * rlen, &wx, &wy);
                 bedx[s + 1] = (int16_t)pv_irnd(wx);
                 bedy[s + 1] = (int16_t)pv_irnd(wy);
             }
-            sapv_ellip(pv_irnd(rx), pv_irnd(ry), RV_THK[i] + 1, 2, PV_Y);
-            sapv_draw_river(bedx, bedy, 13, (int)RV_THK[i], t, RV_SPD[i] * flow_mul, RV_PH[i], hit, sput_dim, i == 3);
+            sapv_ellip(pv_irnd(rx), pv_irnd(ry), (int32_t)RV_THK[i] + (amt > 0.5f ? 1 : 0), 2, PV_Y);
+            sapv_draw_river(bedx, bedy, 13, (int)RV_THK[i], t, RV_SPD[i], RV_PH[i], hit, sput_dim, i == 0);
         }
     }
 
