@@ -30,9 +30,9 @@
 #define PV_RAY  RGB(22, 17, 6)
 
 #if defined(__GNUC__) || defined(__clang__)
-#define PV_NOINLINE __attribute__((noinline))
+#define PV_NOINLINE __attribute__((noinline)) APP_MINSIZE
 #else
-#define PV_NOINLINE
+#define PV_NOINLINE APP_MINSIZE
 #endif
 
 typedef struct {

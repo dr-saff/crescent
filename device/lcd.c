@@ -111,6 +111,7 @@ static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c)
     }
 }
 
+#ifndef APP_CANVAS_8BIT
 static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint16_t *px)
 {
     if (!w || !h)
@@ -122,6 +123,31 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
         mirror_blit(x, y, w, h, px);              /* (while the DMA sends it: both only read px) */
 #endif
 }
+#else
+static uint16_t lcd_line2[240];
+
+/* 2-line ping-pong DMA expander for an 8-bit indexed canvas: while SPI1 DMA sends row r-1
+ * from one line buffer, CPU expands row r through lut[] into the other (~7 us vs ~87 us DMA). */
+static void lcd_blit_idx(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                         const uint8_t *px, const uint16_t *lut)
+{
+    uint32_t r, i;
+    if (!w || !h || w > 240u)
+        return;
+    lcd_window(x, y, x + w - 1u, y + h - 1u);
+    for (r = 0; r < h; r++) {
+        uint16_t *buf = (r & 1u) ? lcd_line2 : lcd_fillbuf;
+        const uint8_t *src = px + r * w;
+        for (i = 0; i < w; i++)
+            buf[i] = lut[src[i]];
+        lcd_data(buf, w * 2u);
+#if FM1B_MIRROR
+        if (mirror_on)
+            mirror_blit(x, y + r, w, 1u, buf);
+#endif
+    }
+}
+#endif
 
 /* ST7789V init: reset, then 16-bit colour, scan direction and IPS inversion;
  * voltage and gamma stay at the defaults. Format: cmd, n, n data bytes;

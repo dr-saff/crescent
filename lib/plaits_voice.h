@@ -53,15 +53,24 @@ enum {
  * is ParticleEngine at 16,632 B (StringEngine 15,952 B, Speech 15,128 B, SixOpEngine 11,464 B; RingsVoice
  * 14,912 B; tryad_t 12,640 B), fitting inside 16,768 B arena + 128 B Voice header = 16,896 B. */
 #define PLAITS_VOICE_BYTES 16896u
+/* Shared dynamic voice engine arena (47.25 KiB = 48,384 B, divisible by 2, 3, 4, and 16):
+ *   2 voices (PARTICLE, or Plaits w/ LFO->OSC KA): 24,192 B/voice (Particle peaks at 16,712 B)
+ *   3 voices (STRING/SPEECH/RINGS/TRYAD/SIX_OP/DRYAD): 16,128 B/voice (String peaks at 16,032 B)
+ *   4 voices (all 18 remaining engines): 12,096 B/voice (peak <= 860 B)
+ * Saves 19,200 B SRAM vs 4 x 16,896 B static per-voice buffers. */
+#define VOICE_ARENA_BYTES 48384u
 
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* storage: PLAITS_VOICE_BYTES bytes, 16-byte aligned (state.h declares it with __attribute__((aligned(16)))).
- * Call once per voice slot before any other plaits_voice_* call on that storage. */
-void plaits_voice_init(void *storage);
+/* storage: storage_bytes bytes, 8/16-byte aligned (from voice_arena).
+ * Call once per voice slot whenever storage_bytes changes before any other plaits_voice_* call. */
+void plaits_voice_init(void *storage, uint32_t storage_bytes);
+
+/* Returns 1 if `engine` fits inside the storage_bytes passed to plaits_voice_init, 0 otherwise. */
+int plaits_voice_engine_fits(const void *storage, int engine);
 
 /* Destroys whichever engine is active (if any) and placement-constructs `engine` (PLAITS_*) in its place. Safe
  * to call again with the same engine (a clean Reset()). */

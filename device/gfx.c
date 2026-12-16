@@ -19,7 +19,12 @@ typedef struct {               /* proportional, see tools/gen_font.py */
 #define APP_CANVAS_PX (240u * 144u)   /* X0X: the main area, both bands, is 240 x 144 */
 #endif
 #define CV_MAX APP_CANVAS_PX      /* (app.h may give less: a WiFi build needs the pool; cv_begin keeps to it) */
-static uint16_t cv_px[CV_MAX] __attribute__((section(".pool")));
+#ifdef APP_CANVAS_8BIT
+typedef uint8_t cv_px_t;
+#else
+typedef uint16_t cv_px_t;
+#endif
+static cv_px_t cv_px[CV_MAX] __attribute__((section(".pool")));
 static uint32_t cv_w, cv_h;
 static int32_t cv_oy;            /* y offset for graph drawing */
 static int32_t cv_y0, cv_y1;     /* X0X: the rows drawing may touch (cv_band) */
@@ -36,6 +41,14 @@ typedef struct {
  * labels); only the two brightest carry the theme's hue (values, highlights). Colour on the
  * screen then means something: a part, a value, an alarm. */
 #define NEUTRALS RGB(34, 34, 40), RGB(74, 74, 82), RGB(150, 150, 158)
+#ifdef APP_SINGLE_PALETTE
+#define C_LINE RGB(34, 34, 40)
+#define C_DIM  RGB(74, 74, 82)
+#define C_GRAY RGB(150, 150, 158)
+#define C_AMB  RGB(80, 220, 120)
+#define C_HI   RGB(150, 255, 175)
+static inline void palette_set(uint32_t i) { (void)i; }
+#else
 static const palette_t PALETTES[] = {
     {"GREEN", {NEUTRALS, RGB(80, 220, 120), RGB(150, 255, 175)}},
     {"AMBER", {NEUTRALS, RGB(232, 136, 30), RGB(255, 184, 70)}},
@@ -57,12 +70,105 @@ static void palette_set(uint32_t i)
     for (k = 0; k < 5u; k++)
         pal[k] = PALETTES[i % NPALETTES].c[k];
 }
+#endif
 
 static inline uint16_t swap16(uint32_t c) { return (uint16_t)(((c >> 8) & 0xFFu) | ((c & 0xFFu) << 8)); }
+
+#ifdef APP_CANVAS_8BIT
+/* 256-entry RGB565 (byte-swapped) palette generated at startup:
+ *   0..215 : 6x6x6 uniform RGB cube (0 = pure black, 215 = pure white)
+ * 216..229 : 14 neutral greys (16..224 step 16)
+ * 230..244 : 15 Digitakt amber/gold ramp steps (CR_YELLOW 255,184,0 -> black)
+ * 245..252 :  8 soft mint green ramp steps (CR_GREEN 150,225,170 -> black)
+ *      253 : warm cream ivory (240,232,216)
+ *      254 : warm ivory mid / piano key (196,188,174)
+ *      255 : alarm red (255,90,70) */
+static uint16_t cv_lut[256];
+static uint8_t cv_lut_ready;
+
+static void cv_pal_init(void)
+{
+    uint32_t r, g, b, k;
+    for (r = 0; r < 6u; r++)
+        for (g = 0; g < 6u; g++)
+            for (b = 0; b < 6u; b++)
+                cv_lut[r * 36u + g * 6u + b] = swap16(RGB(r * 51u, g * 51u, b * 51u));
+    for (k = 0; k < 14u; k++) {
+        uint32_t v = (k + 1u) * 16u;
+        cv_lut[216u + k] = swap16(RGB(v, v, v));
+    }
+    for (k = 1u; k <= 15u; k++)
+        cv_lut[229u + k] = swap16(RGB(k * 17u, (k * 393u) >> 5, 0u));
+    for (k = 1u; k <= 8u; k++)
+        cv_lut[244u + k] = swap16(RGB((k * 150u) >> 3, (k * 225u) >> 3, (k * 170u) >> 3));
+    cv_lut[253] = swap16(RGB(240u, 232u, 216u));
+    cv_lut[254] = swap16(RGB(196u, 188u, 174u));
+    cv_lut[255] = swap16(RGB(255u, 90u, 70u));
+    cv_lut_ready = 1u;
+}
+
+static uint8_t cv_pack(uint16_t c)
+{
+    uint32_t r, g, b, g2, mx, mn, ri, gi, bi;
+    if (!c) return 0u;
+    if (c == RGB(255u, 90u, 70u)) return 255u;
+    r = c >> 11;
+    g = (c >> 5) & 63u;
+    b = c & 31u;
+    g2 = g >> 1;
+    if (b <= 2u && r >= 2u) {
+        int32_t dg = (int32_t)g2 - (int32_t)((r * 3u + 2u) >> 2);
+        if (dg >= -2 && dg <= 2) {
+            uint32_t k = (r + 1u) >> 1;
+            if (k < 1u) k = 1u;
+            if (k > 15u) k = 15u;
+            return (uint8_t)(229u + k);
+        }
+    }
+    if (g2 >= 3u && g2 > r + 1u && g2 > b + 1u) {
+        int32_t dr = (int32_t)r - (int32_t)((g2 * 21u + 16u) >> 5);
+        int32_t db = (int32_t)b - (int32_t)((g2 * 3u + 2u) >> 2);
+        if (dr >= -2 && dr <= 2 && db >= -2 && db <= 2) {
+            uint32_t k = (g2 * 9u + 16u) >> 5;
+            if (k < 1u) k = 1u;
+            if (k > 8u) k = 8u;
+            return (uint8_t)(244u + k);
+        }
+    }
+    mx = r > g2 ? (r > b ? r : b) : (g2 > b ? g2 : b);
+    mn = r < g2 ? (r < b ? r : b) : (g2 < b ? g2 : b);
+    if (r > b && mx - mn <= 3u && r >= g2 && g2 >= b && r >= 22u)
+        return r >= 28u ? 253u : 254u;
+    if (mx - mn <= 2u) {
+        uint32_t y, k;
+        if (!mx) return 0u;
+        if (mn >= 30u) return 215u;
+        y = (r + g2 * 2u + b) >> 2;
+        k = (y + 1u) >> 1;
+        if (k < 1u) k = 1u;
+        if (k > 14u) k = 14u;
+        return (uint8_t)(215u + k);
+    }
+    ri = ((r * 5u + 15u) * 33u + 16u) >> 10;
+    gi = ((g * 5u + 31u) * 65u + 32u) >> 12;
+    bi = ((b * 5u + 15u) * 33u + 16u) >> 10;
+    return (uint8_t)(ri * 36u + gi * 6u + bi);
+}
+
+static inline uint16_t cv_unpack(cv_px_t p) { return swap16(cv_lut[p]); }
+#else
+static inline cv_px_t cv_pack(uint16_t c) { return swap16(c); }
+static inline uint16_t cv_unpack(cv_px_t p) { return swap16(p); }
+#endif
 
 static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
 {
     uint32_t i, n;
+    cv_px_t sbg;
+#ifdef APP_CANVAS_8BIT
+    if (!cv_lut_ready)
+        cv_pal_init();
+#endif
     if (w * h > CV_MAX)
         h = CV_MAX / w;
     lcd_sync();                     /* the last blit may still read cv_px */
@@ -71,8 +177,9 @@ static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
     cv_oy = cv_y0 = 0;
     cv_y1 = (int32_t)h;
     n = w * h;
+    sbg = cv_pack(bg);
     for (i = 0; i < n; i++)
-        cv_px[i] = swap16(bg);
+        cv_px[i] = sbg;
 }
 
 /* X0X: draw the next things as if the canvas were rows y0 .. y0+h-1 alone (one band of a
@@ -83,26 +190,43 @@ static void cv_band(int32_t y0, int32_t h)
     cv_y1 = y0 + h;
 }
 
-static void cv_blit(uint32_t x, uint32_t y) { lcd_blit(x, y, cv_w, cv_h, cv_px); }
+static void cv_blit(uint32_t x, uint32_t y)
+{
+#ifdef APP_CANVAS_8BIT
+    lcd_blit_idx(x, y, cv_w, cv_h, cv_px, cv_lut);
+#else
+    lcd_blit(x, y, cv_w, cv_h, cv_px);
+#endif
+}
 
 /* canvas rows r0 .. cv_h-1 only, to screen row y + r0 */
 static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
 {
-    if (r0 < cv_h)
+    if (r0 < cv_h) {
+#ifdef APP_CANVAS_8BIT
+        lcd_blit_idx(x, y + r0, cv_w, cv_h - r0, cv_px + r0 * cv_w, cv_lut);
+#else
         lcd_blit(x, y + r0, cv_w, cv_h - r0, cv_px + r0 * cv_w);
+#endif
+    }
+}
+
+static inline void cv_pset_raw(int32_t x, int32_t y, cv_px_t sc)
+{
+    y += cv_oy;
+    if ((uint32_t)x < cv_w && y >= cv_y0 && y < cv_y1)
+        cv_px[(uint32_t)y * cv_w + (uint32_t)x] = sc;
 }
 
 static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
 {
-    y += cv_oy;
-    if ((uint32_t)x < cv_w && y >= cv_y0 && y < cv_y1)
-        cv_px[(uint32_t)y * cv_w + (uint32_t)x] = swap16(c);
+    cv_pset_raw(x, y, cv_pack(c));
 }
 
 static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
     int32_t x1 = x + w, y1 = y + h + cv_oy, i;
-    uint16_t sc = swap16(c);
+    cv_px_t sc = cv_pack(c);
     y += cv_oy;                             /* clipped once, then filled row by row */
     if (x < 0)
         x = 0;
@@ -122,9 +246,10 @@ static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
     int32_t dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
     int32_t dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
     int32_t err = dx + dy, guard = 2000;
+    cv_px_t sc = cv_pack(c);
     while (guard--) {                       /* bounded: a line is never longer than 480 px */
         int32_t e2 = 2 * err;               /* both tests use the same error value */
-        cv_pset(x0, y0, c);
+        cv_pset_raw(x0, y0, sc);
         if (x0 == x1 && y0 == y1)
             break;
         if (e2 >= dy) {
@@ -213,11 +338,11 @@ static const uint8_t *font_cached(const felucca_font_t *f, const uint8_t *gd, ui
 static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)
 {
     uint32_t r = c >> 11, g = (c >> 5) & 63u, b = c & 31u;
+    cv_px_t sc = cv_pack(c);
     for (; *s; s++) {
-        uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr;
+        uint32_t gi = glyph(f, (uint8_t)*s), w;
         const uint8_t *gd;
         w = f->bw[gi];
-        bpr = (w + 1u) / 2u;
         gd = f->data + f->off[gi];
 #ifdef FONT_TRIM                     /* (tools/gen_font.py FM1_FONT_TRIM: the glyph's lit box, after its left, top, rows) */
         int32_t bx = x - f->pad + gd[0], by = y + gd[1] + cv_oy;
@@ -228,64 +353,81 @@ static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char
             int32_t x0 = bx < 0 ? -bx : 0, x1 = bx + (int32_t)w > (int32_t)cv_w ? (int32_t)cv_w - bx : (int32_t)w;
             int32_t y0 = by < cv_y0 ? cv_y0 - by : 0, y1 = by + (int32_t)rows > cv_y1 ? cv_y1 - by : (int32_t)rows, i, j;
             const uint8_t *ca = x0 < x1 && y0 < y1 ? font_cached(f, gd, w * rows) : 0;   /* (nothing shown: not decoded) */
-            (void)bpr;
             for (j = y0; ca && j < y1; j++) {
                 const uint8_t *ar = ca + (uint32_t)j * w;
-                uint16_t *row = &cv_px[(uint32_t)(by + j) * cv_w];
+                cv_px_t *row = &cv_px[(uint32_t)(by + j) * cv_w];
                 for (i = x0; i < x1; i++) {
                     uint32_t a = ar[i];
-                    uint16_t *p = &row[(uint32_t)(bx + i)];
+                    cv_px_t *p = &row[(uint32_t)(bx + i)];
                     if (!a)
                         continue;
                     if (a == 15u) {
-                        *p = swap16(c);
+                        *p = sc;
                     } else {
-                        uint32_t bg = swap16(*p);
+                        uint32_t bg = cv_unpack(*p);
                         uint32_t br = bg >> 11, bgg = (bg >> 5) & 63u, bb = bg & 31u;
                         uint32_t nr = (r * a + br * (15u - a)) / 15u, ng = (g * a + bgg * (15u - a)) / 15u,
                                  nb = (b * a + bb * (15u - a)) / 15u;
-                        *p = swap16((nr << 11) | (ng << 5) | nb);
+                        *p = cv_pack((uint16_t)((nr << 11) | (ng << 5) | nb));
                     }
                 }
             }
             x += f->adv[gi];
             continue;
         }
-#endif
+#else
+        {
+            uint32_t gx, gy, bpr = (w + 1u) / 2u;
 #ifdef FONT_PACK                     /* (FM1_FONT_PACK: the alphas in turn, each by the code for the one before) */
-        uint32_t bit = 0, prev = 0;
-        (void)bpr;
+            uint32_t bit = 0, prev = 0;
+            (void)bpr;
 #endif
-        for (gy = 0; gy < rows; gy++)
-            for (gx = 0; gx < w; gx++) {
+            for (gy = 0; gy < rows; gy++)
+                for (gx = 0; gx < w; gx++) {
 #ifdef FONT_PACK
-                uint32_t a = font_alpha(f->data + FONT_HUF_SZ * (prev == 0u ? 0u : prev == 15u ? 1u : 2u), gd, &bit);
-                prev = a;
+                    uint32_t a = font_alpha(f->data + FONT_HUF_SZ * (prev == 0u ? 0u : prev == 15u ? 1u : 2u), gd, &bit);
+                    prev = a;
 #else
-                uint32_t a = gd[gy * bpr + gx / 2u];
+                    uint32_t a = gd[gy * bpr + gx / 2u];
+                    a = (gx & 1u) ? (a & 15u) : (a >> 4);
 #endif
-                int32_t px = bx + (int32_t)gx, py = by + (int32_t)gy;
-#else
-        for (gy = 0; gy < f->h; gy++)
-            for (gx = 0; gx < w; gx++) {
-                uint32_t a = gd[gy * bpr + gx / 2u];
-                int32_t px = x - f->pad + (int32_t)gx, py = y + (int32_t)gy + cv_oy;
-#endif
-#ifndef FONT_PACK
-                a = (gx & 1u) ? (a & 15u) : (a >> 4);
-#endif
-                if (!a || (uint32_t)px >= cv_w || py < cv_y0 || py >= cv_y1)
-                    continue;
-                if (a == 15u) {
-                    cv_px[(uint32_t)py * cv_w + (uint32_t)px] = swap16(c);
-                } else {
-                    uint32_t bg = swap16(cv_px[(uint32_t)py * cv_w + (uint32_t)px]);
-                    uint32_t br = bg >> 11, bgg = (bg >> 5) & 63u, bb = bg & 31u;
-                    uint32_t nr = (r * a + br * (15u - a)) / 15u, ng = (g * a + bgg * (15u - a)) / 15u,
-                             nb = (b * a + bb * (15u - a)) / 15u;
-                    cv_px[(uint32_t)py * cv_w + (uint32_t)px] = swap16((nr << 11) | (ng << 5) | nb);
+                    int32_t px = bx + (int32_t)gx, py = by + (int32_t)gy;
+                    if (!a || (uint32_t)px >= cv_w || py < cv_y0 || py >= cv_y1)
+                        continue;
+                    if (a == 15u) {
+                        cv_px[(uint32_t)py * cv_w + (uint32_t)px] = sc;
+                    } else {
+                        uint32_t bg = cv_unpack(cv_px[(uint32_t)py * cv_w + (uint32_t)px]);
+                        uint32_t br = bg >> 11, bgg = (bg >> 5) & 63u, bb = bg & 31u;
+                        uint32_t nr = (r * a + br * (15u - a)) / 15u, ng = (g * a + bgg * (15u - a)) / 15u,
+                                 nb = (b * a + bb * (15u - a)) / 15u;
+                        cv_px[(uint32_t)py * cv_w + (uint32_t)px] = cv_pack((uint16_t)((nr << 11) | (ng << 5) | nb));
+                    }
                 }
-            }
+        }
+#endif
+#else
+        {
+            uint32_t gx, gy, bpr = (w + 1u) / 2u;
+            for (gy = 0; gy < f->h; gy++)
+                for (gx = 0; gx < w; gx++) {
+                    uint32_t a = gd[gy * bpr + gx / 2u];
+                    int32_t px = x - f->pad + (int32_t)gx, py = y + (int32_t)gy + cv_oy;
+                    a = (gx & 1u) ? (a & 15u) : (a >> 4);
+                    if (!a || (uint32_t)px >= cv_w || py < cv_y0 || py >= cv_y1)
+                        continue;
+                    if (a == 15u) {
+                        cv_px[(uint32_t)py * cv_w + (uint32_t)px] = sc;
+                    } else {
+                        uint32_t bg = cv_unpack(cv_px[(uint32_t)py * cv_w + (uint32_t)px]);
+                        uint32_t br = bg >> 11, bgg = (bg >> 5) & 63u, bb = bg & 31u;
+                        uint32_t nr = (r * a + br * (15u - a)) / 15u, ng = (g * a + bgg * (15u - a)) / 15u,
+                                 nb = (b * a + bb * (15u - a)) / 15u;
+                        cv_px[(uint32_t)py * cv_w + (uint32_t)px] = cv_pack((uint16_t)((nr << 11) | (ng << 5) | nb));
+                    }
+                }
+        }
+#endif
         x += f->adv[gi];
     }
     return x;
