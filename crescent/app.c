@@ -182,6 +182,7 @@ static uint8_t patch_dirty;
  * (a no-op on the host) puts them in the device's separate .pool RAM region instead of the small fixed one
  * everything else shares (docs/HARDWARE_BRINGUP.md Phase 2 -- found by actually linking a real device build). */
 static voice_t voices[POLY] PLAT_POOL;
+voice_arena_t voice_arena PLAT_POOL;
 static seq_t seq;
 static arp_t arp;
 static fx_state_t fx PLAT_POOL;
@@ -834,6 +835,11 @@ static void patch_apply_loaded(int n)
     voice_set_legato(patch.env_legato);
     voice_set_filter_type(voices, patch.filter_type);
     voice_set_rings_model(voices, patch.rings_model);
+    {
+        int ka = (patch.lfo_dest == LFODEST_OSCKA && fm_fabsf(patch.lfo_depth) > 0.001f) ||
+                 (arp.mode == ARP_DRONE && arp.dr_dest == LFODEST_OSCKA && fm_fabsf(arp.dr_depth) > 0.001f);
+        voice_set_osc_ka_mod(voices, ka);
+    }
     voice_set_algo(voices, patch.osc_algo);
     voice_apply_osc_k(voices, &patch);
     voice_apply_env_times(voices, &patch, 44100.0f);
@@ -3290,6 +3296,16 @@ static APP_MINSIZE void input(void)
         dbg_lit_keys = key_leds | arp_mid;
 #endif
     }
+    {
+        int ka = (patch.lfo_dest == LFODEST_OSCKA && fm_fabsf(patch.lfo_depth) > 0.001f) ||
+                 (arp.mode == ARP_DRONE && arp.dr_dest == LFODEST_OSCKA && fm_fabsf(arp.dr_depth) > 0.001f);
+        if (!ka && seq.mode == SEQ_COSTERIA) {
+            int bi;
+            for (bi = 0; bi < POLY; bi++)
+                if (seq.cs_slot_dx[bi] == LFODEST_OSCKA || seq.cs_slot_dy[bi] == LFODEST_OSCKA) { ka = 1; break; }
+        }
+        voice_set_osc_ka_mod(voices, ka);
+    }
 }
 
 void app_input_only(void) { input(); }
@@ -3863,16 +3879,16 @@ static void str_set(char *dst, const char *src)
 static APP_MINSIZE __attribute__((noinline)) void cv_blend_ex(int32_t x, int32_t y, uint16_t c, uint32_t a16,
                                                               int max_mode, int32_t cy0, int32_t cy1)
 {
-    uint16_t *p;
+    cv_px_t *p;
     uint32_t sr, sg, sb, bg, br, bgg, bb, nr, ng, nb;
     if (!a16) return;
     y += cv_oy;
     if ((uint32_t)x >= cv_w || y < cy0 || y >= cy1) return;
     p = &cv_px[(uint32_t)y * cv_w + (uint32_t)x];
-    if (a16 >= 16u && !max_mode) { *p = swap16(c); return; }
+    if (a16 >= 16u && !max_mode) { *p = cv_pack(c); return; }
     if (a16 > 16u) a16 = 16u;
     sr = c >> 11; sg = (c >> 5) & 63u; sb = c & 31u;
-    bg = swap16(*p);
+    bg = cv_unpack(*p);
     br = bg >> 11; bgg = (bg >> 5) & 63u; bb = bg & 31u;
     if (max_mode) {
         nr = (sr * a16) >> 4; ng = (sg * a16) >> 4; nb = (sb * a16) >> 4;
@@ -3885,7 +3901,7 @@ static APP_MINSIZE __attribute__((noinline)) void cv_blend_ex(int32_t x, int32_t
         ng = (sg * a16 + bgg * inv) >> 4;
         nb = (sb * a16 + bb * inv) >> 4;
     }
-    *p = swap16((nr << 11) | (ng << 5) | nb);
+    *p = cv_pack((uint16_t)((nr << 11) | (ng << 5) | nb));
 }
 
 static inline int32_t aa_floor_i(float v) { int32_t i = (int32_t)v; return (v < (float)i) ? (i - 1) : i; }
@@ -4497,10 +4513,10 @@ static APP_MINSIZE __attribute__((noinline)) void lui_text_2x(int32_t cx, int32_
         cv_text(1, 223, &FONT_B, s, col);
         for (r = 0; r < 18; r++) {
             for (c = 0; c < w + 2; c++) {
-                uint16_t px = cv_px[(uint32_t)(222 + r) * 240u + (uint32_t)c];
+                cv_px_t px = cv_px[(uint32_t)(222 + r) * 240u + (uint32_t)c];
                 int32_t tx = dx + c * 2, ty = y + r * 2;
                 if (px && tx >= 0 && tx < 239 && ty >= 0 && ty < 239) {
-                    uint16_t *p = &cv_px[(uint32_t)ty * 240u + (uint32_t)tx];
+                    cv_px_t *p = &cv_px[(uint32_t)ty * 240u + (uint32_t)tx];
                     p[0] = px; p[1] = px; p[240] = px; p[241] = px;
                 }
             }
@@ -6636,6 +6652,22 @@ static void sel_preview_follow_mod(uint32_t now)
         if (fm_fabsf(k[i] - sel_prev_k[i]) > 0.004f) { sel_preview_dirty = 1; return; }
 }
 
+static voice_t *sel_claim_voice(uint32_t *saved_age)
+{
+    voice_t *pv = 0;
+    int vi, lim = voice_cur_arena_slots();
+    uint32_t f = plat_lock();
+    for (vi = lim - 1; vi >= 0 && !pv; vi--)
+        if (voices[vi].note == NOTE_NONE && voices[vi].eng) pv = &voices[vi];
+    if (pv) {
+        *saved_age = pv->age;
+        pv->note = NOTE_NONE - 1;
+        pv->age = 0xFFFFFFFFu;
+    }
+    plat_unlock(f);
+    return pv;
+}
+
 static void sel_render_preview(void)
 {
     float hz = 2.0f * 44100.0f / (float)SEL_PREVIEW_N; /* exactly 2 cycles across the buffer, at any pitch */
@@ -6646,33 +6678,25 @@ static void sel_render_preview(void)
     if (osc_is_plaits(patch.osc_algo)) {
         uint8_t eff_algo = sel_eff_plaits_algo();
         int want_eng = osc_to_plaits_engine(eff_algo);
-        voice_t *pv = 0;
         uint32_t done = 0, saved_age = 0, warmup = sel_warmup_samples(eff_algo);
-        uint32_t f = plat_lock();
-        int busy, vi;
-        /* any idle voice, the last first (POLY fills from the first): busy only if every voice is sounding.
-         * Still busy, the preview stays dirty and app_frame keeps the screen redrawing, so it retries every
-         * frame until a voice frees up */
-        for (vi = POLY - 1; vi >= 0 && !pv; vi--)
-            if (voices[vi].note == NOTE_NONE) pv = &voices[vi];
-        busy = pv == 0;
-        if (pv) saved_age = pv->age;
-        if (!busy) {
-            pv->note = NOTE_NONE - 1;
-            pv->age = 0xFFFFFFFFu;
+        voice_t *pv = sel_claim_voice(&saved_age);
+        uint32_t f;
+        if (!pv) { sel_preview_dirty = 0; sel_prev_at = plat_ms(); return; }
+        if (!plaits_voice_engine_fits(pv->eng, want_eng)) {
+            eff_algo = patch.osc_algo;
+            want_eng = osc_to_plaits_engine(eff_algo);
+            warmup = sel_warmup_samples(eff_algo);
         }
-        plat_unlock(f);
-        if (busy) { sel_preview_dirty = 0; sel_prev_at = plat_ms(); return; }
         sel_prev_algo = eff_algo;
 
         /* Reuse the engine already initialized in pv when unchanged; switch cleanly when OSC KA modulates it. */
-        if (plaits_voice_get_engine(pv->plaits_storage.bytes) != want_eng)
-            plaits_voice_set_engine(pv->plaits_storage.bytes, want_eng);
-        plaits_voice_set_params(pv->plaits_storage.bytes, k[0], k[1], k[2]);
-        plaits_voice_note_on(pv->plaits_storage.bytes, 69.0f + 12.0f * fm_log2f(hz / 440.0f));
+        if (plaits_voice_get_engine(pv->eng) != want_eng)
+            plaits_voice_set_engine(pv->eng, want_eng);
+        plaits_voice_set_params(pv->eng, k[0], k[1], k[2]);
+        plaits_voice_note_on(pv->eng, 69.0f + 12.0f * fm_log2f(hz / 440.0f));
         while (done < warmup) {
             float scratch[PLAITS_RENDER_BLOCK];
-            plaits_voice_render(pv->plaits_storage.bytes, scratch, PLAITS_RENDER_BLOCK, k[3]);
+            plaits_voice_render(pv->eng, scratch, PLAITS_RENDER_BLOCK, k[3]);
             done += PLAITS_RENDER_BLOCK;
         }
         done = 0;
@@ -6681,7 +6705,7 @@ static void sel_render_preview(void)
             uint32_t j, total = SEL_ENV_COLS * SEL_ENV_COL;
             for (i = 0; i < (int)SEL_ENV_COLS; i++) sel_preview[i] = 0.0f;
             while (done < total) {
-                plaits_voice_render(pv->plaits_storage.bytes, blk, PLAITS_RENDER_BLOCK, k[3]);
+                plaits_voice_render(pv->eng, blk, PLAITS_RENDER_BLOCK, k[3]);
                 for (j = 0; j < PLAITS_RENDER_BLOCK && done + j < total; j++) {
                     float *c = &sel_preview[(done + j) / SEL_ENV_COL];
                     if (fm_fabsf(blk[j]) > fm_fabsf(*c)) *c = blk[j];
@@ -6698,7 +6722,7 @@ static void sel_render_preview(void)
             while (done < total) {
                 uint32_t n = total - done;
                 if (n > PLAITS_RENDER_BLOCK) n = PLAITS_RENDER_BLOCK;
-                plaits_voice_render(pv->plaits_storage.bytes, raw + done, n, k[3]);
+                plaits_voice_render(pv->eng, raw + done, n, k[3]);
                 done += n;
             }
             for (done = 1u; done < SEL_PREVIEW_TRIG; done++) {
@@ -6706,47 +6730,37 @@ static void sel_render_preview(void)
             }
             for (i = 0; i < SEL_PREVIEW_N; i++) sel_preview[i] = raw[trig + (uint32_t)i];
         }
-        plaits_voice_note_off(pv->plaits_storage.bytes);
-        if (plaits_voice_get_engine(pv->plaits_storage.bytes) != osc_to_plaits_engine(patch.osc_algo))
-            plaits_voice_set_engine(pv->plaits_storage.bytes, osc_to_plaits_engine(patch.osc_algo));
-        plaits_voice_set_params(pv->plaits_storage.bytes, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
+        plaits_voice_note_off(pv->eng);
+        if (plaits_voice_get_engine(pv->eng) != osc_to_plaits_engine(patch.osc_algo))
+            plaits_voice_set_engine(pv->eng, osc_to_plaits_engine(patch.osc_algo));
+        plaits_voice_set_params(pv->eng, patch.osc_k[0], patch.osc_k[1], patch.osc_k[2]);
         f = plat_lock();
         pv->note = NOTE_NONE;
         pv->age = saved_age;
         plat_unlock(f);
     } else if (patch.osc_algo == OSC_RINGS) {
         uint8_t eff_rm = sel_eff_rings_model();
-        voice_t *pv = 0;
         uint32_t done = 0, saved_age = 0;
-        uint32_t f = plat_lock();
-        int busy, vi;
-        for (vi = POLY - 1; vi >= 0 && !pv; vi--)
-            if (voices[vi].note == NOTE_NONE) pv = &voices[vi];
-        busy = pv == 0;
-        if (pv) saved_age = pv->age;
-        if (!busy) {
-            pv->note = NOTE_NONE - 1;
-            pv->age = 0xFFFFFFFFu;
-        }
-        plat_unlock(f);
-        if (busy) return;
+        voice_t *pv = sel_claim_voice(&saved_age);
+        uint32_t f;
+        if (!pv) return;
         sel_prev_algo = eff_rm;
         {
             float raw[SEL_PREVIEW_N + SEL_PREVIEW_TRIG];
             uint32_t total = SEL_PREVIEW_N + SEL_PREVIEW_TRIG, trig = 0u;
-            rings_voice_set_model(pv->plaits_storage.bytes, eff_rm);
-            rings_voice_set_params(pv->plaits_storage.bytes, k[0], k[1], k[2], k[3]);
-            rings_voice_note_on(pv->plaits_storage.bytes, 69.0f + 12.0f * fm_log2f(hz / 440.0f), 0.9f);
+            rings_voice_set_model(pv->eng, eff_rm);
+            rings_voice_set_params(pv->eng, k[0], k[1], k[2], k[3]);
+            rings_voice_note_on(pv->eng, 69.0f + 12.0f * fm_log2f(hz / 440.0f), 0.9f);
             while (done < 72u) {
                 float scratch[RINGS_RENDER_BLOCK];
-                rings_voice_render(pv->plaits_storage.bytes, scratch, RINGS_RENDER_BLOCK);
+                rings_voice_render(pv->eng, scratch, RINGS_RENDER_BLOCK);
                 done += RINGS_RENDER_BLOCK;
             }
             done = 0u;
             while (done < total) {
                 uint32_t n = total - done;
                 if (n > RINGS_RENDER_BLOCK) n = RINGS_RENDER_BLOCK;
-                rings_voice_render(pv->plaits_storage.bytes, raw + done, n);
+                rings_voice_render(pv->eng, raw + done, n);
                 done += n;
             }
             for (done = 1u; done < SEL_PREVIEW_TRIG; done++) {
@@ -6754,8 +6768,8 @@ static void sel_render_preview(void)
             }
             for (i = 0; i < SEL_PREVIEW_N; i++) sel_preview[i] = raw[trig + (uint32_t)i];
             if (eff_rm != patch.rings_model)
-                rings_voice_set_model(pv->plaits_storage.bytes, patch.rings_model);
-            rings_voice_set_params(pv->plaits_storage.bytes,
+                rings_voice_set_model(pv->eng, patch.rings_model);
+            rings_voice_set_params(pv->eng,
                                    patch.osc_k[0], patch.osc_k[1], patch.osc_k[2], patch.osc_k[3]);
         }
         f = plat_lock();
@@ -6777,27 +6791,18 @@ static void sel_render_preview(void)
         float eb = fm_clampf((float)dp->rains_body * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         voice_rains_preview(k[0], k[1], k[2], k[3], ea, eb, sel_preview, SEL_PREVIEW_N);
     } else if (patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD) {
-        voice_t *pv = 0;
         uint32_t saved_age = 0u;
-        uint32_t f = plat_lock();
-        int vi;
-        for (vi = POLY - 1; vi >= 0 && !pv; vi--)
-            if (voices[vi].note == NOTE_NONE) pv = &voices[vi];
-        if (pv) {
-            saved_age = pv->age;
-            pv->note = NOTE_NONE - 1;
-            pv->age = 0xFFFFFFFFu;
-        }
-        plat_unlock(f);
+        voice_t *pv = sel_claim_voice(&saved_age);
         if (pv) {
             const patch_t *dp = ui_patch();
             int is_try = (patch.osc_algo == OSC_TRYAD);
             float ec = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
             float em = fm_clampf((float)(is_try ? dp->tryad_morph : dp->dryad_morph) * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+            uint32_t f;
             if (is_try)
-                voice_tryad_preview(pv->plaits_storage.bytes, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
+                voice_tryad_preview(pv->eng, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
             else
-                voice_dryad_preview(pv->plaits_storage.bytes, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
+                voice_dryad_preview(pv->eng, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
             f = plat_lock();
             pv->note = NOTE_NONE;
             pv->age = saved_age;
@@ -8803,7 +8808,7 @@ static __attribute__((noinline)) void draw_fx_distort(int slot)
  * - HI DAMP (K3): removes smallest air satellites (up to 24 micro-satellites at 0% -> 0 at 100%) & softens outer rings
  * - DIFFUSE (K4): vertical spread of grains — flat equatorial plane at 0% (sparse) to full 3D space at 100% (cloud)
  * - WIDTH (KA): tilts rings out of the horizontal plane while orbiting the center (like Ringy's 3D planetary rings) */
-static __attribute__((noinline)) void draw_fx_reverb(int slot)
+static APP_MINSIZE __attribute__((noinline)) void draw_fx_reverb(int slot)
 {
     enum { MAX_R = 7, MAX_BIG = 14, MAX_SMALL = 30, MAX_GRAINS = 80 };
     static const float TILT_K[MAX_R]   = { 0.08f,  0.85f, -0.92f,  0.52f, -0.68f,  0.98f, -0.40f};
@@ -9104,7 +9109,7 @@ static __attribute__((noinline)) void beads_wire_pt(float u, float time01, float
 /* BEADS: tactile, kinetic 3D beads threaded on a sinuous folding wire (contrasting Clouds' gaseous mist).
  * Completely still when silent; incoming audio plucks the wire (env_in); audible granular/delay output (env_wet)
  * pops individual chunky 3D beads sharply in place and marches hollow feedback rings along the folded snake. */
-static __attribute__((noinline)) void draw_fx_beads(int slot)
+static APP_MINSIZE __attribute__((noinline)) void draw_fx_beads(int slot)
 {
     const fx_slot_t *fs = &fx.slot[slot];
     const patch_t *dp = ui_patch();
@@ -9589,7 +9594,7 @@ static void draw_ring_mod_knobs(int slot)
 /* RINGS: in SYMPATH/STRING modes, 6 or 2 vibrating horizontal harmonic strings plucked by live audio;
  * in MODAL/FM modes, concentric acoustic resonance rings & stretched harmonic mode bars reacting to
  * STRUCTURE, BRIGHTNESS, DAMPING, and live audio excitation. Shared by FX_RINGS (orb_slot 0/1) & OSC_RINGS (2). */
-static void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, float env, int live, float phase, int orb_slot)
+static APP_MINSIZE __attribute__((noinline)) void draw_rings_viz(uint8_t rm, float st, float br, float dp, float tn, float env, int live, float phase, int orb_slot)
 {
     const int32_t x0 = FX_VIZ_X0 + 8, x1 = FX_VIZ_X1 - 8;
     const int32_t cx = 120, cy = (FX_VIZ_Y0 + FX_VIZ_Y1) / 2;
@@ -11710,7 +11715,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "gate_ring_pct")) *got = (int)(patch.gate_ring * 100.0f + 0.5f);
     else if (!strcmp(what, "portamento_pct")) *got = (int)(patch.portamento * 100.0f + 0.5f);
     else if (!strcmp(what, "voice0_pitch_cent")) *got = (int)(voices[0].pitch_cur * 100.0f + 0.5f);
-    else if (!strcmp(what, "voice0_plaits_eng")) *got = plaits_voice_get_engine(voices[0].plaits_storage.bytes);
+    else if (!strcmp(what, "voice0_plaits_eng")) *got = voices[0].eng ? plaits_voice_get_engine(voices[0].eng) : -1;
     else if (!strcmp(what, "lfo_depth_pct")) *got = (int)(patch.lfo_depth * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_rate_chz")) *got = (int)(patch.lfo_rate_hz * 100.0f + 0.5f);
     else if (!strcmp(what, "lfo_div")) *got = patch.lfo_div;

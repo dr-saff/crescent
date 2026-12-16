@@ -129,19 +129,7 @@ typedef struct {
     uint8_t gate_stage;        /* ENVMODE_GATE: 0 = idle, 1 = strike/rise, 2 = hold/ring-out */
     float gate_vca, gate_flt;  /* ENVMODE_GATE: dual-cell vactrol VCA & filter brightness (0..1) */
     osc_sampler_t sampler;
-    /* a union with max_align_t, not a GNU `__attribute__((aligned))` on the array itself: that attribute's
-     * propagation to the *enclosing* struct's own alignment turned out to disagree between this file's two
-     * translation units (voice.c's own compile vs. app.c's, folded into host/plat_host.c's unity build) --
-     * 16-byte aligned in one, 4-byte in the other -- making sizeof(voice_t) itself differ by 8 bytes between
-     * them and silently corrupting adjacent memory (voice_apply_env_times writing voices[3].env over the start
-     * of `patch`). max_align_t is a plain C type, not an attribute, so every translation unit agrees on it. */
-    union {
-        uint8_t bytes[PLAITS_VOICE_BYTES];
-        double align_d;    /* -std=c99: no max_align_t (C11); double/int64_t/a function pointer cover every
-                             * alignment stmlib/Plaits' pointers and floats actually need on this host. */
-        int64_t align_i;
-        void (*align_fn)(void);
-    } plaits_storage;
+    uint8_t *eng;                      /* slice of voice_arena (24,192 / 16,128 / 12,096 B) or NULL if voice capped */
     float plaits_block[PLAITS_RENDER_BLOCK];
     uint32_t plaits_block_pos;         /* next unread sample in plaits_block */
     volatile uint8_t engine_busy;      /* 1 while voice_set_algo rebuilds its Plaits engine: the render plays silence */
@@ -149,6 +137,14 @@ typedef struct {
     int16_t comb_mem[FILTER_COMB_LEN]; /* the filter's COMB delay line (filter.comb_buf points here) */
     envelope_adsr_t env;
 } voice_t;
+
+typedef union {
+    uint8_t bytes[VOICE_ARENA_BYTES];
+    double align_d;
+    int64_t align_i;
+    void (*align_fn)(void);
+} voice_arena_t;
+extern voice_arena_t voice_arena;
 
 /* ------------------------------------------------------------------ sequencer --- */
 #define STEP_NOTES 12          /* a step holds up to a 12-note chord: the arp's input, as keys held would be */

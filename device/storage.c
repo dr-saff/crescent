@@ -29,7 +29,11 @@
 #define ST_MAGIC 0x30583058u                   /* "X0X0": never mistaken for a Felucca object */
 #define ST_SECTOR 4096u
 #define ST_PAYLOAD_OFF 256u
+#ifdef APP_STORE_PAYLOAD_MAX
+#define ST_PAYLOAD_MAX APP_STORE_PAYLOAD_MAX
+#else
 #define ST_PAYLOAD_MAX (ST_SECTOR - ST_PAYLOAD_OFF)
+#endif
 
 /* flash map: the app's (app.h APP_STORE_MAP, an offset per object, plat.h). Nothing between 0xE0000 and 0xFBFFF:
  * that is the update loader's staging area. The magic is X0X's; an app tells its own objects apart by its own magic. */
@@ -76,7 +80,15 @@ static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy 
     return map[obj] + copy * ST_SECTOR;
 }
 
+#ifdef APP_STORE_BUF
+extern uint8_t APP_STORE_BUF[];
+#ifndef APP_STORE_BUF_OFF
+#define APP_STORE_BUF_OFF 0u
+#endif
+#define st_buf (APP_STORE_BUF + APP_STORE_BUF_OFF)
+#else
 static uint8_t st_buf[ST_PAYLOAD_MAX] __attribute__((aligned(4)));
+#endif
 
 static int st_head(uint32_t obj, uint32_t copy, st_hdr_t *h)   /* commit record valid: 0 */
 {

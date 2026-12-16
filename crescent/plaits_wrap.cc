@@ -45,9 +45,6 @@ namespace {
 // for the same reason on the same hardware family.
 const float kTuneOffset = 1.42071f;
 
-const size_t kArenaBytes = 16768;
-const size_t kArenaWords = kArenaBytes / sizeof(uint64_t);
-
 // Real Plaits normalizes each engine's raw Render() output through its own voice.cc (an LPG/output-post-processor
 // chain this wrapper deliberately doesn't replicate -- Crescent applies its own ADSR and filter instead, per
 // voice, the same as its other oscillators). Bypassing that chain means each engine's raw level is whatever that
@@ -83,23 +80,33 @@ const float kEngineGain[N_PLAITS_ENGINE] = {
     1.00f,  // PLAITS_SIX_OP_3 (Plaits 1.2: 6-op DX7 FM synth, built-in bank 3)
 };
 
-// Unified per-voice storage: the active Engine is placement-new'd from the front of `arena` (8-byte rounded)
-// and shares the remainder with its BufferAllocator scratch space. Peak across all 24 engines is ParticleEngine
-// (248 B object + 16,384 B arena = 16,632 B) vs SixOpEngine (5,896 B object + 5,568 B arena = 11,464 B).
+// Unified per-voice header: the active Engine is placement-new'd from the caller-supplied trailing buffer
+// (immediately after kVoiceHdrBytes, 8-byte aligned) and shares the remainder with its BufferAllocator.
 struct Voice {
     BufferAllocator allocator;
-    uint64_t arena[kArenaWords];
     Engine *active;
     int active_type;
     float note, timbre, morph, harmonics;
     int trigger_pending; // 1: the next Render() call reports a rising edge (a fresh note-on)
     int gate;
     uint32_t arp_samples; // sample accumulator for ChiptuneEngine's internal tempo-synced arpeggiator
+    uint32_t arena_bytes; // usable bytes after kVoiceHdrBytes
 };
 
+static const size_t kVoiceHdrBytes = (sizeof(Voice) + 7u) & ~size_t(7u);
 static uint32_t g_plaits_arp_step = 2756u; // 44100*60 / (120*8)
 
-static_assert(sizeof(Voice) <= PLAITS_VOICE_BYTES, "PLAITS_VOICE_BYTES: too small for Voice");
+static_assert(kVoiceHdrBytes <= 128u, "Voice header unexpectedly large");
+
+static inline uint32_t engine_min_arena(int engine)
+{
+    if (engine == PLAITS_PARTICLE) return 16640u;
+    if (engine == PLAITS_STRING)   return 16000u;
+    if (engine == PLAITS_SPEECH)   return 15200u;
+    if (engine >= PLAITS_SIX_OP_1 && engine <= PLAITS_SIX_OP_3) return 11520u;
+    if (engine == PLAITS_STRING_MACHINE) return 4800u;
+    return 1024u;
+}
 
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(minsize)
@@ -186,15 +193,25 @@ extern "C" void *memmove(void *dst, const void *src, size_t n)
 extern "C" PW_MINSIZE float powf(float x, float y) { return fm_powf(x, y); }
 #endif
 
-extern "C" PW_MINSIZE void plaits_voice_init(void *storage)
+extern "C" PW_MINSIZE void plaits_voice_init(void *storage, uint32_t storage_bytes)
 {
     Voice *v = static_cast<Voice *>(storage);
+    uint8_t *arena = static_cast<uint8_t *>(storage) + kVoiceHdrBytes;
+    uint32_t abytes = storage_bytes > kVoiceHdrBytes ? (storage_bytes - (uint32_t)kVoiceHdrBytes) : 0u;
     std::memset(v, 0, sizeof(Voice));
-    v->allocator.Init(v->arena, kArenaBytes);
+    v->arena_bytes = abytes;
+    v->allocator.Init(arena, abytes);
     v->note = 60.0f;
     v->timbre = v->morph = v->harmonics = 0.5f;
     v->active_type = -1;
     plaits_voice_set_engine(storage, PLAITS_VIRTUAL_ANALOG);
+}
+
+extern "C" PW_MINSIZE int plaits_voice_engine_fits(const void *storage, int engine)
+{
+    if (!storage) return 0;
+    const Voice *v = static_cast<const Voice *>(storage);
+    return engine_min_arena(engine) <= v->arena_bytes;
 }
 
 extern "C" PW_MINSIZE void plaits_voice_set_engine(void *storage, int engine)
@@ -202,6 +219,10 @@ extern "C" PW_MINSIZE void plaits_voice_set_engine(void *storage, int engine)
     Voice *v = static_cast<Voice *>(storage);
     if (engine < 0 || engine >= N_PLAITS_ENGINE)
         engine = PLAITS_VIRTUAL_ANALOG;
+    if (engine_min_arena(engine) > v->arena_bytes) {
+        if (v->active) return; /* keep current engine safely until arena is re-sliced */
+        engine = PLAITS_VIRTUAL_ANALOG;
+    }
     v->allocator.Free();
     v->active = construct_engine(v, engine);
     v->active_type = engine;

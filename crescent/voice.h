@@ -113,7 +113,9 @@ int voice_any_active(const voice_t v[POLY]);
 int voice_max_poly(int osc_algo);
 /* Dynamic polyphony cap lowered to 2 when a heavy oscillator pairs with a heavy Core-2 FX chain (restored to POLY otherwise). */
 void voice_set_fx_poly_cap(voice_t v[POLY], uint8_t cap);
+void voice_set_osc_ka_mod(voice_t v[POLY], int on);
 int voice_cur_poly_cap(void);
+int voice_cur_arena_slots(void);
 
 /* One sample, mixed across every active voice, roughly -1..1 before the master/FX stage.
  * lfo_value: the shared LFO's current output, its depth already in (-depth..depth); p->lfo_dest says where it goes. */

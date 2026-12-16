@@ -189,6 +189,29 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 }
 #include "plat.h"
 #include "app.h"                       /* before gfx.c: the app may size the canvas (APP_CANVAS_PX), as on the device */
+#ifdef APP_CANVAS_8BIT
+static void lcd_blit_idx(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                         const uint8_t *px, const uint16_t *lut)
+{
+    uint32_t i, j;
+    blits++;
+    lcd_changes++;
+    for (j = 0; j < h; j++)
+        for (i = 0; i < w; i++)
+            if (x + i < 240u && y + j < 240u)
+                fb[(y + j) * 240u + x + i] = lut[px[j * w + i]];
+#if FM1B_MIRROR
+    if (mirror_on) {
+        uint16_t row[240];
+        for (j = 0; j < h && w <= 240u; j++) {
+            for (i = 0; i < w; i++)
+                row[i] = lut[px[j * w + i]];
+            mirror_blit(x, y + j, w, 1u, row);
+        }
+    }
+#endif
+}
+#endif
 #include "gfx.c"
 
 
