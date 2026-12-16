@@ -1,6 +1,6 @@
 # Crescent Post-v2.0 Backlog & Agent Handoff Specs
 
-Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v2.0.0`**, `FM-1_37020000`).
+Living engineering backlog for **Crescent** (`dr-saff/crescent`, currently **`v2.2.0`**, `FM-1_37020200`).
 
 Every task is tagged with one of these statuses:
 
@@ -16,7 +16,7 @@ Every task is tagged with one of these statuses:
 Any agent picking up a `[READY]` task **must** preserve these invariants:
 
 1. **Hardware Constraints (FM-1 / AC7911B Dual-Core 32-bit DSP):**
-   - **Flash & SRAM budget (`main`):** `crescent.bin <= 581,564 B` (`~556.7 KiB` used, `~24.8 KiB` free), total SRAM `475,136 B` (`~449.2 KiB` used, `~25.9 KiB` free, `8,192 B` kept spare). Do not bloat static buffers or `voice_t` / `fx_slot_t`; reuse the shared `fx_slot_t` union (`96,000 B` `grain_buf` / `clouds_reverb_t`) whenever adding new FX.
+   - **Flash & SRAM budget (`main`):** `crescent.bin <= 581,564 B` (`581,516 B` used in `v2.2.0`, `48 B` free — reclaim Flash before adding sizable code), total SRAM `475,136 B` (`448,848 B` used, `26,288 B` free, `8,192 B` kept spare). Do not bloat static buffers or `voice_t` / `fx_slot_t`; reuse the shared `fx_slot_t` union (`96,000 B` `grain_buf` / `clouds_reverb_t`) whenever adding new FX.
    - **Single-precision FPU only:** Zero `double` literals or `double` math (always use `f` suffixes and `fm_*` / `float` helpers). `tools/build.py` checks the ELF and fails if soft-double routines appear.
    - **No 64-bit multiplies inlined beside loads:** `tools/build.py` fails the build if the compiler emits a 64-bit multiply beside a load (e.g. avoid `uint64_t * uint64_t` or `uint64_t / uint64_t` in `lib/turing_machine.h` or DSP code).
    - **No `third_party/vendor/mutable-instruments/` or `bsp/` edits:** Keep vendored Mutable Instruments DSP and `felucca-bsp` untouched; write glue/wrappers under `crescent/`.
@@ -27,12 +27,12 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
    - **Central Modulation Bus (`LFODEST_*` / `MOD_SOURCES`):** All modulators (`LFO`, `DRONE`, `COSTERIA`, and any upcoming sequencer/mod lane) MUST share the single `LFODEST_*` enum (`N_LFODEST`), alphabetical `LFODEST_ORDER` (`NONE` pinned at top), `draw_lfodest_list()`, and `mod_t` (`MOD_SOURCES`, `mod_at()`, `mod_targets()`).
 3. **Documentation & Tests:**
    - Update `crescent/docs/MANUAL.md` (and `crescent/docs/MIDI.md` if MIDI CCs change) for every user-facing feature.
-   - Add or extend host test scripts under `crescent/tests/*.txt` (all 35+ tests must pass).
+   - Add or extend host test scripts under `crescent/tests/*.txt` (all 36+ tests must pass).
    - Never commit `crescent/build/` or `crescent/web/`.
    - Keep `loader_font` omitted from `crescent/fm1.toml`.
 4. **Build & Verification Commands:**
    ```bash
-   # 1. Host simulator + full automated test suite (35+ tests)
+   # 1. Host simulator + full automated test suite (36+ tests)
    python3 tools/build.py crescent --host
    mkdir -p /tmp/crescent_test_out
    for t in crescent/tests/*.txt; do
@@ -79,22 +79,39 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 14. **Dual-Core & HIL Optimization Pass, Live USB Performance Capture, `v2.0` Factory Presets & YouTube Trailer.**
 15. **RemoteFM1 Listing (`Quixotic7/RemoteFM1FW`):** Automated `Author .rfm1 sync` live — `crescent-2.0.0.rfm1` automatically synced from the `v2.0.0` GitHub Release (ABI 6, passing audio/LCD checks at `7.8×` real time).
 
-### Landed Post-`v2.0.0` on `main` (ready for `v2.0.1` / next release)
-16. **Move `KA` & `KS` Overlays to `K1` Slot** (`6017fdc`) — prevents `STEP SEQ` probability/condition popups from obscuring active yellow step cells.
-17. **Reflect Active `STEP SEQ` P-Locks Live on Target Knobs** (`6017fdc`) — animates target screen dials, values, curves, and Large UI bars during active P-Locks (`0 B` extra SRAM).
-18. **Seamless Note-Preserving `HOME + SAVE` Quick-Restore & Undo Reload** (`0e6822c`) — preserves physically held notes, latched notes, running `STEP`/`PARCH` playheads, and living `COSTERIA` colonies when restoring within the same sequencer mode.
-19. **Evocative `COUPLE` & `FILTER` Labels on Dryads & Tryads** (`d812506`) — Dryads `COUPLE` (`SOLO`/`BLOOM`/`SURGE`/`CLASH`/`HOWL`) & `FILTER` (`DEEP`/`WARM`/`OPEN`/`CRISP`/`GLASS`), Tryads `COUPLE` (`SOLO`/`BLOOM`/`SWIRL`/`TWIST`/`CLASH`/`STORM`) & `FILTER` (`DEEP`/`PRISM`/`OPEN`/`GLEAM`/`GLASS`) across `SEL`, `FX1`/`FX2`, Large UI, and `STEP SEQ` P-Locks.
-20. **RemoteFM1 Metadata & Obsidian Amber Custom Skin** — added root `RemoteFM1Metadata.json` (schema 1) with `v2.0` card copy, `512×512` `docs/img/remotefm1-card.png` Tryads card image, and 14-role Obsidian Amber FM-1 faceplate theme (auto-applied by RemoteFM1 on the next tagged release).
+### Shipped in `v2.2.0` (`b3f2f92`)
+16. **Move `KA` & `KS` Overlays to `K1` Slot & Reflect Active `STEP SEQ` P-Locks Live on Target Knobs** (`6017fdc`, `dab40cf`).
+17. **Seamless Note-Preserving `HOME + SAVE` Quick-Restore & Undo Reload** (`0e6822c`).
+18. **Evocative `COUPLE`, `DRIVE` & `FILTER` Labels on Dryads & Tryads** (`d812506`, `095c5b8`) and **Costeria `GROW` → `GROWTH`** (`2da276d`).
+19. **RemoteFM1 Metadata & Obsidian Amber Custom Skin** (`da845f1`).
+20. **`SAP` Botanical Phase / Chorus Hybrid FX (`FX_SAP`)** — 5 algorithms (`BURL`, `CONE`, `LATEX`, `SLICE`, `WOUND`) with wireframe bark visuals (`lib/fx_sap.h`, `crescent/sap_viz.h`).
+21. **Full `BEADY` (Beads) & `CLOUDY` Page 2 Upgrade + Alphabetical Two-Column FX Menu** (`6e3abca`, `dab40cf`, `255248a`).
+22. **`BARK` 2-Page Timbre Super-Processor (`DISTORT` + `RING MOD` + `DRYAD` Drive)** (`472cafb`) & **4-Mode Filter Drive (`DRYAD`/`FOLD`/`TUBE`/`FUZZ`)** (`405a5df`).
+23. **UI Anti-Aliasing Polish (SDF `K1` knobs, Wu AA Rains/Dryads/Tryads, restored Rains geode hull & back mushrooms), DSP Performance Pass & 16-Preset Factory Bank (`16 ABYSSAL TRYTON`)** (`949204f`, `cb0d5d3`, `255248a`, `970a926`).
 
 ---
 
-## 2. Open Post-v2.0 Backlog
+## 2. Open Post-v2.2 Backlog
 
 Do **not** implement `[NEEDS INPUT]` items without aligning on the listed design questions with the user first.
 
-### `[ON DEV]` 1. Experimental `SAP` FX (`FX_SAP`) & Costeria Label Tweak
-- **`FX_SAP = 14`** (available in FX1 & FX2, `+0 B` extra SRAM via `fx_slot_t.mem.grain_buf`, bespoke visuals in `crescent/sap_viz.h`): 5 botanical hybrid chorus/phaser algorithms (`LATEX`, `WOUND`, `CONE`, `SLICE`, `BURL`). Held back from `v2.0.0` until sound design & performance are polished.
-- **Costeria `K2` label rename** (`GROW` → `GROWTH`, keeping `SHRINK`/`STAY`/`ROAM`/`GROW` values): currently sitting on `dev`.
+### `[NEEDS INPUT]` 1. Second LFO (`LFO 2`) & LFO Page 2 (Warbly Smoothing + Extra Shaping)
+Add a second independent LFO (`LFO 2`, sharing all 5 shapes and the central `MOD_SOURCES` / `LFODEST_*` bus, including `LFO 1 ↔ LFO 2` cross-modulation) **without** blocking a second knob page (`P2`) for LFOs (specifically to add continuous **`SMOOTH` / `SLEW`** to `WARBLY`, plus optional Page 2 shaping such as `STEPS` slew, `TRIANGLE`/`SQUARE` symmetry/PW & phase offset, and unipolar/bipolar polarity).
+
+- **Candidate UI Designs (Slot Switching vs. Page 2):**
+  - **Option A (Recommended — Mirrors `v2.2.0` FX UI):**
+    - **`PRESET` opens a two-column menu:** left column (yellow, `PRESET`) selects **`LFO 1`** / **`LFO 2`** (showing each slot's active shape/dest); right column (green, `ALGORITHM`) selects the shape (`ASR`, `SQUARE`, `STEPS`, `TRIANGLE`, `WARBLY`).
+    - **Re-tapping `LFO` flips `P1 ↔ P2`** (100% consistent with `FX` and `HOME` on `BARK`/`BEADY`/`CLOUDY`), unlocking `WARBLY` `SMOOTH`/`SLEW` and Page 2 controls on every shape without hold timers or shift combos.
+  - **Option B (Elektron-Style 1-Tap Slot Switch + Hold for Page 2):**
+    - **Short-tap `LFO`** toggles **`LFO 1 ↔ LFO 2`** directly (`PRESET` stays a direct 1-column shape menu with zero muscle-memory change).
+    - **Long-press `LFO` (`≥ 350 ms`)** flips **`P1 ↔ P2`** (same single-button hold idiom as `SAVE`).
+  - **Option C (Strictly Single-Page LFOs, No Page 2):**
+    - **Short-tap `LFO`** toggles **`LFO 1 ↔ LFO 2`**.
+    - Move `WARBLY` `LENGTH` into a secondary column or share/repurpose a knob so `SMOOTH` fits directly on Page 1 (trades away room for `STEPS` slew, `TRI`/`SQR` phase/PW, and future LFO params).
+- **Engineering & Open Questions:**
+  - Confirm preferred UI option (A, B, or C) and which Page 2 parameters to include per shape (at minimum `WARBLY` `SMOOTH`, optionally `STEPS` `SMOOTH`, `TRI`/`SQR` `SYMM`/`PHASE`/`POLARITY`, `ASR` `CURVE`).
+  - Confirm whether `LFO 2` shares full `LFODEST_*` cross-modulation (e.g. `LFO1` modulating `LFO2` knobs and vice versa) and new sparse TLV tags (`PTAG_LFO2_*`, 100% backward compatible).
+  - Note: `v2.2.0` has `48 B` Flash free (`581,516 / 581,564 B`), so implementation must be preceded by a quick Flash-reclaim pass (e.g. cold helper `noinline` / table dedup).
 
 ### `[NEEDS INPUT]` 2. Audio-Rate Modulation ("Audio-Rate LFO")
 Use live audio tapped from the oscillator or filter as an audio-rate modulation source (filter FM, cross-mod, metallic/ring-mod textures).
