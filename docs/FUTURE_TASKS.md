@@ -84,6 +84,7 @@ Any agent picking up a `[READY]` task **must** preserve these invariants:
 17. **Reflect Active `STEP SEQ` P-Locks Live on Target Knobs** (`6017fdc`) — animates target screen dials, values, curves, and Large UI bars during active P-Locks (`0 B` extra SRAM).
 18. **Seamless Note-Preserving `HOME + SAVE` Quick-Restore & Undo Reload** (`0e6822c`) — preserves physically held notes, latched notes, running `STEP`/`PARCH` playheads, and living `COSTERIA` colonies when restoring within the same sequencer mode.
 19. **Evocative `COUPLE` & `FILTER` Labels on Dryads & Tryads** (`d812506`) — Dryads `COUPLE` (`SOLO`/`BLOOM`/`SURGE`/`CLASH`/`HOWL`) & `FILTER` (`DEEP`/`WARM`/`OPEN`/`CRISP`/`GLASS`), Tryads `COUPLE` (`SOLO`/`BLOOM`/`SWIRL`/`TWIST`/`CLASH`/`STORM`) & `FILTER` (`DEEP`/`PRISM`/`OPEN`/`GLEAM`/`GLASS`) across `SEL`, `FX1`/`FX2`, Large UI, and `STEP SEQ` P-Locks.
+20. **RemoteFM1 Metadata & Obsidian Amber Custom Skin** — added root `RemoteFM1Metadata.json` (schema 1) with `v2.0` card copy, `512×512` `docs/img/remotefm1-card.png` Tryads card image, and 14-role Obsidian Amber FM-1 faceplate theme (auto-applied by RemoteFM1 on the next tagged release).
 
 ---
 
@@ -108,13 +109,6 @@ Replace/expand the 6 procedural factory instruments in `crescent/factory_bank.cr
 
 - **Open Questions:**
   - Source recordings, license verification for `CREDITS.md`, target instruments, and flash budget split.
-
-### `[NEEDS INPUT]` 4. RemoteFM1 Card Polish (`RemoteFM1Metadata.json`) *(Optional)*
-`crescent-2.0.0.rfm1` is **already live** in `Quixotic7/RemoteFM1FW` via nightly `author-rfm1-sync.yml` (with `site`, Web Preset Manager `editor`, and USB MIDI `port` configured). However, its catalog card still displays the truncated `v1.1` Firmware Hub summary and screenshot.
-
-- **Optional Enhancement:** Add a root `RemoteFM1Metadata.json` (per `Quixotic7/RemoteFM1FW/docs/REMOTEFM1-METADATA.md`) with:
-  - Updated `v2.0` `card.tag` (≤40 chars), `card.what` (≤600 chars, highlighting Riftia, Dryads/Tryads, Rains, Costeria, Parch, Large UI), and a `512×512` square `card.image`.
-  - Optional custom Crescent dark-amber `skin.theme` (`body`/`key`/`knob`/`led`/`bezel`) for the on-screen FM-1 in RemoteFM1.
 
 ---
 

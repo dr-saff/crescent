@@ -1,0 +1,31 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Quixotic7/RemoteFM1FW/main/docs/RemoteFM1Metadata.schema.json",
+  "schema": 1,
+  "card": {
+    "tag": "Original & Plaits poly synth + bio-seq",
+    "what": "Original and Mutable Instruments-powered poly synth with custom live visuals: Riftia additive synth, coupled Dryads & Tryads resonators, Rains droplet synth, 24 Plaity engines, Ringy, and flash Sampler. Sequence with Costeria bacterial colonies, Parch tape looper, 64-step P-Lock sequencer, Turing Machine, Marbly, Raintree, and Drone. Dual stereo FX, ADSR & vactrol Gate, Large UI, and 64-slot Web MIDI preset bank.",
+    "category": "Synth",
+    "site": "https://dr-saff.github.io/crescent/",
+    "editor": "https://dr-saff.github.io/crescent/presets/",
+    "port": "CRESCENT FM-1",
+    "image": "docs/img/remotefm1-card.png"
+  },
+  "skin": {
+    "theme": {
+      "body": "#121215",
+      "label": "#D8CFC0",
+      "bed": "#08080A",
+      "key": "#1E1E24",
+      "hi": "#303039",
+      "lo": "#09090C",
+      "keyText": "#EFE7D8",
+      "knob": "#222228",
+      "mark": "#FFB800",
+      "bezel": "#070709",
+      "lcd": "#000000",
+      "ink": "#F0E8D8",
+      "led": "#FFB800",
+      "ledOff": "#46350C"
+    }
+  }
+}
