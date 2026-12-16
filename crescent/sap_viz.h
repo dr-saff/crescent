@@ -11,7 +11,10 @@
  * Strict single-precision float only, compact -Oz/minsize helpers, zero extra static SRAM. */
 #pragma once
 
-#define SAP_YM RGB(184, 130, 0) /* mid amber resin between PV_YD and PV_Y */
+#define SAP_YM    RGB(184, 130, 0) /* mid amber resin between PV_YD and PV_Y */
+#define SAP_BK_HI RGB(116, 82, 18) /* primary bark wireframe outline (matches RAINS WOOD) */
+#define SAP_BK_MD RGB(78, 55, 12)  /* secondary bark ridge / furrow wireframe */
+#define SAP_BK_LO RGB(44, 31, 7)   /* soft recessed bark grain / cross-scar wire */
 
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(minsize)
@@ -95,7 +98,7 @@ static SAPV_ATTR void sapv_draw_river(const int16_t *px, const int16_t *py, int 
 /* Shared organic craggy/warped closed polar ring helper (reused by WOUND, SLICE, and BURL for Flash compactness). */
 static SAPV_ATTR void sapv_ring(float cx, float cy, float rx, float ry, int segs,
                                 float a1, float f1, float p1, float a2, float f2, float p2,
-                                float rot, uint16_t col, int thick, int shadow)
+                                float rot, uint16_t col, int thick)
 {
     int a;
     int32_t lx = 0, ly = 0;
@@ -105,10 +108,7 @@ static SAPV_ATTR void sapv_ring(float cx, float cy, float rx, float ry, int segs
         float w = 1.0f + a1 * pv_sin(th * f1 + p1) + a2 * pv_cos(th * f2 + p2);
         int32_t nx = pv_irnd(cx + pv_cos(th) * rx * w);
         int32_t ny = pv_irnd(cy + pv_sin(th) * ry * w);
-        if (a > 0) {
-            if (shadow) sapv_line2(lx + 1, ly + 1, nx + 1, ny + 1, PV_BG, 2);
-            sapv_line2(lx, ly, nx, ny, col, thick);
-        }
+        if (a > 0) sapv_line2(lx, ly, nx, ny, col, thick);
         lx = nx; ly = ny;
     }
 }
@@ -176,7 +176,7 @@ static SAPV_ATTR void sapv_draw_latex(float t, float k0, float k1, float k2, flo
         }
     }
 
-    /* Gnarled bark plates with furrowed 3D relief, lenticels & moss flecks */
+    /* Gnarled bark plates: pure-black solid occlusion behind latex threads + warm wireframe furrows & rims */
     for (p = 0; p < 4; p++) {
         for (r = 0; r < 26; r++) {
             int32_t y0 = r * 6, dy;
@@ -184,10 +184,10 @@ static SAPV_ATTR void sapv_draw_latex(float t, float k0, float k1, float k2, flo
                 float u = (float)dy * (1.0f / 6.0f);
                 int32_t lx = pv_irnd(pv_lerp((float)pL[p][r], (float)pL[p][r + 1], u));
                 int32_t rx = pv_irnd(pv_lerp((float)pR[p][r], (float)pR[p][r + 1], u));
-                if (rx > lx) pv_rect(lx, y0 + dy, rx - lx, 1, PV_FILL);
+                if (rx > lx) pv_rect(lx, y0 + dy, rx - lx, 1, PV_BG);
             }
         }
-        /* Furrow ridges + recessed crevice shadows */
+        /* Vertical bark grain & recessed furrow wires */
         for (f = 1; f <= 3; f++) {
             float fu = (float)f * 0.25f;
             int32_t px0 = 0, py0 = 0;
@@ -195,26 +195,21 @@ static SAPV_ATTR void sapv_draw_latex(float t, float k0, float k1, float k2, flo
                 int32_t fx = pv_irnd(pv_lerp((float)pL[p][r], (float)pR[p][r], fu)
                                      + (sapv_noise1((float)r * 0.45f, P_SEED[p] + f * 13) - 0.5f) * 6.0f);
                 int32_t fy = r * 6;
-                if (r > 0) {
-                    pv_line(px0, py0, fx, fy, (f & 1) ? PV_D : PV_L);
-                    if (f & 1) pv_line(px0 + 2, py0, fx + 2, fy, PV_BG);
-                }
+                if (r > 0) pv_line(px0, py0, fx, fy, (f & 1) ? SAP_BK_MD : SAP_BK_LO);
                 px0 = fx; py0 = fy;
             }
         }
-        /* Horizontal bark lenticel scars & moss flecks */
+        /* Horizontal bark lenticel check wires */
         for (sc = 0; sc < 7; sc++) {
             int rr = 1 + (int)(pv_hash(P_SEED[p] + sc * 19) * 24.0f);
             int32_t sx = pv_irnd(pv_lerp((float)(pL[p][rr] + 5), (float)(pR[p][rr] - 10), pv_hash(P_SEED[p] + sc * 23)));
             int32_t sl = 4 + (int)(pv_hash(P_SEED[p] + sc * 31) * 8.0f);
-            pv_line(sx, rr * 6, sx + sl, rr * 6 + 1, PV_BG);
-            pv_line(sx, rr * 6 + 1, sx + sl - 1, rr * 6 + 2, PV_D);
-            if (sc % 3 == 0) pv_rect(sx + 2, rr * 6 - 1, 2, 2, PV_GD);
+            pv_line(sx, rr * 6, sx + sl, rr * 6 + 1, SAP_BK_LO);
         }
-        /* Crisp lit fracture rims */
+        /* Crisp warm-wood fracture rims */
         for (r = 0; r < 26; r++) {
-            pv_line(pL[p][r], r * 6, pL[p][r + 1], (r + 1) * 6, PV_GR);
-            pv_line(pR[p][r], r * 6, pR[p][r + 1], (r + 1) * 6, PV_D);
+            pv_line(pL[p][r], r * 6, pL[p][r + 1], (r + 1) * 6, SAP_BK_HI);
+            pv_line(pR[p][r], r * 6, pR[p][r + 1], (r + 1) * 6, SAP_BK_MD);
         }
     }
 }
@@ -228,11 +223,10 @@ static SAPV_ATTR void sapv_draw_wound(float t, float k0, float k1, float k2, flo
     int32_t r_core;
     (void)k0; (void)k2;
 
-    /* Furrowed gnarled bark canvas behind the canker (wood fibers deflecting around the wound) */
-    pv_rect(14, 0, PV_W - 28, PV_H, PV_FILL);
+    /* Pure-black wireframe bark grain deflecting around the wound */
     for (b = 0; b < 20; b++) {
         float bx0 = 18.0f + (float)b * 10.6f + (pv_hash(b * 7) - 0.5f) * 4.0f;
-        uint16_t col = (b % 3 == 0) ? PV_D : PV_L;
+        uint16_t col = (b % 3 == 0) ? SAP_BK_MD : SAP_BK_LO;
         int32_t lx = 0, ly = 0;
         for (y = 0; y <= PV_H; y += 7) {
             float dx = bx0 - cx, ddy = (float)y - cy;
@@ -247,18 +241,16 @@ static SAPV_ATTR void sapv_draw_wound(float t, float k0, float k1, float k2, flo
     for (m = 0; m < 10; m++) {
         float mx = 22.0f + pv_hash(m * 13) * 196.0f;
         float my = 10.0f + pv_hash(m * 29) * 134.0f;
-        if (pv_sqrt((mx - cx) * (mx - cx) * 0.56f + (my - cy) * (my - cy)) > 48.0f) {
-            pv_rect(pv_irnd(mx), pv_irnd(my), 2, 2, (m & 1) ? PV_GF : PV_GD);
-            pv_line(pv_irnd(mx) - 3, pv_irnd(my) + 2, pv_irnd(mx) + 4, pv_irnd(my) + 3, PV_BG);
-        }
+        if (pv_sqrt((mx - cx) * (mx - cx) * 0.56f + (my - cy) * (my - cy)) > 48.0f)
+            pv_line(pv_irnd(mx) - 3, pv_irnd(my), pv_irnd(mx) + 4, pv_irnd(my) + 1, SAP_BK_LO);
     }
 
-    /* Craggy concentric bark callus lips with 3D shadow + lit wooden crest */
+    /* Craggy concentric bark callus lips in warm wood wireframe */
     for (ring = 5; ring >= 1; ring--) {
-        uint16_t crest = (ring == 1) ? SAP_YM : (ring <= 3 ? PV_GR : PV_D);
+        uint16_t crest = (ring == 1) ? SAP_YM : (ring <= 3 ? SAP_BK_HI : SAP_BK_MD);
         sapv_ring(cx, cy, 20.0f + (float)ring * 11.5f, 13.0f + (float)ring * 7.8f, 44,
                   0.11f, 4.0f, (float)ring * 1.4f, 0.07f, 7.0f, -(float)ring, 0.0f,
-                  crest, ring <= 2 ? 2 : 1, 1);
+                  crest, 1);
     }
 
     /* Glossy weeping central blur with horizontal audio-rate ghost-multiply tears */
@@ -300,7 +292,7 @@ static SAPV_ATTR void sapv_draw_wound(float t, float k0, float k1, float k2, flo
     }
 }
 
-/* 2 CONE (3A): Gnarled woody pinecone with 3D Fibonacci scales & drippy amber sap (no flashing motes) */
+/* 2 CONE (3A): Pure-black wireframe woody pinecone with 3D Fibonacci scales & drippy amber sap */
 static SAPV_ATTR void sapv_draw_cone(float t, float k0, float k1, float k2, float k3, float hit)
 {
     const float cx = 120.0f;
@@ -313,13 +305,13 @@ static SAPV_ATTR void sapv_draw_cone(float t, float k0, float k1, float k2, floa
     uint8_t dbot[10];
     (void)k2;
 
-    /* Knobby woody pine branch & asymmetric pine needle fans */
+    /* Knobby woody pine branch (pure wireframe) & asymmetric pine needle fans */
     for (n = 0; n < 12; n++) {
         float u0 = (float)n / 12.0f, u1 = (float)(n + 1) / 12.0f;
         int32_t x0 = pv_irnd(46.0f + u0 * 152.0f), y0 = pv_irnd(12.0f + pv_sin(u0 * FM_PI) * 5.0f - u0 * 5.0f);
         int32_t x1 = pv_irnd(46.0f + u1 * 152.0f), y1 = pv_irnd(12.0f + pv_sin(u1 * FM_PI) * 5.0f - u1 * 5.0f);
-        sapv_line2(x0, y0, x1, y1, PV_D, 3);
-        pv_line(x0, y0 - 1, x1, y1 - 1, PV_GR);
+        pv_line(x0, y0 - 1, x1, y1 - 1, SAP_BK_HI);
+        pv_line(x0, y0 + 2, x1, y1 + 2, SAP_BK_MD);
     }
     for (n = 0; n < 22; n++) {
         float rx = 72.0f + pv_hash(n * 7) * 96.0f;
@@ -330,7 +322,7 @@ static SAPV_ATTR void sapv_draw_cone(float t, float k0, float k1, float k2, floa
         pv_linef(rx, ry, rx + pv_cos(ang) * len, ry + pv_sin(ang) * len, nc);
     }
 
-    /* 7 rows of 3D shadowed woody Fibonacci scales */
+    /* 7 rows of pure-black solid-occlusion wireframe Fibonacci scales */
     for (r = 0; r < 7; r++) {
         float u = (float)r * (1.0f / 6.0f);
         float tilt = pv_sin(u * 2.4f) * 3.5f;
@@ -347,25 +339,19 @@ static SAPV_ATTR void sapv_draw_cone(float t, float k0, float k1, float k2, floa
                               : pv_sin(stp - (float)r * 0.65f + ju * 2.1f);
             float lift = mod * idx * (2.2f + hit * 2.8f);
             int32_t ix = pv_irnd(x), iy = pv_irnd(y + lift), sy;
-            uint16_t fill = ((r + j) & 1) ? PV_FILL : PV_RAY;
-            uint16_t rim = (j == 0 || j == cols - 1) ? PV_GR : PV_D;
+            uint16_t rim = (j == 0 || j == cols - 1) ? SAP_BK_HI : SAP_BK_MD;
 
-            /* Drop-shadow under scale + filled diamond body */
-            for (sy = -5; sy <= 11; sy++) {
-                int32_t hw = sy <= 3 ? (10 * (sy + 6)) / 9 : (10 * (12 - sy)) / 9;
-                if (hw > 0) pv_rect(ix - hw, iy + sy, hw * 2 + 1, 1, PV_BG);
-            }
+            /* Pure-black solid occlusion diamond + warm-wood wireframe edges & keel */
             for (sy = -6; sy <= 9; sy++) {
                 int32_t hw = sy <= 2 ? (9 * (sy + 6)) / 8 : (9 * (9 - sy)) / 7;
-                if (hw > 0) pv_rect(ix - hw, iy + sy, hw * 2 + 1, 1, fill);
+                if (hw > 0) pv_rect(ix - hw, iy + sy, hw * 2 + 1, 1, PV_BG);
             }
             pv_line(ix, iy - 6, ix + 9, iy + 2, rim);
             pv_line(ix + 9, iy + 2, ix, iy + 9, rim);
             pv_line(ix, iy + 9, ix - 9, iy + 2, rim);
             pv_line(ix - 9, iy + 2, ix, iy - 6, rim);
-            pv_line(ix, iy - 4, ix, iy + 8, PV_D);
-            pv_line(ix - 4, iy + 6, ix + 4, iy + 6, (r & 1) ? SAP_YM : PV_GR);
-            pv_pset(ix, iy + 8, PV_W_C);
+            pv_line(ix, iy - 4, ix, iy + 8, SAP_BK_LO);
+            pv_line(ix - 4, iy + 6, ix + 4, iy + 6, (r & 1) ? SAP_BK_HI : SAP_BK_MD);
 
             if (ndrips < 10 && (
                 (r == 1 && j == cols - 1) || (r == 2 && j == 0) ||
@@ -451,32 +437,18 @@ static SAPV_ATTR void sapv_draw_slice(const sap_state_t *sap, float t, float k0,
     int32_t q = starve > 0.35f ? (int32_t)pv_irnd((starve - 0.25f) * 4.0f) : 1;
     if (q < 1) q = 1;
 
-    /* 1. Gnarled fluted stump body fill below cut face */
-    for (s = 0; s < PV_H - 48; s++) {
-        float v = (float)s * (1.0f / (float)(PV_H - 48));
-        float lx, ly, rx, ry;
-        sapv_slice_wall(FM_PI, v, &lx, &ly);
-        sapv_slice_wall(0.0f, v, &rx, &ry);
-        {
-            int32_t il = pv_irnd(lx), ir = pv_irnd(rx);
-            if (ir > il) pv_rect(il, 52 + s, ir - il, 1, PV_FILL);
-        }
-    }
-
-    /* 2. Deep vertical bark furrows, lit weathered ridges, mossy base & left-flank knot */
+    /* 1. Deep vertical bark furrows, weathered ridges, horizontal checks & left-flank knot (pure wireframe) */
     for (b = 0; b <= 20; b++) {
         float th = 0.06f + (float)b * ((FM_PI - 0.12f) / 20.0f);
         int is_r = ((b & 1) == 0);
+        uint16_t fcol = (b == 0 || b == 20) ? SAP_BK_HI : (is_r ? SAP_BK_MD : SAP_BK_LO);
         int32_t lx = 0, ly = 0;
         for (s = 0; s <= 12; s++) {
             float wx, wy;
             int32_t nx, ny;
             sapv_slice_wall(th, (float)s * (1.0f / 12.0f), &wx, &wy);
             nx = pv_irnd(wx); ny = pv_irnd(wy);
-            if (s > 0) {
-                sapv_line2(lx, ly, nx, ny, is_r ? PV_BG : PV_L, is_r ? 2 : 1);
-                if (is_r) pv_line(lx - 2, ly, nx - 2, ny, (b % 4 == 0) ? PV_GR : PV_D);
-            }
+            if (s > 0) pv_line(lx, ly, nx, ny, fcol);
             lx = nx; ly = ny;
         }
     }
@@ -485,61 +457,53 @@ static SAPV_ATTR void sapv_draw_slice(const sap_state_t *sap, float t, float k0,
         float v = 0.2f + pv_hash(sc * 29) * 0.72f;
         float wx, wy;
         sapv_slice_wall(th, v, &wx, &wy);
-        pv_line(pv_irnd(wx) - 4, pv_irnd(wy), pv_irnd(wx) + 4, pv_irnd(wy) + 1, PV_BG);
-        if (v > 0.62f && (sc & 1) == 0) {
-            sapv_ellip(pv_irnd(wx), pv_irnd(wy), 3, 2, PV_GF);
-            pv_rect(pv_irnd(wx) - 1, pv_irnd(wy) - 1, 2, 2, PV_GD);
-        }
+        pv_line(pv_irnd(wx) - 4, pv_irnd(wy), pv_irnd(wx) + 4, pv_irnd(wy) + 1, SAP_BK_LO);
     }
     {
         float kx, ky;
         sapv_slice_wall(2.22f, 0.48f, &kx, &ky);
         sapv_ellip(pv_irnd(kx), pv_irnd(ky), 6, 4, PV_BG);
-        for (a = 0; a < 16; a++) {
-            float th = (float)a * (FM_TWO_PI / 16.0f);
-            pv_psetf(kx + pv_cos(th) * 6.5f, ky + pv_sin(th) * 5.0f, PV_GR);
-        }
+        sapv_ring(kx, ky, 6.5f, 5.0f, 16, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, SAP_BK_HI, 1);
+        sapv_ring(kx, ky, 3.2f, 2.4f, 12, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, SAP_BK_LO, 1);
     }
 
-    /* 3. Irregular gnarly bark rind + clean saw-cut wood top (NO static wood rings!) */
+    /* 2. Pure-black solid-occlusion saw-cut wood top + double warm-wood wireframe rim */
     {
         int32_t y;
         for (y = 18; y <= 90; y++) {
             float dy = (float)(y - 54) * (1.0f / 34.0f);
             if (fm_fabsf(dy) >= 0.99f) continue;
             {
-                float thR = pv_sin(dy) * 0.0f; /* scan exact asymmetric rim via asin-free angle pairs */
                 float c0 = pv_sqrt(1.0f - dy * dy);
                 float th1 = (dy >= 0.0f) ? (1.5707963f - c0 * 1.5707963f) : (-1.5707963f + c0 * 1.5707963f);
                 float th2 = FM_PI - th1;
                 float rx1, ry1, rx2, ry2;
-                int32_t xL, xR, ixL, ixR;
-                (void)thR;
+                int32_t xL, xR;
                 sapv_slice_rim(th1, &rx1, &ry1);
                 sapv_slice_rim(th2, &rx2, &ry2);
                 xL = pv_irnd(rx2); xR = pv_irnd(rx1);
-                if (xR > xL) {
-                    pv_rect(xL, y, xR - xL, 1, PV_D);
-                    ixL = pv_irnd(120.0f + (rx2 - 120.0f) * 0.90f);
-                    ixR = pv_irnd(120.0f + (rx1 - 120.0f) * 0.90f);
-                    if (ixR > ixL && y > 22 && y < 86) pv_rect(ixL, y, ixR - ixL, 1, PV_RAY);
-                }
+                if (xR > xL) pv_rect(xL, y, xR - xL, 1, PV_BG);
             }
         }
-        /* Crisp gnarled rim outline + faint saw-tooth texture scratches */
+        /* Crisp gnarled outer bark rim + inner cambium wire + faint saw-tooth scratches */
         {
-            int32_t lx = 0, ly = 0;
+            int32_t lx = 0, ly = 0, ilx = 0, ily = 0;
             for (a = 0; a <= 56; a++) {
                 float rx, ry;
-                int32_t nx, ny;
+                int32_t nx, ny, inx, iny;
                 sapv_slice_rim((float)a * (FM_TWO_PI / 56.0f), &rx, &ry);
                 nx = pv_irnd(rx); ny = pv_irnd(ry);
-                if (a > 0) sapv_line2(lx, ly, nx, ny, PV_GR, 1);
-                lx = nx; ly = ny;
+                inx = pv_irnd(120.0f + (rx - 120.0f) * 0.90f);
+                iny = pv_irnd(54.0f + (ry - 54.0f) * 0.90f);
+                if (a > 0) {
+                    pv_line(lx, ly, nx, ny, SAP_BK_HI);
+                    pv_line(ilx, ily, inx, iny, SAP_BK_MD);
+                }
+                lx = nx; ly = ny; ilx = inx; ily = iny;
             }
         }
         for (s = 0; s < 5; s++)
-            pv_line(68 + s * 6, 38 + s * 7, 168 - s * 5, 40 + s * 7, PV_FILL);
+            pv_line(68 + s * 6, 38 + s * 7, 168 - s * 5, 40 + s * 7, SAP_BK_LO);
     }
 
     /* 4. LIVE 256-pt 3D Lorenz Attractor from Core 2 DSP = the living wood-grain veins! */
@@ -600,7 +564,7 @@ static SAPV_ATTR void sapv_draw_slice(const sap_state_t *sap, float t, float k0,
     }
 }
 
-/* 4 BURL (5B): Gnarled tree burl framing an endless barberpole amber drain + dripping hollow eye */
+/* 4 BURL (5B): Pure-black wireframe tree burl framing an endless barberpole amber drain + dripping hollow eye */
 static SAPV_ATTR void sapv_burl_eye(float th, float *ex, float *ey)
 {
     float crag = 1.0f + 0.14f * pv_sin(th * 3.0f - 0.6f) + 0.09f * pv_cos(th * 5.0f + 0.4f);
@@ -617,26 +581,24 @@ static SAPV_ATTR void sapv_draw_burl(float t, float k0, float k1, float k2, floa
     int r, m, i;
     (void)k1;
 
-    /* 1. Gnarled outer tree-burl bark grain & crevices around basin */
-    pv_rect(0, 0, PV_W, PV_H, PV_FILL);
+    /* 1. Gnarled outer tree-burl bark grain wires & checks around basin (pure black background) */
     for (r = 10; r >= 6; r--) {
         float rad = (float)r * 14.0f;
         sapv_ring(cx, cy, rad * 1.18f, rad * 0.82f, 44,
                   0.14f, 3.0f, (float)r, 0.08f, 6.0f, -(float)r * 0.7f, 0.0f,
-                  (r & 1) ? PV_L : PV_D, 1, 0);
+                  (r & 1) ? SAP_BK_LO : SAP_BK_MD, 1);
     }
     for (m = 0; m < 14; m++) {
         float ang = (float)m * 0.45f + 0.1f;
         float dist = 78.0f + pv_hash(m * 13) * 42.0f;
         int32_t mx = pv_irnd(cx + pv_cos(ang) * dist * 1.25f);
         int32_t my = pv_irnd(cy + pv_sin(ang) * dist * 0.85f);
-        pv_line(mx, my, mx + pv_irnd(pv_cos(ang + 1.2f) * 14.0f), my + pv_irnd(pv_sin(ang + 1.2f) * 10.0f), PV_BG);
-        if (m % 3 == 0) pv_rect(mx + 2, my - 1, 2, 2, PV_GD);
+        pv_line(mx, my, mx + pv_irnd(pv_cos(ang + 1.2f) * 14.0f), my + pv_irnd(pv_sin(ang + 1.2f) * 10.0f), SAP_BK_LO);
     }
 
-    /* Recessed dark basin inside the knotted burl */
+    /* Recessed pure-black basin inside the knotted burl + warm-wood wireframe rim */
     sapv_ellip(120, 77, 94, 63, PV_BG);
-    sapv_ring(cx, cy, 95.0f, 64.0f, 48, 0.10f, 4.0f, 0.7f, 0.06f, 7.0f, 0.0f, 0.0f, PV_GR, 1, 0);
+    sapv_ring(cx, cy, 95.0f, 64.0f, 48, 0.10f, 4.0f, 0.7f, 0.06f, 7.0f, 0.0f, 0.0f, SAP_BK_HI, 1);
 
     /* 2. 9 endless barberpole swirling amber resin rings warped by wavefold (K3) */
     for (r = 0; r < 9; r++) {
@@ -645,13 +607,13 @@ static SAPV_ATTR void sapv_draw_burl(float t, float k0, float k1, float k2, floa
         uint16_t col = u < 0.25f ? PV_G : (u < 0.65f ? PV_Y : PV_YD);
         sapv_ring(cx, cy, rad * 1.22f, rad * 0.78f, 40,
                   0.08f, 3.0f, 0.4f, fold * 0.22f, 5.0f, -t * 6.0f * dir - 1.5707963f, u * dir * 3.2f,
-                  col, (u > 0.48f && u < 0.78f) ? 2 : 1, 0);
+                  col, (u > 0.48f && u < 0.78f) ? 2 : 1);
     }
 
-    /* 3. Irregular bark-lipped central hollow eye (NO looping circle arc!) */
+    /* 3. Irregular bark-lipped central hollow eye (pure wireframe) */
     sapv_ellip(120, 77, 20, 14, PV_BG);
-    sapv_ring(cx, cy, 21.0f, 15.0f, 32, 0.14f, 3.0f, -0.6f, 0.09f, 5.0f, 0.4f, 0.0f, PV_D, 2, 0);
-    sapv_ring(cx, cy, 21.0f, 15.0f, 32, 0.14f, 3.0f, -0.6f, 0.09f, 5.0f, 0.4f, 0.0f, PV_YD, 1, 0);
+    sapv_ring(cx, cy, 21.0f, 15.0f, 32, 0.14f, 3.0f, -0.6f, 0.09f, 5.0f, 0.4f, 0.0f, SAP_BK_HI, 1);
+    sapv_ring(cx, cy, 19.0f, 13.5f, 32, 0.14f, 3.0f, -0.6f, 0.09f, 5.0f, 0.4f, 0.0f, SAP_BK_MD, 1);
 
     /* 4. 4 uneven sap drips oozing off the jagged upper hollow lip into the drain */
     {
