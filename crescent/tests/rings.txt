@@ -106,8 +106,8 @@ wait 400
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# FX Model 1: SYMPATH (6-string chord bank)
-turn ALGO 1
+# FX Model 1: SYMPATH (6-string chord bank; MODAL pos 1 -> SYMPATH pos 3)
+turn ALGO 2
 wait 1100
 expect fx_dist_type 1
 peakreset
@@ -119,8 +119,8 @@ wait 450
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# FX Model 2: STRING (2-string stereo modulated string)
-turn ALGO 1
+# FX Model 2: STRING (2-string stereo modulated string; SYMPATH pos 3 -> STRING pos 2)
+turn ALGO -1
 wait 1100
 expect fx_dist_type 2
 peakreset
@@ -131,8 +131,8 @@ wait 400
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# FX Model 3: FM VOICE
-turn ALGO 1
+# FX Model 3: FM VOICE (STRING pos 2 -> FM VOICE pos 0)
+turn ALGO 2
 wait 1100
 expect fx_dist_type 3
 peakreset

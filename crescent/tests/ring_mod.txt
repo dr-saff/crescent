@@ -20,8 +20,8 @@ expect fx_algo 0
 shot fx_ring_mod_menu.png
 wait 1100
 
-# Select DRYAD mode (ALGO -1 wraps S-CURVE 0 -> DRYAD 6), set MIX 80%, DRIVE 45%, LEVEL 85%, FOLD 35%
-turn ALGO -1
+# Select DRYAD mode (ALGO -3 steps S-CURVE pos 4 -> DRYAD pos 1), set MIX 80%, DRIVE 45%, LEVEL 85%, FOLD 35%
+turn ALGO -3
 expect fx_dist_type 6
 turn SELECT 20
 turn K1 15

@@ -41,7 +41,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # 1: HARD CLIP (also capture top-left ALGORITHM popup dial right after turning ALGO)
-turn ALGO 1
+turn ALGO -1
 expect fx_dist_type 1
 wait 60
 shot distort_1_hard_popup.png
@@ -56,7 +56,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # 2: FOLDBACK
-turn ALGO 1
+turn ALGO -1
 expect fx_dist_type 2
 wait 1550
 peakreset
@@ -69,7 +69,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # 3: TRI CLIP (with pre-HPF engaged: TONE 75%)
-turn ALGO 1
+turn ALGO -3
 expect fx_dist_type 3
 turn K4 25
 wait 1550
@@ -83,7 +83,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # 4: SHRED (with post-LPF smoothing: TONE 25%)
-turn ALGO 1
+turn ALGO -1
 expect fx_dist_type 4
 turn K4 -50
 wait 1550
@@ -97,7 +97,7 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 
 # 5: BITCRUSH (RATE 60%, LEVEL 85%, BITS 75%, TONE FLAT 50%)
-turn ALGO 1
+turn ALGO 2
 expect fx_dist_type 5
 turn K1 -110
 turn K1 60

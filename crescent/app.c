@@ -506,8 +506,9 @@ static const char *const FXFAM_NAMES[N_FXFAM] = {
     "DRYADS", "REVERB", "RINGY", "SAP"
 };
 static const char *const BEADY_QUAL_NAMES[N_BEADY_QUAL] = {"COLD", "SUNNY", "TAPE", "SCORCH"};
-static const char *const CLOUDY_SUB_NAMES[4] = {"GRANULAR", "STRETCH", "LOOP DLY", "SPECTRAL"};
-static const uint8_t CLOUDY_SUB_ALGOS[4] = {FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL};
+static const uint8_t BEADY_QUAL_ORDER[N_BEADY_QUAL] = {BEADY_QUAL_COLD, BEADY_QUAL_SCORCH, BEADY_QUAL_SUNNY, BEADY_QUAL_TAPE};
+static const char *const CLOUDY_SUB_NAMES[4] = {"GRANULAR", "LOOP DLY", "SPECTRAL", "STRETCH"};
+static const uint8_t CLOUDY_SUB_ALGOS[4] = {FX_GRAIN_CLOUD, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL, FX_CLOUDY_STRETCH};
 static const char *const DELAY_SUB_NAMES[2] = {"PING PONG", "TAPE"};
 static const char *const DRYAD_SUB_NAMES[2] = {"DUO", "TRIO"};
 static inline int fx_is_exclusive(uint8_t algo)
@@ -531,38 +532,46 @@ static inline int fx_family(uint8_t algo)
 }
 static inline int fx_cloudy_sub_idx(uint8_t algo)
 {
-    if (algo == FX_CLOUDY_STRETCH) return 1;
-    if (algo == FX_CLOUDY_LOOP) return 2;
-    if (algo == FX_CLOUDY_SPECTRAL) return 3;
+    if (algo == FX_CLOUDY_LOOP) return 1;
+    if (algo == FX_CLOUDY_SPECTRAL) return 2;
+    if (algo == FX_CLOUDY_STRETCH) return 3;
     return 0;
 }
 static const char *const DIST_NAMES[N_DIST] = {"S-CURVE", "HARD CLIP", "FOLDBACK", "TRI CLIP", "SHRED", "BITCRUSH", "DRYAD"};
+static const uint8_t DIST_ORDER[N_DIST] = {DIST_CRUSH, DIST_DRYAD, DIST_FOLD, DIST_HARD, DIST_SCURVE, DIST_SHRED, DIST_TRI};
 static const char *const RM_MODE_NAMES[N_RM_MODE] = {"FREE", "TRACK"};
 static const char *const RINGS_MODEL_NAMES[N_RINGS_MODEL] = {"MODAL", "SYMPATH", "STRING", "FM VOICE"};
+static const uint8_t RINGS_MODEL_ORDER[N_RINGS_MODEL] = {RINGS_MODEL_FM, RINGS_MODEL_MODAL, RINGS_MODEL_STRING, RINGS_MODEL_SYMPATHETIC};
 static const char *const SAP_MODE_NAMES[N_SAP_MODE] = {"LATEX", "WOUND", "CONE", "SLICE", "BURL"};
-static APP_MINSIZE int fx_sub_list(uint8_t algo, uint8_t dist, const char *const **names_out, int *cur_out)
+static const uint8_t SAP_MODE_ORDER[N_SAP_MODE] = {SAP_BURL, SAP_CONE, SAP_LATEX, SAP_SLICE, SAP_WOUND};
+static APP_MINSIZE int fx_sub_list(uint8_t algo, uint8_t dist,
+                                   const char *const **names_out, const uint8_t **ord_out, int *cur_out)
 {
     const char *const *names = 0;
+    const uint8_t *ord = 0;
     int n = 0, cur = 0;
     switch (fx_family(algo)) {
-    case FXFAM_BEADY:    names = BEADY_QUAL_NAMES;  n = N_BEADY_QUAL;  cur = dist < N_BEADY_QUAL ? dist : BEADY_QUAL_COLD; break;
-    case FXFAM_BARK:     names = DIST_NAMES;        n = N_DIST;        cur = dist < N_DIST ? dist : DIST_SCURVE; break;
-    case FXFAM_CLOUDY:   names = CLOUDY_SUB_NAMES;  n = 4;             cur = fx_cloudy_sub_idx(algo); break;
-    case FXFAM_DELAY:    names = DELAY_SUB_NAMES;   n = 2;             cur = (algo == FX_TAPE_DELAY) ? 1 : 0; break;
-    case FXFAM_DRYADS:   names = DRYAD_SUB_NAMES;   n = 2;             cur = (algo == FX_TRYAD) ? 1 : 0; break;
-    case FXFAM_RINGY:    names = RINGS_MODEL_NAMES; n = N_RINGS_MODEL; cur = dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL; break;
-    case FXFAM_SAP:      names = SAP_MODE_NAMES;    n = N_SAP_MODE;    cur = dist < N_SAP_MODE ? dist : SAP_LATEX; break;
+    case FXFAM_BEADY:  names = BEADY_QUAL_NAMES;  ord = BEADY_QUAL_ORDER;  n = N_BEADY_QUAL;  cur = order_pos(ord, n, dist < N_BEADY_QUAL ? dist : BEADY_QUAL_COLD); break;
+    case FXFAM_BARK:   names = DIST_NAMES;        ord = DIST_ORDER;        n = N_DIST;        cur = order_pos(ord, n, dist < N_DIST ? dist : DIST_SCURVE); break;
+    case FXFAM_CLOUDY: names = CLOUDY_SUB_NAMES;  n = 4;                   cur = fx_cloudy_sub_idx(algo); break;
+    case FXFAM_DELAY:  names = DELAY_SUB_NAMES;   n = 2;                   cur = (algo == FX_TAPE_DELAY) ? 1 : 0; break;
+    case FXFAM_DRYADS: names = DRYAD_SUB_NAMES;   n = 2;                   cur = (algo == FX_TRYAD) ? 1 : 0; break;
+    case FXFAM_RINGY:  names = RINGS_MODEL_NAMES; ord = RINGS_MODEL_ORDER; n = N_RINGS_MODEL; cur = order_pos(ord, n, dist < N_RINGS_MODEL ? dist : RINGS_MODEL_MODAL); break;
+    case FXFAM_SAP:    names = SAP_MODE_NAMES;    ord = SAP_MODE_ORDER;    n = N_SAP_MODE;    cur = order_pos(ord, n, dist < N_SAP_MODE ? dist : SAP_LATEX); break;
     default: break;
     }
     if (names_out) *names_out = names;
+    if (ord_out) *ord_out = ord;
     if (cur_out) *cur_out = cur;
     return n;
 }
 static const char *fx_sub_name(uint8_t algo, uint8_t dist)
 {
     const char *const *names = 0;
+    const uint8_t *ord = 0;
     int cur = 0;
-    return fx_sub_list(algo, dist, &names, &cur) ? names[cur] : 0;
+    if (!fx_sub_list(algo, dist, &names, &ord, &cur)) return 0;
+    return names[ord ? ord[cur] : cur];
 }
 /* Consistent K4 TONE/TEXTURE across BARK, PING PONG, and CLOUDY*;
  * BEADY follows real Beads front panel (TIME / SIZE / DENSITY / SHAPE on P1; Attenurandomizers + FB + FREEZE on P2). */
@@ -2567,21 +2576,14 @@ static uint8_t fx_step_family(int slot, uint8_t cur, int32_t e, uint8_t other_al
     return fx_family_to_algo(slot, fam, other_algo);
 }
 
-static inline uint8_t fx_dist_sub_count(int fam)
-{
-    if (fam == FXFAM_BARK)     return N_DIST;
-    if (fam == FXFAM_BEADY)    return N_BEADY_QUAL;
-    if (fam == FXFAM_RINGY)    return N_RINGS_MODEL;
-    if (fam == FXFAM_SAP)      return N_SAP_MODE;
-    return 0u;
-}
-
 static int fx_step_sub(int slot, uint8_t *algo, uint8_t *dist, uint8_t *freeze, int32_t e, uint8_t other_algo)
 {
     int fam = fx_family(*algo);
-    uint8_t nsub = fx_dist_sub_count(fam);
-    if (nsub) {
-        *dist = (uint8_t)step_enum(*dist < nsub ? *dist : 0u, e, nsub);
+    const uint8_t *ord = 0;
+    int cur = 0;
+    int nsub = fx_sub_list(*algo, *dist, 0, &ord, &cur);
+    if (ord && nsub > 0) {
+        *dist = ord[step_enum(cur, e, nsub)];
         return 1;
     }
     if (fam == FXFAM_CLOUDY) {
@@ -4840,15 +4842,16 @@ static APP_MINSIZE void draw_hot_list(void)
         int32_t visible, top = lui_win(cur_pos, N_FXFAM, lui ? LUI_LIST_VIS : LIST_VISIBLE, &visible), i;
         const char *ltag = slot ? "FX1" : "FX2";
         const char *const *sub_names = 0;
+        const uint8_t *sub_ord = 0;
         int sub_cur = 0;
-        int nsub = fx_sub_list(cur, cur_dist, &sub_names, &sub_cur);
+        int nsub = fx_sub_list(cur, cur_dist, &sub_names, &sub_ord, &sub_cur);
         if (lui) lui_list_hdr(slot ? "FX2" : "FX1", cur_pos, N_FXFAM);
         for (i = 0; i < visible; i++) {
             int fam = top + i;
             int on = (fam == cur_pos);
             int locked = (fam == FXFAM_RINGY && other == FX_RINGS);
             if (lui) {
-                const char *tag = locked ? ltag : (on && nsub > 0 ? sub_names[sub_cur] : 0);
+                const char *tag = locked ? ltag : (on && nsub > 0 ? sub_names[sub_ord ? sub_ord[sub_cur] : sub_cur] : 0);
                 lui_list_row(i, on, FXFAM_NAMES[fam], tag, locked ? C_DIM : CR_WHITE, on ? C_BLACK : C_DIM);
             } else {
                 int32_t ry = 36 + i * LIST_ROW_H;
@@ -4862,10 +4865,10 @@ static APP_MINSIZE void draw_hot_list(void)
             cv_line(118, 36, 118, 36 + visible * LIST_ROW_H - 2, C_LINE);
             for (j = 0; j < nsub; j++) {
                 int son = (j == sub_cur);
-                int slocked = (cur_pos == FXFAM_CLOUDY && j == 3 && other == FX_CLOUDY_SPECTRAL);
+                int slocked = (cur_pos == FXFAM_CLOUDY && CLOUDY_SUB_ALGOS[j] == FX_CLOUDY_SPECTRAL && other == FX_CLOUDY_SPECTRAL);
                 int32_t ry = 36 + j * LIST_ROW_H;
                 if (son) cv_rect(124, ry, 108, LIST_ROW_H - 2, CR_GREEN);
-                cv_text(128, ry + 2, &FONT_S, sub_names[j], son ? C_BLACK : (slocked ? C_DIM : CR_GREEN_DIM));
+                cv_text(128, ry + 2, &FONT_S, sub_names[sub_ord ? sub_ord[j] : j], son ? C_BLACK : (slocked ? C_DIM : CR_GREEN_DIM));
                 if (slocked) cv_text(228 - text_w(&FONT_XS, ltag), ry + 4, &FONT_XS, ltag, C_DIM);
             }
         }
@@ -10414,11 +10417,13 @@ static APP_MINSIZE __attribute__((noinline)) void draw_fx_screen(int slot)
             sub_txt = sub_buf; sub_col = CR_YELLOW;
             ak_lbl = "FREEZE"; ak_val = frozen ? "ON" : "OFF"; ak_v = frozen ? 1.0f : 0.0f;
         } else if (algo == FX_DISTORT || algo == FX_RINGS || algo == FX_SAP) {
-            uint8_t nsub = fx_dist_sub_count(fx_family(algo));
-            uint8_t si = dist < nsub ? dist : 0u;
+            const char *const *names = 0;
+            const uint8_t *ord = 0;
+            int cur = 0;
+            int nsub = fx_sub_list(algo, dist, &names, &ord, &cur);
             ak_lbl = (algo == FX_RINGS) ? "MODEL" : "MODE";
-            ak_val = fx_sub_name(algo, si);
-            ak_v = nsub > 1u ? ((float)si / (float)(nsub - 1u)) : 0.0f;
+            ak_val = nsub > 0 ? names[ord ? ord[cur] : cur] : 0;
+            ak_v = nsub > 1 ? ((float)cur / (float)(nsub - 1)) : 0.0f;
         } else if (algo == FX_TAPE_DELAY) {
             ak_v = fx_slot_width(slot);
             fmt_tape_tone(tmp, ak_v);
@@ -11572,6 +11577,13 @@ static int all_menus_sorted(void)
     ok &= check_menu_alpha("FILTER", FILTER_NAMES, FILTER_ORDER, N_FILTER, 0, 0);
     ok &= check_menu_alpha("LFO", LFOSHAPE_NAMES, LFO_MENU_ORDER, N_LFO_MENU, 0, 0);
     ok &= check_menu_alpha("FX", FXFAM_NAMES, 0, N_FXFAM, 0, "NONE");
+    ok &= check_menu_alpha("FX_BARK", DIST_NAMES, DIST_ORDER, N_DIST, 0, 0);
+    ok &= check_menu_alpha("FX_BEADY", BEADY_QUAL_NAMES, BEADY_QUAL_ORDER, N_BEADY_QUAL, 0, 0);
+    ok &= check_menu_alpha("FX_CLOUDY", CLOUDY_SUB_NAMES, 0, 4, 0, 0);
+    ok &= check_menu_alpha("FX_DELAY", DELAY_SUB_NAMES, 0, 2, 0, 0);
+    ok &= check_menu_alpha("FX_DRYADS", DRYAD_SUB_NAMES, 0, 2, 0, 0);
+    ok &= check_menu_alpha("FX_RINGY", RINGS_MODEL_NAMES, RINGS_MODEL_ORDER, N_RINGS_MODEL, 0, 0);
+    ok &= check_menu_alpha("FX_SAP", SAP_MODE_NAMES, SAP_MODE_ORDER, N_SAP_MODE, 0, 0);
     ok &= check_menu_alpha("GLO", GLO_NAMES, 0, N_GLOITEM, 0, 0);
     ok &= check_menu_alpha("LFODEST", LFODEST_NAMES, LFODEST_ORDER, N_LFODEST, 0, "NONE");
     {

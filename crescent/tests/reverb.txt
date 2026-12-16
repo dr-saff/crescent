@@ -66,16 +66,16 @@ tapkey 7
 wait 800
 expect peak_db_max -0.3
 expect peak_db_min -40
-# Put FX1 on Cloudy Spectral (open CLOUDY list + Option C ALGO -1 wraps GRANULAR -> SPECTRAL),
-# then switch FX2 from DELAY (fam 4) -> CLOUDY (fam 3, -2 from closed) + Option C ALGO +2 -> LOOP DLY (fx_algo 3)
+# Put FX1 on Cloudy Spectral (open CLOUDY list + Option C ALGO +2 steps GRANULAR -> SPECTRAL),
+# then switch FX2 from DELAY (fam 4) -> CLOUDY (fam 3, -2 from closed) + Option C ALGO +1 -> LOOP DLY (fx_algo 3)
 tap FX
 turn PRESET 1
-turn ALGO -1
+turn ALGO 2
 wait 30
 expect fx_algo 4
 tap HOME
 turn PRESET -2
-turn ALGO 2
+turn ALGO 1
 wait 30
 expect fx2_algo 3
 # OCT- + OCT+ chord on HOME freezes FX2 when FX2 supports freeze (Cloudy Loop)
@@ -89,15 +89,15 @@ release OCT+
 wait 30
 expect fx2_freeze 1
 expect fx_freeze 0
-# With CLOUDY list still open on LOOP DLY (idx 2): ALGO +1 skips SPECTRAL (held by FX1!) -> GRANULAR (1),
-# ALGO +1 -> STRETCH (2), ALGO +1 -> LOOP DLY (3)
-turn ALGO 1
-wait 30
-expect fx2_algo 1
-expect fx2_freeze 0
+# With CLOUDY list still open on LOOP DLY (idx 1): ALGO +1 skips SPECTRAL (idx 2, held by FX1!) -> STRETCH (2),
+# ALGO +1 -> GRANULAR (1), ALGO +1 -> LOOP DLY (3)
 turn ALGO 1
 wait 30
 expect fx2_algo 2
+expect fx2_freeze 0
+turn ALGO 1
+wait 30
+expect fx2_algo 1
 turn ALGO 1
 wait 30
 expect fx2_algo 3

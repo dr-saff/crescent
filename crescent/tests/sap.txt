@@ -41,8 +41,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Mode 1: WOUND (Ghost-Multiply Phaser)
-turn ALGO 1
+# Mode 1: WOUND (Ghost-Multiply Phaser; LATEX pos 2 -> WOUND pos 4)
+turn ALGO 2
 wait 1100
 expect fx_dist_type 1
 turn K2 20
@@ -56,8 +56,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Mode 2: CONE (Kleimola Audio-Rate All-Pass FM)
-turn ALGO 1
+# Mode 2: CONE (Kleimola Audio-Rate All-Pass FM; WOUND pos 4 -> CONE pos 1)
+turn ALGO 2
 wait 1100
 expect fx_dist_type 2
 turn K1 15
@@ -71,8 +71,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Mode 3: SLICE (Starved-BBD Lorenz Chaos Swarm)
-turn ALGO 1
+# Mode 3: SLICE (Starved-BBD Lorenz Chaos Swarm; CONE pos 1 -> SLICE pos 3)
+turn ALGO 2
 wait 1100
 expect fx_dist_type 3
 turn K1 15
@@ -86,8 +86,8 @@ wait 300
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# Mode 4: BURL (Whirlpool Feber Mashup: Hilbert SSB + Fold/X-RM)
-turn ALGO 1
+# Mode 4: BURL (Whirlpool Feber Mashup: Hilbert SSB + Fold/X-RM; SLICE pos 3 -> BURL pos 0)
+turn ALGO 2
 wait 1100
 expect fx_dist_type 4
 turn K1 20

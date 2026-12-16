@@ -132,9 +132,9 @@ wait 30
 expect fx_pitch 0
 
 # --- 3. CLOUDY STRETCH (fx_algo 2): Option C inline sub-mode + Page 2 STEREO/LO-FI/SMEAR ---
-# Open CLOUDY menu (PRESET 1), then ALGO 1 steps GRANULAR -> STRETCH inline!
+# Open CLOUDY menu (PRESET 1), then ALGO -1 steps GRANULAR (0) -> STRETCH (3) inline!
 turn PRESET 1
-turn ALGO 1
+turn ALGO -1
 wait 1100
 expect fx_algo 2
 expect fx_freeze 0
@@ -201,9 +201,9 @@ turn ALGO -9
 wait 30
 expect fx_pitch 0
 
-# --- 4. CLOUDY LOOPING DELAY (fx_algo 3): Option C inline ALGO +1 -> LOOP DLY ---
+# --- 4. CLOUDY LOOPING DELAY (fx_algo 3): Option C inline ALGO +2 steps STRETCH (3) -> LOOP DLY (1) ---
 turn PRESET 1
-turn ALGO 1
+turn ALGO 2
 wait 1100
 expect fx_algo 3
 expect fx_freeze 0
@@ -315,9 +315,9 @@ expect fx_algo 5
 expect fx_freeze 0
 expect fx_page 0
 
-# Select SCORCH quality (0 COLD -> 3 SCORCH via Option C inline ALGO +3)
+# Select SCORCH quality (0 COLD pos 0 -> 3 SCORCH pos 1 via Option C inline ALGO +1)
 turn PRESET 1
-turn ALGO 3
+turn ALGO 1
 wait 1100
 expect fx_dist_type 3
 
