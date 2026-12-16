@@ -98,15 +98,17 @@ typedef struct {
     float d[3][DRYAD_DLEN];
 } tryad_t;
 
-static inline void tryad_init(tryad_t *t, uint32_t seed)
+#if defined(OSC_DRYAD_EXTERN) && !defined(OSC_DRYAD_IMPL)
+void tryad_init(tryad_t *t, uint32_t seed);
+void tryad_set_params(tryad_t *t, float couple, float drive, float ratio,
+                      float filter, float cycle, float morph);
+#else
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void tryad_init(tryad_t *t, uint32_t seed)
 {
     int b;
-    dryad_clear_bodies(t->b, t->d, 3);
-    for (b = 0; b < 3; b++) {
-        t->b[b].wr = 0u;
-        t->sag1[b] = t->sag2[b] = 0.0f;
+    __builtin_memset(t, 0, sizeof(*t));
+    for (b = 0; b < 3; b++)
         t->sm_ce[b] = t->cur_c_bg[b] = 0.25f;
-    }
     t->sm_len[0] = t->cur_len[0] = 168.0f;
     t->sm_len[1] = t->cur_len[1] = 112.0f;
     t->sm_len[2] = t->cur_len[2] = 75.0f;
@@ -114,26 +116,19 @@ static inline void tryad_init(tryad_t *t, uint32_t seed)
     t->sm_g[1]   = t->cur_g[1]   = 0.028f;
     t->sm_g[2]   = t->cur_g[2]   = 0.042f;
     t->sm_rev = 0.2f;
-    t->sm_morph = 0.0f;
-    t->sm_drive = 0.30f;
-    t->sm_filter = 0.50f;
-    t->sag_lfo = 0.0f;
-    t->exc_env = t->exc_atk = t->exc_lp = t->retrig_duck = 0.0f;
+    t->sm_drive = t->k_drive = 0.30f;
+    t->sm_filter = t->k_filter = 0.50f;
     t->k_couple = 0.45f;
-    t->k_drive = 0.30f;
     t->k_ratio = 0.50f;
-    t->k_filter = 0.50f;
     t->k_cycle = 0.20f;
-    t->k_morph = 0.0f;
     t->note = 60.0f;
     t->vel = 1.0f;
     t->rng = seed ? seed : 0x54525941u;
-    t->excited = 0u;
     t->snap_pitch = 1u;
 }
 
-static inline void tryad_set_params(tryad_t *t, float couple, float drive, float ratio,
-                                    float filter, float cycle, float morph)
+DRYAD_SHARED_ATTR DRYAD_MINSIZE void tryad_set_params(tryad_t *t, float couple, float drive, float ratio,
+                                                      float filter, float cycle, float morph)
 {
     t->k_couple = fm_clampf(couple, 0.0f, 1.0f);
     t->k_drive  = fm_clampf(drive,  0.0f, 1.0f);
@@ -142,6 +137,7 @@ static inline void tryad_set_params(tryad_t *t, float couple, float drive, float
     t->k_cycle  = fm_clampf(cycle,  0.0f, 1.0f);
     t->k_morph  = fm_clampf(morph,  0.0f, 1.0f);
 }
+#endif
 
 static inline void tryad_set_note(tryad_t *t, float midi_note)
 {

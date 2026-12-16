@@ -194,7 +194,8 @@ typedef char preset_hdr_chk_t[sizeof(preset_hdr_t) == 32u ? 1 : -1];
 typedef char preset_jrn_chk_t[sizeof(preset_jrn_t) == 16u ? 1 : -1];
 
 /* Shared 1 KiB serialization & SysEx staging buffer (second 512 B half reused by GC relocation). */
-static uint8_t preset_buf[PRESET_SLOT_SZ];
+/* Single-call transient scratch inside ui_scratch[0..1023] (main-loop-only, disjoint from draw_* and backup). */
+#define preset_buf ui_scratch
 
 /* O(1) RAM directory mapping each logical slot 0..63 -> physical CRP2 record 0..160 (or PRESET_PHYS_NONE). */
 static uint16_t preset_phys[PRESET_COUNT];
@@ -1668,36 +1669,39 @@ static uint32_t sx_unpack7(uint8_t *dst, uint32_t dcap, const uint8_t *src, uint
     return di;
 }
 
-static uint8_t sx_tx_buf[320];
+#define SX_TX_BUF_SZ 320u
+#define sx_tx_buf (ui_scratch + 1024u) /* disjoint from preset_buf[0..1023], req[1344..1599], rep[1600..1879] */
 static uint8_t sx_put_idx = 0xFEu;
 static uint16_t sx_put_len;
 static char sx_put_name[16];
 #define SX_PUT_TLV_MAX (PRESET_REC_SZ - sizeof(preset_hdr_t))
-#define sx_put_tlv (preset_buf + PRESET_REC_SZ) /* disjoint from preset_buf[0..511] during SysEx PUT */
+static uint8_t sx_put_tlv[PRESET_REC_SZ]; /* persists across multi-chunk SysEx PUT frames */
 
 static void sx_reply(uint8_t cmd, uint8_t seq, const uint8_t *body, uint32_t blen)
 {
+    uint8_t *tx = sx_tx_buf;
     uint32_t pos = 0u;
-    sx_tx_buf[pos++] = 0xF0u;
-    sx_tx_buf[pos++] = 0x7Du;
-    sx_tx_buf[pos++] = 0x43u; /* 'C' */
-    sx_tx_buf[pos++] = 0x52u; /* 'R' */
-    sx_tx_buf[pos++] = (uint8_t)((cmd | 0x40u) & 0x7Fu);
-    sx_tx_buf[pos++] = seq & 0x7Fu;
-    pos += sx_pack7(sx_tx_buf + pos, sizeof(sx_tx_buf) - pos - 1u, body, blen);
-    sx_tx_buf[pos++] = 0xF7u;
-    plat_sysex_send(sx_tx_buf, pos);
+    tx[pos++] = 0xF0u;
+    tx[pos++] = 0x7Du;
+    tx[pos++] = 0x43u; /* 'C' */
+    tx[pos++] = 0x52u; /* 'R' */
+    tx[pos++] = (uint8_t)((cmd | 0x40u) & 0x7Fu);
+    tx[pos++] = seq & 0x7Fu;
+    pos += sx_pack7(tx + pos, SX_TX_BUF_SZ - pos - 1u, body, blen);
+    tx[pos++] = 0xF7u;
+    plat_sysex_send(tx, pos);
 }
 
 APP_MINSIZE int app_sysex(const uint8_t *p, uint32_t n)
 {
-    static uint8_t req[256], rep[280];
+    uint8_t *req = ui_scratch + 1344u;
+    uint8_t *rep = ui_scratch + 1600u;
     uint8_t cmd, seq;
     uint32_t rlen;
     if (n < 5u || p[0] != 0x7Du || p[1] != 0x43u || p[2] != 0x52u) return 0;
     cmd = p[3];
     seq = p[4];
-    rlen = sx_unpack7(req, sizeof req, p + 5u, n - 5u);
+    rlen = sx_unpack7(req, 256u, p + 5u, n - 5u);
 
     if (cmd == 0x01u) { /* INFO */
         uint32_t i;

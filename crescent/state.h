@@ -302,14 +302,22 @@ typedef struct {
  * [-1,1]x[0,1]/[0,1] as grown, so drawing and the pitch/bend mapping can both read them directly. */
 #define RT_NO_PARENT 0xFFu
 typedef struct {
-    float x0, y0, x1, y1;      /* endpoints, tree space: x in [-1,1], y in [0,1] (0 = root, 1 = crown tip) */
-    float thickness;           /* 0..1, pipe-model, normalized so the thickest trunk segment is 1.0 */
-    float y_pos;               /* geodesic branch distance from root along the tree */
-    float excitation;          /* 0..1, set to 1 when a note fires on this branch, decays every UI frame:
-                                 * the visualization's "vibrate" (app.c), not read for anything musical */
+    int16_t x0, y0, x1, y1;    /* endpoints Q13 (scale 8192, range [-4,4), ~0.00012 prec) */
+    uint16_t y_pos;            /* geodesic branch distance from root Q12 (scale 4096, range [0,16)) */
+    uint8_t thickness;         /* 0..255, pipe-model, normalized so the thickest trunk segment is 255 */
+    uint8_t excitation;        /* 0..255, set to 255 when a note fires on this branch, decays every UI frame:
+                                * the visualization's "vibrate" (app.c), not read for anything musical */
 } rt_branch_t;
-static inline float rt_branch_xpos(const rt_branch_t *b) { return 0.5f * (b->x0 + b->x1); }
-static inline float rt_branch_len(const rt_branch_t *b) { return 0.28f + 0.72f * b->thickness; }
+#define RT_Q13_INV (1.0f / 8192.0f)
+#define RT_Q12_INV (1.0f / 4096.0f)
+static inline float rt_branch_x0(const rt_branch_t *b)    { return (float)b->x0 * RT_Q13_INV; }
+static inline float rt_branch_y0(const rt_branch_t *b)    { return (float)b->y0 * RT_Q13_INV; }
+static inline float rt_branch_x1(const rt_branch_t *b)    { return (float)b->x1 * RT_Q13_INV; }
+static inline float rt_branch_y1(const rt_branch_t *b)    { return (float)b->y1 * RT_Q13_INV; }
+static inline float rt_branch_ypos(const rt_branch_t *b)  { return (float)b->y_pos * RT_Q12_INV; }
+static inline float rt_branch_thick(const rt_branch_t *b) { return (float)b->thickness * (1.0f / 255.0f); }
+static inline float rt_branch_xpos(const rt_branch_t *b)  { return (float)((int32_t)b->x0 + (int32_t)b->x1) * (0.5f * RT_Q13_INV); }
+static inline float rt_branch_len(const rt_branch_t *b)   { return 0.28f + 0.72f * rt_branch_thick(b); }
 
 typedef struct {
     uint8_t branch;            /* RT_MAX_ACTIVE slots: which branch is sounding this note */
@@ -469,10 +477,11 @@ typedef struct {
     uint8_t last_algo;                 /* the algorithm last run: a change re-initializes mem */
 } fx_slot_t;
 
+#define FX_ROUTE_CHUNK 64u
 typedef struct {
     fx_slot_t slot[2];                 /* slot[0] = FX (FX1), slot[1] = HOME (FX2) */
-    float route_dry[256];              /* FXROUTE_PARALLEL / FX2_WET mono dry scratch (lives in PLAT_POOL) */
-    float route_l[256], route_r[256];  /* FXROUTE_PARALLEL FX2 stereo wet scratch (lives in PLAT_POOL) */
+    float route_dry[FX_ROUTE_CHUNK];   /* FXROUTE_PARALLEL / FX2_WET mono dry scratch (sub-blocked in 64-sample chunks) */
+    float route_l[FX_ROUTE_CHUNK], route_r[FX_ROUTE_CHUNK]; /* FXROUTE_PARALLEL FX2 stereo wet scratch */
     float dc_x[2], dc_y[2];            /* 10 Hz stereo master DC blocker (runs on Core 2 after FX2) */
     float rm_track_hz;                 /* last played MIDI note frequency (Hz) for FX_RING_MOD TRACK mode */
     float rm_track_note;               /* last played MIDI note number (default 60.0f) for FX_RINGS tuning */

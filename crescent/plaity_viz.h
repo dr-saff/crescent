@@ -1464,6 +1464,7 @@ static void pv_chord(const pv_ctx_t *p)
         float pk = 0.08f, sc;
         int16_t wx[SEL_PREVIEW_N], wy[SEL_PREVIEW_N];
         uint16_t wCol = (p->hit > 0.30f) ? PV_W_C : (p->hit > 0.08f ? PV_Y : PV_YD);
+        if (viz_claim(VIZ_SEL_PREV)) { sel_preview_dirty = 1; sel_render_preview(); }
         for (i = 0; i < SEL_PREVIEW_N; i++) {
             float a = fm_fabsf(sel_preview[i]);
             if (a > pk) pk = a;
@@ -3048,14 +3049,16 @@ typedef struct {
 typedef struct {
     float x, y, r, life, tonal;
 } rv_rip_t;
-static struct {
+typedef struct {
     rv_drop_t drops[RV_DROPS];
     rv_hot_t hots[RV_HOTS];
     rv_rip_t rips[RV_RIPS];
     float obj_glow[10], obj_tonal[10], obj_rel[10];
     uint8_t hot_rr, rip_rr;
     uint32_t rng, last_seq[POLY];
-} rv;
+} rv_state_t;
+typedef char rv_fits_viz_u_[sizeof(rv_state_t) <= sizeof(viz_u) ? 1 : -1];
+#define rv (*(rv_state_t *)(void *)viz_u.raw)
 
 typedef struct {
     uint8_t ice_x, ice_y, met_x, met_y, geo_x, geo_y;
@@ -3918,12 +3921,14 @@ static PV_NOINLINE void draw_rains_viz(float env, float body01)
     float dt = pv_begin_frame(k, 1, 0), t = pv_anim_t;
     float pitch = k[1], scatr = k[2];
     voice_rains_ev_t evs[6];
-    int n_ev = voice_rains_pop_events(voices, rv.last_seq, evs, 6);
+    int n_ev;
     float bf = rv_clampf(body01, 0.0f, 1.0f) * 4.0f;
     int is_snow = (bf < 0.55f && env < 0.45f);
     int is_metal = (bf >= 0.55f && bf <= 1.45f);
     int in_geode = (bf > 1.38f && bf < 2.45f);
     int i, k_i, ev_i;
+    viz_claim(VIZ_RAINS);
+    n_ev = voice_rains_pop_events(voices, rv.last_seq, evs, 6);
 
     for (i = 0; i < RV_HOTS; i++) {
         if (rv.hots[i].glow > 0.0f)

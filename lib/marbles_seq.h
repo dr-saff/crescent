@@ -18,10 +18,10 @@
 #define MARBLES_LOCK_HI 0.545f
 
 typedef struct {
-    float loop[MARBLES_MAX_LEN]; /* uniform draws in [0, 1) */
+    uint16_t loop[MARBLES_MAX_LEN]; /* uniform draws in [0, 1) as Q16 (saves 128 B per instance) */
     uint8_t write_head;          /* circular write index into loop[] */
     uint8_t step;                /* playback index in 0..length-1 */
-    uint8_t length;              /* active loop length, 1..16 */
+    uint8_t length;              /* active loop length, 1..64 */
     uint32_t written;            /* values written since init: where each one sits on screen (marbles_rseq_cell) */
 } marbles_rseq_t;
 
@@ -42,8 +42,7 @@ typedef struct {
     uint8_t cur_subdiv;          /* 0..4 triggers scheduled in the current base step */
     uint8_t cur_sub_idx;         /* next sub-pulse index to fire (0..cur_subdiv) */
     float gate_samples_left;     /* remaining samples before note-off of the active mono note */
-    float viz_u[MARBLES_MAX_LEN][4]; /* per-(beat,sub) displayed note uniform: updates calmly as playhead fires */
-    float viz_g[MARBLES_MAX_LEN];    /* per-beat gate uniform last played there: what the screen's rhythm shows */
+    uint8_t viz_g[MARBLES_MAX_LEN];  /* per-beat gate uniform (0..255) last played there: what the screen's rhythm shows */
     uint8_t last_fire_step;      /* gate step index of most recently fired marble (0..15, 0xFF=none) */
     uint8_t last_fire_sub;       /* sub-pulse index of most recently fired marble (0..3) */
     uint8_t started;             /* 0 until the first step has been entered */
@@ -84,13 +83,27 @@ static inline int marbles_is_locked(float deja_vu)
     return deja_vu >= MARBLES_LOCK_LO && deja_vu <= MARBLES_LOCK_HI;
 }
 
+#if defined(__clang__) && defined(__has_attribute)
+#if __has_attribute(minsize)
+#define MB_MINSIZE __attribute__((minsize))
+#endif
+#endif
+#ifndef MB_MINSIZE
+#define MB_MINSIZE
+#endif
+
+static inline uint16_t marbles__randu16(uint32_t *rng)
+{
+    return (uint16_t)((marbles__xorshift32(rng) >> 8) & 0xFFFFu);
+}
+
 static inline void marbles_rseq_init(marbles_rseq_t *s, uint8_t length, uint32_t *rng)
 {
     int i;
     if (length < 1) length = 1;
     if (length > MARBLES_MAX_LEN) length = MARBLES_MAX_LEN;
     for (i = 0; i < MARBLES_MAX_LEN; i++)
-        s->loop[i] = marbles__randf(rng);
+        s->loop[i] = marbles__randu16(rng);
     s->write_head = 0;
     s->written = 0;
     s->length = length;
@@ -110,7 +123,7 @@ static inline void marbles_rseq_set_length(marbles_rseq_t *s, uint8_t length)
 static inline float marbles_rseq_slot(const marbles_rseq_t *s, uint8_t idx)
 {
     uint32_t pos = (uint32_t)s->write_head + MARBLES_MAX_LEN - (uint32_t)s->length + (uint32_t)(idx % s->length);
-    return s->loop[pos % MARBLES_MAX_LEN];
+    return (float)s->loop[pos % MARBLES_MAX_LEN] * (1.0f / 65536.0f);
 }
 
 /* The screen cell (0..length-1) of slot `idx`: fixed for a value as long as it is in the loop, so a mutation
@@ -125,15 +138,6 @@ static inline uint8_t marbles_rseq_cell(const marbles_rseq_t *s, uint8_t idx)
  *   deja_vu in [LOCK_LO, LOCK_HI]: locked loop (deterministic step++)
  *   deja_vu < LOCK_LO: quadratic probability of writing a fresh random value into the loop
  *   deja_vu > LOCK_HI: quadratic probability of jumping randomly within the locked loop */
-#if defined(__clang__) && defined(__has_attribute)
-#if __has_attribute(minsize)
-#define MB_MINSIZE __attribute__((minsize))
-#endif
-#endif
-#ifndef MB_MINSIZE
-#define MB_MINSIZE
-#endif
-
 static inline MB_MINSIZE float marbles_rseq_next(marbles_rseq_t *s, float deja_vu, uint32_t *rng)
 {
     float p = 0.0f;
@@ -150,7 +154,7 @@ static inline MB_MINSIZE float marbles_rseq_next(marbles_rseq_t *s, float deja_v
         mutate = marbles__randf(rng) < p;
 
     if (mutate && deja_vu < 0.5f) {
-        s->loop[s->write_head] = marbles__randf(rng);
+        s->loop[s->write_head] = marbles__randu16(rng);
         s->write_head = (uint8_t)((s->write_head + 1u) % MARBLES_MAX_LEN);
         s->written++;
         s->step = (uint8_t)(s->length - 1u);
@@ -314,11 +318,8 @@ static inline MB_MINSIZE void marbles_init(marbles_t *m, uint32_t seed)
     m->bias = 0.50f;    /* centered */
     marbles_rseq_init(&m->gate_seq, m->length, &m->rng);
     marbles_rseq_init(&m->note_seq, m->length, &m->rng);
-    for (s = 0; s < MARBLES_MAX_LEN; s++) {
-        for (sub = 0; sub < 4; sub++)
-            m->viz_u[s][sub] = m->note_seq.loop[(s + sub) % MARBLES_MAX_LEN];
-        m->viz_g[s] = marbles_rseq_slot(&m->gate_seq, (uint8_t)s);
-    }
+    for (s = 0; s < MARBLES_MAX_LEN; s++)
+        m->viz_g[s] = (uint8_t)(marbles_rseq_slot(&m->gate_seq, (uint8_t)s) * 256.0f);
     for (s = 0; s < (int)MARBLES_HIT_HIST; s++) { m->hit_notes[s] = -1; m->hit_times[s] = 0u; }
     m->hit_wr = 0u;
     for (sub = 0; sub < 4; sub++) { m->cur_u[sub] = 0.5f; m->next_u[sub] = 0.5f; }
@@ -329,7 +330,7 @@ static inline MB_MINSIZE void marbles_init(marbles_t *m, uint32_t seed)
     m->last_fire_step = 0xFFu;
     m->last_fire_sub = 0;
     m->started = 0;
-    m->next_g = m->viz_g[0];
+    m->next_g = (float)m->viz_g[0] * (1.0f / 256.0f);
     m->next_beat = 0;
     m->next_u_n = 0;
     m->next_ready = 0;
