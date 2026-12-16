@@ -3856,46 +3856,184 @@ static void str_set(char *dst, const char *src)
     *dst = 0;
 }
 
-/* A rotary dial, real-pot sweep: 0 -> 210 deg (7 o'clock), 1 -> 510 deg i.e. 150 deg (5 o'clock), sweeping
- * clockwise the long way through 12 o'clock (300 deg of travel, a 60 deg dead zone at the bottom, same as a
- * real potentiometer). 0 deg is straight up; angle increases clockwise. A dim full ring, a brighter filled arc
- * from the dead-zone start to the current value, and a center-to-edge line at the exact value -- plain
- * pixels/lines only (device/gfx.c has no circle or arc primitive), no anti-aliasing: this is for clarity over
- * polish. */
+/* Lightweight RGB565 4-bit (0..16) anti-aliased pixel blending, Xiaolin Wu AA lines, and smooth SDF dots
+ * used by K1 rotary dials and polished wireframes (Rains, Dryads, Tryads). Runs on Core 0 only. */
+static APP_MINSIZE __attribute__((noinline)) void cv_blend_ex(int32_t x, int32_t y, uint16_t c, uint32_t a16,
+                                                              int max_mode, int32_t cy0, int32_t cy1)
+{
+    uint16_t *p;
+    uint32_t sr, sg, sb, bg, br, bgg, bb, nr, ng, nb;
+    if (!a16) return;
+    y += cv_oy;
+    if ((uint32_t)x >= cv_w || y < cy0 || y >= cy1) return;
+    p = &cv_px[(uint32_t)y * cv_w + (uint32_t)x];
+    if (a16 >= 16u && !max_mode) { *p = swap16(c); return; }
+    if (a16 > 16u) a16 = 16u;
+    sr = c >> 11; sg = (c >> 5) & 63u; sb = c & 31u;
+    bg = swap16(*p);
+    br = bg >> 11; bgg = (bg >> 5) & 63u; bb = bg & 31u;
+    if (max_mode) {
+        nr = (sr * a16) >> 4; ng = (sg * a16) >> 4; nb = (sb * a16) >> 4;
+        if (br > nr) nr = br;
+        if (bgg > ng) ng = bgg;
+        if (bb > nb) nb = bb;
+    } else {
+        uint32_t inv = 16u - a16;
+        nr = (sr * a16 + br * inv) >> 4;
+        ng = (sg * a16 + bgg * inv) >> 4;
+        nb = (sb * a16 + bb * inv) >> 4;
+    }
+    *p = swap16((nr << 11) | (ng << 5) | nb);
+}
+
+static inline int32_t aa_floor_i(float v) { int32_t i = (int32_t)v; return (v < (float)i) ? (i - 1) : i; }
+static inline uint32_t aa_cov16(float f)
+{
+    if (f <= 0.0f) return 0u;
+    if (f >= 1.0f) return 16u;
+    return (uint32_t)(f * 16.0f + 0.5f);
+}
+
+static APP_MINSIZE __attribute__((noinline)) void cv_dot_aa_clip(float cx, float cy, float r, uint16_t c,
+                                                                 int32_t cy0, int32_t cy1)
+{
+    int32_t icx = aa_floor_i(cx + 0.5f), icy = aa_floor_i(cy + 0.5f);
+    int32_t pad = (int32_t)(r + 1.5f), dx, dy;
+    float lim = r + 0.6f, lim2 = lim * lim;
+    for (dy = -pad; dy <= pad; dy++) {
+        float fy = (float)(icy + dy) - cy;
+        for (dx = -pad; dx <= pad; dx++) {
+            float fx = (float)(icx + dx) - cx;
+            float d2 = fx * fx + fy * fy;
+            if (d2 < lim2) {
+                uint32_t a = aa_cov16(r + 0.5f - fm_sqrtf(d2));
+                if (a) cv_blend_ex(icx + dx, icy + dy, c, a, 0, cy0, cy1);
+            }
+        }
+    }
+}
+static inline void cv_dot_aa(float cx, float cy, float r, uint16_t c) { cv_dot_aa_clip(cx, cy, r, c, cv_y0, cv_y1); }
+
+static APP_MINSIZE __attribute__((noinline)) void cv_line_aa_clip(float x0, float y0, float x1, float y1,
+                                                                  uint16_t c, int max_mode, int32_t cy0, int32_t cy1)
+{
+    float dx = x1 - x0, dy = y1 - y0, grad, xend, yend, xgap, intery, fp;
+    int steep = fm_fabsf(dy) > fm_fabsf(dx);
+    int32_t xpxl1, ypxl1, xpxl2, ypxl2, x, iy;
+    if (steep) { float t = x0; x0 = y0; y0 = t; t = x1; x1 = y1; y1 = t; }
+    if (x0 > x1) { float t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
+    dx = x1 - x0; dy = y1 - y0;
+    grad = (dx < 1e-4f) ? 1.0f : (dy / dx);
+
+    xend = (float)aa_floor_i(x0 + 0.5f);
+    yend = y0 + grad * (xend - x0);
+    xgap = 1.0f - (x0 + 0.5f - (float)aa_floor_i(x0 + 0.5f));
+    xpxl1 = (int32_t)xend; ypxl1 = aa_floor_i(yend);
+    fp = yend - (float)ypxl1;
+    if (steep) {
+        cv_blend_ex(ypxl1,     xpxl1, c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
+        cv_blend_ex(ypxl1 + 1, xpxl1, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
+    } else {
+        cv_blend_ex(xpxl1, ypxl1,     c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
+        cv_blend_ex(xpxl1, ypxl1 + 1, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
+    }
+    intery = yend + grad;
+
+    xend = (float)aa_floor_i(x1 + 0.5f);
+    yend = y1 + grad * (xend - x1);
+    xgap = (x1 + 0.5f) - (float)aa_floor_i(x1 + 0.5f);
+    xpxl2 = (int32_t)xend; ypxl2 = aa_floor_i(yend);
+    fp = yend - (float)ypxl2;
+    if (steep) {
+        cv_blend_ex(ypxl2,     xpxl2, c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
+        cv_blend_ex(ypxl2 + 1, xpxl2, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
+    } else {
+        cv_blend_ex(xpxl2, ypxl2,     c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
+        cv_blend_ex(xpxl2, ypxl2 + 1, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
+    }
+    if (xpxl2 - xpxl1 > 340) xpxl2 = xpxl1 + 340;
+    for (x = xpxl1 + 1; x < xpxl2; x++) {
+        iy = aa_floor_i(intery);
+        fp = intery - (float)iy;
+        if (steep) {
+            cv_blend_ex(iy,     x, c, aa_cov16(1.0f - fp), max_mode, cy0, cy1);
+            cv_blend_ex(iy + 1, x, c, aa_cov16(fp),        max_mode, cy0, cy1);
+        } else {
+            cv_blend_ex(x, iy,     c, aa_cov16(1.0f - fp), max_mode, cy0, cy1);
+            cv_blend_ex(x, iy + 1, c, aa_cov16(fp),        max_mode, cy0, cy1);
+        }
+        intery += grad;
+    }
+}
+static inline void cv_line_aa(float x0, float y0, float x1, float y1, uint16_t c, int max_mode)
+{
+    cv_line_aa_clip(x0, y0, x1, y1, c, max_mode, cv_y0, cv_y1);
+}
+
+/* A rotary dial (K1 smooth AA ring & needle), real-pot sweep: 0 -> 210 deg (7 o'clock), 1 -> 510 deg i.e. 150 deg
+ * (5 o'clock), 300 deg travel with a 60 deg dead zone at bottom. Exact SDF anti-aliased ring + uniform 2.2 px
+ * active arc using cosine-midpoint half-planes (zero per-pixel trig), Wu AA needle, and soft center hub. */
 #define DIAL_START_DEG 210.0f
 #define DIAL_SWEEP_DEG 300.0f
 static void dial_point(int32_t cx, int32_t cy, int32_t r, float deg, int32_t *x, int32_t *y)
 {
     float rad = deg * (FM_PI / 180.0f);
-    *x = cx + (int32_t)(r * fm_sinf(rad));
-    *y = cy - (int32_t)(r * fm_cosf(rad));
+    *x = cx + aa_floor_i((float)r * fm_sinf(rad) + 0.5f);
+    *y = cy - aa_floor_i((float)r * fm_cosf(rad) + 0.5f);
 }
 
-static void dial_ex_col(int32_t cx, int32_t cy, int32_t r, float val, int bipolar, uint16_t arc_col, uint16_t hand_col)
+static APP_MINSIZE __attribute__((noinline)) void dial_ex_col(int32_t cx, int32_t cy, int32_t r, float val,
+                                                              int bipolar, uint16_t arc_col, uint16_t hand_col)
 {
-    int32_t i, steps = 40;
     float v = fm_clampf(val, bipolar ? -1.0f : 0.0f, 1.0f);
     float base_deg = bipolar ? (DIAL_START_DEG + DIAL_SWEEP_DEG * 0.5f) : DIAL_START_DEG;
     float cur_deg = base_deg + (bipolar ? DIAL_SWEEP_DEG * 0.5f : DIAL_SWEEP_DEG) * v;
-    for (i = 0; i <= steps; i++) {
-        int32_t x, y;
-        dial_point(cx, cy, r, DIAL_START_DEG + DIAL_SWEEP_DEG * (float)i / (float)steps, &x, &y);
-        cv_pset(x, y, C_LINE);
-    }
-    if (bipolar) cv_line(cx, cy - r - 1, cx, cy - r + 2, C_GRAY); /* subtle 12-o'clock zero tick */
-    if (!bipolar || fm_fabsf(v) > 0.005f) {
-        steps = 1 + (int32_t)(fm_fabsf(cur_deg - base_deg) / 6.0f);
-        for (i = 0; i <= steps; i++) {
-            int32_t x, y;
-            dial_point(cx, cy, r, base_deg + (cur_deg - base_deg) * (float)i / (float)steps, &x, &y);
-            cv_pset(x, y, arc_col);
-            cv_pset(x, y - 1, arc_col); /* a two-pixel-thick arc: a single row of pixels reads as a dotted line, not a fill */
+    float a_min = cur_deg < base_deg ? cur_deg : base_deg;
+    float a_max = cur_deg > base_deg ? cur_deg : base_deg;
+    float span = a_max - a_min;
+    int active = (!bipolar ? (v > 0.004f) : (fm_fabsf(v) > 0.005f)) && span > 0.4f;
+    float am_rad = (0.5f * (a_min + a_max)) * (FM_PI / 180.0f);
+    float h_rad  = (0.5f * span) * (FM_PI / 180.0f);
+    float umx = fm_sinf(am_rad), umy = -fm_cosf(am_rad);
+    float cos_h = fm_cosf(h_rad), sin_h = fm_sinf(h_rad);
+    float inv_sin_h = 1.0f / (sin_h > 0.04f ? sin_h : 0.04f);
+    float fr = (float)r;
+    float r_in2 = (fr - 2.7f) * (fr - 2.7f), r_out2 = (fr + 2.7f) * (fr + 2.7f);
+    int32_t pad = r + 3, dx, dy;
+    uint16_t track_col = RGB(58, 56, 52);
+
+    for (dy = -pad; dy <= pad; dy++) {
+        int32_t dy2 = dy * dy;
+        for (dx = -pad; dx <= pad; dx++) {
+            float d2 = (float)(dx * dx + dy2);
+            float dist, d_rad, tr_cov;
+            if (d2 < r_in2 || d2 > r_out2) continue;
+            dist = fm_sqrtf(d2);
+            d_rad = fm_fabsf(dist - fr);
+            /* 300-deg background track (midpoint straight up (0,-1), h=150 deg, cos=-0.8660254, 1/sin=2.0) */
+            {
+                float t_ang = fm_clampf(0.5f + (-(float)dy / dist + 0.8660254f) * (dist * 2.0f), 0.0f, 1.0f);
+                tr_cov = fm_clampf(1.35f - d_rad, 0.0f, 1.0f) * t_ang;
+                if (tr_cov > 0.0f) cv_blend_ex(cx + dx, cy + dy, track_col, aa_cov16(tr_cov), 0, cv_y0, cv_y1);
+            }
+            if (active) {
+                float a_rad = fm_clampf(1.65f - d_rad, 0.0f, 1.0f);
+                if (a_rad > 0.0f) {
+                    float c_arc = ((float)dx * umx + (float)dy * umy) / dist;
+                    float a_ang = fm_clampf(0.5f + (c_arc - cos_h) * (dist * inv_sin_h), 0.0f, 1.0f);
+                    float ac = a_rad * a_ang;
+                    if (ac > 0.0f) cv_blend_ex(cx + dx, cy + dy, arc_col, aa_cov16(ac), 0, cv_y0, cv_y1);
+                }
+            }
         }
     }
+    if (bipolar) cv_line_aa((float)cx, (float)(cy - r) - 2.2f, (float)cx, (float)(cy - r) + 1.8f, C_GRAY, 0);
     {
-        int32_t x, y;
-        dial_point(cx, cy, r, cur_deg, &x, &y);
-        cv_line(cx, cy, x, y, hand_col);
+        float rad = cur_deg * (FM_PI / 180.0f);
+        float sn = fm_sinf(rad), cs = fm_cosf(rad);
+        cv_line_aa((float)cx, (float)cy, (float)cx + sn * (fr - 1.2f), (float)cy - cs * (fr - 1.2f), hand_col, 0);
+        cv_dot_aa((float)cx, (float)cy, 2.1f, hand_col);
+        cv_dot_aa((float)cx, (float)cy, 0.9f, arc_col);
     }
 }
 
@@ -3966,12 +4104,10 @@ static int32_t knob_col_cx(int32_t col) { return 30 + col * 58; }
  * set. Drawn after the knob, over its ring. */
 static __attribute__((noinline)) void mod_dot_at(int32_t cx, int32_t cy, int32_t r, float value01)
 {
-    int32_t x, y, dx, dy;
+    float rad;
     if (lui_cap) return;
-    dial_point(cx, cy, r, DIAL_START_DEG + DIAL_SWEEP_DEG * fm_clampf(value01, 0.0f, 1.0f), &x, &y);
-    for (dy = -2; dy <= 2; dy++)
-        for (dx = -2; dx <= 2; dx++)
-            if (dx * dx + dy * dy <= 5) cv_pset(x + dx, y + dy, CR_GREEN);
+    rad = (DIAL_START_DEG + DIAL_SWEEP_DEG * fm_clampf(value01, 0.0f, 1.0f)) * (FM_PI / 180.0f);
+    cv_dot_aa((float)cx + (float)r * fm_sinf(rad), (float)cy - (float)r * fm_cosf(rad), 2.3f, CR_GREEN);
 }
 static __attribute__((noinline)) void mod_dot(int32_t col, float value01) { mod_dot_at(knob_col_cx(col), KNOB_CY, KNOB_R, value01); }
 /* the LFO / DRONE / COSTERIA adds its modulation to the knob in that slot; 1: modulated now */
