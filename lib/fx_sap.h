@@ -179,7 +179,7 @@ static const float SAP_HILB_B[4] = {
     0.1617584983f, 0.7330289323f, 0.9453497003f, 0.9905991567f
 };
 
-SAP_INLINE void sap_hilb_step(sap_hilb_t *__restrict h, float x, float *__restrict out_i, float *__restrict out_q)
+static SAP_NOINLINE SAP_MINSIZE void sap_hilb_step(sap_hilb_t *__restrict h, float x, float *__restrict out_i, float *__restrict out_q)
 {
     float a = x, b = x;
     int s;
@@ -487,8 +487,8 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_cone(sap_state_t *__restrict st,
     float pc = st->ph_c, ps = st->ph_s, pf = st->ph_frac;
     float sh_l = st->sh_l, sh_r = st->sh_r;
     float fb_l = st->y_l, fb_r = st->y_r;
-    float idx = k1 * 0.94f;
-    float bias = (k2 - 0.5f) * 1.35f;
+    float idx = k1 * 0.98f;
+    float bias = (k2 - 0.5f) * 1.40f;
     int is_sh = k3 > 0.58f;
     float fb = !is_sh ? (0.35f + k3 * 1.0f) : -(0.35f + (k3 - 0.58f) * 1.25f);
     float dry_sign = fb < 0.0f ? -0.45f : 0.45f;
@@ -498,7 +498,7 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_cone(sap_state_t *__restrict st,
         float xl = in_l[i], xr = in_r[i];
         float nc = pc * rc - ps * rs;
         float ns = ps * rc + pc * rs;
-        float ml, mr, al, ar, u_l, u_r;
+        float ml, mr, sl, sr, al, ar, u_l, u_r;
         int s;
         pc = nc; ps = ns;
         pf += dph_f;
@@ -509,8 +509,11 @@ static SAP_NOINLINE SAP_MINSIZE void sap_proc_cone(sap_state_t *__restrict st,
         }
         ml = is_sh ? (ps * 0.20f + sh_l * 0.80f) : ps;
         mr = is_sh ? (pc * 0.20f + sh_r * 0.80f) : pc;
-        al = fm_clampf(bias + idx * ml, -0.95f, 0.95f);
-        ar = fm_clampf(bias + idx * mr, -0.95f, 0.95f);
+        /* Perceptual cubic warp centers BIAS=0% at ~1.7 kHz (a=-0.78) and sweeps ~125 Hz..18.5 kHz continuously */
+        sl = fm_clampf(0.5f + 0.5f * (bias + idx * ml), 0.0f, 1.0f);
+        sr = fm_clampf(0.5f + 0.5f * (bias + idx * mr), 0.0f, 1.0f);
+        al = -0.982f + 1.61f * sl * sl * sl;
+        ar = -0.982f + 1.61f * sr * sr * sr;
 
         u_l = sap_tanh(xl + fb * fb_l * 0.82f);
         u_r = sap_tanh(xr + fb * fb_r * 0.82f);
