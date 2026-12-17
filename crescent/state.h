@@ -341,9 +341,10 @@ typedef struct {
 
     marbles_t mb;              /* MARBLES: mono generative Cluster-gate + Beta-pitch sequencer */
 
+    rt_branch_t rt_branches[RT_MAX_BRANCHES]; /* right after mb, so 4-aligned: arp.c's grow scratch (floats) overlays
+                                * it, and a misaligned float store faults on the FM-1 (arp.c checks the offset) */
     uint8_t rt_topology;       /* RAINTREE: RT_*; also regrows the tree when ALGORITHM changes it */
     uint8_t rt_n_branches;
-    rt_branch_t rt_branches[RT_MAX_BRANCHES];
     uint8_t rt_branch_parent[RT_MAX_BRANCHES]; /* parent branch index (RT_NO_PARENT at root), for highlight propagation */
     float rt_speed, rt_centre, rt_spread, rt_bend; /* RAINTREE's K1-4, each 0..1 */
     float rt_next_event_s;     /* seconds left until the stochastic timer's next event (arp.c) */
