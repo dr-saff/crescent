@@ -1,8 +1,8 @@
 # Crescent MIDI Implementation
 
-Crescent responds to **USB MIDI** and **TRS MIDI** (3.5 mm Type-A) on the channel selected in **`GLO → MIDI CH`** (`1–16`, default **Channel 1**).
+Crescent responds to **USB MIDI** and **TRS MIDI** (3.5 mm Type-A) on the channel selected in **`GLO → MIDI CH`** (`CH 1–16` or `OMNI` = every channel, default **Channel 1**).
 
-System Real-Time transport messages (`0xFA` Start, `0xFC` Stop) are channel-independent.
+System Real-Time messages (`0xF8` Clock, `0xFA` Start, `0xFB` Continue, `0xFC` Stop) are channel-independent.
 
 ---
 
@@ -14,6 +14,8 @@ System Real-Time transport messages (`0xFA` Start, `0xFC` Stop) are channel-inde
 | **Note Off** | `8n kk vv` or `9n kk 00` | Releases note `kk` |
 | **Program Change** | `Cn pp` | Selects Oscillator Engine `0–30` (same index table as **CC 20**) |
 | **MIDI Start** | `FA` | Starts Step / Parch Sequencer if `SEQ` is in `STEP` or `PARCH` mode |
+| **MIDI Continue** | `FB` | Resumes the Step / Parch Sequencer from where it stopped |
+| **MIDI Clock** | `F8` | 24 per quarter note. With **`GLO → CLOCK`** = `MIDI`, Crescent follows the sender's tempo (measured, eased in; holds the last tempo when the clock stops) |
 | **MIDI Stop** | `FC` | Stops Sequencer & Arp and releases all held/latched notes and voices |
 
 > Heavy operations (**Oscillator Engine switch**, **Sampler instrument load / Ringy model switch**, and **Raintree tree regrow**) are safely deferred from the audio ISR to the main control thread so real-time audio never glitches.

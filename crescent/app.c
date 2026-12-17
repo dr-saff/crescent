@@ -1351,16 +1351,24 @@ static void handle_key(uint32_t k, int on, uint32_t cur_keys, uint32_t now_ms)
 
 /* GLO CLOCK's SYNC: the tempo from the pulses on the TRS jack (plat_trs_clock), measured over the last ~3 s of them
  * (a ring of what each poll saw: count, time), eased in; the tempo shown is the one followed. No pulse for 2 s: the
- * tempo stays where it was. The counts are shown on GLO CLOCK whatever the source: a probe of the jack. */
+ * tempo stays where it was. The counts are shown on GLO CLOCK whatever the source: a probe of the jack. MIDI: the
+ * same, from the 0xF8 ticks (24 ppqn, USB or TRS MIDI) midi_in counts and stamps. */
 static const char *const CLOCKSRC_NAMES[N_CLOCKSRC] = {"INTERNAL", "MIDI", "SYNC 1/4", "SYNC 1/8", "SYNC 1/16", "SYNC 24"};
-static const uint8_t CLOCKSRC_PPQN[N_CLOCKSRC] = {0, 0, 1, 2, 4, 24};
+static const uint8_t CLOCKSRC_PPQN[N_CLOCKSRC] = {0, 24, 1, 2, 4, 24};
 #define SYNC_RING 8u
 static uint32_t sync_c[SYNC_RING], sync_t[SYNC_RING], sync_seen, sync_seen_ms, sync_bytes;
-static uint8_t sync_w, sync_n;
+static uint8_t sync_w, sync_n, sync_src;
+static volatile uint32_t midi_clk_n, midi_clk_t; /* MIDI clock ticks seen, the last one's time (midi_in, audio ISR) */
 static float sync_hz; /* pulses a second, 0: none lately */
 static void sync_poll(void)
 {
     uint32_t t, c = plat_trs_clock(&t, &sync_bytes), now = plat_ms(), i, ppqn;
+    if (patch.clock_source == CLOCK_EXTERNAL) {
+        uint32_t f = plat_lock();
+        c = midi_clk_n; t = midi_clk_t;
+        plat_unlock(f);
+    }
+    if (patch.clock_source != sync_src) { sync_src = patch.clock_source; sync_n = 0; sync_seen = c; return; } /* new count */
     if (c == sync_seen) {
         if (sync_n && now - sync_seen_ms > 2000u) { sync_n = 0; sync_hz = 0.0f; } /* stopped */
         return;
@@ -1719,7 +1727,8 @@ static void midi_in(uint32_t now_ms)
     int port;
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu;
-        if (st == 0xF8u || st == 0xFEu) continue; /* skip 24 ppqn clock & active sensing */
+        if (st == 0xF8u) { midi_clk_n++; midi_clk_t = plat_midi_in_t24(); continue; } /* 24 ppqn: sync_poll */
+        if (st == 0xFEu) continue; /* active sensing */
         perf_cap_midi_isr(pkt, (uint8_t)port, now_ms);
         if (st == 0xFAu) {         /* MIDI Start */
             if (seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) {
@@ -1728,6 +1737,10 @@ static void midi_in(uint32_t now_ms)
                 seq_play(&seq, &arp, voices, 1);
                 ui_redraw = 1;
             }
+            continue;
+        }
+        if (st == 0xFBu) {         /* MIDI Continue: resume from where Stop left it */
+            if (seq.mode == SEQ_STEP || seq.mode == SEQ_TAPE) { seq.running = 1; ui_redraw = 1; }
             continue;
         }
         if (st == 0xFCu) {         /* MIDI Stop: stops sequencer, arp, and releases all notes */
@@ -1739,7 +1752,7 @@ static void midi_in(uint32_t now_ms)
             continue;
         }
         if (st < 0x80u || st >= 0xF0u) continue;
-        if ((st & 0x0Fu) != (uint32_t)(patch.midi_channel & 0x0Fu)) continue;
+        if (patch.midi_channel < 16u && (st & 0x0Fu) != patch.midi_channel) continue; /* 16: OMNI */
         midi_last = pkt;
         midi_count++;
         switch (st & 0xF0u) {
@@ -2808,7 +2821,7 @@ static int input_glo(uint32_t k, int32_t e)
     case GLO_FXROUTE: patch.fx_route = (uint8_t)step_enum(patch.fx_route, e, N_FXROUTE); touch_param("FX ROUTE"); return 1;
     case GLO_LARGE_UI: patch.large_ui = (uint8_t)step_enum(patch.large_ui, e, 2); touch_param("LARGE UI"); return 1;
     case GLO_LEGATO: patch.env_legato = (uint8_t)step_enum(patch.env_legato, e, 2); voice_set_legato(patch.env_legato); touch_param("LEGATO"); return 1;
-    case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 16); touch_param("MIDI CHANNEL"); return 1;
+    case GLO_MIDICH: patch.midi_channel = (uint8_t)step_enum(patch.midi_channel, e, 17); touch_param("MIDI CHANNEL"); return 1;
     case GLO_VISUALS: patch.sel_viz = (uint8_t)step_enum(patch.sel_viz, e, 2); sel_preview_dirty = 1; touch_param("VISUALS"); return 1;
     case GLO_PERF: perf_cmax = 0u; perf_c1_max = 0u; perf_c2_max = 0u; return 0; /* reset peak audio CPU readout */
     case GLO_PANIC: {
@@ -10527,7 +10540,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_fx_screen(int slot)
 }
 
 /* GLO: every setting in a list with its value at the right, always on screen; the cursor's row outlined, its
- * value on K4's dial (SELECT edits it too); ABOUT and PERF, under the cursor, take the full screen. */
+ * value on K4's dial (SELECT edits it too); ABOUT, under the cursor, takes the full screen, PERF a strip below. */
 #define GLO_ROW_H 14
 static float glo_value(int item, char *t)
 {
@@ -10547,10 +10560,10 @@ static float glo_value(int item, char *t)
         return patch.large_ui ? 1.0f : 0.0f;
     case GLO_LEGATO: str_append(t, patch.env_legato ? "ON" : "OFF");
         return patch.env_legato ? 1.0f : 0.0f;
-    case GLO_MIDICH: t[0] = 'C'; t[1] = 'H'; t[2] = ' '; itoa_dec(patch.midi_channel + 1, t + 3);
-        return (float)patch.midi_channel / 15.0f;
+    case GLO_MIDICH: if (patch.midi_channel >= 16u) { str_append(t, "OMNI"); return 1.0f; }
+        t[0] = 'C'; t[1] = 'H'; t[2] = ' '; itoa_dec(patch.midi_channel + 1, t + 3);
+        return (float)patch.midi_channel / 16.0f;
     case GLO_PANIC: str_append(t, "TURN"); return 0.0f;
-    case GLO_PERF: str_append(t, "VIEW"); return 0.0f;
     default: return 0.0f;
     }
 }
@@ -10617,68 +10630,54 @@ static void draw_glo_battery(void)
     cv_text(cx - text_w(&FONT_XS, "BATT") / 2, cy + r + 6, &FONT_XS, "BATT", C_GRAY);
     cv_text(cx - text_w(&FONT_XS, vt) / 2, cy + r + 18, &FONT_XS, vt, val_col);
 }
-static void draw_glo_perf(void)
+/* PERF, under the cursor: a strip of live numbers below the GLO list (which stays on screen), in place of the
+ * knob row -- PERF has nothing to tune (SELECT clears PEAK/LATE). Large UI keeps two list rows above it. */
+static APP_MINSIZE __attribute__((noinline)) void draw_glo_perf(void)
 {
     static const char HEX[16] = "0123456789ABCDEF";
     char t[20], bld[10];
     uint32_t c = plat_cpu_pct(), x = plat_xruns(), bi;
     int pct = 0, b = plat_battery();
+    const char *fxl = fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX";
+    uint16_t bcol, ccol, pcol, lcol = x ? CR_RED : C_DIM;
     batt_title_mode(&pct);
+    bcol = pct < 0 ? C_DIM : (b == 4 ? CR_GREEN : (pct <= 15 ? CR_RED : CR_YELLOW));
     if (c > perf_cmax) perf_cmax = c;
-    for (bi = 0; bi < 8u; bi++) bld[bi] = HEX[(FM1B_BUILD >> (28u - bi * 4u)) & 0xFu];
-    bld[8] = 0;
+    ccol = c > 90u ? CR_RED : CR_YELLOW;
+    pcol = perf_cmax > 90u ? CR_RED : CR_YELLOW;
     if (patch.large_ui) {
-        if (APP_VERSION[0] >= '0' && APP_VERSION[0] <= '9') {
-            t[0] = 'v'; t[1] = 0; str_append(t, APP_VERSION);
-        } else {
-            str_set(t, APP_VERSION);
-        }
-        cv_text(6, 6, &FONT_B, "PERF", CR_WHITE);
-        str_append(t, " "); str_append(t, bld);
-        cv_text(234 - text_w(&FONT_S, t), 7, &FONT_S, t, CR_YELLOW);
-        cv_line(4, 28, 235, 28, C_LINE);
-        /* Row 1: CPU / PEAK / LATE (big FONT_M) */
-        lui_perf_pct(4,   36, 76, "CPU",  (int32_t)c,         c > 90u ? CR_RED : CR_YELLOW);
-        lui_perf_pct(82,  36, 76, "PEAK", (int32_t)perf_cmax, perf_cmax > 90u ? CR_RED : CR_YELLOW);
+        cv_line(4, 114, 235, 114, C_LINE);
+        lui_perf_pct(4,   118, 76, "CPU",  (int32_t)c,         ccol);
+        lui_perf_pct(82,  118, 76, "PEAK", (int32_t)perf_cmax, pcol);
         itoa_dec((int32_t)x, t);
-        lui_perf_cell(160, 36, 76, "LATE", t, &FONT_M, x ? CR_RED : C_DIM);
-        cv_line(4, 96, 235, 96, C_LINE);
-        /* Row 2: CORE 1 / CORE 2 / BATT (big FONT_M) */
-        lui_perf_pct(4,   104, 76, "CORE 1", (int32_t)(prof_voice_q8 >> 8), CR_YELLOW);
-        lui_perf_pct(82,  104, 76, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX", (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
-        if (pct >= 0) lui_perf_pct(160, 104, 76, "BATT", (int32_t)pct, b == 4 ? CR_GREEN : (pct <= 15 ? CR_RED : CR_YELLOW));
-        else lui_perf_cell(160, 104, 76, "BATT", "--", &FONT_M, C_DIM);
-        cv_line(4, 164, 235, 164, C_LINE);
-        /* Row 3: BPM / OCT / DIRTY */
-        itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
-        lui_perf_cell(4,   172, 76, "BPM", t, &FONT_M, CR_WHITE);
-        itoa_dec((int32_t)octave, t);
-        lui_perf_cell(82,  172, 76, "OCT", t, &FONT_M, CR_WHITE);
-        lui_perf_cell(160, 172, 76, "DIRTY", patch_dirty ? "YES" : "NO", &FONT_M, patch_dirty ? CR_YELLOW : C_DIM);
+        lui_perf_cell(160, 118, 76, "LATE", t, &FONT_M, lcol);
+        lui_perf_pct(4,   178, 76, "CORE 1", (int32_t)(prof_voice_q8 >> 8), CR_YELLOW);
+        lui_perf_pct(82,  178, 76, fxl, (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
+        if (pct >= 0) lui_perf_pct(160, 178, 76, "BATT", (int32_t)pct, bcol);
+        else lui_perf_cell(160, 178, 76, "BATT", "--", &FONT_M, C_DIM);
         return;
     }
-    title("PERF");
-    if (APP_VERSION[0] >= '0' && APP_VERSION[0] <= '9') {
-        t[0] = 'v'; t[1] = 0; str_append(t, APP_VERSION);
-        cv_text(8, 6, &FONT_B, t, CR_WHITE);
-    } else {
-        cv_text(8, 6, &FONT_B, APP_VERSION, CR_WHITE);
-    }
-    draw_logo_half((240 - CRESCENT_LOGO_W / 2) / 2, (132 - CRESCENT_LOGO_H / 2) / 2);
-    itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
-    perf_cell(8, 136, "TEMPO", t, CR_YELLOW);
-    itoa_dec((int32_t)octave, t);
-    perf_cell(68, 136, "OCTAVE", t, CR_YELLOW);
-    perf_cell(128, 136, "DIRTY", patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
-    if (pct >= 0) perf_pct(184, 136, "BATT", (int32_t)pct, b == 4 ? CR_GREEN : (pct <= 15 ? CR_RED : CR_YELLOW));
-    else perf_cell(184, 136, "BATT", "--", C_DIM);
-    perf_pct(8, 170, "AUDIO CPU", (int32_t)c, c > 90u ? CR_RED : CR_YELLOW);
-    perf_pct(70, 170, "PEAK", (int32_t)perf_cmax, perf_cmax > 90u ? CR_RED : CR_YELLOW);
+    for (bi = 0; bi < 8u; bi++) bld[bi] = HEX[(FM1B_BUILD >> (28u - bi * 4u)) & 0xFu];
+    bld[8] = 0;
+    cv_line(4, 163, 235, 163, C_LINE);
+    perf_pct(6, 167, "CPU", (int32_t)c, ccol);
+    perf_pct(52, 167, "PEAK", (int32_t)perf_cmax, pcol);
     itoa_dec((int32_t)x, t);
-    perf_cell(140, 170, "LATE", t, x ? CR_RED : C_DIM);
-    perf_pct(8, 204, "VOICES", (int32_t)(prof_voice_q8 >> 8), CR_YELLOW);
-    perf_pct(70, 204, fx_two_cores && plat_cpu2_on() ? "CORE 2" : "FX (1 CORE)", (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
-    perf_cell(140, 204, "BUILD", bld, CR_WHITE);
+    perf_cell(98, 167, "LATE", t, lcol);
+    perf_pct(144, 167, "VOICES", (int32_t)(prof_voice_q8 >> 8), CR_YELLOW);
+    perf_pct(192, 167, fxl, (int32_t)(prof_fx_q8 >> 8), CR_YELLOW);
+    itoa_dec((int32_t)(patch.tempo_bpm + 0.5f), t);
+    perf_cell(6, 201, "TEMPO", t, CR_WHITE);
+    itoa_dec((int32_t)octave, t);
+    perf_cell(52, 201, "OCT", t, CR_WHITE);
+    perf_cell(98, 201, "DIRTY", patch_dirty ? "YES" : "NO", patch_dirty ? CR_YELLOW : C_DIM);
+    if (pct >= 0) perf_pct(144, 201, "BATT", (int32_t)pct, bcol);
+    else perf_cell(144, 201, "BATT", "--", C_DIM);
+    t[0] = 0;
+    if (APP_VERSION[0] >= '0' && APP_VERSION[0] <= '9') { t[0] = 'v'; t[1] = 0; }
+    str_append(t, APP_VERSION);
+    cv_text(192, 201, &FONT_XS, t, C_GRAY);
+    cv_text(192, 215, &FONT_XS, bld, CR_WHITE);
 }
 static APP_MINSIZE __attribute__((noinline)) void draw_glo_screen(void)
 {
@@ -10690,18 +10689,15 @@ static APP_MINSIZE __attribute__((noinline)) void draw_glo_screen(void)
         draw_glo_about();
         return;
     }
-    if (glo_item == GLO_PERF) {
-        draw_glo_perf();
-        return;
-    }
     if (patch.large_ui) {
-        int32_t vis, top = lui_win((int32_t)glo_item, N_GLOITEM, LUI_LIST_VIS, &vis);
+        int32_t vis, top = lui_win((int32_t)glo_item, N_GLOITEM, glo_item == GLO_PERF ? 2 : LUI_LIST_VIS, &vis);
         lui_list_hdr("GLOBAL", (int32_t)glo_item, N_GLOITEM);
         for (i = 0; i < vis; i++) {
             int idx = (int)(top + i);
             glo_value(idx, t);
             lui_list_row(i, idx == glo_item, GLO_NAMES[idx], t, CR_WHITE, CR_YELLOW);
         }
+        if (glo_item == GLO_PERF) draw_glo_perf();
         return;
     }
     for (i = 0; i < N_GLOITEM; i++) {
@@ -10712,12 +10708,13 @@ static APP_MINSIZE __attribute__((noinline)) void draw_glo_screen(void)
         cv_text(10, y, &FONT_S, GLO_NAMES[i], on ? CR_YELLOW : CR_YELLOW_DIM);
         if (t[0]) cv_text(228 - text_w(&FONT_S, t), y, &FONT_S, t, on ? CR_WHITE : C_GRAY);
     }
+    if (glo_item == GLO_PERF) { draw_glo_perf(); return; }
     draw_glo_battery();
     v = glo_value(glo_item, t);
     knob(3, GLO_NAMES[glo_item], v, t);
     if (glo_item == GLO_CLOCK) { /* the jack, live, whatever the source: what came in, and the tempo it makes */
         int32_t y = 3 + N_GLOITEM * GLO_ROW_H + 6;
-        cv_text(66, y, &FONT_XS, "TRS", C_GRAY);
+        cv_text(66, y, &FONT_XS, patch.clock_source == CLOCK_EXTERNAL ? "MIDI" : "TRS", C_GRAY);
         itoa_dec((int32_t)sync_seen, t);
         cv_text(66, y + 12, &FONT_XS, t, CR_WHITE);
         cv_text(122, y, &FONT_XS, "UART", C_GRAY);
