@@ -99,7 +99,7 @@ enum { RM_FREE, RM_TRACK, N_RM_MODE };
 enum { SAP_LATEX, SAP_WOUND, SAP_CONE, SAP_SLICE, SAP_BURL, N_SAP_MODE };
 /* FX_GRAIN_BEADS quality/media models, picked via Option C inline PRESET+ALGO sub-mode (reuses fx_dist_type / fx2_dist_type). */
 enum { BEADY_QUAL_COLD, BEADY_QUAL_SUNNY, BEADY_QUAL_TAPE, BEADY_QUAL_SCORCH, N_BEADY_QUAL };
-/* EXTERNAL: MIDI clock (not followed yet); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a
+/* EXTERNAL: MIDI clock (0xF8, 24 ppqn: app.c sync_poll); SYNC n: analog pulses on the TRS jack (app.c sync_poll), 1, 2, 4 or 24 a
  * quarter note (a pulse a 1/4, a 1/8 as Pocket Operators and Volcas, a 1/16, DIN sync's 24) */
 enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, CLOCK_SYNC24, N_CLOCKSRC };
 /* GLO VOICES. POLY first: 0 is what an older saved patch has in this byte (the struct's tail padding). MONO and
@@ -524,7 +524,7 @@ typedef struct {
 
     float tempo_bpm;
     uint8_t clock_source;             /* CLOCK_* */
-    uint8_t midi_channel;             /* 0..15 */
+    uint8_t midi_channel;             /* 0..15, 16: OMNI */
     uint8_t voice_mode;               /* VMODE_* (GLO VOICES) */
     uint8_t filter_type;              /* FILTER_* (EDIT ALGORITHM); fits in tail padding so saved patches still load as LP 12 (0) */
     /* added 2026-11-27: a patch saved before (PATCH_SIZE_V1 bytes) loads, these set to their defaults */
