@@ -343,6 +343,7 @@ typedef struct {
     uint8_t has_child[RT_MAX_NODES];
 } rt_grow_p2_t;
 typedef char rt_grow_p1_fits_[(sizeof(rt_grow_p1_t) <= sizeof(((arp_t *)0)->rt_branches)) ? 1 : -1];
+typedef char rt_grow_p1_aligned_[(__builtin_offsetof(arp_t, rt_branches) % 4u == 0u) ? 1 : -1]; /* (a misaligned float store faults on the FM-1) */
 typedef char rt_grow_p2_fits_[(sizeof(rt_grow_p2_t) <= 3840u) ? 1 : -1];
 
 static ARP_NOINLINE ARP_MINSIZE int16_t rt_f2q13(float v)
