@@ -127,6 +127,18 @@ Replace/expand the 6 procedural factory instruments in `crescent/factory_bank.cr
 - **Open Questions:**
   - Source recordings, license verification for `CREDITS.md`, target instruments, and flash budget split.
 
+### `[TODO]` 4. jamesos-plaits: Ask About the Engine Changes' Licence
+[aarongrando/jamesos-plaits](https://github.com/aarongrando/jamesos-plaits) (Aaron Grando) reworks the 24 Plaits engines for the FM-1 (41–51% less render time than Plaits 1.2 at 396 MHz, up to ~60% with only the main output used, which is Plaity's case). The package is **GPL-3.0-only** as a whole, but the modified engine `.cc`/`.h` files keep only Emilie Gillet's MIT notice; `upstream/plaits_config.h`, `upstream/plaits/wavetable_pack.h`, `upstream/plaits/dsp/drums/kit_random.h` and `tools/pack_plaits_waves.py` are explicitly GPL-3.0-only.
+
+- Open a friendly issue asking him to confirm the engine changes are MIT (usable in MPL-2.0 Crescent), and offer contributions back (MPL-2.0 → GPL is fine, MPL §3.3): stock JieLi-clang support, our per-engine benchmarks on that toolchain, our shared-arena / 3-voice Speech work if it fits his voice model.
+- Do **not** take the GPL-only files (they would make the Crescent firmware GPL).
+
+### `[TODO]` 5. jamesos-plaits: Trial Port of the Biggest Wins
+Port one or two engines' optimisations (e.g. **Speech**, **Filter Noise**) onto our vendored `third_party/vendor/mutable-instruments` copy (via a Crescent-side overlay, never editing the submodule) and measure on **our** toolchain (stock JieLi pi32v2 clang, not his pi32v2-llvm 23 + R3 scheduler).
+
+- Measure: per-engine CPU (GLO PERF / perf_cap), Flash delta (headroom only ~1.7 KB: his DSP units are `-O3` with unrolling), and sound vs stock (his Harmonic/Modal render in 24-sample chunks).
+- Wait for the licence answer (task 4) before shipping anything taken from his files.
+
 ---
 
 ## 3. Longer-Horizon Research (`[RESEARCH]`)
