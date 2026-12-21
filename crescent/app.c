@@ -195,6 +195,7 @@ static float lfo_phase;    /* 0..1 turns */
 static float lfo_asr_t;    /* LFO_ASR: seconds into the attack + hold + release loop */
 static float lfo_fade_env = 1.0f; /* TRIANGLE/SQUARE: live fade-in/fade-out envelope (0..1) */
 static uint32_t lfo_last_events;  /* voice_note_events snapshot for every-note LFO reset/trigger */
+static uint32_t lfo_last_attacks; /* voice_attacks snapshot so ASR LFO skips legato overlaps and glides */
 static uint32_t lfo_last_phrase;  /* voice_phrase_starts snapshot for legato-respecting LFO reset/trigger */
 static uint8_t lfo_oneshot_done;  /* ASR/TRIANGLE/SQUARE in NOTE/NOTE LEG mode: 1 once one-shot cycle finished */
 static float lfo_last, lfo_mark; /* test hooks: the last output (app_render), and one kept by "lfo_mark" */
@@ -3364,13 +3365,18 @@ static float lfo_fade_time_s(float f)
 static inline int lfo_is_oneshot(uint8_t m) { return m == LFOMODE_NOTE || m == LFOMODE_NOTE_LEG; }
 static inline int lfo_is_legato_mode(uint8_t m) { return m == LFOMODE_NOTE_LEG || m == LFOMODE_FREE_LEG; }
 
-/* Re-trigger/reset LFO phase and restart FADE envelope according to LFOMODE_* (every note vs legato-respecting). */
+/* Re-trigger/reset LFO phase and restart FADE envelope according to LFOMODE_* (every note vs legato-respecting).
+ * ASR also respects global LEGATO (patch.env_legato) and legato glides (voice_attacks). */
 static inline void lfo_check_trigger(void)
 {
     uint32_t ev = voice_note_events;
+    uint32_t atk = voice_attacks;
     uint32_t ph = voice_phrase_starts;
-    int fire = lfo_is_legato_mode(patch.lfo_trig) ? (ph != lfo_last_phrase) : (ev != lfo_last_events);
+    int leg = lfo_is_legato_mode(patch.lfo_trig) || (patch.lfo_shape == LFO_ASR && patch.env_legato);
+    int fire = leg ? (ph != lfo_last_phrase)
+                   : (patch.lfo_shape == LFO_ASR ? (atk != lfo_last_attacks) : (ev != lfo_last_events));
     lfo_last_events = ev;
+    lfo_last_attacks = atk;
     lfo_last_phrase = ph;
     if (fire) {
         if (patch.lfo_trig != LFOMODE_FREE) {
@@ -3963,7 +3969,10 @@ static APP_MINSIZE __attribute__((noinline)) void cv_dot_aa_clip(float cx, float
         }
     }
 }
-static inline void cv_dot_aa(float cx, float cy, float r, uint16_t c) { cv_dot_aa_clip(cx, cy, r, c, cv_y0, cv_y1); }
+static APP_MINSIZE __attribute__((noinline)) void cv_dot_aa(float cx, float cy, float r, uint16_t c)
+{
+    cv_dot_aa_clip(cx, cy, r, c, cv_y0, cv_y1);
+}
 
 static APP_MINSIZE __attribute__((noinline)) void cv_aa_pair(int32_t a, int32_t b, int steep, uint16_t c,
                                                              float w0, float w1, int max_mode, int32_t cy0, int32_t cy1)
@@ -4006,7 +4015,7 @@ static APP_MINSIZE __attribute__((noinline)) void cv_line_aa_clip(float x0, floa
         intery += grad;
     }
 }
-static inline void cv_line_aa(float x0, float y0, float x1, float y1, uint16_t c, int max_mode)
+static APP_MINSIZE __attribute__((noinline)) void cv_line_aa(float x0, float y0, float x1, float y1, uint16_t c, int max_mode)
 {
     cv_line_aa_clip(x0, y0, x1, y1, c, max_mode, cv_y0, cv_y1);
 }
@@ -6817,32 +6826,27 @@ static void sel_render_preview(void)
         const patch_t *dp = ui_patch();
         voice_sampler_preview(sampler_active_bank(), dp->sampler_inst,
                               k[0], k[1], k[2], k[3], sel_preview, SEL_PREVIEW_N);
-    } else if (patch.osc_algo == OSC_RIFTIA || patch.osc_algo == OSC_SWARMZ || osc_is_rains(patch.osc_algo)) {
+    } else if (patch.osc_algo == OSC_RIFTIA || patch.osc_algo == OSC_SWARMZ || osc_is_rains(patch.osc_algo)
+               || patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD) {
         const patch_t *dp = ui_patch();
         uint8_t oa = patch.osc_algo;
-        uint8_t ka = (oa == OSC_RIFTIA) ? dp->riftia_twist : (oa == OSC_SWARMZ ? dp->swarmz_mod : dp->rains_body);
-        float eks = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float eka = fm_clampf((float)ka * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        if (oa == OSC_RIFTIA) voice_riftia_preview(k[0], k[1], k[2], k[3], eks, eka, sel_preview, SEL_PREVIEW_N);
-        else if (oa == OSC_SWARMZ) voice_swarmz_preview(k[0], k[1], k[2], k[3], eks, eka, sel_preview, SEL_PREVIEW_N);
-        else voice_rains_preview(k[0], k[1], k[2], k[3], eks, eka, sel_preview, SEL_PREVIEW_N);
-    } else if (patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD) {
+        int need_v = (oa == OSC_DRYAD || oa == OSC_TRYAD);
         uint32_t saved_age = 0u;
-        voice_t *pv = sel_claim_voice(&saved_age);
-        if (pv) {
-            const patch_t *dp = ui_patch();
-            int is_try = (patch.osc_algo == OSC_TRYAD);
-            float ec = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-            float em = fm_clampf((float)(is_try ? dp->tryad_morph : dp->dryad_morph) * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-            uint32_t f;
-            if (is_try)
-                voice_tryad_preview(pv->eng, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
-            else
-                voice_dryad_preview(pv->eng, k[0], k[1], k[2], k[3], ec, em, sel_preview, SEL_PREVIEW_N);
-            f = plat_lock();
-            pv->note = NOTE_NONE;
-            pv->age = saved_age;
-            plat_unlock(f);
+        voice_t *pv = need_v ? sel_claim_voice(&saved_age) : 0;
+        if (!need_v || pv) {
+            uint8_t ka = (oa == OSC_RIFTIA) ? dp->riftia_twist
+                       : (oa == OSC_SWARMZ) ? dp->swarmz_mod
+                       : (oa == OSC_DRYAD)  ? dp->dryad_morph
+                       : (oa == OSC_TRYAD)  ? dp->tryad_morph : dp->rains_body;
+            float eks = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+            float eka = fm_clampf((float)ka * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+            voice_custom_preview(oa, pv ? pv->eng : 0, k[0], k[1], k[2], k[3], eks, eka, sel_preview, SEL_PREVIEW_N);
+            if (pv) {
+                uint32_t f = plat_lock();
+                pv->note = NOTE_NONE;
+                pv->age = saved_age;
+                plat_unlock(f);
+            }
         }
     }
     sel_preview_dirty = 0;
@@ -7515,17 +7519,35 @@ static APP_MINSIZE __attribute__((noinline)) void draw_sel_screen(void)
  * p, just unevenly spaced along it -- no visible curve at all. Scaling only y by shape(t) (1 - shape(t)*(1-
  * sustain) and release_start*(1-shape(t)) for decay/release, algebraically, same as the real engine) is what
  * actually bows the line. */
-#define ENV_CURVE_STEPS 8
-static void draw_env_segment(int32_t x0, int32_t y0, int32_t x1, int32_t y1, float shape)
+static APP_MINSIZE __attribute__((noinline)) void draw_aa_ribbon(float x0, float y0, float x1, float y1)
 {
-    int32_t px = x0, py = y0, i;
+    cv_line_aa(x0, y0 + 1.2f, x1, y1 + 1.2f, CR_YELLOW_DIM, 1);
+    cv_line_aa(x0, y0, x1, y1, CR_YELLOW, 1);
+}
+
+static APP_MINSIZE __attribute__((noinline)) void draw_aa_joint(float x, float y)
+{
+    cv_dot_aa(x, y, 2.0f, CR_YELLOW);
+    cv_dot_aa(x, y, 1.0f, CR_WHITE);
+}
+
+#define ENV_CURVE_STEPS 16
+static void draw_env_segment(float x0, float y0, float x1, float y1, float shape)
+{
+    float px = x0, py = y0;
+    int32_t i;
     for (i = 1; i <= ENV_CURVE_STEPS; i++) {
-        float t = (float)i / (float)ENV_CURVE_STEPS;
+        float t = (float)i * (1.0f / (float)ENV_CURVE_STEPS);
         float frac = envelope_adsr_shape(t, shape);
-        int32_t x = x0 + (int32_t)((float)(x1 - x0) * t), y = y0 + (int32_t)((float)(y1 - y0) * frac);
-        cv_line(px, py, x, y, CR_YELLOW);
+        float x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * frac;
+        draw_aa_ribbon(px, py, x, y);
         px = x; py = y;
     }
+}
+
+static APP_MINSIZE __attribute__((noinline)) float log2_norm01(float v, float log_lo, float inv_span)
+{
+    return fm_clampf((fm_log2f(v) - log_lo) * inv_span, 0.0f, 1.0f);
 }
 
 static void draw_env_shape(void)
@@ -7539,22 +7561,27 @@ static void draw_env_shape(void)
     float er = fm_clampf(dp->env_r + mod_now(LFODEST_ENV_REL) * 2.0f, 0.001f, 4.0f);
     float eshp = fm_clampf(dp->env_shape + mod_now(LFODEST_ENV_SHP), 0.0f, 1.0f);
     /* Perceptual log scaling (1 ms .. 4000 ms, 11.97 octaves): minimal attack is almost vertical (2 px) even on EXP */
-    float an = fm_clampf((fm_log2f(ea) - fm_log2f(0.001f)) * (1.0f / 11.965784f), 0.0f, 1.0f);
-    float dn = fm_clampf((fm_log2f(ed) - fm_log2f(0.001f)) * (1.0f / 11.965784f), 0.0f, 1.0f);
-    float rn = fm_clampf((fm_log2f(er) - fm_log2f(0.001f)) * (1.0f / 11.965784f), 0.0f, 1.0f);
+    float an = log2_norm01(ea, -9.965784f, 1.0f / 11.965784f);
+    float dn = log2_norm01(ed, -9.965784f, 1.0f / 11.965784f);
+    float rn = log2_norm01(er, -9.965784f, 1.0f / 11.965784f);
     float wa = 2.0f + an * an * 62.0f;   /* 2 px vertical snap at 1 ms -> 64 px wide at 4.0 s */
     float wd = 10.0f + dn * 50.0f;       /* 10 .. 60 px */
     float wr = 10.0f + rn * 50.0f;       /* 10 .. 60 px (total max 64+60+40+60 = 224 px = 232-8) */
-    float sustain_y = (float)y1 - es * (float)(y1 - y0);
-    int32_t x_a = x0 + (int32_t)fm_floorf(wa + 0.5f);
-    int32_t x_d = x_a + (int32_t)fm_floorf(wd + 0.5f);
-    int32_t x_s = x_d + (int32_t)w_sustain;
-    int32_t x_r = x_s + (int32_t)fm_floorf(wr + 0.5f);
-    if (wa <= 4.0f) cv_line(x0, y1, x_a, y0, CR_YELLOW);
-    else draw_env_segment(x0, y1, x_a, y0, eshp);
-    draw_env_segment(x_a, y0, x_d, (int32_t)sustain_y, eshp);
-    cv_line(x_d, (int32_t)sustain_y, x_s, (int32_t)sustain_y, CR_YELLOW); /* the plateau itself is flat either way */
-    draw_env_segment(x_s, (int32_t)sustain_y, x_r, y1, eshp);
+    float fx0 = (float)x0, fy0 = (float)y0, fy1 = (float)y1;
+    float sustain_y = fy1 - es * (fy1 - fy0);
+    float x_a = fx0 + wa;
+    float x_d = x_a + wd;
+    float x_s = x_d + w_sustain;
+    float x_r = x_s + wr;
+    cv_line(x0, y1, 232, y1, C_LINE);
+    if (wa <= 4.0f) draw_aa_ribbon(fx0, fy1, x_a, fy0);
+    else draw_env_segment(fx0, fy1, x_a, fy0, eshp);
+    draw_env_segment(x_a, fy0, x_d, sustain_y, eshp);
+    draw_aa_ribbon(x_d, sustain_y, x_s, sustain_y); /* the plateau itself is flat either way */
+    draw_env_segment(x_s, sustain_y, x_r, fy1, eshp);
+    draw_aa_joint(x_a, fy0);
+    draw_aa_joint(x_d, sustain_y);
+    draw_aa_joint(x_s, sustain_y);
 }
 
 /* SELECT's value text: EXP/LINEAR/LOG called out near the three landmarks a continuous shaper actually has,
@@ -7582,8 +7609,8 @@ static void draw_gate_shape(void)
     float hold = fm_clampf(dp->gate_hold + mod_now(LFODEST_ENV_SUS), 0.0f, 1.0f);
     float ring = fm_clampf(dp->gate_ring + mod_now(LFODEST_ENV_REL), 0.0f, 1.0f);
     float amt = fm_clampf(dp->filter_env_amt + mod_now(LFODEST_FLT_ENV) + mod_now(LFODEST_ENV_SHP), -1.0f, 1.0f);
-    float rise_n = fm_clampf((fm_log2f(rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
-    float fall_n = fm_clampf((fm_log2f(fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
+    float rise_n = log2_norm01(rise, -9.965784f, 1.0f / 9.965784f);
+    float fall_n = log2_norm01(fall, -6.058894f, 1.0f / 8.058894f);
     int32_t w_rise = 6 + (int32_t)(rise_n * 46.0f + 0.5f);
     int32_t w_hold = hold > 0.01f ? (10 + (int32_t)(hold * 34.0f + 0.5f)) : 0;
     int32_t x_rise = x0 + w_rise;
@@ -7700,8 +7727,8 @@ static APP_MINSIZE __attribute__((noinline)) void draw_env_screen(void)
     algo_knob("PORTA", dp->portamento, t);
 
     if (dp->env_mode == ENVMODE_GATE) {
-        float rn = fm_clampf((fm_log2f(dp->gate_rise) - fm_log2f(0.001f)) * (1.0f / 9.965784f), 0.0f, 1.0f);
-        float fn = fm_clampf((fm_log2f(dp->gate_fall) - fm_log2f(0.015f)) * (1.0f / 8.058894f), 0.0f, 1.0f);
+        float rn = log2_norm01(dp->gate_rise, -9.965784f, 1.0f / 9.965784f);
+        float fn = log2_norm01(dp->gate_fall, -6.058894f, 1.0f / 8.058894f);
         select_bipolar_pct("AMT", dp->filter_env_amt);
         if (!lui_cap) draw_gate_shape();
         fmt_time(t, dp->gate_rise);
@@ -7749,7 +7776,7 @@ static void edit_render_response(float cutoff_hz, float reso)
     float reso_lo = filter_has_bipolar_reso(dp->filter_type) ? -1.0f : 0.0f;
     reso = fm_clampf(reso, reso_lo, 1.0f);
     if (!edit_resp_init) {
-        float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
+        float log_lo = 4.321928f, log_hi = 14.135709f;
         for (i = 0; i < EDIT_RESP_N; i++) {
             float f = fm_exp2f(log_lo + (log_hi - log_lo) * (float)i / (float)(EDIT_RESP_N - 1));
             freq[i] = f;
@@ -7911,7 +7938,7 @@ static void draw_edit_spectrum(int live)
     spec_decay = fm_exp2f(-10.8f * dt_s); /* matches 0.78 per frame at 30 fps */
 
     if (!edit_spec_init) {
-        float log_lo = fm_log2f(20.0f), log_hi = fm_log2f(18000.0f);
+        float log_lo = 4.321928f, log_hi = 14.135709f;
         for (b = 0; b <= EDIT_SPEC_N; b++) {
             float freq = fm_exp2f(log_lo + (log_hi - log_lo) * (float)b / (float)EDIT_SPEC_N);
             edges[b] = freq * ((float)EDIT_FFT_N / 44100.0f);
@@ -8050,7 +8077,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_edit_screen(void)
     const patch_t *dp = ui_patch();
     char t[16], sub[16];
     uint8_t fdt = dp->filter_drive_type < N_FDRV ? dp->filter_drive_type : FDRV_DRYAD;
-    float cutoff01 = (fm_log2f(dp->filter_cutoff_hz) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f));
+    float cutoff01 = log2_norm01(dp->filter_cutoff_hz, 2.321928f, 1.0f / 11.813781f);
     str_set(sub, "DRV ");
     str_append(sub, FDRV_NAMES[fdt]);
     title(FILTER_NAMES[dp->filter_type]);
@@ -8073,7 +8100,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_edit_screen(void)
     knob(0, "CUT", cutoff01, t);
     if (lfo_mods(LFODEST_CUTOFF)) { /* voice.c adds lfo x 6000 Hz to the cutoff */
         float c = fm_clampf(dp->filter_cutoff_hz + mod_now(LFODEST_CUTOFF) * 6000.0f, 5.0f, 18000.0f);
-        mod_dot(0, (fm_log2f(c) - fm_log2f(5.0f)) / (fm_log2f(18000.0f) - fm_log2f(5.0f)));
+        mod_dot(0, log2_norm01(c, 2.321928f, 1.0f / 11.813781f));
     }
     if (filter_has_bipolar_reso(dp->filter_type)) {
         knob_bipolar_pct(1, "RES", dp->filter_reso);
@@ -8197,57 +8224,68 @@ static void draw_lfo_waveform(void)
 {
     const patch_t *dp = ui_patch();
     const int32_t x0 = 8, y0 = CONTENT_Y0 + 18, x1 = 232, y1 = CONTENT_Y1;
-    const int32_t n = 120;
-    int32_t cy = (y0 + y1) / 2, i, px = x0, py = cy, cursor_x, cursor_y;
+    const float fx0 = (float)x0, fx1 = (float)x1, fw = (float)(x1 - x0);
+    int32_t cy = (y0 + y1) / 2, i;
+    float fcy = (float)cy;
     float amp = (float)(y1 - y0) / 2.4f;
     float asr_per = dp->lfo_asr_attack + dp->lfo_asr_sustain + dp->lfo_asr_release;
-    float cursor_frac = dp->lfo_shape == LFO_ASR ? fm_clampf(lfo_asr_t / (asr_per > 1e-4f ? asr_per : 1e-4f), 0.0f, 1.0f) : lfo_phase;
+    float inv_per = 1.0f / (asr_per > 1e-4f ? asr_per : 1e-4f);
+    float cursor_frac = dp->lfo_shape == LFO_ASR ? fm_clampf(lfo_asr_t * inv_per, 0.0f, 1.0f) : lfo_phase;
     float fade = (dp->lfo_shape == LFO_TRIANGLE || dp->lfo_shape == LFO_SQUARE) ? dp->lfo_fade : 0.0f;
     int has_fade = fm_fabsf(fade) > 0.005f;
     float span = 0.20f + 0.78f * fm_fabsf(fade);
     cv_line(x0, cy, x1, cy, C_LINE);
-    if (has_fade) {
-        int32_t xf = x0 + (int32_t)(span * (float)(x1 - x0));
-        int32_t ya = (int32_t)amp;
-        if (fade > 0.0f) {
-            cv_line(x0, cy, xf, cy - ya, CR_YELLOW_DIM);
-            cv_line(xf, cy - ya, x1, cy - ya, CR_YELLOW_DIM);
-            cv_line(x0, cy, xf, cy + ya, CR_YELLOW_DIM);
-            cv_line(xf, cy + ya, x1, cy + ya, CR_YELLOW_DIM);
-        } else {
-            cv_line(x0, cy - ya, xf, cy, CR_YELLOW_DIM);
-            cv_line(x0, cy + ya, xf, cy, CR_YELLOW_DIM);
-        }
-    }
-    for (i = 0; i < n; i++) {
-        float frac = (float)i / (float)(n - 1);
-        float wfrac = has_fade ? (frac * 3.0f - fm_floorf(frac * 3.0f)) : frac;
-        float env = 1.0f;
-        float v = lfo_shape_value(wfrac);
-        int32_t x, y;
+    if (dp->lfo_shape == LFO_ASR) {
+        float y_bot = lfo_is_oneshot(dp->lfo_trig) ? fcy : (fcy + amp);
+        float y_top = fcy - amp;
+        float fx_a = fx0 + (dp->lfo_asr_attack * inv_per) * fw;
+        float fx_s = fx_a + (dp->lfo_asr_sustain * inv_per) * fw;
+        draw_aa_ribbon(fx0, y_bot, fx_a, y_top);
+        if (fx_s > fx_a + 0.25f) draw_aa_ribbon(fx_a, y_top, fx_s, y_top);
+        draw_aa_ribbon(fx_s, y_top, fx1, y_bot);
+        draw_aa_joint(fx_a, y_top);
+        if (fx_s > fx_a + 1.5f) draw_aa_joint(fx_s, y_top);
+    } else {
+        const int32_t n = 96;
+        float px = fx0, py = fcy;
         if (has_fade) {
-            float r = frac < span ? (frac / span) : 1.0f;
-            env = fade > 0.0f ? r : (1.0f - r);
+            float xf = fx0 + span * fw;
+            int s;
+            for (s = -1; s <= 1; s += 2) {
+                float ye = fcy + (float)s * amp;
+                if (fade > 0.0f) {
+                    cv_line_aa(fx0, fcy, xf, ye, CR_YELLOW_DIM, 1);
+                    cv_line_aa(xf, ye, fx1, ye, CR_YELLOW_DIM, 1);
+                } else {
+                    cv_line_aa(fx0, ye, xf, fcy, CR_YELLOW_DIM, 1);
+                }
+            }
         }
-        x = x0 + (i * (x1 - x0)) / (n - 1);
-        y = cy - (int32_t)(v * env * amp);
-        if (i > 0) {
-            /* Subtle 3D extruded ribbon edge beneath lit curve */
-            cv_line(px + 1, py + 2, x + 1, y + 2, RGB(46, 33, 0));
-            cv_line(px, py + 1, x, y + 1, CR_YELLOW_DIM);
-            cv_line(px, py, x, y, CR_YELLOW);
+        for (i = 0; i < n; i++) {
+            float frac = (float)i * (1.0f / (float)(n - 1));
+            float wfrac = has_fade ? (frac * 3.0f - fm_floorf(frac * 3.0f)) : frac;
+            float env = 1.0f;
+            float v = lfo_shape_value(wfrac);
+            float fx, fy;
+            if (has_fade) {
+                float r = frac < span ? (frac / span) : 1.0f;
+                env = fade > 0.0f ? r : (1.0f - r);
+            }
+            fx = fx0 + frac * fw;
+            fy = fcy - v * env * amp;
+            if (i > 0) draw_aa_ribbon(px, py, fx, fy);
+            px = fx; py = fy;
         }
-        px = x; py = y;
     }
-    /* Subtle 3D jewel bead on the live phase position (parks cleanly at 0 once a one-shot finishes) */
-    cursor_x = x0 + (int32_t)(cursor_frac * (float)(x1 - x0));
+    /* Smooth SDF jewel bead on the live phase position (parks cleanly at 0 once a one-shot finishes) */
     {
+        float cursor_fx = fx0 + cursor_frac * fw;
         float cv = (lfo_is_oneshot(dp->lfo_trig) && lfo_oneshot_done) ? 0.0f : lfo_shape_value(cursor_frac);
-        cursor_y = cy - (int32_t)(cv * (has_fade ? lfo_fade_env : 1.0f) * amp);
+        float cursor_fy = fcy - cv * (has_fade ? lfo_fade_env : 1.0f) * amp;
+        cv_dot_aa(cursor_fx, cursor_fy, 2.5f, CR_GREEN_DIM);
+        cv_dot_aa(cursor_fx, cursor_fy, 1.6f, CR_GREEN);
+        cv_dot_aa(cursor_fx - 0.3f, cursor_fy - 0.3f, 0.7f, CR_WHITE);
     }
-    cv_rect(cursor_x, cursor_y, 3, 3, CR_GREEN_DIM);
-    cv_rect(cursor_x - 1, cursor_y - 1, 3, 3, CR_GREEN);
-    cv_pset(cursor_x - 1, cursor_y - 1, CR_WHITE);
 }
 
 static APP_MINSIZE __attribute__((noinline)) void draw_lfo_screen(void)
@@ -8308,7 +8346,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_lfo_screen(void)
                 knob(0, "RATE", (float)sd / (float)(N_LFOSYNC - 1), LFO_SYNC_NAMES[sd]);
                 mod_dot_s(0, LFODEST_LFOK1, (float)sd / (float)(N_LFOSYNC - 1), 4.0f / (float)(N_LFOSYNC - 1));
             } else {
-                float rate01 = (fm_log2f(dp->lfo_rate_hz) - fm_log2f(0.02f)) / (fm_log2f(20.0f) - fm_log2f(0.02f));
+                float rate01 = log2_norm01(dp->lfo_rate_hz, -5.643856f, 1.0f / 9.965784f);
                 if (dp->lfo_rate_hz < 9.995f) {
                     int32_t c = (int32_t)(dp->lfo_rate_hz * 100.0f + 0.5f);
                     char f[4];

@@ -261,101 +261,54 @@ V_MINSIZE void voice_sampler_preview(const uint8_t *bank, uint8_t inst,
     for (si = 0; si < n; si++) out[si] = osc_sampler_process(&prev_s);
 }
 
-V_MINSIZE void voice_riftia_preview(float k0, float k1, float k2, float k3,
-                                    float bumps, float twist, float *out, int n)
-{
-    osc_riftia_t prev_r;
-    float dummy[PLAITS_RENDER_BLOCK];
-    int pos = 0;
-    osc_riftia_init(&prev_r);
-    osc_riftia_set_params(&prev_r, k0, k1, k2, k3, bumps, twist);
-    osc_riftia_note_on(&prev_r, 48.0f);
-    /* Warm up 2 blocks so amplitude smoothing settles cleanly before capturing the preview wave */
-    osc_riftia_render(&prev_r, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
-    osc_riftia_render(&prev_r, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
-    while (pos < n) {
-        int chunk = n - pos;
-        if (chunk > PLAITS_RENDER_BLOCK) chunk = PLAITS_RENDER_BLOCK;
-        osc_riftia_render(&prev_r, out + pos, chunk, 44100.0f);
-        pos += chunk;
-    }
-}
-
 V_MINSIZE void voice_riftia_spectrum(float k0, float k1, float k2, float k3, float bumps,
                                      float out_ratio[16], float out_amp[16])
 {
     riftia_eval_spectrum(k0, k1, k2, k3, bumps, out_ratio, out_amp);
 }
 
-V_MINSIZE void voice_swarmz_preview(float k0, float k1, float k2, float k3,
-                                    float tilt, float mod, float *out, int n)
+V_MINSIZE void voice_custom_preview(uint8_t algo, void *storage, float k0, float k1, float k2, float k3,
+                                    float ks, float ka, float *out, int n)
 {
-    osc_swarmz_t prev_sw;
+    union { osc_riftia_t r; osc_swarmz_t sw; osc_rains_t rn; } u;
     float dummy[PLAITS_RENDER_BLOCK];
-    int pos = 0;
-    osc_swarmz_init(&prev_sw);
-    osc_swarmz_set_params(&prev_sw, k0, k1, k2, k3, tilt, mod);
-    osc_swarmz_note_on(&prev_sw, 48.0f);
-    osc_swarmz_render(&prev_sw, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
-    osc_swarmz_render(&prev_sw, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
-    while (pos < n) {
-        int chunk = n - pos;
-        if (chunk > PLAITS_RENDER_BLOCK) chunk = PLAITS_RENDER_BLOCK;
-        osc_swarmz_render(&prev_sw, out + pos, chunk, 44100.0f);
-        pos += chunk;
+    int pos = 0, w = 0, warm = 0;
+    if (algo == OSC_RIFTIA) {
+        osc_riftia_init(&u.r);
+        osc_riftia_set_params(&u.r, k0, k1, k2, k3, ks, ka);
+        osc_riftia_note_on(&u.r, 48.0f);
+        warm = 2;
+    } else if (algo == OSC_SWARMZ) {
+        osc_swarmz_init(&u.sw);
+        osc_swarmz_set_params(&u.sw, k0, k1, k2, k3, ks, ka);
+        osc_swarmz_note_on(&u.sw, 48.0f);
+        warm = 2;
+    } else if (algo == OSC_DRYAD) {
+        dryad_init((dryad_t *)storage, 0x44525941u);
+        dryad_set_params((dryad_t *)storage, k0, k1, k2, k3, ks, ka);
+        dryad_trigger((dryad_t *)storage, 57.0f, 1.0f);
+        warm = 10;
+    } else if (algo == OSC_TRYAD) {
+        tryad_init((tryad_t *)storage, 0x54525941u);
+        tryad_set_params((tryad_t *)storage, k0, k1, k2, k3, ks, ka);
+        tryad_trigger((tryad_t *)storage, 57.0f, 1.0f);
+        warm = 10;
+    } else {
+        osc_rains_init(&u.rn, 0x5241494Eu);
+        osc_rains_set_params(&u.rn, k0, k1, k2, k3, ks, ka);
+        osc_rains_trigger(&u.rn, 60.0f);
     }
-}
-
-V_MINSIZE void voice_rains_preview(float k0, float k1, float k2, float k3,
-                                   float attack, float body01, float *out, int n)
-{
-    osc_rains_t prev_rn;
-    int pos = 0;
-    osc_rains_init(&prev_rn, 0x5241494Eu);
-    osc_rains_set_params(&prev_rn, k0, k1, k2, k3, attack, body01);
-    osc_rains_trigger(&prev_rn, 60.0f);
     while (pos < n) {
-        int chunk = n - pos;
+        int chunk = (w < warm) ? PLAITS_RENDER_BLOCK : (n - pos);
+        float *dst = (w < warm) ? dummy : (out + pos);
         if (chunk > PLAITS_RENDER_BLOCK) chunk = PLAITS_RENDER_BLOCK;
-        osc_rains_render(&prev_rn, out + pos, chunk, 44100.0f);
-        pos += chunk;
-    }
-}
-
-V_MINSIZE void voice_dryad_preview(void *storage, float k0, float k1, float k2, float k3,
-                                   float cycle, float morph, float *out, int n)
-{
-    dryad_t *dr = (dryad_t *)storage;
-    float dummy[PLAITS_RENDER_BLOCK];
-    int pos = 0, w;
-    dryad_init(dr, 0x44525941u);
-    dryad_set_params(dr, k0, k1, k2, k3, cycle, morph);
-    dryad_trigger(dr, 57.0f, 1.0f);
-    /* Warm up ~6 ms so the coupled resonators bloom cleanly before capturing preview wave */
-    for (w = 0; w < 10; w++) dryad_render_osc(dr, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
-    while (pos < n) {
-        int chunk = n - pos;
-        if (chunk > PLAITS_RENDER_BLOCK) chunk = PLAITS_RENDER_BLOCK;
-        dryad_render_osc(dr, out + pos, (uint32_t)chunk, 44100.0f);
-        pos += chunk;
-    }
-}
-
-V_MINSIZE void voice_tryad_preview(void *storage, float k0, float k1, float k2, float k3,
-                                   float cycle, float morph, float *out, int n)
-{
-    tryad_t *tr = (tryad_t *)storage;
-    float dummy[PLAITS_RENDER_BLOCK];
-    int pos = 0, w;
-    tryad_init(tr, 0x54525941u);
-    tryad_set_params(tr, k0, k1, k2, k3, cycle, morph);
-    tryad_trigger(tr, 57.0f, 1.0f);
-    for (w = 0; w < 10; w++) tryad_render_osc(tr, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
-    while (pos < n) {
-        int chunk = n - pos;
-        if (chunk > PLAITS_RENDER_BLOCK) chunk = PLAITS_RENDER_BLOCK;
-        tryad_render_osc(tr, out + pos, (uint32_t)chunk, 44100.0f);
-        pos += chunk;
+        if (algo == OSC_RIFTIA) osc_riftia_render(&u.r, dst, chunk, 44100.0f);
+        else if (algo == OSC_SWARMZ) osc_swarmz_render(&u.sw, dst, chunk, 44100.0f);
+        else if (algo == OSC_DRYAD) dryad_render_osc((dryad_t *)storage, dst, (uint32_t)chunk, 44100.0f);
+        else if (algo == OSC_TRYAD) tryad_render_osc((tryad_t *)storage, dst, (uint32_t)chunk, 44100.0f);
+        else osc_rains_render(&u.rn, dst, chunk, 44100.0f);
+        if (w < warm) w++;
+        else pos += chunk;
     }
 }
 
@@ -403,7 +356,7 @@ V_MINSIZE void voice_set_rings_model(voice_t v[POLY], uint8_t model)
     for (i = 0; i < POLY; i++) v[i].engine_busy = 0;
 }
 
-static int voice_expected_storage(int algo)
+static V_MINSIZE int voice_expected_storage(int algo)
 {
     if (algo == OSC_RINGS) return STOR_RINGS;
     if (algo == OSC_RIFTIA) return STOR_RIFTIA;
@@ -762,7 +715,7 @@ V_MINSIZE float voice_pitch_mod_st(float mv)
     return s * voice_pitch_depth_st(a);
 }
 
-static float voice_pitch_stop_st(int idx)
+static V_MINSIZE float voice_pitch_stop_st(int idx)
 {
     static const float FINE[4] = {0.05f, 0.12f, 0.25f, 0.50f};
     if (idx <= 0) return -24.0f;
@@ -806,17 +759,23 @@ static V_NOINLINE V_MINSIZE float voice_micro_offset_st(int8_t note)
     return best >= 0 ? voice_micro_st[best] : 0.0f;
 }
 
+static const float MONO_DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-0.07f, 0.07f, 0.0f}, {-0.11f, 0.0f, 0.11f}};
+
+static V_NOINLINE V_MINSIZE float voice_note_pitch_f(int8_t note, float cents)
+{
+    return fm_clampf(voice_scale_note_f(note) + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
+}
+
 static V_NOINLINE V_MINSIZE void voice_resync_pitches(voice_t v[POLY], int force_apply)
 {
-    static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-0.07f, 0.07f, 0.0f}, {-0.11f, 0.0f, 0.11f}};
     int i, nv = (vmode != VMODE_POLY) ? mono_voices() : POLY;
     int plaits = osc_is_plaits(cur_osc_algo);
     for (i = 0; i < nv; i++) {
         voice_t *vv = &v[i];
         float pf;
         if (vv->note < 0) continue;
-        pf = fm_clampf(voice_scale_note_f(vv->note) + (float)vv->base_bend_c * 0.01f + voice_micro_offset_st(vv->note), 12.0f, 115.0f)
-             + (vmode != VMODE_POLY ? DETUNE[nv - 1][i] : 0.0f);
+        pf = voice_note_pitch_f(vv->note, (float)vv->base_bend_c)
+             + (vmode != VMODE_POLY ? MONO_DETUNE[nv - 1][i] : 0.0f);
         vv->pitch_target = pf;
         if (force_apply || (porta_amt <= 0.001f && fm_fabsf(vv->pitch_cur - pf) > 0.004f)) {
             vv->pitch_cur = pf;
@@ -854,16 +813,15 @@ static V_NOINLINE V_MINSIZE void voice_trigger_env_osc(voice_t *vv, uint32_t now
 
 static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int retrigger, uint32_t now_ms)
 {
-    static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-7.0f, 7.0f, 0.0f}, {-11.0f, 0.0f, 11.0f}};
     static const float GAIN[3] = {1.0f, 0.71f, 0.58f};
     int n = mono_voices(), cap = voice_eff_poly_cap(), j;
     int glide = (porta_amt > 0.001f && last_played_note >= 0.0f);
     int16_t base_c = (int16_t)(cents >= 0.0f ? cents + 0.5f : cents - 0.5f);
-    float base_f = fm_clampf(voice_scale_note_f(note) + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
+    float base_f = voice_note_pitch_f(note, cents);
     if (n > cap) n = cap;
     for (j = 0; j < n; j++) {
         voice_t *vv = &v[j];
-        float det = DETUNE[n - 1][j] * 0.01f;
+        float det = MONO_DETUNE[n - 1][j];
         float note_f = base_f + det;
         if (vv->note == VOICE_CLAIMED) continue;
         vv->note = note;
@@ -916,7 +874,7 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     int i, free_i = -1, oldest_i = 0, lim = voice_eff_poly_cap();
     uint32_t oldest_age = 0xFFFFFFFFu;
     int16_t base_c = (int16_t)(cents >= 0.0f ? cents + 0.5f : cents - 0.5f);
-    float note_f = fm_clampf(voice_scale_note_f(note) + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
+    float note_f = voice_note_pitch_f(note, cents);
     int was_active, any_held = 0;
     if (vmode != VMODE_POLY) {
         any_held = (mono_n > 0 && v[0].gate_on);
@@ -987,7 +945,7 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
     }
     for (i = 0; i < POLY; i++)
         if (v[i].note == from && v[i].gate_on) {
-            float to_f = fm_clampf(voice_scale_note_f(to) + voice_micro_offset_st(to), 12.0f, 115.0f);
+            float to_f = voice_note_pitch_f(to, 0.0f);
             v[i].note = to;
             v[i].base_bend_c = 0;
             v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);

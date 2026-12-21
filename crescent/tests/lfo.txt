@@ -420,4 +420,30 @@ wait 30
 expect lfo_trig 4
 shot lfo_asr_freeleg.png
 
+# ASR in NOTE mode (1) with global LEGATO ON (CC 68 = 127): overlapping legato key does NOT retrigger; fresh phrase DOES
+midi B0 56 01
+midi B0 44 7F
+wait 30
+expect lfo_shape 4
+expect lfo_trig 1
+expect env_legato 1
+key 7 down
+wait 750
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+key 9 down
+wait 100
+expect lfo_oneshot_done 1
+expect lfo_out_pct 0
+key 9 up
+key 7 up
+wait 30
+key 7 down
+wait 100
+expect lfo_oneshot_done 0
+expect lfo_out_pct >70
+key 7 up
+midi B0 44 00
+wait 30
+
 
