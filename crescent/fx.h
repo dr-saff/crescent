@@ -71,9 +71,9 @@ static inline int fx_has_pitch_freeze(uint8_t algo)
 }
 static inline int fx_has_page2(uint8_t algo)
 {
-    return fx_has_pitch_freeze(algo) || algo == FX_DISTORT;
+    return fx_has_pitch_freeze(algo) || algo == FX_DISTORT || algo == FX_TAPE_DELAY;
 }
 static inline int fx_has_freeze(uint8_t algo)
 {
-    return fx_has_pitch_freeze(algo) || algo == FX_DRYAD || algo == FX_TRYAD;
+    return fx_has_pitch_freeze(algo) || algo == FX_DRYAD || algo == FX_TRYAD || algo == FX_TAPE_DELAY;
 }

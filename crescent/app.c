@@ -116,6 +116,7 @@ static void fx_p2_defaults(patch_t *p)
     p->fx_cl_p2[0] = 50u; p->fx_cl_p2[1] = 0u; p->fx_cl_p2[2] = 0u; p->fx_cl_p2[3] = 25u;
     p->fx2_cl_p2[0] = 50u; p->fx2_cl_p2[1] = 0u; p->fx2_cl_p2[2] = 0u; p->fx2_cl_p2[3] = 25u;
     p->fx_cl_fb = 0u; p->fx2_cl_fb = 0u;
+    p->fx_td_width = 0u; p->fx2_td_width = 0u;
     bark_p2_defaults(p);
 }
 static void patch_defaults(patch_t *p)
@@ -733,6 +734,8 @@ static void patch_apply_loaded(int n)
         if (patch.fx2_bd_fb > 100u) patch.fx2_bd_fb = 30u;
         if (patch.fx_cl_fb > 100u) patch.fx_cl_fb = 0u;
         if (patch.fx2_cl_fb > 100u) patch.fx2_cl_fb = 0u;
+        if (patch.fx_td_width > 101u) patch.fx_td_width = 0u;
+        if (patch.fx2_td_width > 101u) patch.fx2_td_width = 0u;
     }
     {
         static const struct { uint16_t off; uint8_t lim, def; } U8[] = {
@@ -2651,6 +2654,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_
     uint8_t *cl_p2  = slot ? patch.fx2_cl_p2  : patch.fx_cl_p2;
     uint8_t *cl_fb  = slot ? &patch.fx2_cl_fb : &patch.fx_cl_fb;
     uint8_t *bark_p2 = slot ? patch.fx2_bark_p2 : patch.fx_bark_p2;
+    uint8_t *td_w    = slot ? &patch.fx2_td_width : &patch.fx_td_width;
     uint8_t list_id = slot ? LIST_FX2 : LIST_FX;
     int list_open = touch_is_list && hot_list == list_id && last_param_at &&
                     (plat_ms() - last_param_at < param_popup_ms());
@@ -2681,7 +2685,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_
     }
     if (*algo == FX_NONE) return 0;
 
-    /* Combo 2 Page 2 editing for BARK (Ring Mod), BEADY, & CLOUDY */
+    /* Combo 2 Page 2 editing for BARK (Ring Mod), TAPE DELAY (SPEED/WIDTH/FREEZE), BEADY, & CLOUDY */
     if (p2) {
         if (*algo == FX_DISTORT) {
             if (k == EN_ALGO) {
@@ -2706,6 +2710,32 @@ static APP_MINSIZE __attribute__((noinline)) int input_fx_slot(int slot, uint32_
                     bark_p2[4] = (uint8_t)((bark_p2[4] & ~2u) | post);
                     touch_param(post ? "POST" : "PRE");
                 }
+                return 1;
+            }
+            return 0;
+        }
+        if (*algo == FX_TAPE_DELAY) {
+            if (k == EN_ALGO) {
+                uint8_t want = (uint8_t)(e > 0 ? 1 : 0);
+                if (*freeze != want) fx_toggle_freeze(slot);
+                else { touch_param("FREEZE"); ui_redraw = 1; }
+                return 1;
+            }
+            if (k == EN_SELECT) {
+                *mix = step_fine_low(*mix, e);
+                touch_param("MIX");
+                return 1;
+            }
+            if (k == EN_K1) {
+                *pitch = fx_pitch_step(*pitch, e);
+                touch_param("SPEED");
+                return 1;
+            }
+            if (k == EN_K2) {
+                int32_t cur = (*td_w == 0u) ? 100 : (int32_t)(*td_w - 1u);
+                cur = clampi(cur + e * 2, 0, 100);
+                *td_w = (uint8_t)(cur + 1);
+                touch_param("WIDTH");
                 return 1;
             }
             return 0;
@@ -9481,6 +9511,17 @@ static void draw_tape_delay_knobs(int slot)
     else { t3[0] = '+'; itoa_dec(db, t3 + 1); str_append(t3, "dB"); }
     knob(3, "DRIVE", k3, t3);
 }
+static void draw_tape_delay_p2_knobs(int slot)
+{
+    const patch_t *dp = ui_patch();
+    int8_t pitch = fx_slot_pitch(slot);
+    uint8_t raw_w = slot ? dp->fx2_td_width : dp->fx_td_width;
+    float w01 = (raw_w == 0u) ? 1.0f : ((float)(raw_w > 101u ? 100u : (raw_w - 1u)) * 0.01f);
+    char t0[16];
+    fmt_pitch_st_f(t0, fx_pitch_to_st(pitch));
+    knob(0, "SPEED", fx_pitch_norm01(pitch), t0);
+    knob_pct(1, "WIDTH", w01);
+}
 
 /* RING MOD: dual polar sideband-interference rings. Lobe count scales with carrier FREQ, lobe shape morphs
  * sine -> triangle -> notched diode teeth with WAVE, second ring shifts angularly by SPREAD (0..180 deg),
@@ -10420,7 +10461,7 @@ static APP_MINSIZE __attribute__((noinline)) void draw_fx_screen(int slot)
     case FX_CLOUDY_SPECTRAL: if (!lui_cap) draw_fx_cloudy_spectral(slot); if (p2) draw_cloudy_p2_knobs(slot, algo); else draw_cloudy_spectral_knobs(slot); break;
     case FX_GRAIN_BEADS:     if (!lui_cap) draw_fx_beads(slot);           if (p2) draw_beads_p2_knobs(slot);        else draw_beads_knobs(slot);           break;
     case FX_PINGPONG:        if (!lui_cap) draw_fx_pingpong(slot);        draw_pingpong_knobs(slot);        break;
-    case FX_TAPE_DELAY:      if (!lui_cap) draw_fx_tape_delay(slot);      draw_tape_delay_knobs(slot);      break;
+    case FX_TAPE_DELAY:      if (!lui_cap) draw_fx_tape_delay(slot);      if (p2) draw_tape_delay_p2_knobs(slot);   else draw_tape_delay_knobs(slot);      break;
     case FX_RINGS:           if (!lui_cap) draw_fx_rings(slot);           draw_rings_knobs(slot);           break;
     case FX_SAP:             if (!lui_cap) draw_fx_sap(slot);             draw_sap_knobs(slot);             break;
     case FX_DRYAD:
@@ -10437,6 +10478,8 @@ static APP_MINSIZE __attribute__((noinline)) void draw_fx_screen(int slot)
         if (algo == FX_DISTORT) {
             const uint8_t *bp = slot ? dp->fx2_bark_p2 : dp->fx_bark_p2;
             select_pct("RM MIX", (float)bp[3] * 0.01f);
+        } else if (algo == FX_TAPE_DELAY) {
+            select_pct("MIX", fx_slot_mix(slot));
         } else {
             float fb01 = (algo == FX_GRAIN_BEADS)
                        ? (float)(slot ? dp->fx2_bd_fb : dp->fx_bd_fb) * 0.01f
@@ -11681,6 +11724,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "fx_cl_fb")) *got = patch.fx_cl_fb;
     else if (!strcmp(what, "fx2_cl_fb")) *got = patch.fx2_cl_fb;
     else if (!strncmp(what, "fx_bark_p2_", 11)) *got = patch.fx_bark_p2[atoi(what + 11) % 5];
+    else if (!strcmp(what, "fx_td_width"))  *got = patch.fx_td_width ? (patch.fx_td_width - 1) : 100;
+    else if (!strcmp(what, "fx2_td_width")) *got = patch.fx2_td_width ? (patch.fx2_td_width - 1) : 100;
     else if (!strncmp(what, "fx2_bark_p2_", 12)) *got = patch.fx2_bark_p2[atoi(what + 12) % 5];
     else if (!strcmp(what, "fx_mix_pct")) *got = (int)(patch.fx_mix * 100.0f + 0.5f);
     else if (!strcmp(what, "fx_k1_pct")) *got = (int)(patch.fx_k[0] * 100.0f + 0.5f);

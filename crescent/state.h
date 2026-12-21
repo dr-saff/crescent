@@ -599,6 +599,9 @@ typedef struct {
      * [4]=flags (bit 0 = RM_TRACK 0:FREE/1:TRACK, bit 1 = RM_POST 0:PRE/1:POST). */
     uint8_t fx_bark_p2[5];
     uint8_t fx2_bark_p2[5];
+    /* TAPE DELAY Page 2 WIDTH: 0 = default 100% stereo, 1..101 = 0..100% (0 = exact mono).
+     * SPEED uses fx_pitch / fx2_pitch (-24..+24 st); FREEZE uses fx_freeze / fx2_freeze. */
+    uint8_t fx_td_width, fx2_td_width;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

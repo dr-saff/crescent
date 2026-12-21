@@ -62,6 +62,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_init(fx_slot_t *s)
     s->td_hp = 0.0f;
     s->td_hiss_lp = 0.0f;
     s->td_drop_env = 1.0f;
+    s->crush_phase[1] = 1.0f; /* FX_TAPE_DELAY initial varispeed = 1.0x */
     s->rm_phase = 0.0f;
     s->rm_lp[0] = s->rm_lp[1] = 0.0f;
     s->rv_lc[0] = s->rv_lc[1] = 0.0f;
@@ -466,7 +467,8 @@ static inline float fx_tape_sat(float x)
 }
 typedef struct {
     float target, fb_gain, in_drive, fb_drive, inv_fb_norm, wear, c_lp, c_hp, out_g;
-    float q_steps, q_inv, q_mix;
+    float q_steps, q_inv, q_mix, speed, width;
+    uint8_t freeze;
 } fx_td_p_t;
 static inline float fx_tape_crunch(float x, const fx_td_p_t *p)
 {
@@ -481,7 +483,8 @@ static inline float fx_tape_crunch(float x, const fx_td_p_t *p)
     return sat * p->inv_fb_norm;
 }
 static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, float k2, float k3,
-                                              float tone_in, float tempo_bpm)
+                                              float tone_in, float tempo_bpm,
+                                              float pitch_st, float width01, uint8_t freeze)
 {
     float fbk = fm_clampf(k1, 0.0f, 1.0f);
     float wear = fm_clampf(k2, 0.0f, 1.0f);
@@ -491,16 +494,16 @@ static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, 
     float hp_tilt = tone > 0.50f ? ((tone - 0.50f) * 2.0f) : 0.0f;
     float clp, chp, dark_comp;
     p->target = fx_td_time_s(k0, tempo_bpm) * 44100.0f;
-    p->fb_gain = fbk * (1.02f + 0.36f * fbk * fbk);
+    p->fb_gain = fbk * (0.98f + 0.42f * fbk * fbk);
     p->in_drive = fx_td_drive(drv) + 0.35f * wear;
-    p->fb_drive = 1.15f + 2.8f * fbk + 12.0f * drv * drv + 4.0f * wear * wear;
-    p->inv_fb_norm = 1.0f / (1.0f + 0.70f * (p->fb_drive - 1.0f));
+    p->fb_drive = 1.0f + 1.8f * fbk * fbk + 8.0f * drv * drv + 4.5f * wear * wear;
+    p->inv_fb_norm = fm_clampf(1.0f / (1.0f + 0.25f * (p->fb_drive - 1.0f)), 0.58f, 1.0f);
     p->wear = wear;
     if (wear > 0.25f) {
         float g = (wear - 0.25f) * (1.0f / 0.75f);
-        p->q_steps = 20.0f - 13.0f * g;
+        p->q_steps = 18.0f - 13.0f * g;
         p->q_inv = 1.0f / p->q_steps;
-        p->q_mix = 0.60f * g * g;
+        p->q_mix = 0.78f * g * g;
     } else {
         p->q_steps = 1.0f; p->q_inv = 1.0f; p->q_mix = 0.0f;
     }
@@ -511,30 +514,62 @@ static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, 
     dark_comp = clp < 0.25f ? ((0.25f - clp) * 3.8f) : 0.0f;
     p->c_lp = clp;
     p->c_hp = chp;
-    p->out_g = (1.25f + dark_comp + chp * 1.6f) / (1.0f + 1.35f * drv * drv);
+    p->out_g = (1.15f + dark_comp + chp * 1.4f) / (1.0f + 0.35f * drv * drv);
+    p->speed = (pitch_st > -0.02f && pitch_st < 0.02f) ? 1.0f : fm_exp2f(pitch_st * (1.0f / 12.0f));
+    p->width = fm_clampf(width01, 0.0f, 1.0f);
+    p->freeze = freeze;
+}
+static inline float fx_td_read_abs(const int16_t *buf, float pos)
+{
+    int32_t i0, i1;
+    float frac, a;
+    if (pos < 0.0f) pos += (float)FX_GRAIN_BUF_LEN;
+    if (pos >= (float)FX_GRAIN_BUF_LEN) pos -= (float)FX_GRAIN_BUF_LEN;
+    i0 = (int32_t)pos;
+    if (i0 < 0) i0 += FX_GRAIN_BUF_LEN;
+    if (i0 >= FX_GRAIN_BUF_LEN) i0 -= FX_GRAIN_BUF_LEN;
+    frac = pos - (float)i0;
+    if (frac < 0.0f || frac >= 1.0f) frac = 0.0f;
+    i1 = i0 + 1 == FX_GRAIN_BUF_LEN ? 0 : i0 + 1;
+    a = (float)buf[i0];
+    return (a + ((float)buf[i1] - a) * frac) * (1.0f / 32767.0f);
 }
 static FX_NOINLINE FX_MINSIZE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *p, float mix, float dry_l, float dry_r,
                           float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     float wear = p->wear, c_lp = p->c_lp, c_hp = p->c_hp;
-    float mod, back_l, back_r, tl, tr, tl_d, tr_d, wl_f, wr_f, fb_in;
-    float hiss = 0.0f, crackle = 0.0f, fb_sig, rec, wl, wr;
+    float speed, mod, tl, tr, tl_d, tr_d, wl_f, wr_f, fb_in;
+    float hiss = 0.0f, crackle = 0.0f, fb_sig, rec, wl_raw, wr_raw, mid, side, wl, wr;
+    /* Reuses inactive Bark/Ping-Pong fields inside fx_slot_t (0 B extra SRAM):
+     * crush_phase[0] = wp_frac (0..1), crush_phase[1] = slewed speed (0.25..4.0),
+     * crush_hold[0] = prev_rec, crush_hold[1] = frz_pos, pp_write = frz_base, bark_sag[0] = was_frozen. */
     s->td_back += (p->target - s->td_back) * 0.00035f;
-    s->td_wow_ph += 1.2471655e-5f; /* ~0.55 Hz wow */
-    if (s->td_wow_ph >= 1.0f) s->td_wow_ph -= 1.0f;
-    s->td_flut_ph += 1.5419501e-4f; /* ~6.8 Hz flutter */
-    if (s->td_flut_ph >= 1.0f) s->td_flut_ph -= 1.0f;
+    if (s->crush_phase[1] < 0.1f) s->crush_phase[1] = 1.0f;
+    s->crush_phase[1] += (p->speed - s->crush_phase[1]) * 0.004f;
+    speed = s->crush_phase[1];
+    s->td_wow_ph += 1.2471655e-5f * speed; /* ~0.55 Hz wow scaled by capstan speed */
+    if (s->td_wow_ph >= 1.0f) s->td_wow_ph -= fm_floorf(s->td_wow_ph);
+    s->td_flut_ph += 1.5419501e-4f * speed; /* ~6.8 Hz flutter scaled by capstan speed */
+    if (s->td_flut_ph >= 1.0f) s->td_flut_ph -= fm_floorf(s->td_flut_ph);
 
-    if (wear > 0.005f) {
+    if (p->freeze && s->bark_sag[0] == 0.0f) {
+        s->pp_write = s->grain_write;
+        s->crush_hold[1] = 0.0f;
+        s->bark_sag[0] = 1.0f;
+    } else if (!p->freeze) {
+        s->bark_sag[0] = 0.0f;
+    }
+
+    if (wear > 0.005f && !p->freeze) {
         float wow_d = wear * fm_clampf(s->td_back * 0.032f, 18.0f, 750.0f);
         float flut_d = wear * wear * 65.0f;
         float n = fx_randf(s) * 2.0f - 1.0f;
         float act = fm_clampf((s->env_in + s->env_wet) * 4.5f + 0.10f * wear, 0.0f, 1.0f);
         mod = fx_fast_sin01(s->td_wow_ph) * wow_d + fx_fast_sin01(s->td_flut_ph) * flut_d;
         s->td_hiss_lp += 0.38f * (n - s->td_hiss_lp);
-        hiss = (n - s->td_hiss_lp) * (wear * wear * 0.042f) * act;
-        if (wear > 0.30f && (s->grain_rng & 0xFFFFu) < (uint32_t)(wear * wear * 24.0f))
-            crackle = (fx_randf(s) * 2.0f - 1.0f) * (0.16f * wear) * act;
+        hiss = (n - s->td_hiss_lp) * (wear * wear * 0.055f) * act;
+        if (wear > 0.30f && (s->grain_rng & 0xFFFFu) < (uint32_t)(wear * wear * 28.0f))
+            crackle = (fx_randf(s) * 2.0f - 1.0f) * (0.20f * wear) * act;
         if (wear > 0.25f && (s->grain_rng & 0xFFFFFu) < (uint32_t)(wear * wear * 55.0f))
             s->td_drop_env *= (1.0f - 0.72f * wear);
         s->td_drop_env += (1.0f - s->td_drop_env) * 0.00055f;
@@ -543,17 +578,34 @@ static FX_NOINLINE FX_MINSIZE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *
         s->td_drop_env = 1.0f;
     }
 
-    back_l = fm_clampf(s->td_back + mod, 32.0f, (float)(FX_GRAIN_BUF_LEN - 8));
-    back_r = fm_clampf(s->td_back * 0.962f - mod * 0.65f, 32.0f, (float)(FX_GRAIN_BUF_LEN - 8));
-    tl = fx_grain_read(s, back_l);
-    tr = fx_grain_read(s, back_r);
+    if (p->freeze) {
+        /* Lossless varispeed loop over the frozen tape slice */
+        float flen = fm_clampf(s->td_back, 32.0f, (float)(FX_GRAIN_BUF_LEN - 16));
+        float fpos = s->crush_hold[1];
+        float start, pos_r;
+        while (fpos >= flen) fpos -= flen;
+        start = (float)s->pp_write - flen;
+        if (start < 0.0f) start += (float)FX_GRAIN_BUF_LEN;
+        pos_r = fpos - flen * 0.032f;
+        if (pos_r < 0.0f) pos_r += flen;
+        tl = fx_td_read_abs(s->mem.grain_buf, start + fpos);
+        tr = fx_td_read_abs(s->mem.grain_buf, start + pos_r);
+        fpos += speed;
+        if (fpos >= flen) fpos -= flen;
+        s->crush_hold[1] = fpos;
+    } else {
+        float wp_f = (float)s->grain_write + s->crush_phase[0];
+        float back_l = fm_clampf(s->td_back + mod, 32.0f, (float)(FX_GRAIN_BUF_LEN - 16));
+        float back_r = fm_clampf(s->td_back * 0.962f - mod * 0.65f, 32.0f, (float)(FX_GRAIN_BUF_LEN - 16));
+        tl = fx_td_read_abs(s->mem.grain_buf, wp_f - back_l);
+        tr = fx_td_read_abs(s->mem.grain_buf, wp_f - back_r);
+    }
 
     tl_d = tl * s->td_drop_env;
     tr_d = tr * s->td_drop_env;
 
     /* 2-pole LP + 1-pole HP tone stack on wet stereo outputs; gentler 1-pole LP + partial HP on
-     * feedback so dark dub & airy radio TONE both color repeat #1 strongly AND sustain self-oscillation.
-     * (Reuses inactive Ping-Pong/Ring-Mod filter states inside fx_slot_t: zero extra SRAM.) */
+     * feedback so dark dub & airy radio TONE both color repeat #1 strongly AND sustain self-oscillation. */
     s->td_lp += c_lp * (tl_d - s->td_lp);
     s->pp_lp[0] += c_lp * (s->td_lp - s->pp_lp[0]);
     s->td_hp += c_hp * (s->pp_lp[0] - s->td_hp);
@@ -564,15 +616,38 @@ static FX_NOINLINE FX_MINSIZE void fx_tape_delay(fx_slot_t *s, const fx_td_p_t *
     s->rm_lp[1] += c_hp * (s->pp_lp[1] - s->rm_lp[1]);
     wr_f = s->pp_lp[1] - s->rm_lp[1];
 
-    /* Feedback crunch, hiss, crackle & magnetic head preamp saturation */
-    fb_in = s->td_lp - s->td_hp * 0.55f;
-    fb_sig = fx_tape_crunch(fb_in, p);
-    rec = fx_tape_sat(in_m * p->in_drive + p->fb_gain * fb_sig + hiss + crackle);
-    s->mem.grain_buf[s->grain_write] = (int16_t)(rec * 32767.0f);
-    if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
+    if (!p->freeze) {
+        /* Feedback crunch, hiss, crackle & magnetic head preamp saturation + varispeed fractional write */
+        float next_f = s->crush_phase[0] + speed;
+        int32_t adv = (int32_t)next_f;
+        s->crush_phase[0] = next_f - (float)adv;
+        fb_in = s->td_lp - s->td_hp * 0.55f;
+        fb_sig = fx_tape_crunch(fb_in, p);
+        rec = fx_tape_sat(in_m * p->in_drive + p->fb_gain * fb_sig + hiss + crackle);
+        if (adv == 1) {
+            s->mem.grain_buf[s->grain_write] = (int16_t)(rec * 32767.0f);
+            if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
+            s->crush_hold[0] = rec;
+        } else if (adv > 1) {
+            int32_t n_adv = adv <= 4 ? adv : 4;
+            float inv = 1.0f / (float)n_adv;
+            float prev = s->crush_hold[0], dr = rec - prev;
+            int32_t k;
+            for (k = 1; k <= n_adv; k++) {
+                float v = prev + dr * ((float)k * inv);
+                s->mem.grain_buf[s->grain_write] = (int16_t)(v * 32767.0f);
+                if (++s->grain_write >= FX_GRAIN_BUF_LEN) s->grain_write = 0;
+            }
+            s->crush_hold[0] = rec;
+        }
+    }
 
-    wl = wl_f * p->out_g + hiss * 0.72f + crackle * 0.55f;
-    wr = wr_f * p->out_g - hiss * 0.72f - crackle * 0.55f;
+    wl_raw = wl_f * p->out_g + hiss * 0.72f + crackle * 0.55f;
+    wr_raw = wr_f * p->out_g - hiss * 0.72f - crackle * 0.55f;
+    mid = 0.5f * (wl_raw + wr_raw);
+    side = 0.5f * (wl_raw - wr_raw) * p->width;
+    wl = mid + side;
+    wr = mid - side;
     *wet_aud = 0.5f * (fm_fabsf(wl) + fm_fabsf(wr));
     *l_out = dry_l + (wl - dry_l) * mix;
     *r_out = dry_r + (wr - dry_r) * mix;
@@ -1234,6 +1309,11 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
         s->td_hp = 0.0f;
         s->td_hiss_lp = 0.0f;
         s->td_drop_env = 1.0f;
+        s->crush_phase[0] = 0.0f;
+        s->crush_phase[1] = 1.0f;
+        s->crush_hold[0] = 0.0f;
+        s->crush_hold[1] = 0.0f;
+        s->bark_sag[0] = 0.0f;
         s->rm_lp[0] = s->rm_lp[1] = 0.0f;
     }
     s->env_in = 0.0f;
@@ -1297,7 +1377,8 @@ typedef struct {
 
 static FX_NOINLINE FX_MINSIZE void fx_slot_prep(fx_prep_t *pr, uint8_t fx_algo, uint8_t base_dist, float base_pitch,
                                                 float base_width, float tempo_bpm, float track_hz,
-                                                const float k[4], const uint8_t bark_p2[5], float ma)
+                                                const float k[4], const uint8_t bark_p2[5],
+                                                float td_width, uint8_t fx_freeze, float ma)
 {
     float pitch_st = ma != 0.0f ? fm_clampf(base_pitch + ma * 24.0f, -24.0f, 24.0f) : base_pitch;
     if (fx_algo == FX_DISTORT) {
@@ -1337,7 +1418,8 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_prep(fx_prep_t *pr, uint8_t fx_algo, 
         pr->pp_c = 0.06f + 0.94f * tone * tone;
         pr->pp_w = fm_clampf(base_width + ma, 0.0f, 1.0f);
     } else if (fx_algo == FX_TAPE_DELAY) {
-        fx_td_prep(&pr->td, k[0], k[1], k[2], k[3], fm_clampf(base_width + ma, 0.0f, 1.0f), tempo_bpm);
+        fx_td_prep(&pr->td, k[0], k[1], k[2], k[3], fm_clampf(base_width + ma, 0.0f, 1.0f),
+                   tempo_bpm, base_pitch, td_width, fx_freeze);
     }
 }
 
@@ -1559,6 +1641,8 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
     const uint8_t *cl_p2  = slot_idx ? p_in->fx2_cl_p2  : p_in->fx_cl_p2;
     uint8_t        cl_fb  = slot_idx ? p_in->fx2_cl_fb  : p_in->fx_cl_fb;
     const uint8_t *bark_p2 = slot_idx ? p_in->fx2_bark_p2 : p_in->fx_bark_p2;
+    uint8_t        td_w_raw = slot_idx ? p_in->fx2_td_width : p_in->fx_td_width;
+    float          td_width = (td_w_raw == 0u) ? 1.0f : ((float)(td_w_raw > 101u ? 100u : (td_w_raw - 1u)) * 0.01f);
     float base_k[4];
     float cur_k[4];
     float cur_mix = base_mix;
@@ -1777,7 +1861,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
             note_trig_blk = 1;
         }
         if (!has_mod) {
-            fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, bark_p2, 0.0f);
+            fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, bark_p2, td_width, fx_freeze, 0.0f);
         }
         mc.wet_rel = is_dist ? 0.00144f : 0.00128f;
         while (off < n) {
@@ -1790,7 +1874,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
                 for (j = 0; j < 4; j++) cur_k[j] = base_k[j];
                 ma = fx_chunk_mid_mod(cur_k, &cur_freeze, lfo ? (lfo + off) : 0, sl,
                                       dr0 + dd * (float)off, dr0 + dd * (float)(off + chunk), sd, chunk);
-                fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, bark_p2, ma);
+                fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, bark_p2, td_width, cur_freeze, ma);
             }
             if (is_dist) {
                 fx_bark_process_block(s, &pr, cur_k, buf_l + off, buf_r + off, mono_in, wet_l, wet_r, chunk);
@@ -1809,7 +1893,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
     {
         int has_mod = (sl >= 0 || sd >= 0);
         fx_prep_t pr;
-        fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, base_k, bark_p2, 0.0f);
+        fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, base_k, bark_p2, td_width, fx_freeze, 0.0f);
         for (i = 0; i < n; i++) {
             float dl = buf_l[i], dr = mono_in ? dl : buf_r[i];
             float in_m = mono_in ? dl : 0.5f * (dl + dr);
@@ -1828,7 +1912,12 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
                 }
                 if ((i & 15u) == 0u) {
                     float ma = (sl == 5 ? lv : 0.0f) + (sd == 5 ? dv : 0.0f);
-                    fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, bark_p2, ma);
+                    uint8_t cur_frz = fx_freeze;
+                    if (sl == 6 || sd == 6) {
+                        float mf = (sl == 6 ? lv : 0.0f) + (sd == 6 ? dv : 0.0f);
+                        cur_frz = (mf > 0.05f) ? 1u : 0u;
+                    }
+                    fx_slot_prep(&pr, fx_algo, base_dist, base_pitch, base_width, tempo_bpm, track_hz, cur_k, bark_p2, td_width, cur_frz, ma);
                 }
             }
             if (fx_algo == FX_PINGPONG)

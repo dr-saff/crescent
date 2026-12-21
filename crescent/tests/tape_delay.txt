@@ -64,6 +64,29 @@ wait 1500
 expect peak_db_max -0.3
 expect peak_db_min -45
 
+# Page 2 (re-tap FX): K1 SPEED (-12 st half-speed varispeed), K2 WIDTH (50%), ALGO FREEZE ON -> lossless loop
+tap FX
+wait 30
+expect fx_page 1
+expect fx_td_width 100
+turn K1 -15
+turn K2 -25
+turn ALGO 1
+wait 30
+expect fx_td_width 50
+expect fx_freeze 1
+peakreset
+wait 1000
+shot fx_tape_delay_p2.png
+expect peak_db_max -0.3
+expect peak_db_min -45
+turn ALGO -1
+wait 30
+expect fx_freeze 0
+tap FX
+wait 30
+expect fx_page 0
+
 # Also verify FX_TAPE_DELAY works in FX2 (HOME): REVERB (fam 6) -> DELAY (fam 4, -3 from closed) + Option C ALGO 1 -> TAPE
 tap HOME
 turn PRESET -3
@@ -78,7 +101,7 @@ wait 800
 expect peak_db_max -0.3
 expect peak_db_min -40
 
-# SAVE + reboot preserves FX_TAPE_DELAY on both slots
+# SAVE + reboot preserves FX_TAPE_DELAY & Page 2 WIDTH on both slots
 press SAVE
 wait 500
 release SAVE
@@ -88,3 +111,4 @@ reboot
 wait 50
 expect fx_algo 9
 expect fx2_algo 9
+expect fx_td_width 50
