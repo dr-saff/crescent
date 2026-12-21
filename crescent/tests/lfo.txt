@@ -144,17 +144,17 @@ key 7 up
 wait 150
 expect peak_db_max -0.3
 expect peak_db_min -40
-# FX2 KS (pos 29) -> ARP K1 (28, pos 1) is +15 steps (wraps), -> SEQ RATE (34, pos 42) is -2, -> FX2 KA (35, pos 28) is -14, -> NONE (0, pos 0) is +15
-turn SELECT 15
+# FX2 KS (pos 29) -> ARP K1 (28, pos 1) is +16 steps (wraps), -> SEQ RATE (34, pos 43) is -2, -> FX2 KA (35, pos 28) is -15, -> NONE (0, pos 0) is +16
+turn SELECT 16
 wait 50
 expect lfo_dest 28
 turn SELECT -2
 wait 50
 expect lfo_dest 34
-turn SELECT -14
+turn SELECT -15
 wait 50
 expect lfo_dest 35
-turn SELECT 15
+turn SELECT 16
 wait 50
 expect lfo_dest 0
 
@@ -232,10 +232,10 @@ turn ALGO -1
 wait 30
 expect lfo_sync 0
 
-# OSC KA (dest 7, pos 39; -4 from NONE pos 0) live-modulates Plaity algorithm across PLAITS_ORDER and restores cleanly
+# OSC KA (dest 7, pos 39; -5 from NONE pos 0) live-modulates Plaity algorithm across PLAITS_ORDER and restores cleanly
 # Currently on SQUARE (shape 1), TRIG (1), 2 Hz (500ms period), base osc_algo = MODAL (7, PLAITS_ORDER pos 7)
 turn SELECT -1
-turn SELECT -4
+turn SELECT -5
 wait 30
 expect lfo_dest 7
 shot lfo_dest_oscka.png
@@ -250,7 +250,7 @@ wait 250
 expect voice0_plaits_eng 8
 # Leaving OSC KA (back to NONE = 0, pos 0) restores base engine MODAL (7) on active voice
 turn SELECT 1
-turn SELECT 4
+turn SELECT 5
 wait 60
 expect lfo_dest 0
 expect voice0_plaits_eng 7

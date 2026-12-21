@@ -315,16 +315,16 @@ expect fx_algo 0
 
 tap GLO
 wait 1600
-expect glo_item 8
+expect glo_item 9
 shot glo_tempo_default.png
 
-# GLO: the list always on, PRESET moves the cursor (opening on TEMPO=8), SELECT or K4 edits
+# GLO: the list always on, PRESET moves the cursor (opening on TEMPO=9), SELECT or K4 edits
 turn PRESET 1
 wait 1550
 shot glo_visuals.png
 turn PRESET 1
 wait 1550
-expect glo_item 10
+expect glo_item 11
 shot glo_voices.png
 turn PRESET 1
 wait 1550

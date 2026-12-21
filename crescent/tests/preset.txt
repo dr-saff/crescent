@@ -26,10 +26,10 @@ expect seq_mode 2
 tap GLO
 turn ALGO 1
 wait 30
-expect glo_item 8
+expect glo_item 9
 turn PRESET 1
 wait 30
-expect glo_item 9
+expect glo_item 10
 
 # Swapping oscillator type (including across SAMPLER) preserves K1-K4 positions
 tap SEL

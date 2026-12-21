@@ -3,11 +3,11 @@
 wait 2200
 expect large_ui 0
 
-# Navigate GLO from TEMPO (8) -> LARGE UI (3): -5 clicks
+# Navigate GLO from TEMPO (9) -> LARGE UI (3): -6 clicks
 tap GLO
 wait 30
-expect glo_item 8
-turn PRESET -5
+expect glo_item 9
+turn PRESET -6
 wait 30
 expect glo_item 3
 turn SELECT 1

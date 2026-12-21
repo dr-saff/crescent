@@ -173,6 +173,11 @@ V_MINSIZE void voice_apply_portamento(const patch_t *p)
     porta_amt = fm_clampf(p->portamento, 0.0f, 1.0f);
 }
 
+static uint8_t cur_scale = SCALE_12TET;
+static uint8_t cur_scale_root = 0u;
+static float pitch_off_st = 0.0f;
+static float pitch_last_mod_st = 0.0f;
+
 V_MINSIZE void voice_init_all(voice_t v[POLY])
 {
     int i;
@@ -186,6 +191,10 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
     porta_amt = 0.0f;
     last_played_note = -1.0f;
     voice_slice_arena(v, POLY);
+    cur_scale = SCALE_12TET;
+    cur_scale_root = 0u;
+    pitch_off_st = 0.0f;
+    pitch_last_mod_st = 0.0f;
     for (i = 0; i < POLY; i++) {
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
@@ -202,6 +211,7 @@ V_MINSIZE void voice_init_all(voice_t v[POLY])
         v[i].env_was_mod = 0;
         v[i].sampler_mod_div = 0;
         v[i].gate_stage = 0;
+        v[i].pitch_was_mod = 0;
         v[i].gate_vca = 0.0f;
         v[i].gate_flt = 0.0f;
         osc_sampler_init(&v[i].sampler, 0);
@@ -405,27 +415,27 @@ static int voice_expected_storage(int algo)
     return -1;
 }
 
-static V_NOINLINE V_MINSIZE void voice_eng_trigger(voice_t *vv, float pitch)
+static V_NOINLINE V_MINSIZE void voice_eng_trigger_ex(voice_t *vv, float start_f, float target_f)
 {
     if (cur_osc_algo == OSC_SAMPLER) {
-        osc_sampler_note_on_glide(&vv->sampler, vv->pitch_target, pitch, 44100.0f);
+        osc_sampler_note_on_glide(&vv->sampler, target_f, start_f, 44100.0f);
         return;
     }
     if (!vv->eng) return;
     if (cur_osc_algo == OSC_RINGS && storage_kind == STOR_RINGS)
-        rings_voice_note_on(vv->eng, pitch, vv->vel);
+        rings_voice_note_on(vv->eng, start_f, vv->vel);
     else if (cur_osc_algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
-        osc_riftia_note_on((osc_riftia_t *)(void *)vv->eng, pitch);
+        osc_riftia_note_on((osc_riftia_t *)(void *)vv->eng, start_f);
     else if (osc_is_rains(cur_osc_algo) && storage_kind == STOR_RAINS)
-        osc_rains_trigger((osc_rains_t *)(void *)vv->eng, pitch);
+        osc_rains_trigger((osc_rains_t *)(void *)vv->eng, start_f);
     else if (cur_osc_algo == OSC_DRYAD && storage_kind == STOR_DRYAD)
-        dryad_trigger((dryad_t *)(void *)vv->eng, pitch, vv->vel);
+        dryad_trigger((dryad_t *)(void *)vv->eng, start_f, vv->vel);
     else if (cur_osc_algo == OSC_TRYAD && storage_kind == STOR_TRYAD)
-        tryad_trigger((tryad_t *)(void *)vv->eng, pitch, vv->vel);
+        tryad_trigger((tryad_t *)(void *)vv->eng, start_f, vv->vel);
     else if (cur_osc_algo == OSC_SWARMZ && storage_kind == STOR_SWARMZ)
-        osc_swarmz_note_on((osc_swarmz_t *)(void *)vv->eng, pitch);
+        osc_swarmz_note_on((osc_swarmz_t *)(void *)vv->eng, start_f);
     else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
-        plaits_voice_note_on(vv->eng, pitch);
+        plaits_voice_note_on(vv->eng, start_f);
 }
 
 static V_MINSIZE void voice_rebuild_algo(voice_t v[POLY], int algo, int force)
@@ -457,53 +467,38 @@ static V_MINSIZE void voice_rebuild_algo(voice_t v[POLY], int algo, int force)
         v[i].sampler.active = 0;
         envelope_adsr_silence(&v[i].env);
     }
-    if (algo == OSC_RINGS) {
-        for (i = 0; i < want_slots; i++)
-            rings_voice_init(v[i].eng, cur_rings_model);
-        storage_kind = STOR_RINGS;
-        cur_osc_algo = OSC_RINGS;
-    } else if (algo == OSC_RIFTIA) {
-        for (i = 0; i < want_slots; i++)
-            osc_riftia_init((osc_riftia_t *)(void *)v[i].eng);
-        storage_kind = STOR_RIFTIA;
-        cur_osc_algo = OSC_RIFTIA;
-    } else if (osc_is_rains(algo)) {
-        for (i = 0; i < want_slots; i++)
-            osc_rains_init((osc_rains_t *)(void *)v[i].eng, 0x5241494Eu + (uint32_t)i * 0x9E3779B1u);
-        storage_kind = STOR_RAINS;
-        cur_osc_algo = OSC_RAINS;
-    } else if (algo == OSC_DRYAD) {
-        for (i = 0; i < want_slots; i++)
-            dryad_init((dryad_t *)(void *)v[i].eng, 0x44525941u + (uint32_t)i * 0x9E3779B1u);
-        storage_kind = STOR_DRYAD;
-        cur_osc_algo = OSC_DRYAD;
-    } else if (algo == OSC_TRYAD) {
-        for (i = 0; i < want_slots; i++)
-            tryad_init((tryad_t *)(void *)v[i].eng, 0x54525941u + (uint32_t)i * 0x9E3779B1u);
-        storage_kind = STOR_TRYAD;
-        cur_osc_algo = OSC_TRYAD;
-    } else if (algo == OSC_SWARMZ) {
-        for (i = 0; i < want_slots; i++)
-            osc_swarmz_init((osc_swarmz_t *)(void *)v[i].eng);
-        storage_kind = STOR_SWARMZ;
-        cur_osc_algo = OSC_SWARMZ;
-    } else if (osc_is_plaits(algo)) {
-        int peng = osc_to_plaits_engine(algo);
+    if (exp_stor >= 0) {
+        int peng = osc_is_plaits(algo) ? osc_to_plaits_engine(algo) : 0;
         uint32_t stride = voice_arena_stride(want_slots);
         for (i = 0; i < want_slots; i++) {
-            if (storage_kind != STOR_PLAITS || slots_changed) plaits_voice_init(v[i].eng, stride);
-            plaits_voice_set_engine(v[i].eng, peng);
+            uint32_t seed_off = (uint32_t)i * 0x9E3779B1u;
+            if (algo == OSC_RINGS)
+                rings_voice_init(v[i].eng, cur_rings_model);
+            else if (algo == OSC_RIFTIA)
+                osc_riftia_init((osc_riftia_t *)(void *)v[i].eng);
+            else if (osc_is_rains(algo))
+                osc_rains_init((osc_rains_t *)(void *)v[i].eng, 0x5241494Eu + seed_off);
+            else if (algo == OSC_DRYAD)
+                dryad_init((dryad_t *)(void *)v[i].eng, 0x44525941u + seed_off);
+            else if (algo == OSC_TRYAD)
+                tryad_init((tryad_t *)(void *)v[i].eng, 0x54525941u + seed_off);
+            else if (algo == OSC_SWARMZ)
+                osc_swarmz_init((osc_swarmz_t *)(void *)v[i].eng);
+            else {
+                if (storage_kind != STOR_PLAITS || slots_changed) plaits_voice_init(v[i].eng, stride);
+                plaits_voice_set_engine(v[i].eng, peng);
+            }
         }
-        storage_kind = STOR_PLAITS;
-        cur_osc_algo = (uint8_t)algo;
-    } else {
-        cur_osc_algo = (uint8_t)algo;
+        storage_kind = (uint8_t)exp_stor;
     }
+    cur_osc_algo = (uint8_t)norm_algo;
     if (cur_osc_algo != OSC_SAMPLER) {
         for (i = 0; i < want_slots; i++) {
             v[i].plaits_block_pos = PLAITS_RENDER_BLOCK;
-            if (v[i].gate_on && v[i].note >= 0)
-                voice_eng_trigger(&v[i], v[i].pitch_cur >= 0.0f ? v[i].pitch_cur : (float)v[i].note);
+            if (v[i].gate_on && v[i].note >= 0) {
+                float nf = fm_clampf((v[i].pitch_cur >= 0.0f ? v[i].pitch_cur : (float)v[i].note) + pitch_off_st, 12.0f, 115.0f);
+                voice_eng_trigger_ex(&v[i], nf, nf);
+            }
         }
     }
     __asm__ volatile("" ::: "memory");
@@ -691,7 +686,112 @@ static float voice_micro_st[POLY];
 static uint8_t voice_micro_n;
 static uint8_t voice_micro_had;
 
-static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int plaits, float porta_alpha, float sr);
+static V_NOINLINE V_MINSIZE void voice_apply_note(voice_t *vv, int algo, int plaits, float note_f, float sr);
+
+/* Microtonal & non-tempered scales (GLO SCALE): deci-cent (0.1c) tables for periodic scales,
+ * plus equal-step intervals for non-12-EDO / non-octave scales. Anchored at C4 + root (MIDI 60..71). */
+V_MINSIZE float voice_scale_note_f(int8_t note)
+{
+    static const float STEP_ST[5] = {
+        12.0f / 19.0f,         /* SCALE_19EDO */
+        0.5f,                  /* SCALE_24EDO */
+        12.0f / 31.0f,         /* SCALE_31EDO */
+        19.0195500f / 13.0f,   /* SCALE_BOHLEN_P: 12 * log2(3) / 13 */
+        0.78f,                 /* SCALE_CARLOS_A */
+    };
+    static const int16_t TBL12[6][12] = {
+        { 0, 1050, 2039, 2975, 3863, 4708, 5513, 7020, 8405, 9059,  9688, 10883 }, /* HARMONIC */
+        { 0, 1117, 2039, 3156, 3863, 4980, 5902, 7020, 8137, 8844, 10176, 10883 }, /* JUST */
+        { 0, 1500, 2000, 3000, 3500, 5000, 6000, 7000, 8000, 8500, 10000, 10500 }, /* MAQAM */
+        { 0,  760, 1932, 3103, 3863, 5034, 5795, 6966, 7726, 8897, 10068, 10829 }, /* MEANTONE */
+        { 0,  902, 2039, 2941, 4078, 4980, 6117, 7020, 7922, 9059,  9961, 11098 }, /* PYTHAG */
+        { 0,  902, 1922, 2941, 3902, 4980, 5883, 6961, 7922, 8883,  9961, 10922 }, /* WERCK3 */
+    };
+    static const int16_t TBL_PELOG[7]   = { 0, 1200, 2700, 5400, 6700, 7850, 9500 };
+    static const int16_t TBL_SLENDRO[5] = { 0, 2400, 4850, 7250, 9650 };
+    const int16_t *tbl;
+    int period = 12, ref, rel, oct, deg;
+    float span_c = 1200.0f;
+
+    if (cur_scale == SCALE_12TET || note < 0) return (float)note;
+    ref = 60 + (int)(cur_scale_root % 12u);
+    rel = (int)note - ref;
+    if (cur_scale <= SCALE_CARLOS_A)
+        return (float)ref + (float)rel * STEP_ST[cur_scale - 1u];
+    if (cur_scale == SCALE_PELOG) {
+        tbl = TBL_PELOG;
+        period = 7;
+    } else if (cur_scale == SCALE_SLENDRO) {
+        tbl = TBL_SLENDRO;
+        period = 5;
+        span_c = 1210.0f;
+    } else if (cur_scale <= SCALE_WERCK3) {
+        int ti = (int)cur_scale - SCALE_HARMONIC;
+        if (cur_scale > SCALE_PELOG) ti--;
+        if (cur_scale > SCALE_SLENDRO) ti--;
+        tbl = TBL12[ti];
+    } else {
+        return (float)note;
+    }
+    oct = rel >= 0 ? (rel / period) : ((rel - period + 1) / period);
+    deg = rel - oct * period;
+    return (float)ref + ((float)oct * span_c + (float)tbl[deg] * 0.1f) * 0.01f;
+}
+
+/* LFODEST_PITCH depth/modulation curves: symmetric fine-cent stops around 0
+ * (±5c, ±12c, ±25c, ±50c, ±1 ST), reaching ±12 ST at noon and ±24 ST at max. */
+V_MINSIZE float voice_pitch_depth_st(float d01)
+{
+    static const float K[6] = {0.0f, 0.05f, 0.12f, 0.25f, 0.50f, 1.00f};
+    float d = fm_clampf(d01, 0.0f, 1.0f);
+    if (d <= 0.025f) {
+        float u = d * 200.0f; /* 0.005 per step_fine_low click -> 0..5 */
+        int idx = (int)u;
+        if (idx >= 5) return 1.0f;
+        return K[idx] + (K[idx + 1] - K[idx]) * (u - (float)idx);
+    }
+    if (d <= 0.50f)
+        return 1.0f + (d - 0.025f) * (11.0f / 0.475f);
+    return 12.0f + (d - 0.50f) * 24.0f;
+}
+
+V_MINSIZE float voice_pitch_mod_st(float mv)
+{
+    float s = mv < 0.0f ? -1.0f : 1.0f;
+    float a = mv < 0.0f ? -mv : mv;
+    return s * voice_pitch_depth_st(a);
+}
+
+static float voice_pitch_stop_st(int idx)
+{
+    static const float FINE[4] = {0.05f, 0.12f, 0.25f, 0.50f};
+    if (idx <= 0) return -24.0f;
+    if (idx >= 56) return 24.0f;
+    if (idx < 24) return (float)(idx - 24);
+    if (idx < 28) return -FINE[27 - idx];
+    if (idx == 28) return 0.0f;
+    if (idx <= 32) return FINE[idx - 29];
+    return (float)(idx - 32);
+}
+
+V_MINSIZE float voice_pitch_plock_st(float u)
+{
+    float pos = fm_clampf(u, 0.0f, 1.0f) * 56.0f;
+    int i0 = (int)pos;
+    float f = pos - (float)i0;
+    if (i0 >= 56) return 24.0f;
+    return voice_pitch_stop_st(i0) + (voice_pitch_stop_st(i0 + 1) - voice_pitch_stop_st(i0)) * f;
+}
+
+V_MINSIZE void voice_set_pitch_offset(float st)
+{
+    pitch_off_st = fm_clampf(st, -24.0f, 24.0f);
+}
+
+V_MINSIZE float voice_pitch_last_mod_st(void)
+{
+    return pitch_last_mod_st;
+}
 
 static V_NOINLINE V_MINSIZE float voice_micro_offset_st(int8_t note)
 {
@@ -706,6 +806,52 @@ static V_NOINLINE V_MINSIZE float voice_micro_offset_st(int8_t note)
     return best >= 0 ? voice_micro_st[best] : 0.0f;
 }
 
+static V_NOINLINE V_MINSIZE void voice_resync_pitches(voice_t v[POLY], int force_apply)
+{
+    static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-0.07f, 0.07f, 0.0f}, {-0.11f, 0.0f, 0.11f}};
+    int i, nv = (vmode != VMODE_POLY) ? mono_voices() : POLY;
+    int plaits = osc_is_plaits(cur_osc_algo);
+    for (i = 0; i < nv; i++) {
+        voice_t *vv = &v[i];
+        float pf;
+        if (vv->note < 0) continue;
+        pf = fm_clampf(voice_scale_note_f(vv->note) + (float)vv->base_bend_c * 0.01f + voice_micro_offset_st(vv->note), 12.0f, 115.0f)
+             + (vmode != VMODE_POLY ? DETUNE[nv - 1][i] : 0.0f);
+        vv->pitch_target = pf;
+        if (force_apply || (porta_amt <= 0.001f && fm_fabsf(vv->pitch_cur - pf) > 0.004f)) {
+            vv->pitch_cur = pf;
+            voice_apply_note(vv, cur_osc_algo, plaits, fm_clampf(pf + pitch_off_st, 12.0f, 115.0f), 44100.0f);
+        }
+    }
+}
+
+V_MINSIZE void voice_set_scale(voice_t v[POLY], uint8_t scale, uint8_t root)
+{
+    uint8_t ns = scale < N_SCALE ? scale : SCALE_12TET;
+    uint8_t nr = (uint8_t)(root % 12u);
+    int i;
+    if (ns == cur_scale && nr == cur_scale_root) return;
+    cur_scale = ns;
+    cur_scale_root = nr;
+    if (!v) return;
+    for (i = 0; i < POLY; i++) v[i].kt_note = -1;
+    voice_resync_pitches(v, 1);
+}
+
+static V_NOINLINE V_MINSIZE void voice_trigger_env_osc(voice_t *vv, uint32_t now_ms)
+{
+    float start_f = fm_clampf(vv->pitch_cur + pitch_off_st, 12.0f, 115.0f);
+    vv->gate_on = 1;
+    vv->age = now_ms;
+    vv->filter_div = 0;
+    vv->pitch_was_mod = (uint8_t)(fm_fabsf(pitch_off_st) > 1e-4f);
+    voice_freq(vv, start_f, 44100.0f);
+    if (!vv->engine_busy)
+        voice_eng_trigger_ex(vv, start_f, fm_clampf(vv->pitch_target + pitch_off_st, 12.0f, 115.0f));
+    envelope_adsr_gate_on(&vv->env);
+    vv->gate_stage = 1u;
+}
+
 static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float vel, int retrigger, uint32_t now_ms)
 {
     static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-7.0f, 7.0f, 0.0f}, {-11.0f, 0.0f, 11.0f}};
@@ -713,7 +859,7 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
     int n = mono_voices(), cap = voice_eff_poly_cap(), j;
     int glide = (porta_amt > 0.001f && last_played_note >= 0.0f);
     int16_t base_c = (int16_t)(cents >= 0.0f ? cents + 0.5f : cents - 0.5f);
-    float base_f = fm_clampf((float)note + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
+    float base_f = fm_clampf(voice_scale_note_f(note) + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
     if (n > cap) n = cap;
     for (j = 0; j < n; j++) {
         voice_t *vv = &v[j];
@@ -730,16 +876,10 @@ static V_MINSIZE void mono_play(voice_t v[POLY], int8_t note, float cents, float
         else if (vv->pitch_cur < 0.0f)
             vv->pitch_cur = last_played_note + det;
         if (retrigger || !vv->gate_on) {
-            vv->gate_on = 1;
-            vv->age = now_ms;
-            vv->filter_div = 0;
-            voice_freq(vv, vv->pitch_cur, 44100.0f);
-            if (!vv->engine_busy)
-                voice_eng_trigger(vv, vv->pitch_cur);
-            envelope_adsr_gate_on(&vv->env);
-            vv->gate_stage = 1u;
+            voice_trigger_env_osc(vv, now_ms);
         } else if (!glide) {
-            voice_glide_step(vv, cur_osc_algo, osc_is_plaits(cur_osc_algo), 1.0f, 44100.0f);
+            voice_apply_note(vv, cur_osc_algo, osc_is_plaits(cur_osc_algo),
+                             fm_clampf(vv->pitch_cur + pitch_off_st, 12.0f, 115.0f), 44100.0f);
         }
     }
     if (retrigger) voice_attacks++;
@@ -776,7 +916,7 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     int i, free_i = -1, oldest_i = 0, lim = voice_eff_poly_cap();
     uint32_t oldest_age = 0xFFFFFFFFu;
     int16_t base_c = (int16_t)(cents >= 0.0f ? cents + 0.5f : cents - 0.5f);
-    float note_f = fm_clampf((float)note + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
+    float note_f = fm_clampf(voice_scale_note_f(note) + cents * 0.01f + voice_micro_offset_st(note), 12.0f, 115.0f);
     int was_active, any_held = 0;
     if (vmode != VMODE_POLY) {
         any_held = (mono_n > 0 && v[0].gate_on);
@@ -797,11 +937,8 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     was_active = (v[i].note != NOTE_NONE && v[i].pitch_cur >= 0.0f);
     v[i].note = note;
     v[i].base_bend_c = base_c;
-    v[i].gate_on = 1;
-    v[i].age = now_ms;
     v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
     v[i].accent = next_accent;
-    v[i].filter_div = 0;
     v[i].pitch_target = note_f;
     if (porta_amt > 0.001f && last_played_note >= 0.0f) {
         if (!was_active) v[i].pitch_cur = last_played_note;
@@ -812,11 +949,7 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
     voice_attacks++;
     voice_note_events++;
     if (!any_held) voice_phrase_starts++;
-    voice_freq(&v[i], v[i].pitch_cur, 44100.0f);
-    if (!v[i].engine_busy)
-        voice_eng_trigger(&v[i], v[i].pitch_cur);
-    envelope_adsr_gate_on(&v[i].env);
-    v[i].gate_stage = 1u;
+    voice_trigger_env_osc(&v[i], now_ms);
     return i;
 }
 
@@ -854,7 +987,7 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
     }
     for (i = 0; i < POLY; i++)
         if (v[i].note == from && v[i].gate_on) {
-            float to_f = fm_clampf((float)to + voice_micro_offset_st(to), 12.0f, 115.0f);
+            float to_f = fm_clampf(voice_scale_note_f(to) + voice_micro_offset_st(to), 12.0f, 115.0f);
             v[i].note = to;
             v[i].base_bend_c = 0;
             v[i].vel = fm_clampf(velocity01, 0.0f, 1.0f);
@@ -862,7 +995,8 @@ V_MINSIZE int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocit
             v[i].pitch_target = to_f;
             if (porta_amt <= 0.001f) {
                 v[i].pitch_cur = to_f;
-                voice_glide_step(&v[i], cur_osc_algo, osc_is_plaits(cur_osc_algo), 1.0f, 44100.0f);
+                voice_apply_note(&v[i], cur_osc_algo, osc_is_plaits(cur_osc_algo),
+                                 fm_clampf(to_f + pitch_off_st, 12.0f, 115.0f), 44100.0f);
             }
             last_played_note = to_f;
             voice_note_events++;
@@ -881,6 +1015,7 @@ V_MINSIZE void voice_all_off(voice_t v[POLY])
         v[i].note = NOTE_NONE;
         v[i].gate_on = 0;
         v[i].gate_stage = 0;
+        v[i].pitch_was_mod = 0;
         v[i].gate_vca = 0.0f;
         v[i].gate_flt = 0.0f;
         v[i].pitch_cur = -1.0f;
@@ -999,7 +1134,7 @@ static V_NOINLINE V_MINSIZE float voice_kt_mul(voice_t *vv, float eff_keytrack)
     if (vv->kt_note != vv->note || fm_fabsf(vv->kt_amt - eff_keytrack) > 1e-4f) {
         vv->kt_note = vv->note;
         vv->kt_amt = eff_keytrack;
-        vv->kt_mul = fm_exp2f(eff_keytrack * (float)(vv->note - 60) * (1.0f / 12.0f)) - 1.0f;
+        vv->kt_mul = fm_exp2f(eff_keytrack * (voice_scale_note_f(vv->note) - 60.0f) * (1.0f / 12.0f)) - 1.0f;
     }
     return vv->kt_mul;
 }
@@ -1009,7 +1144,7 @@ static inline int osc_dest(uint8_t d) { return d >= LFODEST_OSCK1 && d <= LFODES
 static inline int env_dest(uint8_t d) { return d >= LFODEST_ENV_ATK && d <= LFODEST_ENV_SHP; }
 static inline int voice_sub_mod_dest(uint8_t d)
 {
-    return d == LFODEST_CUTOFF || env_dest(d) || (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
+    return d == LFODEST_CUTOFF || d == LFODEST_PITCH || env_dest(d) || (d >= LFODEST_FLT_RESO && d <= LFODEST_FLT_ENV);
 }
 static inline int voice_mod_dest(uint8_t d)
 {
@@ -1216,31 +1351,26 @@ static V_NOINLINE void voice_sat_stage(float *__restrict vb, float *__restrict d
     }
 }
 
-static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int plaits, float porta_alpha, float sr)
+static V_NOINLINE V_MINSIZE void voice_apply_note(voice_t *vv, int algo, int plaits, float note_f, float sr)
 {
-    float diff = vv->pitch_target - vv->pitch_cur;
-    if (porta_alpha >= 0.999f || fm_fabsf(diff) < 0.002f)
-        vv->pitch_cur = vv->pitch_target;
-    else
-        vv->pitch_cur += diff * porta_alpha;
     if (!vv->engine_busy) {
         if (algo == OSC_SAMPLER)
-            osc_sampler_set_pitch(&vv->sampler, vv->pitch_cur, sr);
+            osc_sampler_set_pitch(&vv->sampler, note_f, sr);
         else if (vv->eng) {
             if (plaits && storage_kind == STOR_PLAITS)
-                plaits_voice_set_note(vv->eng, vv->pitch_cur);
+                plaits_voice_set_note(vv->eng, note_f);
             else if (algo == OSC_RINGS && storage_kind == STOR_RINGS)
-                rings_voice_set_note(vv->eng, vv->pitch_cur);
+                rings_voice_set_note(vv->eng, note_f);
             else if (algo == OSC_RIFTIA && storage_kind == STOR_RIFTIA)
-                osc_riftia_set_note((osc_riftia_t *)(void *)vv->eng, vv->pitch_cur);
+                osc_riftia_set_note((osc_riftia_t *)(void *)vv->eng, note_f);
             else if (osc_is_rains(algo) && storage_kind == STOR_RAINS)
-                osc_rains_set_note((osc_rains_t *)(void *)vv->eng, vv->pitch_cur);
+                osc_rains_set_note((osc_rains_t *)(void *)vv->eng, note_f);
             else if (algo == OSC_DRYAD && storage_kind == STOR_DRYAD)
-                dryad_set_note((dryad_t *)(void *)vv->eng, vv->pitch_cur);
+                dryad_set_note((dryad_t *)(void *)vv->eng, note_f);
             else if (algo == OSC_TRYAD && storage_kind == STOR_TRYAD)
-                tryad_set_note((tryad_t *)(void *)vv->eng, vv->pitch_cur);
+                tryad_set_note((tryad_t *)(void *)vv->eng, note_f);
             else if (algo == OSC_SWARMZ && storage_kind == STOR_SWARMZ)
-                osc_swarmz_set_note((osc_swarmz_t *)(void *)vv->eng, vv->pitch_cur);
+                osc_swarmz_set_note((osc_swarmz_t *)(void *)vv->eng, note_f);
         }
     }
 }
@@ -1250,8 +1380,7 @@ static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int pla
  * base_bend_c, portamento, and UNI2/UNI3 detune. Pass v=0, n=0 outside SEQ_COSTERIA to clear the table. */
 V_MINSIZE void voice_sync_micro(voice_t v[POLY], const int8_t *notes, const float *offsets_st, int n)
 {
-    static const float DETUNE[3][3] = {{0.0f, 0.0f, 0.0f}, {-0.07f, 0.07f, 0.0f}, {-0.11f, 0.0f, 0.11f}};
-    int i, nv, plaits;
+    int i;
     if (!notes || !offsets_st || n <= 0) {
         voice_micro_n = 0u;
     } else {
@@ -1267,20 +1396,7 @@ V_MINSIZE void voice_sync_micro(voice_t v[POLY], const int8_t *notes, const floa
         return;
     }
     voice_micro_had = voice_micro_n;
-    nv = (vmode != VMODE_POLY) ? mono_voices() : POLY;
-    plaits = osc_is_plaits(cur_osc_algo);
-    for (i = 0; i < nv; i++) {
-        voice_t *vv = &v[i];
-        float pf;
-        if (vv->note < 0) continue;
-        pf = fm_clampf((float)vv->note + (float)vv->base_bend_c * 0.01f + voice_micro_offset_st(vv->note), 12.0f, 115.0f)
-             + (vmode != VMODE_POLY ? DETUNE[nv - 1][i] : 0.0f);
-        vv->pitch_target = pf;
-        if (porta_amt <= 0.001f && fm_fabsf(vv->pitch_cur - pf) > 0.004f) {
-            vv->pitch_cur = pf;
-            voice_glide_step(vv, cur_osc_algo, plaits, 1.0f, 44100.0f);
-        }
-    }
+    voice_resync_pitches(v, 0);
 }
 
 static V_NOINLINE V_MINSIZE void voice_filter_update(voice_t *vv, const patch_t *p, float eff_reso, float eff_keytrack,
@@ -1305,6 +1421,7 @@ static V_NOINLINE V_MINSIZE void voice_filter_update(voice_t *vv, const patch_t 
 
 typedef struct {
     float lfo_cutoff_hz, eff_reso, eff_drive, eff_keytrack, eff_env_amt;
+    float pitch_mod_st;
     voice_drive_t dc;
     float eff_g_rise, eff_g_hold, eff_g_ring, eff_a_rise, eff_a_fall;
     float mk[4], aux_mix, r_twist;
@@ -1318,6 +1435,28 @@ typedef struct {
 #define VMF_OSCA     8u
 #define VMF_ENV      16u
 #define VMF_GATE     32u
+#define VMF_PITCH    64u
+
+static V_NOINLINE V_MINSIZE void voice_gate_alphas(float rise, float fall, float sr, float *a_rise, float *a_fall)
+{
+    *a_rise = fm_clampf(3.22f / (rise * sr + 3.22f), 1e-5f, 0.95f);
+    *a_fall = fm_clampf(3.0f / (fall * sr + 3.0f), 1e-6f, 0.5f);
+}
+
+static V_NOINLINE V_MINSIZE float voice_eval_pitch_st(uint8_t lfo_dest, float lfo_v, uint8_t dr_dest, float dr_v)
+{
+    float lfo_pm = (lfo_dest == LFODEST_PITCH) ? voice_pitch_mod_st(lfo_v) : 0.0f;
+    float dr_pm  = (dr_dest == LFODEST_PITCH)  ? voice_pitch_mod_st(dr_v)  : 0.0f;
+    return fm_clampf(pitch_off_st + lfo_pm + dr_pm, -48.0f, 48.0f);
+}
+
+static V_NOINLINE V_MINSIZE void voice_sync_pitch_mod(voice_t *vv, int algo, int plaits, int pitch_mod, float pm_st, float sr)
+{
+    if (pitch_mod || vv->pitch_was_mod) {
+        voice_apply_note(vv, algo, plaits, fm_clampf(vv->pitch_cur + pm_st, 12.0f, 115.0f), sr);
+        vv->pitch_was_mod = (uint8_t)(pitch_mod != 0);
+    }
+}
 
 static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int algo, uint8_t flags,
                                                 uint8_t ftype, float base_g_fall,
@@ -1331,6 +1470,8 @@ static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int 
     sm->m.v[1] = dr_v;
     sm->m.dest[2] = LFODEST_NONE;
     sm->m.v[2] = 0.0f;
+    if (flags & VMF_PITCH)
+        sm->pitch_mod_st = voice_eval_pitch_st(lfo_dest, lfo_v, dr_dest, dr_v);
     if (flags & VMF_SUB) {
         float reso_lo = (ftype == FILTER_COMB || ftype == FILTER_NOTCH) ? -1.0f : 0.0f;
         float md;
@@ -1349,8 +1490,7 @@ static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int 
             sm->eff_g_rise = fm_clampf(sm->eff_g_rise + mod_at(&sm->m, LFODEST_ENV_ATK) * 0.5f, 0.001f, 1.0f);
             sm->eff_g_hold = fm_clampf(sm->eff_g_hold + mod_at(&sm->m, LFODEST_ENV_SUS), 0.0f, 1.0f);
             sm->eff_g_ring = fm_clampf(sm->eff_g_ring + mod_at(&sm->m, LFODEST_ENV_REL), 0.0f, 1.0f);
-            sm->eff_a_rise = fm_clampf(3.22f / (sm->eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
-            sm->eff_a_fall = fm_clampf(3.0f / (gf * sr + 3.0f), 1e-6f, 0.5f);
+            voice_gate_alphas(sm->eff_g_rise, gf, sr, &sm->eff_a_rise, &sm->eff_a_fall);
         }
     }
     if ((flags & VMF_OSC) || ((algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD || algo == OSC_SWARMZ) && (flags & VMF_OSCA))) {
@@ -1391,8 +1531,14 @@ static V_NOINLINE void voice_render_sub(voice_t *__restrict vv, const patch_t *_
     uint32_t k;
 
     vv->filter_div = (uint8_t)((vv->filter_div + sub) & 7u);
-    if (do_filter && vv->pitch_cur != vv->pitch_target)
-        voice_glide_step(vv, algo, plaits, porta_alpha, sr);
+    if (do_filter && vv->pitch_cur != vv->pitch_target) {
+        float diff = vv->pitch_target - vv->pitch_cur;
+        if (porta_alpha >= 0.999f || fm_fabsf(diff) < 0.002f)
+            vv->pitch_cur = vv->pitch_target;
+        else
+            vv->pitch_cur += diff * porta_alpha;
+        voice_apply_note(vv, algo, plaits, fm_clampf(vv->pitch_cur + sm->pitch_mod_st, 12.0f, 115.0f), sr);
+    }
     if (do_filter && env_mod && !is_gate)
         voice_env_mod_update(vv, p, &sm->m, sr);
 
@@ -1454,12 +1600,14 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     int osc_algo_mod = (lfo_dest == LFODEST_OSCKA || dr_dest == LFODEST_OSCKA ||
                         (!plaits && (lfo_dest == LFODEST_OSCKS || dr_dest == LFODEST_OSCKS)));
     int env_mod = env_dest(lfo_dest) || env_dest(dr_dest);
+    int pitch_mod = (lfo_dest == LFODEST_PITCH || dr_dest == LFODEST_PITCH || fm_fabsf(pitch_off_st) > 1e-4f);
     int sub_vmod = voice_sub_mod_dest(lfo_dest) || voice_sub_mod_dest(dr_dest);
-    int any_vmod = sub_vmod || osc_mod || osc_algo_mod;
+    int any_vmod = sub_vmod || osc_mod || osc_algo_mod || pitch_mod;
     int is_gate = (p->env_mode == ENVMODE_GATE);
     uint8_t vm_flags = (uint8_t)((plaits ? VMF_PLAITS : 0u) | (sub_vmod ? VMF_SUB : 0u) |
                                  (osc_mod ? VMF_OSC : 0u) | (osc_algo_mod ? VMF_OSCA : 0u) |
-                                 (env_mod ? VMF_ENV : 0u) | (is_gate ? VMF_GATE : 0u));
+                                 (env_mod ? VMF_ENV : 0u) | (is_gate ? VMF_GATE : 0u) |
+                                 (pitch_mod ? VMF_PITCH : 0u));
     int active_mask = 0;
     float dd = (n && voice_mod_dest(dr_dest)) ? (dr1 - dr0) / (float)n : 0.0f;
     float sr = sample_rate > 1.0f ? sample_rate : 44100.0f;
@@ -1467,19 +1615,15 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     float porta_alpha = 1.0f;
     uint8_t ftype = p->filter_type;
     int algo = p->osc_algo;
-    int stor_ok = (algo == OSC_RINGS) ? (storage_kind == STOR_RINGS)
-                : (algo == OSC_RIFTIA) ? (storage_kind == STOR_RIFTIA)
-                : osc_is_rains(algo) ? (storage_kind == STOR_RAINS)
-                : (algo == OSC_DRYAD) ? (storage_kind == STOR_DRYAD)
-                : (algo == OSC_TRYAD) ? (storage_kind == STOR_TRYAD)
-                : (algo == OSC_SWARMZ) ? (storage_kind == STOR_SWARMZ)
-                : (storage_kind == STOR_PLAITS);
+    int exp_stor = voice_expected_storage(algo);
+    int stor_ok = (exp_stor >= 0 && storage_kind == (uint8_t)exp_stor);
     uint8_t want_inst = p->sampler_inst;
     voice_smod_t base_sm, sm;
     uint32_t s;
 
     if (n == 0u) return;
     base_sm.lfo_cutoff_hz = 0.0f;
+    base_sm.pitch_mod_st = pitch_off_st;
     base_sm.eff_reso = p->filter_reso;
     base_sm.eff_drive = p->filter_drive;
     base_sm.eff_keytrack = p->filter_keytrack;
@@ -1490,8 +1634,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
         base_sm.eff_g_rise = fm_clampf(p->gate_rise, 0.001f, 1.0f);
         base_sm.eff_g_hold = fm_clampf(p->gate_hold, 0.0f, 1.0f);
         base_sm.eff_g_ring = fm_clampf(p->gate_ring, 0.0f, 1.0f);
-        base_sm.eff_a_rise = fm_clampf(3.22f / (base_sm.eff_g_rise * sr + 3.22f), 1e-5f, 0.95f);
-        base_sm.eff_a_fall = fm_clampf(3.0f / (base_g_fall * sr + 3.0f), 1e-6f, 0.5f);
+        voice_gate_alphas(base_sm.eff_g_rise, base_g_fall, sr, &base_sm.eff_a_rise, &base_sm.eff_a_fall);
     } else {
         base_sm.eff_g_rise = base_sm.eff_g_hold = base_sm.eff_g_ring = 0.0f;
         base_sm.eff_a_rise = base_sm.eff_a_fall = 0.0f;
@@ -1515,6 +1658,8 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     active_mask = voice_block_prep(v, v0, v1, p, sr, plaits, osc_mod, osc_algo_mod, env_mod,
                                    lfo_buf, lfo_dest, dr0, dr_dest, &want_inst);
     if (!active_mask) {
+        if (v0 == 0)
+            pitch_last_mod_st = pitch_mod ? voice_eval_pitch_st(lfo_dest, lfo_buf ? lfo_buf[(n - 1u) >> 3] : 0.0f, dr_dest, dr1) : 0.0f;
         for (s = 0; s < n; s++) out[s] = 0.0f;
         return;
     }
@@ -1523,19 +1668,22 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
 
     if (voice_algo_is_direct(algo) && stor_ok) {
         float osc_buf[128];
+        uint32_t blk_step = pitch_mod ? 32u : 128u;
+        sm = base_sm;
         for (i = v0; i < v1; i++) {
             voice_t *vv = &v[i];
             uint32_t blk_off;
             if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) continue;
-            for (blk_off = 0u; blk_off < n; blk_off += 128u) {
+            for (blk_off = 0u; blk_off < n; blk_off += blk_step) {
                 uint32_t blk_len = n - blk_off;
                 uint32_t sub_off;
-                if (blk_len > 128u) blk_len = 128u;
+                if (blk_len > blk_step) blk_len = blk_step;
                 if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED) break;
                 sm = base_sm;
                 if (any_vmod)
                     voice_mod_eval(p, sr, algo, vm_flags, ftype, base_g_fall,
                                    lfo_dest, lfo_buf ? lfo_buf[blk_off >> 3] : 0.0f, dr_dest, dr0 + dd * (float)blk_off, &sm);
+                voice_sync_pitch_mod(vv, algo, plaits, pitch_mod, sm.pitch_mod_st, sr);
                 if (vv->engine_busy || !vv->eng) {
                     uint32_t z;
                     for (z = 0u; z < blk_len; z++) osc_buf[z] = 0.0f;
@@ -1557,6 +1705,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
                 }
             }
         }
+        if (v0 == 0) pitch_last_mod_st = pitch_mod ? sm.pitch_mod_st : 0.0f;
         return;
     }
 
@@ -1565,7 +1714,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
         uint32_t sub = n - s;
         if (sub > 8u) sub = 8u;
 
-        if (sub_vmod || (any_vmod && (s == 0u || (s & 15u) == 0u))) {
+        if (sub_vmod || pitch_mod || (any_vmod && (s == 0u || (s & 15u) == 0u))) {
             sm = base_sm;
             voice_mod_eval(p, sr, algo, vm_flags, ftype, base_g_fall,
                            lfo_dest, lfo_buf ? lfo_buf[s >> 3] : 0.0f, dr_dest, dr0 + dd * (float)s, &sm);
@@ -1576,6 +1725,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
             float vb[8];
             if (vv->note == NOTE_NONE || vv->note == VOICE_CLAIMED)
                 continue;
+            voice_sync_pitch_mod(vv, algo, plaits, pitch_mod, sm.pitch_mod_st, sr);
             if (!plaits && osc_mod && algo == OSC_SAMPLER) {
                 vv->osc_was_mod = 1;
                 vv->sampler_mod_div = (uint8_t)(vv->sampler_mod_div + sub);
@@ -1588,6 +1738,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
             voice_render_sub(vv, p, &sm, algo, plaits, env_mod, is_gate, ftype, porta_alpha, sr, vb, out + s, sub);
         }
     }
+    if (v0 == 0) pitch_last_mod_st = pitch_mod ? sm.pitch_mod_st : 0.0f;
 }
 
 V_MINSIZE void voice_render_block(voice_t v[POLY], const patch_t *p, float sample_rate, float *out, uint32_t n,

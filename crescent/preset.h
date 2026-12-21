@@ -67,6 +67,8 @@ enum {
     PTAG_ARP_CS_DESTY   = 0x31,
     PTAG_FLT_DRIVE_TYPE = 0x32,
     PTAG_SWARMZ_MOD     = 0x33,
+    PTAG_SCALE          = 0x34,
+    PTAG_SCALE_ROOT     = 0x35,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -351,6 +353,8 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_ENV_MODE,      env_mode),
     PD_P(PTAG_FILTER_TYPE,   filter_type),
     PD_P(PTAG_FLT_DRIVE_TYPE, filter_drive_type),
+    PD_P(PTAG_SCALE,         scale),
+    PD_P(PTAG_SCALE_ROOT,    scale_root),
     PD_P(PTAG_LFO_SHAPE,     lfo_shape),
     PD_P(PTAG_LFO_DEST,      lfo_dest),
     PD_P(PTAG_LFO_DIV,       lfo_div),
@@ -1796,16 +1800,15 @@ APP_MINSIZE int app_sysex(const uint8_t *p, uint32_t n)
     if (cmd == 0x04u && rlen >= 19u) { /* PUT_BEGIN(idx, total_len_lo, total_len_hi, name[16]) */
         uint8_t idx = req[0];
         uint16_t tlen = (uint16_t)req[1] | ((uint16_t)req[2] << 8);
-        uint32_t i;
         uint8_t st = 1u;
         if ((idx < PRESET_COUNT || idx == 0xFFu || idx == 0xFDu) && tlen <= SX_PUT_TLV_MAX) {
             char tmp[17];
             sx_put_idx = idx;
             sx_put_len = tlen;
-            for (i = 0; i < 16u; i++) tmp[i] = (char)req[3u + i];
+            memcpy(tmp, req + 3u, 16u);
             tmp[16] = 0;
             preset_copy_name(sx_put_name, tmp);
-            for (i = 0; i < tlen; i++) sx_put_tlv[i] = 0u;
+            memset(sx_put_tlv, 0, tlen);
             st = 0u;
         }
         rep[0] = st;
@@ -1814,71 +1817,48 @@ APP_MINSIZE int app_sysex(const uint8_t *p, uint32_t n)
     }
     if (cmd == 0x05u && rlen >= 2u) { /* PUT_CHUNK(off_lo, off_hi, bytes...) */
         uint16_t off = (uint16_t)req[0] | ((uint16_t)req[1] << 8);
-        uint32_t dlen = rlen - 2u, i;
+        uint32_t dlen = rlen - 2u;
         uint8_t st = 1u;
         if (sx_put_idx != 0xFEu && (uint32_t)off + dlen <= (uint32_t)sx_put_len) {
-            for (i = 0; i < dlen; i++) sx_put_tlv[off + i] = req[2u + i];
+            memcpy(sx_put_tlv + off, req + 2u, dlen);
             st = 0u;
         }
         rep[0] = st;
         sx_reply(cmd, seq, rep, 1u);
         return 1;
     }
-    if (cmd == 0x06u && rlen >= 4u) { /* PUT_COMMIT(crc32) */
-        uint32_t expect_crc = (uint32_t)req[0] | ((uint32_t)req[1] << 8) |
-                              ((uint32_t)req[2] << 16) | ((uint32_t)req[3] << 24);
-        uint8_t st = 1u, idx = sx_put_idx;
-        if (idx != 0xFEu && save_crc32(sx_put_tlv, sx_put_len) == expect_crc) {
-            if (idx == 0xFFu) {
-                /* Live audition straight into RAM (no flash write, preserves globals!) */
-                preset_apply_tlv(sx_put_tlv, sx_put_len, 0, 0u, sx_put_name);
-                qr_capture_cur();
-                patch_dirty = 1u;
-                app_say("AUDITION", sx_put_name[0] ? sx_put_name : "WEB");
-                ui_redraw = 1;
-                st = 0u;
-            } else if (idx == 0xFDu) {
-                /* Full live state restore WITH globals (tempo, clock, MIDI ch) for performance replay. */
-                preset_apply_tlv(sx_put_tlv, sx_put_len, 1, 0u, sx_put_name);
-                qr_capture_cur();
-                patch_dirty = 0u;
-                ui_redraw = 1;
-                st = 0u;
-            } else if (preset_slot_store_tlv(idx, sx_put_name, sx_put_tlv, sx_put_len) == 0) {
-                ui_redraw = 1;
-                st = 0u;
+    if ((cmd == 0x06u && rlen >= 4u) || (cmd == 0x07u && rlen >= 1u) ||
+        (cmd == 0x08u && rlen >= 17u) || (cmd == 0x09u && rlen >= 1u)) {
+        uint8_t st = 1u, idx = (cmd == 0x06u) ? sx_put_idx : req[0];
+        if (cmd == 0x06u) { /* PUT_COMMIT(crc32) */
+            uint32_t expect_crc = (uint32_t)req[0] | ((uint32_t)req[1] << 8) |
+                                  ((uint32_t)req[2] << 16) | ((uint32_t)req[3] << 24);
+            if (idx != 0xFEu && save_crc32(sx_put_tlv, sx_put_len) == expect_crc) {
+                if (idx == 0xFFu || idx == 0xFDu) {
+                    int with_glo = (idx == 0xFDu);
+                    preset_apply_tlv(sx_put_tlv, sx_put_len, with_glo, 0u, sx_put_name);
+                    qr_capture_cur();
+                    patch_dirty = (uint8_t)(with_glo ? 0u : 1u);
+                    if (!with_glo) app_say("AUDITION", sx_put_name[0] ? sx_put_name : "WEB");
+                    st = 0u;
+                } else if (preset_slot_store_tlv(idx, sx_put_name, sx_put_tlv, sx_put_len) == 0) {
+                    st = 0u;
+                }
             }
+            sx_put_idx = 0xFEu;
+        } else if (cmd == 0x07u) { /* LOAD(idx) */
+            if (idx == 0xFEu) { preset_load_init_live(); app_say("LOADED", "INIT"); st = 0u; }
+            else if (preset_slot_load_live(idx) == 0) { app_say("LOADED", active_preset_name); st = 0u; }
+        } else if (cmd == 0x08u) { /* RENAME(idx, name[16]) */
+            char tmp[17];
+            memcpy(tmp, req + 1u, 16u);
+            tmp[16] = 0;
+            if (preset_slot_rename(idx, tmp) == 0) st = 0u;
+        } else { /* 0x09 CLEAR(idx) */
+            if (preset_slot_clear(idx) == 0) st = 0u;
         }
-        sx_put_idx = 0xFEu;
-        rep[0] = st;
-        rep[1] = idx;
-        sx_reply(cmd, seq, rep, 2u);
-        return 1;
-    }
-    if (cmd == 0x07u && rlen >= 1u) { /* LOAD(idx) */
-        uint8_t idx = req[0], st = 1u;
-        if (idx == 0xFEu) { preset_load_init_live(); app_say("LOADED", "INIT"); ui_redraw = 1; st = 0u; }
-        else if (preset_slot_load_live(idx) == 0) { app_say("LOADED", active_preset_name); ui_redraw = 1; st = 0u; }
+        if (st == 0u) ui_redraw = 1;
         rep[0] = st; rep[1] = idx;
-        sx_reply(cmd, seq, rep, 2u);
-        return 1;
-    }
-    if (cmd == 0x08u && rlen >= 17u) { /* RENAME(idx, name[16]) */
-        char tmp[17];
-        uint32_t i;
-        uint8_t st;
-        for (i = 0; i < 16u; i++) tmp[i] = (char)req[1u + i];
-        tmp[16] = 0;
-        st = (preset_slot_rename(req[0], tmp) == 0) ? 0u : 1u;
-        if (st == 0u) ui_redraw = 1;
-        rep[0] = st; rep[1] = req[0];
-        sx_reply(cmd, seq, rep, 2u);
-        return 1;
-    }
-    if (cmd == 0x09u && rlen >= 1u) { /* CLEAR(idx) */
-        uint8_t st = (preset_slot_clear(req[0]) == 0) ? 0u : 1u;
-        if (st == 0u) ui_redraw = 1;
-        rep[0] = st; rep[1] = req[0];
         sx_reply(cmd, seq, rep, 2u);
         return 1;
     }

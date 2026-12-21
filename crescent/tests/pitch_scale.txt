@@ -1,0 +1,322 @@
+# OSC PITCH modulation destination (fine cents around 0, up to +-24 ST on LFO/DRONE and STEP P-Locks)
+# and GLO SCALE microtonal / non-tempered scales (with C..B root on K3, keyboard, STEP, ARP, and preset save).
+wait 2200
+
+# Setup clean direct playback: disable default MARBLY arp, set SEQ KEYS HOLD=OFF, GLO VOICES=MONO
+tap ARP
+wait 30
+# MARBLY (pos 3) -> DISABLED (pos 0): -3 (-4 from closed)
+turn PRESET -4
+wait 30
+expect arp_mode 0
+tap SEQ
+wait 30
+# HOLD_NOTE (1) -> HOLD_OFF (0): K4 -1
+turn K4 -1
+wait 30
+expect arp_hold 0
+tap GLO
+wait 30
+# TEMPO (9) -> VOICES (11): +2, then POLY (0) -> MONO (1)
+turn PRESET 2
+wait 30
+expect glo_item 11
+turn K4 1
+wait 30
+expect voice_mode 1
+
+# --- 1. LFO SQUARE targeting OSC PITCH (dest 43, LFODEST_ORDER pos 41 -> -3 from NONE pos 0, -4 from closed) ---
+tap LFO
+wait 30
+# Switch TRI (menu pos 3) -> SQUARE (menu pos 1): -2 steps (-3 from closed)
+turn PRESET -3
+wait 30
+expect lfo_shape 1
+# Set TRIG mode to NOTE (1) so every fresh key-down starts cleanly at phase 0 (+1.0 for first 250 ms @ 2 Hz)
+turn K2 1
+wait 30
+expect lfo_trig 1
+# Pick OSC PITCH (pos 41; -3 from NONE pos 0 -> -4 from closed)
+turn SELECT -4
+wait 30
+expect lfo_dest 43
+# Zero depth first (default 30% -> -40 clicks = 0%)
+turn K4 -40
+wait 30
+expect lfo_depth_pct 0
+
+# Fine-around-0 stops via step_fine_low: 1=+5c, 2=+12c, 3=+25c, 4=+50c, 5=+100c (1 ST)
+turn K4 1
+wait 30
+key 7 down
+wait 80
+expect pitch_mod_cent 5
+expect voice0_eff_pitch_cent 6005
+shot lfo_pitch_mod.png
+# Second half of SQUARE (-1.0): -5c
+wait 240
+expect pitch_mod_cent -5
+key 7 up
+wait 350
+
+turn K4 1
+key 7 down
+wait 80
+expect pitch_mod_cent 12
+key 7 up
+wait 350
+
+turn K4 1
+key 7 down
+wait 80
+expect pitch_mod_cent 25
+key 7 up
+wait 350
+
+turn K4 1
+key 7 down
+wait 80
+expect pitch_mod_cent 50
+key 7 up
+wait 350
+
+turn K4 1
+key 7 down
+wait 80
+expect pitch_mod_cent 100
+key 7 up
+wait 350
+
+# Noon (50%): from 2.5% (0.025) -> 6% is +7 clicks, 16% is +10, 50% is +17 -> total +34 clicks
+turn K4 34
+wait 30
+expect lfo_depth_pct 50
+key 7 down
+wait 80
+expect pitch_mod_cent 1200
+key 7 up
+wait 350
+
+# Full depth (100%): +25 clicks -> +-2400c (+-24 ST)
+turn K4 30
+wait 30
+expect lfo_depth_pct 100
+peakreset
+key 7 down
+wait 80
+expect pitch_mod_cent 2400
+expect voice0_eff_pitch_cent 8400
+wait 240
+expect pitch_mod_cent -2400
+expect peak_db_max -0.3
+expect peak_db_min -40
+# Leaving OSC PITCH back to NONE (+3 from pos 41 -> +4 from closed) restores 0 pitch mod cleanly
+turn SELECT 4
+wait 40
+expect lfo_dest 0
+expect pitch_mod_cent 0
+key 7 up
+wait 350
+
+# --- 2. STEP P-Lock targeting OSC PITCH (exact 57 stops with +-5c/+-12c/+-25c/+-50c around 0 ST) ---
+tap SEQ
+wait 30
+# KEYS (pos 1) -> STEP (pos 3): +2 (+3 from closed)
+turn PRESET 3
+wait 30
+expect seq_mode 1
+# Arm REC and put C4 (key 7) on step 0
+tap REC
+wait 30
+tapkey 7
+wait 30
+# K3 DEST default is FLT CUT (pos 12) -> OSC PITCH (pos 41): +29 (+30 from closed)
+turn K3 30
+wait 30
+# Lock K4 +1 click from base (0 ST) -> +5c, +2 -> +12c, +3 -> +25c, +4 -> +50c, +5 -> +100c
+turn K4 1
+wait 40
+expect pitch_mod_cent 5
+turn K4 1
+wait 40
+expect pitch_mod_cent 12
+turn K4 1
+wait 40
+expect pitch_mod_cent 25
+turn K4 1
+wait 40
+expect pitch_mod_cent 50
+turn K4 1
+wait 40
+expect pitch_mod_cent 100
+# Return to 0 ST (-5 clicks), then -1 -> -5c, -5 -> -100c
+turn K4 -6
+wait 40
+expect pitch_mod_cent -5
+turn K4 -4
+wait 40
+expect pitch_mod_cent -100
+# Disarm REC and switch back to KEYS (-2 steps, -3 from closed)
+tap REC
+turn PRESET -3
+wait 40
+expect seq_mode 0
+expect pitch_mod_cent 0
+
+# --- 3. GLO SCALE + ROOT: 12-tone non-tempered & non-12-EDO/non-octave scales ---
+tap GLO
+wait 30
+# From VOICES (11) -> SCALE (8): -3
+turn PRESET -3
+wait 30
+expect glo_item 8
+expect scale 0
+expect scale_root 0
+
+# 12-TET baseline: E4 (key 11) = 6400c
+key 11 down
+wait 60
+expect voice0_pitch_cent 6400
+key 11 up
+wait 40
+
+# JUST (scale 7: +7 clicks on K4), root C (0): C4=6000c, E4=6386c (pure 5/4), G4=6702c (pure 3/2)
+turn K4 7
+wait 30
+expect scale 7
+shot glo_scale.png
+key 7 down
+wait 60
+expect voice0_pitch_cent 6000
+key 7 up
+wait 30
+key 11 down
+wait 60
+expect voice0_pitch_cent 6386
+key 11 up
+wait 30
+key 14 down
+wait 60
+expect voice0_pitch_cent 6702
+# Live ROOT change via K3 while holding note (C -> D = +2): ref becomes D4 (62), G4 (+5 st = 4/3) = 6698c!
+turn K3 2
+wait 60
+expect scale_root 2
+expect voice0_pitch_cent 6698
+key 14 up
+wait 30
+# F#4 (key 13, major 3rd above D4=62) in JUST (D) -> 6200 + 386 = 6586c
+key 13 down
+wait 60
+expect voice0_pitch_cent 6586
+key 13 up
+wait 30
+
+# Save preset to slot 1 with JUST (7) + ROOT D (2)
+tap SAVE
+wait 30
+turn K1 1
+wait 30
+tap SAVE
+wait 80
+
+# Reset ROOT to C (-2) and test MAQAM (8: +1): E4=6350c (neutral 3rd), B4=7050c (neutral 7th)
+tap GLO
+wait 30
+turn K3 -2
+turn K4 1
+wait 30
+expect scale 8
+expect scale_root 0
+key 11 down
+wait 60
+expect voice0_pitch_cent 6350
+key 11 up
+wait 30
+key 18 down
+wait 60
+expect voice0_pitch_cent 7050
+key 18 up
+wait 30
+
+# 24-EDO (scale 2: -6 from 8): C#4 (key 8) = 6050c (quarter-tone)
+turn K4 -6
+wait 30
+expect scale 2
+key 8 down
+wait 60
+expect voice0_pitch_cent 6050
+key 8 up
+wait 30
+
+# BOHLEN-P (scale 4: +2 from 2): C#5 (key 20 = C4 + 13 keys) = 7902c (exact 3:1 tritave)
+turn K4 2
+wait 30
+expect scale 4
+key 20 down
+wait 60
+expect voice0_pitch_cent 7902
+key 20 up
+wait 30
+
+# SLENDRO (scale 12: +8 from 4): F4 (key 12 = C4 + 5 keys) = 7210c (1210c stretched gamelan octave)
+turn K4 8
+wait 30
+expect scale 12
+key 12 down
+wait 60
+expect voice0_pitch_cent 7210
+key 12 up
+wait 30
+
+# --- 4. Verify microtonal scale flows through STEP sequencer & ARP ---
+# Switch to JUST (7: -5 from 12), root C
+turn K4 -5
+wait 30
+expect scale 7
+tap SEQ
+wait 30
+turn PRESET 3
+wait 30
+expect seq_mode 1
+# Clear step 0 (remove C4) and record E4 (key 11)
+tap REC
+wait 30
+tapkey 7
+wait 20
+tapkey 11
+wait 20
+tap REC
+wait 20
+tap PLAY
+wait 120
+expect voice0_pitch_cent 6386
+tap PLAY
+wait 60
+# Switch SEQ back to KEYS and enable ARP (pos 1 from DISABLED pos 0 -> +2 from closed)
+turn PRESET -3
+wait 30
+tap ARP
+wait 30
+turn PRESET 2
+wait 30
+expect arp_mode 1
+key 11 down
+wait 200
+expect voice0_pitch_cent 6386
+key 11 up
+wait 60
+
+# --- 5. Reload saved preset from slot 1: verify per-patch SCALE=7 (JUST) and ROOT=2 (D) restore ---
+tap GLO
+wait 30
+turn K4 -7
+wait 30
+expect scale 0
+expect scale_root 0
+tap SAVE
+wait 30
+turn K2 1
+wait 80
+expect scale 7
+expect scale_root 2

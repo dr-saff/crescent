@@ -105,6 +105,13 @@ void voice_note_off(voice_t v[POLY], int8_t note);
 void voice_set_accent(float a);
 int voice_glide(voice_t v[POLY], int8_t from, int8_t to, float velocity01);
 void voice_sync_micro(voice_t v[POLY], const int8_t *notes, const float *offsets_st, int n);
+void voice_set_scale(voice_t v[POLY], uint8_t scale, uint8_t root);
+float voice_scale_note_f(int8_t note);
+void voice_set_pitch_offset(float st); /* per-block STEP/TAPE/Costeria LFODEST_PITCH offset (semitones) */
+float voice_pitch_depth_st(float d01); /* 0..1 -> 0..24 ST with fine cents (5/12/25/50c, 1/12/24 ST) */
+float voice_pitch_mod_st(float mv);    /* -1..+1 -> -24..+24 ST symmetric fine-around-0 curve */
+float voice_pitch_plock_st(float u);   /* 0..1 -> -24..+24 ST continuous through 57 fine-around-0 stops (noon=0) */
+float voice_pitch_last_mod_st(void);   /* latest active pitch mod offset in semitones (for UI / host tests) */
 void voice_all_off(voice_t v[POLY]);       /* panic: hard-stop every voice, no release tail */
 
 /* 1: at least one voice is sounding (for the HOME screen / tests). */

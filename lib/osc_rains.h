@@ -291,9 +291,27 @@ static inline void rains_push_ev(osc_rains_t *s, float u, float ti, float ri, fl
     s->ev_seq = seq + 1u;
 }
 
-static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
-                                                      float r_a, float r_b, float r_c, float r_d, float u_bias)
+static RAINS_MINSIZE float rains_dot5(const float w[RAINS_N_BODIES], const float c[RAINS_N_BODIES])
 {
+    float s = 0.0f;
+    int i;
+    for (i = 0; i < RAINS_N_BODIES; i++) s += w[i] * c[i];
+    return s;
+}
+
+static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr,
+                                          float r_a, float r_b, float r_c, float r_d, float u_bias)
+{
+    static const float C_TAU[5]    = { -0.16f, 0.22f, 0.32f, 0.16f, -0.55f };
+    static const float C_SH_TAU[5] = {  0.28f, 0.00f, 0.10f, 0.22f,  0.34f };
+    static const float C_RAT0[5]   = {  4.80f, 3.17f, 2.85f, 3.70f,  1.38f };
+    static const float C_RATC[5]   = {  3.90f, 3.45f, 2.40f, 3.10f,  0.95f };
+    static const float C_RATS[5]   = {  1.80f, 2.10f, 1.35f, 1.50f,  0.35f };
+    static const float C_PERC[5]   = {  0.025f, 0.055f, 0.040f, 0.022f, 0.018f };
+    static const float C_FM[5]     = {  0.48f, 1.00f, 0.62f, 0.38f,  0.46f };
+    static const float C_RM[5]     = {  0.98f, 0.86f, 0.82f, 0.94f,  0.58f };
+    static const float C_OV_T[5]   = {  0.12f, 0.22f, 0.46f, 0.00f, -0.16f };
+    static const float C_OV_C[5]   = {  0.18f, 0.00f, 0.00f, 0.22f,  0.28f };
     /* K1 TONE inverted: 0% = dark & pure (tonal_base=1.0), 100% = bright with attack & shatter (tonal_base=0.0) */
     float tonal_base = 1.0f - s->k[0], pitch_spread = s->k[1], scatr = s->k[2], env = s->env;
     float bf = s->body * 4.0f;
@@ -344,7 +362,7 @@ static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr
     /* Merged V-shaped KS ENV:
      *   100% -> 50%: shortest attack (~1.2 ms), decay shrinks from max (~1.56 s) down to click (~10 ms)
      *   50%  -> 0% : symmetric triangle (attack == decay), growing from ~10 ms up to ~480 ms rise + fall */
-    mat_tau = 1.0f - 0.55f * w[4] + 0.32f * w[2] + 0.22f * w[1] + 0.16f * w[3] - 0.16f * w[0];
+    mat_tau = 1.0f + rains_dot5(w, C_TAU);
     if (env >= 0.50f) {
         float d01 = (env - 0.50f) * 2.0f;
         atk_s = 0.0012f;
@@ -359,7 +377,7 @@ static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr
     }
     /* Per-body low-TONAL decay shaping: crisp brittle ICE/GLASS grains & dry WOOD bamboo seeds */
     if (shatter > 0.25f) {
-        float sh_tau = 1.0f - shatter * (0.28f * w[0] + 0.10f * w[2] + 0.22f * w[3] + 0.34f * w[4]);
+        float sh_tau = 1.0f - shatter * rains_dot5(w, C_SH_TAU);
         if (env_len < 0.35f) sh_tau *= (1.0f - 0.24f * shatter);
         dec_s *= sh_tau;
     }
@@ -386,11 +404,7 @@ static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr
      *   CRYSTAL: sparkling quartz (2.9-6.6x)     | GLASS: brittle splinters (3.7-8.3x)
      *   WOOD: low hollow bamboo/seed knocks (1.4-2.7x) */
     if (chaos > 0.08f) {
-        float tgt_rat = w[0] * (4.80f + r_c * 3.90f + shatter * 1.80f)
-                      + w[1] * (3.17f + r_c * 3.45f + shatter * 2.10f)
-                      + w[2] * (2.85f + r_c * 2.40f + shatter * 1.35f)
-                      + w[3] * (3.70f + r_c * 3.10f + shatter * 1.50f)
-                      + w[4] * (1.38f + r_c * 0.95f + shatter * 0.35f);
+        float tgt_rat = rains_dot5(w, C_RAT0) + r_c * rains_dot5(w, C_RATC) + shatter * rains_dot5(w, C_RATS);
         ov_rat += (tgt_rat - ov_rat) * chaos * 0.85f;
     } else if (w[3] > 0.4f && env_len > 0.50f && r_d > 0.55f) {
         ov_rat = 1.0055f + 0.004f * scatr;
@@ -401,7 +415,7 @@ static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr
 
     {
         float body_ov = dec_s * (0.46f + 0.40f * w[2] + 0.22f * w[1] - 0.22f * w[4] + 0.32f * shatter * (w[1] + 0.6f * w[2]));
-        float perc_ov = 0.012f + chaos * (0.025f * w[0] + 0.055f * w[1] + 0.040f * w[2] + 0.022f * w[3] + 0.018f * w[4]) + env_len * 0.045f;
+        float perc_ov = 0.012f + chaos * rains_dot5(w, C_PERC) + env_len * 0.045f;
         ov_tau = body_ov + (perc_ov - body_ov) * (3.2f * ti * (1.0f - ti));
         if (ov_tau < 0.006f) ov_tau = 0.006f;
     }
@@ -420,14 +434,13 @@ static RAINS_MINSIZE void rains_fire_drop(osc_rains_t *s, float f0, float inv_sr
 
     /* Per-body low-TONAL synthesis balance (METAL unchanged at 1.0x; GLASS & WOOD bypass metallic wavefold!) */
     {
-        float fm_sc  = 0.48f * w[0] + 1.00f * w[1] + 0.62f * w[2] + 0.38f * w[3] + 0.46f * w[4];
-        float rm_sc  = 0.98f * w[0] + 0.86f * w[1] + 0.82f * w[2] + 0.94f * w[3] + 0.58f * w[4];
+        float fm_sc  = rains_dot5(w, C_FM);
+        float rm_sc  = rains_dot5(w, C_RM);
         float fld_sc = 0.22f * w[0] + 1.00f * w[1] + 0.42f * w[2]; /* 0.0 on GLASS & WOOD -> zero metallic fizz! */
 
         d->fm_idx = ((chaos * 0.85f + chaos * chaos * 2.55f) * fm_sc + w[1] * (0.55f + 0.55f * (1.0f - tri_w))) * 1024.0f;
         d->rm_amt = shatter * shatter * rm_sc;
-        d->ov_mix = ti * (0.30f + 0.46f * w[2] + 0.22f * w[1] + 0.12f * w[0] - 0.16f * w[4])
-                  + (1.0f - ti) * (0.28f * w[4] + 0.22f * w[3] + 0.18f * w[0]);
+        d->ov_mix = ti * (0.30f + rains_dot5(w, C_OV_T)) + (1.0f - ti) * rains_dot5(w, C_OV_C);
 
         fold_drv = (chaos * 0.95f + shatter * shatter * 3.55f) * fld_sc + w[1] * 1.25f;
         d->fold_idx = (fold_drv > 0.14f) ? ((1.0f + fold_drv) * 960.0f) : 0.0f;

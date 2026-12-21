@@ -162,7 +162,7 @@ tap GLO
 wait 50
 turn PRESET 1
 wait 50
-expect glo_item 9
+expect glo_item 10
 turn SELECT 1
 wait 50
 expect sel_viz 1

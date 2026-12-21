@@ -62,12 +62,12 @@ wait 500
 expect lfo_diff_pmil >50
 shot drone_mod_lfo.png
 tap ARP
-turn SELECT 10
+turn SELECT 11
 expect drone_dest 34
 wait 200
 
 # MONO: one note even from a chord
-turn SELECT -30
+turn SELECT -31
 expect drone_dest 1
 tap GLO
 turn PRESET 2

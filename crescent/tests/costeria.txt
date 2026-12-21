@@ -108,7 +108,7 @@ expect costeria_b0_zone 2
 tap GLO
 turn PRESET 2
 wait 30
-expect glo_item 10
+expect glo_item 11
 turn K4 1
 wait 60
 tap SEQ

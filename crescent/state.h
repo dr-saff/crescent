@@ -86,7 +86,7 @@ enum { LFODEST_NONE, LFODEST_CUTOFF,
        LFODEST_ARPK1, LFODEST_ARPK2, LFODEST_ARPK3, LFODEST_ARPK4, LFODEST_ARPKS,
        LFODEST_SEQ_LEN, LFODEST_SEQ_RATE, LFODEST_FX2_KA,
        LFODEST_LFOK1, LFODEST_LFOK2, LFODEST_LFOK3, LFODEST_LFOK4, LFODEST_LFOKA,
-       LFODEST_FX1_FRZ, LFODEST_FX2_FRZ,
+       LFODEST_FX1_FRZ, LFODEST_FX2_FRZ, LFODEST_PITCH,
        N_LFODEST };
 enum { FX_DISTORT, FX_GRAIN_CLOUD, FX_CLOUDY_STRETCH, FX_CLOUDY_LOOP, FX_CLOUDY_SPECTRAL,
        FX_GRAIN_BEADS, FX_PINGPONG, FX_REVERB, FX_NONE, FX_TAPE_DELAY, FX_RING_MOD, FX_RINGS, FX_DRYAD, FX_TRYAD, FX_SAP, N_FX }; /* Dual generic FX slots: FX1 (FX) -> FX2 (HOME),
@@ -105,6 +105,10 @@ enum { CLOCK_INTERNAL, CLOCK_EXTERNAL, CLOCK_SYNC4, CLOCK_SYNC8, CLOCK_SYNC16, C
 /* GLO VOICES. POLY first: 0 is what an older saved patch has in this byte (the struct's tail padding). MONO and
  * UNISON play every note on 1/2/3 detuned voices together, last-note priority, returning to a note still held. */
 enum { VMODE_POLY, VMODE_MONO, VMODE_UNI2, VMODE_UNI3, N_VMODE };
+/* GLO SCALE: microtonal & non-tempered scales (0 = 12-TET default, remaining strictly alphabetical). */
+enum { SCALE_12TET, SCALE_19EDO, SCALE_24EDO, SCALE_31EDO, SCALE_BOHLEN_P, SCALE_CARLOS_A,
+       SCALE_HARMONIC, SCALE_JUST, SCALE_MAQAM, SCALE_MEANTONE, SCALE_PELOG, SCALE_PYTHAG,
+       SCALE_SLENDRO, SCALE_WERCK3, N_SCALE };
 /* ENV modes (PRESET on ENV): ADSR (0 = default for older saved patches) or GATE (Buchla 292-style
  * filter-agnostic vactrol gate driving both VCA and whichever filter type is selected on EDIT). */
 enum { ENVMODE_ADSR, ENVMODE_GATE, N_ENVMODE };
@@ -127,6 +131,7 @@ typedef struct {
     uint8_t env_was_mod;
     uint8_t sampler_mod_div;
     uint8_t gate_stage;        /* ENVMODE_GATE: 0 = idle, 1 = strike/rise, 2 = hold/ring-out */
+    uint8_t pitch_was_mod;     /* 1 while LFODEST_PITCH modulation is shifting pitch off pitch_cur (fits alignment pad) */
     float gate_vca, gate_flt;  /* ENVMODE_GATE: dual-cell vactrol VCA & filter brightness (0..1) */
     osc_sampler_t sampler;
     uint8_t *eng;                      /* slice of voice_arena (24,192 / 16,128 / 12,096 B) or NULL if voice capped */
@@ -604,6 +609,9 @@ typedef struct {
     uint8_t fx_td_width, fx2_td_width;
     /* OSC_SWARMZ ALGORITHM (KA) MOD: 0..100 (0%..100% Chain FM -> Ring Mod -> Feedback Chaos). */
     uint8_t swarmz_mod;
+    /* GLO SCALE (per-patch): microtonal / non-tempered scale (SCALE_*, 0 = 12-TET) and root (0..11 = C..B). */
+    uint8_t scale;
+    uint8_t scale_root;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
@@ -617,5 +625,7 @@ typedef struct {
 #define PATCH_SIZE_V10 ((__builtin_offsetof(patch_t, lfo_sync_div) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V11 ((__builtin_offsetof(patch_t, large_ui) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V12 ((__builtin_offsetof(patch_t, filter_drive_type) + 1u + 3u) & ~3u)
+#define PATCH_SIZE_V13 ((__builtin_offsetof(patch_t, fx2_bark_p2) + 5u + 3u) & ~3u)
+#define PATCH_SIZE_V14 ((__builtin_offsetof(patch_t, swarmz_mod) + 1u + 3u) & ~3u)
 
 #define PATCH_MAGIC 0x43524331u       /* "CRC1" */

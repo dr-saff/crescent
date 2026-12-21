@@ -34,7 +34,7 @@ float fx_td_drive(float k3);
 /* FX_RING_MOD: FREE (1 Hz .. 4096 Hz) or TRACK (0.25x .. 4.0x of last played MIDI note) */
 float fx_rm_free_hz(float k0);
 float fx_rm_track_ratio(float k0);
-void  fx_set_track_note(fx_state_t *fx, int note);
+void  fx_set_track_note(fx_state_t *fx, float note);
 /* FX_RINGS: K4 TUNE maps 0..1 to -24..+24 semitones around tracked MIDI note (noon = 0 ST, fine cents around 0) */
 float fx_rings_tune_st(float k3);
 /* Cloudy/Beady int8_t fx_pitch encoding: -24..+24 = whole semitones; ±101..±104 = ±5c, ±12c, ±25c, ±50c around 0 */

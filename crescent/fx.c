@@ -91,11 +91,11 @@ FX_MINSIZE void fx_init(fx_state_t *fx)
     fx->note_seed_seq = 0u;
 }
 
-FX_MINSIZE void fx_set_track_note(fx_state_t *fx, int note)
+FX_MINSIZE void fx_set_track_note(fx_state_t *fx, float note)
 {
-    if (note >= 0 && note <= 127) {
-        fx->rm_track_note = (float)note;
-        fx->rm_track_hz = 440.0f * fm_exp2f((float)(note - 69) * (1.0f / 12.0f));
+    if (note >= 0.0f && note <= 127.0f) {
+        fx->rm_track_note = note;
+        fx->rm_track_hz = 440.0f * fm_exp2f((note - 69.0f) * (1.0f / 12.0f));
     }
 }
 
