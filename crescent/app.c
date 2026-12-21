@@ -8284,7 +8284,7 @@ static void draw_lfo_waveform(void)
         float cursor_fy = fcy - cv * (has_fade ? lfo_fade_env : 1.0f) * amp;
         cv_dot_aa(cursor_fx, cursor_fy, 2.5f, CR_GREEN_DIM);
         cv_dot_aa(cursor_fx, cursor_fy, 1.6f, CR_GREEN);
-        cv_dot_aa(cursor_fx - 0.3f, cursor_fy - 0.3f, 0.7f, CR_WHITE);
+        cv_dot_aa(cursor_fx, cursor_fy, 0.7f, CR_WHITE);
     }
 }
 
