@@ -1429,7 +1429,7 @@ static int save_log_write_slot(uint32_t off, uint32_t total)
  * on a completely blank unit (no working-patch SAVE log, no legacy save, and no occupied preset
  * slots 01..64). Never overwrites user saves or custom presets on firmware reinstall, and keeps
  * 00 INIT PATCH clean and neutral. */
-#ifndef PLAT_HOST
+#if !defined(PLAT_HOST) || defined(PLAT_WEB)
 static const uint8_t FACTORY_DEFAULT_TLV[274] = {
     0x01u, 0x19u, 0x02u, 0x04u, 0x04u, 0x01u, 0x05u, 0x01u, 0x07u, 0x03u, 0x08u, 0x02u, 0x09u, 0x00u, 0x0Bu, 0x05u,
     0x0Du, 0x05u, 0x11u, 0x02u, 0x16u, 0x02u, 0x18u, 0x10u, 0x1Au, 0x20u, 0x1Bu, 0x05u, 0x1Cu, 0x01u, 0x1Eu, 0x03u,
@@ -1450,6 +1450,9 @@ static const uint8_t FACTORY_DEFAULT_TLV[274] = {
     0x00u, 0x19u, 0x32u, 0x00u, 0x00u, 0x19u, 0x00u, 0x00u, 0xC1u, 0x08u, 0xF2u, 0x96u, 0x00u, 0x00u, 0x00u, 0x00u,
     0x00u, 0x00u
 };
+#endif
+#ifdef PLAT_WEB
+#include "factory_bank_web.h"
 #endif
 
 static APP_MINSIZE void save_log_boot_load(void)
@@ -1534,7 +1537,7 @@ static APP_MINSIZE void save_log_boot_load(void)
             for (sec = 0; sec < SAVE_LOG_NSEC; sec++)
                 if (!save_log_range_erased(SAVE_LOG_SECS[sec], 4096u))
                     plat_data_erase(SAVE_LOG_SECS[sec]);
-#ifndef PLAT_HOST
+#if !defined(PLAT_HOST) || defined(PLAT_WEB)
             {
                 int any_slot = 0;
                 uint8_t sidx;
@@ -1543,6 +1546,14 @@ static APP_MINSIZE void save_log_boot_load(void)
                     if (preset_slot_read_hdr(sidx, &sh)) { any_slot = 1; break; }
                 }
                 if (!any_slot) {
+#ifdef PLAT_WEB
+                    uint32_t fi;
+                    for (fi = 0u; fi < FACTORY_BANK_WEB_COUNT; fi++)
+                        preset_slot_store_tlv(FACTORY_BANK_WEB[fi].slot0, FACTORY_BANK_WEB[fi].name,
+                                              FACTORY_BANK_WEB[fi].tlv, FACTORY_BANK_WEB[fi].len);
+                    active_preset_slot = 1u;
+                    preset_copy_name(active_preset_name, FACTORY_BANK_WEB[0].name);
+#endif
                     preset_tlv_unpack(FACTORY_DEFAULT_TLV, (uint32_t)sizeof FACTORY_DEFAULT_TLV,
                                       &patch, &as, preset_global_seq(), 0, NULL, NULL);
                     patch_apply_loaded((int)sizeof patch);
