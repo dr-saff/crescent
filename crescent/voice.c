@@ -29,6 +29,7 @@ V_NOINLINE float cr_powf(float a, float b) { return fm_powf(a, b); }
 #define fm_powf  cr_powf
 #include "voice.h"
 #include "osc_riftia.h"
+#include "osc_swarmz.h"
 #include "osc_rains.h"
 typedef char osc_rains_fits_storage_[(sizeof(osc_rains_t) <= PLAITS_VOICE_BYTES) ? 1 : -1];
 #define OSC_DRYAD_EXTERN
@@ -77,7 +78,7 @@ static uint8_t arena_slots = POLY;
 static uint8_t cur_osc_algo = OSC_PLAITS_VIRTUAL_ANALOG;
 static uint8_t cur_rings_model = RINGS_MODEL_MODAL;
 static uint8_t cur_env_mode = ENVMODE_ADSR;
-enum { STOR_PLAITS = 0, STOR_RINGS = 1, STOR_RIFTIA = 2, STOR_RAINS = 3, STOR_DRYAD = 4, STOR_TRYAD = 5 };
+enum { STOR_PLAITS = 0, STOR_RINGS = 1, STOR_RIFTIA = 2, STOR_RAINS = 3, STOR_DRYAD = 4, STOR_TRYAD = 5, STOR_SWARMZ = 6 };
 static volatile uint8_t storage_kind = STOR_PLAITS;
 
 static inline int voice_eff_poly_cap(void)
@@ -276,6 +277,25 @@ V_MINSIZE void voice_riftia_spectrum(float k0, float k1, float k2, float k3, flo
     riftia_eval_spectrum(k0, k1, k2, k3, bumps, out_ratio, out_amp);
 }
 
+V_MINSIZE void voice_swarmz_preview(float k0, float k1, float k2, float k3,
+                                    float tilt, float mod, float *out, int n)
+{
+    osc_swarmz_t prev_sw;
+    float dummy[PLAITS_RENDER_BLOCK];
+    int pos = 0;
+    osc_swarmz_init(&prev_sw);
+    osc_swarmz_set_params(&prev_sw, k0, k1, k2, k3, tilt, mod);
+    osc_swarmz_note_on(&prev_sw, 48.0f);
+    osc_swarmz_render(&prev_sw, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
+    osc_swarmz_render(&prev_sw, dummy, PLAITS_RENDER_BLOCK, 44100.0f);
+    while (pos < n) {
+        int chunk = n - pos;
+        if (chunk > PLAITS_RENDER_BLOCK) chunk = PLAITS_RENDER_BLOCK;
+        osc_swarmz_render(&prev_sw, out + pos, chunk, 44100.0f);
+        pos += chunk;
+    }
+}
+
 V_MINSIZE void voice_rains_preview(float k0, float k1, float k2, float k3,
                                    float attack, float body01, float *out, int n)
 {
@@ -380,6 +400,7 @@ static int voice_expected_storage(int algo)
     if (osc_is_rains(algo)) return STOR_RAINS;
     if (algo == OSC_DRYAD) return STOR_DRYAD;
     if (algo == OSC_TRYAD) return STOR_TRYAD;
+    if (algo == OSC_SWARMZ) return STOR_SWARMZ;
     if (osc_is_plaits(algo)) return STOR_PLAITS;
     return -1;
 }
@@ -401,6 +422,8 @@ static V_NOINLINE V_MINSIZE void voice_eng_trigger(voice_t *vv, float pitch)
         dryad_trigger((dryad_t *)(void *)vv->eng, pitch, vv->vel);
     else if (cur_osc_algo == OSC_TRYAD && storage_kind == STOR_TRYAD)
         tryad_trigger((tryad_t *)(void *)vv->eng, pitch, vv->vel);
+    else if (cur_osc_algo == OSC_SWARMZ && storage_kind == STOR_SWARMZ)
+        osc_swarmz_note_on((osc_swarmz_t *)(void *)vv->eng, pitch);
     else if (osc_is_plaits(cur_osc_algo) && storage_kind == STOR_PLAITS)
         plaits_voice_note_on(vv->eng, pitch);
 }
@@ -459,6 +482,11 @@ static V_MINSIZE void voice_rebuild_algo(voice_t v[POLY], int algo, int force)
             tryad_init((tryad_t *)(void *)v[i].eng, 0x54525941u + (uint32_t)i * 0x9E3779B1u);
         storage_kind = STOR_TRYAD;
         cur_osc_algo = OSC_TRYAD;
+    } else if (algo == OSC_SWARMZ) {
+        for (i = 0; i < want_slots; i++)
+            osc_swarmz_init((osc_swarmz_t *)(void *)v[i].eng);
+        storage_kind = STOR_SWARMZ;
+        cur_osc_algo = OSC_SWARMZ;
     } else if (osc_is_plaits(algo)) {
         int peng = osc_to_plaits_engine(algo);
         uint32_t stride = voice_arena_stride(want_slots);
@@ -530,6 +558,11 @@ static V_NOINLINE V_MINSIZE void voice_eng_set_params(voice_t *vv, const patch_t
             tryad_set_params((tryad_t *)(void *)vv->eng,
                              p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3],
                              p->osc_aux_mix, (float)p->tryad_morph * 0.01f);
+    } else if (p->osc_algo == OSC_SWARMZ) {
+        if (storage_kind == STOR_SWARMZ)
+            osc_swarmz_set_params((osc_swarmz_t *)(void *)vv->eng,
+                                  p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3],
+                                  p->osc_aux_mix, (float)p->swarmz_mod * 0.01f);
     }
 }
 
@@ -880,6 +913,10 @@ static V_NOINLINE V_MINSIZE void voice_osc_block(voice_t *vv, int algo, float au
         osc_riftia_t *r = (osc_riftia_t *)(void *)vv->eng;
         if (mk) osc_riftia_set_params(r, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
         osc_riftia_render(r, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
+    } else if (algo == OSC_SWARMZ) {
+        osc_swarmz_t *sw = (osc_swarmz_t *)(void *)vv->eng;
+        if (mk) osc_swarmz_set_params(sw, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
+        osc_swarmz_render(sw, vv->plaits_block, PLAITS_RENDER_BLOCK, sr);
     } else if (osc_is_rains(algo)) {
         osc_rains_t *rn = (osc_rains_t *)(void *)vv->eng;
         if (mk) osc_rains_set_params(rn, mk[0], mk[1], mk[2], mk[3], aux_mix, r_twist);
@@ -1083,7 +1120,7 @@ static V_NOINLINE V_MINSIZE int voice_block_prep(voice_t v[POLY], int v0, int v1
             } else if (algo == OSC_RINGS && (osc_algo_mod || v[i].osc_was_mod) && !v[i].engine_busy && v[i].eng && storage_kind == STOR_RINGS) {
                 rings_voice_set_model(v[i].eng, want_rm);
                 v[i].osc_was_mod = (uint8_t)(osc_algo_mod != 0);
-            } else if ((algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD) && (osc_mod || osc_algo_mod)) {
+            } else if ((algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD || algo == OSC_SWARMZ) && (osc_mod || osc_algo_mod)) {
                 v[i].osc_was_mod = 1;
             } else if (algo == OSC_SAMPLER && v[i].sampler.inst_idx != want_inst) {
                 osc_sampler_set_params(&v[i].sampler, want_inst,
@@ -1202,6 +1239,8 @@ static V_NOINLINE V_MINSIZE void voice_glide_step(voice_t *vv, int algo, int pla
                 dryad_set_note((dryad_t *)(void *)vv->eng, vv->pitch_cur);
             else if (algo == OSC_TRYAD && storage_kind == STOR_TRYAD)
                 tryad_set_note((tryad_t *)(void *)vv->eng, vv->pitch_cur);
+            else if (algo == OSC_SWARMZ && storage_kind == STOR_SWARMZ)
+                osc_swarmz_set_note((osc_swarmz_t *)(void *)vv->eng, vv->pitch_cur);
         }
     }
 }
@@ -1314,15 +1353,16 @@ static V_NOINLINE V_MINSIZE void voice_mod_eval(const patch_t *p, float sr, int 
             sm->eff_a_fall = fm_clampf(3.0f / (gf * sr + 3.0f), 1e-6f, 0.5f);
         }
     }
-    if ((flags & VMF_OSC) || ((algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD) && (flags & VMF_OSCA))) {
+    if ((flags & VMF_OSC) || ((algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD || algo == OSC_SWARMZ) && (flags & VMF_OSCA))) {
         sm->mk[0] = p->osc_k[0]; sm->mk[1] = p->osc_k[1]; sm->mk[2] = p->osc_k[2];
         sm->mk[3] = (flags & VMF_PLAITS) ? p->osc_aux_mix : p->osc_k[3];
         for (j = 0; j < 4; j++) sm->mk[j] = fm_clampf(sm->mk[j] + mod_at(&sm->m, (uint8_t)(LFODEST_OSCK1 + j)), 0.0f, 1.0f);
         if ((flags & VMF_PLAITS) || algo == OSC_RINGS) { sm->aux_mix = sm->mk[3]; sm->pmk = sm->mk; }
-        else if (algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD) {
+        else if (algo == OSC_RIFTIA || osc_is_rains(algo) || algo == OSC_DRYAD || algo == OSC_TRYAD || algo == OSC_SWARMZ) {
             float ka = (float)(osc_is_rains(algo) ? p->rains_body
                              : (algo == OSC_DRYAD ? p->dryad_morph
-                             : (algo == OSC_TRYAD ? p->tryad_morph : p->riftia_twist))) * 0.01f;
+                             : (algo == OSC_TRYAD ? p->tryad_morph
+                             : (algo == OSC_SWARMZ ? p->swarmz_mod : p->riftia_twist)))) * 0.01f;
             sm->aux_mix = fm_clampf(p->osc_aux_mix + mod_at(&sm->m, LFODEST_OSCKS), 0.0f, 1.0f);
             sm->r_twist = fm_clampf(ka + mod_at(&sm->m, LFODEST_OSCKA), 0.0f, 1.0f);
             sm->pmk = sm->mk;
@@ -1432,6 +1472,7 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
                 : osc_is_rains(algo) ? (storage_kind == STOR_RAINS)
                 : (algo == OSC_DRYAD) ? (storage_kind == STOR_DRYAD)
                 : (algo == OSC_TRYAD) ? (storage_kind == STOR_TRYAD)
+                : (algo == OSC_SWARMZ) ? (storage_kind == STOR_SWARMZ)
                 : (storage_kind == STOR_PLAITS);
     uint8_t want_inst = p->sampler_inst;
     voice_smod_t base_sm, sm;
@@ -1458,7 +1499,8 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     base_sm.aux_mix = p->osc_aux_mix;
     base_sm.r_twist = (float)(osc_is_rains(algo) ? p->rains_body
                             : (algo == OSC_DRYAD ? p->dryad_morph
-                            : (algo == OSC_TRYAD ? p->tryad_morph : p->riftia_twist))) * 0.01f;
+                            : (algo == OSC_TRYAD ? p->tryad_morph
+                            : (algo == OSC_SWARMZ ? p->swarmz_mod : p->riftia_twist)))) * 0.01f;
     base_sm.pmk = 0;
 
     if (plaits && v0 == 0) plaits_voice_set_tempo(p->tempo_bpm);

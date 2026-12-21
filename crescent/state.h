@@ -50,7 +50,7 @@ enum { OSC_PLAITS_VIRTUAL_ANALOG, OSC_PLAITS_WAVESHAPING, OSC_PLAITS_FM,
        OSC_PLAITS_SIX_OP_1, OSC_PLAITS_SIX_OP_2, OSC_PLAITS_SIX_OP_3,
        OSC_SAMPLER, OSC_RINGS, OSC_RIFTIA,
        OSC_BODY_RAIN, OSC_PHYSICS_RAIN,
-       OSC_DRYAD, OSC_TRYAD,
+       OSC_DRYAD, OSC_TRYAD, OSC_SWARMZ,
        N_OSC };
 #define OSC_RAINS OSC_BODY_RAIN
 static inline int osc_is_plaits(int algo) { return algo >= OSC_PLAITS_VIRTUAL_ANALOG && algo <= OSC_PLAITS_SIX_OP_3; }
@@ -602,6 +602,8 @@ typedef struct {
     /* TAPE DELAY Page 2 WIDTH: 0 = default 100% stereo, 1..101 = 0..100% (0 = exact mono).
      * SPEED uses fx_pitch / fx2_pitch (-24..+24 st); FREEZE uses fx_freeze / fx2_freeze. */
     uint8_t fx_td_width, fx2_td_width;
+    /* OSC_SWARMZ ALGORITHM (KA) MOD: 0..100 (0%..100% Chain FM -> Ring Mod -> Feedback Chaos). */
+    uint8_t swarmz_mod;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

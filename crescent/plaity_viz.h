@@ -4858,4 +4858,77 @@ static APP_MINSIZE PV_NOINLINE void draw_seq_tape_viz(const seq_t *s)
     }
 }
 
+/* =================================================== 31. SWARMZ (MIGRATING FLOCK) === */
+static PV_NOINLINE void draw_swarmz_viz(float tilt, float mod)
+{
+    static const uint8_t RIDX[8] = { 0, 1, 2, 3, 5, 6, 8, 11 };
+    float k[4], rr[16], ra[16], nx[20], ny[20];
+    float shape, spread, xmod, t, pulse;
+    int n, nd = 0, i;
+
+    (void)pv_begin_frame(k, 1, 0);
+    shape = k[0]; spread = k[1]; xmod = k[3]; t = pv_anim_t; pulse = pv_hit_env;
+    voice_riftia_spectrum(0.5f, 0.0f, k[2], 0.0f, 0.0f, rr, ra);
+    n = (spread < 0.015f) ? 1 : (8 + pv_irnd(spread * 12.0f));
+
+    for (i = 0; i < n; i++) {
+        int lane = i & 7;
+        float ratio = rr[RIDX[lane]];
+        float h1 = pv_hash(i * 13 + 5), h2 = pv_hash(i * 29 + 11);
+        float w = lane ? fm_clampf(spread * 8.0f, 0.0f, 1.0f) * pv_lerp(1.0f - 0.10f * (float)lane, 0.25f + 0.13f * (float)lane, tilt)
+                       : (1.0f - tilt * 0.55f);
+        float spd, x, y, by, sz, u, wy, ph;
+        uint16_t col;
+        float lx[4], ly[4];
+        if (lane && w < 0.08f) continue;
+
+        by = PV_CY - (((ratio - 1.0f) / (ratio + 1.4f)) - 0.36f) * 140.0f * spread;
+        spd = 28.0f + (i ? (ratio * 9.0f + h1 * 18.0f) : 14.0f) * (0.5f + 0.7f * spread);
+        x = pv_frac((t * spd + h2 * 270.0f + (float)i * 27.0f) * (1.0f / 272.0f)) * 272.0f - 16.0f;
+        y = by + ((i == 0 && spread < 0.015f) ? 0.0f
+            : (pv_sin(t * (1.8f + h1 * 2.2f) + x * 0.025f + (float)i) * (3.0f + 12.0f * spread)
+             + xmod * pv_sin(t * (9.0f + h2 * 14.0f) + (float)i * 2.1f) * (4.0f + 12.0f * mod)));
+        sz = (i ? (4.0f + w * 2.5f) : 6.6f) + pulse * 1.4f;
+        col = (xmod > 0.55f && mod > 0.55f && (i % 3) == 0) ? PV_G
+            : ((w > 0.70f || pulse > 0.45f) ? PV_W_C : (w > 0.42f ? PV_Y : PV_YD));
+
+        nx[nd] = x; ny[nd] = y; nd++;
+        pv_psetf(x - 6.0f - xmod * 3.0f, y + (h1 - 0.5f) * 4.0f, PV_Y);
+        pv_psetf(x - 11.0f - xmod * 6.0f, y + (h2 - 0.5f) * 6.0f, PV_YD);
+
+        ph = pv_sin(t * (6.0f + xmod * 14.0f) + (float)i * 1.7f);
+        u = (shape < 0.5f) ? (shape * 2.0f) : 1.0f;
+        wy = sz * pv_lerp(0.45f, 1.15f - ph * 0.30f * (1.0f - shape * 0.6f), u);
+        lx[0] = sz * 1.2f; ly[0] = 0.0f;
+        lx[1] = sz * pv_lerp(-0.35f, 0.10f, shape); ly[1] = -wy;
+        lx[2] = sz * pv_lerp(-1.15f, -0.95f, shape); ly[2] = sz * 0.28f * (1.0f - u);
+        lx[3] = lx[1]; ly[3] = wy * pv_lerp(0.45f, 1.0f, u);
+        pv_xf_poly(x, y, 1.0f, (y - by) * 0.015f, lx, ly, 4, col);
+        if (shape > 0.68f) pv_circ_out(x, y, sz * 0.30f * (shape * 2.0f - 1.0f), col);
+    }
+
+    if (xmod > 0.08f && nd > 1) {
+        float lim = 42.0f + xmod * 45.0f;
+        int32_t ft = (int32_t)(t * 24.0f);
+        for (i = 0; i < nd - 1; i++) {
+            float dx = nx[i + 1] - nx[i], dy = ny[i + 1] - ny[i];
+            if (dx * dx + dy * dy < lim * lim) {
+                int32_t x0 = pv_irnd(nx[i]), y0 = pv_irnd(ny[i]);
+                int32_t x1 = pv_irnd(nx[i + 1]), y1 = pv_irnd(ny[i + 1]);
+                float mx = (nx[i] + nx[i + 1]) * 0.5f, my = (ny[i] + ny[i + 1]) * 0.5f;
+                if (mod < 0.78f) {
+                    pv_line(x0, y0, x1, y1, PV_YD);
+                    if (mod >= 0.45f) pv_circ_out(mx, my, 2.0f + xmod * 4.5f, PV_G);
+                } else {
+                    int32_t jx = pv_irnd(mx + (pv_hash(ft + i * 7) - 0.5f) * 14.0f * xmod);
+                    int32_t jy = pv_irnd(my + (pv_hash(ft + i * 13) - 0.5f) * 14.0f * xmod);
+                    pv_line(x0, y0, jx, jy, PV_G);
+                    pv_line(jx, jy, x1, y1, PV_Y);
+                }
+            }
+        }
+    }
+}
+
+
 

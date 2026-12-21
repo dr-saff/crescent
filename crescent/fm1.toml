@@ -24,13 +24,8 @@ cxx_opt = "z"                  # default C++ DSP at -Oz; hot per-sample FX/OSC D
 cxx_os = [
     "crescent/clouds_reverb_wrap.cc",
     "third_party/vendor/mutable-instruments/rings/dsp/resonator.cc",
-    "third_party/vendor/mutable-instruments/rings/dsp/string.cc",
     "third_party/vendor/mutable-instruments/clouds/dsp/pvoc/frame_transformation.cc",
-    "third_party/vendor/mutable-instruments/plaits/dsp/engine/wavetable_engine.cc",
-    "third_party/vendor/mutable-instruments/plaits/dsp/engine/particle_engine.cc",
-    "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/modal_voice.cc",
     "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/resonator.cc",
-    "third_party/vendor/mutable-instruments/plaits/dsp/physical_modelling/string.cc",
 ]
 font_trim = true               # store only each glyph's lit box: identical pixels, faster text blitting, ~20 KiB Flash saved
 font_pack = true               # Huffman-pack trimmed glyph alphas (with APP_FONT_CACHE in app.h): pixel-identical, ~8 KiB Flash saved

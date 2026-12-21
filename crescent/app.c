@@ -173,6 +173,7 @@ static void patch_defaults(patch_t *p)
     p->rains_mode = RAINS_MODE_CASCADE;
     p->dryad_morph = 0; /* 0..100: 15-stop cross-material DRYADS path */
     p->tryad_morph = 0; /* 0..100: 17-stop cross-material TRYADS path */
+    p->swarmz_mod = 25; /* 0..100: Chain FM -> Ring Mod -> Feedback Chaos */
     p->large_ui = 0;    /* GLO LARGE UI: 0=OFF, 1=ON (high-contrast Large UI + zero animations) */
 }
 
@@ -261,12 +262,12 @@ static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY NOISE", "PLAITY PARTICLE", "PLAITY BASS DR", "PLAITY SNARE", "PLAITY HI-HAT",
     "PLAITY SPEECH", "PLAITY VA VCF", "PLAITY PH DIST", "PLAITY TERRAIN", "PLAITY STR MCH",
     "PLAITY CHIPTUNE", "PLAITY SIX-OP 1", "PLAITY SIX-OP 2", "PLAITY SIX-OP 3",
-    "SAMPLER", "RINGY", "RIFTIA", "RAINS", "RAINS", "DRYADS", "TRYADS"
+    "SAMPLER", "RINGY", "RIFTIA", "RAINS", "RAINS", "DRYADS", "TRYADS", "SWARMZ"
 };
 /* SEL top-level instruments on PRESET (strictly alphabetical). */
-enum { OSCFAM_DRYAD, OSCFAM_PLAITY, OSCFAM_RAINS, OSCFAM_RIFTIA, OSCFAM_RINGY, OSCFAM_SAMPLER, OSCFAM_TRYAD, N_OSCFAM };
+enum { OSCFAM_DRYAD, OSCFAM_PLAITY, OSCFAM_RAINS, OSCFAM_RIFTIA, OSCFAM_RINGY, OSCFAM_SAMPLER, OSCFAM_SWARMZ, OSCFAM_TRYAD, N_OSCFAM };
 static const char *const OSCFAM_NAMES[N_OSCFAM] = {
-    "DRYADS", "PLAITY", "RAINS", "RIFTIA", "RINGY", "SAMPLER", "TRYADS"
+    "DRYADS", "PLAITY", "RAINS", "RIFTIA", "RINGY", "SAMPLER", "SWARMZ", "TRYADS"
 };
 static const char *const RAINS_BODY_NAMES[N_RAINS_BODY] = { "ICE", "METAL", "CRYSTAL", "GLASS", "WOOD" };
 static const char *const RAINS_MORPH_NAMES[4] = { "ICE-MET", "MET-CRY", "CRY-GLA", "GLA-WOO" };
@@ -381,6 +382,7 @@ static int32_t osc_family(uint8_t algo)
 {
     if (algo == OSC_DRYAD) return OSCFAM_DRYAD;
     if (algo == OSC_TRYAD) return OSCFAM_TRYAD;
+    if (algo == OSC_SWARMZ) return OSCFAM_SWARMZ;
     if (osc_is_rains(algo)) return OSCFAM_RAINS;
     if (algo == OSC_RIFTIA) return OSCFAM_RIFTIA;
     if (algo == OSC_RINGS) return OSCFAM_RINGY;
@@ -747,6 +749,7 @@ static void patch_apply_loaded(int n)
             { (uint16_t)__builtin_offsetof(patch_t, rains_mode),    N_RAINS_MODE, RAINS_MODE_CASCADE },
             { (uint16_t)__builtin_offsetof(patch_t, dryad_morph),   101, 0 },
             { (uint16_t)__builtin_offsetof(patch_t, tryad_morph),   101, 0 },
+            { (uint16_t)__builtin_offsetof(patch_t, swarmz_mod),    101, 25 },
             { (uint16_t)__builtin_offsetof(patch_t, osc_algo),      N_OSC, OSC_PLAITS_VIRTUAL_ANALOG },
             { (uint16_t)__builtin_offsetof(patch_t, rings_model),   N_RINGS_MODEL, RINGS_MODEL_MODAL },
             { (uint16_t)__builtin_offsetof(patch_t, env_mode),      N_ENVMODE, ENVMODE_ADSR },
@@ -2175,6 +2178,7 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"TONE",    "PITCH",   "SCATR",  "FLOW"},   /* 28 (legacy PHYSICS RAIN -> RAINS) */
     {"COUPLE",  "DRIVE",   "RATIO",  "FILTER"}, /* 29 DRYADS */
     {"COUPLE",  "DRIVE",   "RATIO",  "FILTER"}, /* 30 TRYADS */
+    {"SHAPE",   "SPREAD",  "TUNING", "XMOD"},   /* 31 SWARMZ */
 };
 
 static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
@@ -2230,6 +2234,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
             int32_t fam = step_enum(osc_family(prev), d, N_OSCFAM);
             uint8_t next = (fam == OSCFAM_DRYAD) ? OSC_DRYAD
                          : (fam == OSCFAM_TRYAD) ? OSC_TRYAD
+                         : (fam == OSCFAM_SWARMZ) ? OSC_SWARMZ
                          : (fam == OSCFAM_RAINS) ? OSC_RAINS
                          : (fam == OSCFAM_RIFTIA) ? OSC_RIFTIA
                          : (fam == OSCFAM_RINGY) ? OSC_RINGS
@@ -2239,6 +2244,8 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
                 patch.osc_aux_mix = 0.78f; /* default percussive chime right of noon (50%=click, 0%=tri swell) */
             if ((next == OSC_DRYAD || next == OSC_TRYAD) && prev != next && patch.osc_aux_mix < 0.005f)
                 patch.osc_aux_mix = 0.25f; /* gentle default CYCLE (acoustic ping/Larsen with light sag) */
+            if (next == OSC_SWARMZ && prev != next && patch.osc_aux_mix < 0.005f)
+                patch.osc_aux_mix = 0.50f; /* balanced default TILT */
             voice_set_algo(voices, next);
             patch.osc_algo = next;
             voice_apply_osc_k(voices, &patch);
@@ -2282,52 +2289,28 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
         sel_preview_dirty = 1;
         return 1;
     }
-    if (k == EN_SELECT && e && patch.osc_algo == OSC_RIFTIA) {
-        patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
+    if ((k == EN_SELECT || k == EN_ALGO) && e &&
+        (patch.osc_algo == OSC_RIFTIA || osc_is_rains(patch.osc_algo) ||
+         patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD || patch.osc_algo == OSC_SWARMZ)) {
+        const char *lbl;
+        if (k == EN_SELECT) {
+            patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
+            lbl = (patch.osc_algo == OSC_RIFTIA) ? "CARVE"
+                : (osc_is_rains(patch.osc_algo) ? "ENV"
+                : (patch.osc_algo == OSC_SWARMZ ? "TILT" : "CYCLE"));
+        } else {
+            uint8_t *dst = (patch.osc_algo == OSC_RIFTIA) ? &patch.riftia_twist
+                         : (osc_is_rains(patch.osc_algo) ? &patch.rains_body
+                         : (patch.osc_algo == OSC_DRYAD ? &patch.dryad_morph
+                         : (patch.osc_algo == OSC_TRYAD ? &patch.tryad_morph : &patch.swarmz_mod)));
+            *dst = (uint8_t)clampi((int32_t)*dst + e * 2, 0, 100);
+            lbl = (patch.osc_algo == OSC_RIFTIA) ? "TWIST"
+                : (osc_is_rains(patch.osc_algo) ? rains_body_label((float)*dst * 0.01f)
+                : (patch.osc_algo == OSC_DRYAD ? dryad_morph_label((float)*dst * 0.01f)
+                : (patch.osc_algo == OSC_TRYAD ? tryad_morph_label((float)*dst * 0.01f) : "MOD")));
+        }
         voice_apply_osc_k(voices, &patch);
-        touch_param("CARVE");
-        sel_preview_dirty = 1;
-        return 1;
-    }
-    if (k == EN_ALGO && e && patch.osc_algo == OSC_RIFTIA) {
-        patch.riftia_twist = (uint8_t)clampi((int32_t)patch.riftia_twist + e * 2, 0, 100);
-        voice_apply_osc_k(voices, &patch);
-        touch_param("TWIST");
-        sel_preview_dirty = 1;
-        return 1;
-    }
-    if (k == EN_SELECT && e && osc_is_rains(patch.osc_algo)) {
-        patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
-        voice_apply_osc_k(voices, &patch);
-        touch_param("ENV");
-        sel_preview_dirty = 1;
-        return 1;
-    }
-    if (k == EN_ALGO && e && osc_is_rains(patch.osc_algo)) {
-        patch.rains_body = (uint8_t)clampi((int32_t)patch.rains_body + e * 2, 0, 100);
-        voice_apply_osc_k(voices, &patch);
-        touch_param(rains_body_label((float)patch.rains_body * 0.01f));
-        sel_preview_dirty = 1;
-        return 1;
-    }
-    if (k == EN_SELECT && e && (patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD)) {
-        patch.osc_aux_mix = step01(patch.osc_aux_mix, e, 0.02f);
-        voice_apply_osc_k(voices, &patch);
-        touch_param("CYCLE");
-        sel_preview_dirty = 1;
-        return 1;
-    }
-    if (k == EN_ALGO && e && patch.osc_algo == OSC_DRYAD) {
-        patch.dryad_morph = (uint8_t)clampi((int32_t)patch.dryad_morph + e * 2, 0, 100);
-        voice_apply_osc_k(voices, &patch);
-        touch_param(dryad_morph_label((float)patch.dryad_morph * 0.01f));
-        sel_preview_dirty = 1;
-        return 1;
-    }
-    if (k == EN_ALGO && e && patch.osc_algo == OSC_TRYAD) {
-        patch.tryad_morph = (uint8_t)clampi((int32_t)patch.tryad_morph + e * 2, 0, 100);
-        voice_apply_osc_k(voices, &patch);
-        touch_param(tryad_morph_label((float)patch.tryad_morph * 0.01f));
+        touch_param(lbl);
         sel_preview_dirty = 1;
         return 1;
     }
@@ -2350,7 +2333,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
             patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
         }
         if (k == EN_K4 && patch.osc_algo != OSC_RIFTIA && !osc_is_rains(patch.osc_algo) &&
-            patch.osc_algo != OSC_DRYAD && patch.osc_algo != OSC_TRYAD)
+            patch.osc_algo != OSC_DRYAD && patch.osc_algo != OSC_TRYAD && patch.osc_algo != OSC_SWARMZ)
             patch.osc_aux_mix = patch.osc_k[3];
         voice_apply_osc_k(voices, &patch);
         touch_param(sel_k_label(patch.osc_algo, patch.rings_model, (int32_t)(k - EN_K1)));
@@ -3975,6 +3958,14 @@ static APP_MINSIZE __attribute__((noinline)) void cv_dot_aa_clip(float cx, float
 }
 static inline void cv_dot_aa(float cx, float cy, float r, uint16_t c) { cv_dot_aa_clip(cx, cy, r, c, cv_y0, cv_y1); }
 
+static APP_MINSIZE __attribute__((noinline)) void cv_aa_pair(int32_t a, int32_t b, int steep, uint16_t c,
+                                                             float w0, float w1, int max_mode, int32_t cy0, int32_t cy1)
+{
+    int32_t x0 = steep ? b : a, y0 = steep ? a : b;
+    cv_blend_ex(x0, y0, c, aa_cov16(w0), max_mode, cy0, cy1);
+    cv_blend_ex(x0 + (steep ? 1 : 0), y0 + (steep ? 0 : 1), c, aa_cov16(w1), max_mode, cy0, cy1);
+}
+
 static APP_MINSIZE __attribute__((noinline)) void cv_line_aa_clip(float x0, float y0, float x1, float y1,
                                                                   uint16_t c, int max_mode, int32_t cy0, int32_t cy1)
 {
@@ -3988,41 +3979,23 @@ static APP_MINSIZE __attribute__((noinline)) void cv_line_aa_clip(float x0, floa
 
     xend = (float)aa_floor_i(x0 + 0.5f);
     yend = y0 + grad * (xend - x0);
-    xgap = 1.0f - (x0 + 0.5f - (float)aa_floor_i(x0 + 0.5f));
+    xgap = 1.0f - (x0 + 0.5f - xend);
     xpxl1 = (int32_t)xend; ypxl1 = aa_floor_i(yend);
     fp = yend - (float)ypxl1;
-    if (steep) {
-        cv_blend_ex(ypxl1,     xpxl1, c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
-        cv_blend_ex(ypxl1 + 1, xpxl1, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
-    } else {
-        cv_blend_ex(xpxl1, ypxl1,     c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
-        cv_blend_ex(xpxl1, ypxl1 + 1, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
-    }
+    cv_aa_pair(xpxl1, ypxl1, steep, c, (1.0f - fp) * xgap, fp * xgap, max_mode, cy0, cy1);
     intery = yend + grad;
 
     xend = (float)aa_floor_i(x1 + 0.5f);
     yend = y1 + grad * (xend - x1);
-    xgap = (x1 + 0.5f) - (float)aa_floor_i(x1 + 0.5f);
+    xgap = (x1 + 0.5f) - xend;
     xpxl2 = (int32_t)xend; ypxl2 = aa_floor_i(yend);
     fp = yend - (float)ypxl2;
-    if (steep) {
-        cv_blend_ex(ypxl2,     xpxl2, c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
-        cv_blend_ex(ypxl2 + 1, xpxl2, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
-    } else {
-        cv_blend_ex(xpxl2, ypxl2,     c, aa_cov16((1.0f - fp) * xgap), max_mode, cy0, cy1);
-        cv_blend_ex(xpxl2, ypxl2 + 1, c, aa_cov16(fp * xgap),          max_mode, cy0, cy1);
-    }
+    cv_aa_pair(xpxl2, ypxl2, steep, c, (1.0f - fp) * xgap, fp * xgap, max_mode, cy0, cy1);
     if (xpxl2 - xpxl1 > 340) xpxl2 = xpxl1 + 340;
     for (x = xpxl1 + 1; x < xpxl2; x++) {
         iy = aa_floor_i(intery);
         fp = intery - (float)iy;
-        if (steep) {
-            cv_blend_ex(iy,     x, c, aa_cov16(1.0f - fp), max_mode, cy0, cy1);
-            cv_blend_ex(iy + 1, x, c, aa_cov16(fp),        max_mode, cy0, cy1);
-        } else {
-            cv_blend_ex(x, iy,     c, aa_cov16(1.0f - fp), max_mode, cy0, cy1);
-            cv_blend_ex(x, iy + 1, c, aa_cov16(fp),        max_mode, cy0, cy1);
-        }
+        cv_aa_pair(x, iy, steep, c, 1.0f - fp, fp, max_mode, cy0, cy1);
         intery += grad;
     }
 }
@@ -4703,8 +4676,9 @@ static int lfodest_desc(uint8_t d, char *out)
         str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS ENV"
                    : (patch.osc_algo == OSC_DRYAD ? "DRYADS CYCLE"
                    : (patch.osc_algo == OSC_TRYAD ? "TRYADS CYCLE"
+                   : (patch.osc_algo == OSC_SWARMZ ? "SWARMZ TILT"
                    : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA CARVE"
-                   : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL")))));
+                   : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))))));
         return 1;
     }
     if (d == LFODEST_OSCKA) {
@@ -4712,8 +4686,9 @@ static int lfodest_desc(uint8_t d, char *out)
         else str_set(out, osc_is_rains(patch.osc_algo) ? "RAINS BODY"
                         : (patch.osc_algo == OSC_DRYAD ? "DRYADS MORPH"
                         : (patch.osc_algo == OSC_TRYAD ? "TRYADS MORPH"
+                        : (patch.osc_algo == OSC_SWARMZ ? "SWARMZ MOD"
                         : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA TWIST"
-                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL")))));
+                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))))));
         return 1;
     }
     if ((d >= LFODEST_FXK1 && d <= LFODEST_FXKA) ||
@@ -6828,6 +6803,11 @@ static void sel_render_preview(void)
         float eb = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
         float et = fm_clampf((float)dp->riftia_twist * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
         voice_riftia_preview(k[0], k[1], k[2], k[3], eb, et, sel_preview, SEL_PREVIEW_N);
+    } else if (patch.osc_algo == OSC_SWARMZ) {
+        const patch_t *dp = ui_patch();
+        float eti = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float em = fm_clampf((float)dp->swarmz_mod * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+        voice_swarmz_preview(k[0], k[1], k[2], k[3], eti, em, sel_preview, SEL_PREVIEW_N);
     } else if (osc_is_rains(patch.osc_algo)) {
         const patch_t *dp = ui_patch();
         float ea = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
@@ -7230,7 +7210,7 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
         else if (col == 0 && rm == RINGS_MODEL_SYMPATHETIC) { fmt = KF_ENUM; arg = 11; }
         else if (col == 2 && v >= 0.995f) txt = "INF";
         else if (col == 3 && rm == RINGS_MODEL_FM) fmt = KF_BPCT;
-    } else if (algo == OSC_RIFTIA && col == 2) {
+    } else if ((algo == OSC_RIFTIA || algo == OSC_SWARMZ) && col == 2) {
         static const char *const RT_N[18] = {
             "12-TET", "JUST", "PYTHAG", "MEANTN", "MINOR", "FIFTHS", "WHOLE", "DIMIN", "CHROM", "J.CHRM",
             "GOURD", "PELOG", "SLENDRO", "OASIS", "BOHLEN", "CHLADNI", "PRIME", "GOLDEN"
@@ -7423,54 +7403,45 @@ static APP_MINSIZE __attribute__((noinline)) void draw_sel_screen(void)
             }
         }
         draw_subtitle(mname, rm != patch.rings_model ? CR_GREEN : CR_WHITE);
-    } else if (dp->osc_algo == OSC_RIFTIA) {
-        char tb[8], tt[8];
-        float eb = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float base_t = (float)dp->riftia_twist * 0.01f;
-        float et = fm_clampf(base_t + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        sel_pfx_int(tb, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
-        sel_pfx_int(tt, 0, (int32_t)dp->riftia_twist, "%");
-        select_knob("CARVE", dp->osc_aux_mix, tb);
-        algo_knob("TWIST", base_t, tt);
+    } else if (dp->osc_algo == OSC_RIFTIA || dp->osc_algo == OSC_SWARMZ ||
+               osc_is_rains(dp->osc_algo) || dp->osc_algo == OSC_DRYAD || dp->osc_algo == OSC_TRYAD) {
+        uint8_t oa = dp->osc_algo;
+        uint8_t ka_raw = (oa == OSC_RIFTIA) ? dp->riftia_twist
+                       : (oa == OSC_SWARMZ) ? dp->swarmz_mod
+                       : osc_is_rains(oa)   ? dp->rains_body
+                       : (oa == OSC_DRYAD)  ? dp->dryad_morph : dp->tryad_morph;
+        uint8_t ka_p   = (oa == OSC_RIFTIA) ? patch.riftia_twist
+                       : (oa == OSC_SWARMZ) ? patch.swarmz_mod
+                       : osc_is_rains(oa)   ? patch.rains_body
+                       : (oa == OSC_DRYAD)  ? patch.dryad_morph : patch.tryad_morph;
+        float eks = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float base_ka = (float)ka_raw * 0.01f;
+        float eka = fm_clampf(base_ka + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+        char tks[8], tka[8];
+        const char *ks_n = (oa == OSC_RIFTIA) ? "CARVE" : (oa == OSC_SWARMZ ? "TILT" : (osc_is_rains(oa) ? "ENV" : "CYCLE"));
+        const char *ka_n = (oa == OSC_RIFTIA) ? "TWIST" : (oa == OSC_SWARMZ ? "MOD"  : (osc_is_rains(oa) ? "BODY" : "MORPH"));
+        const char *ka_v;
+        sel_pfx_int(tks, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
+        sel_pfx_int(tka, 0, (int32_t)ka_raw, "%");
+        ka_v = osc_is_rains(oa)  ? rains_body_label(eka)
+             : (oa == OSC_DRYAD) ? dryad_morph_label(eka)
+             : (oa == OSC_TRYAD) ? tryad_morph_label(eka) : tka;
+        select_knob(ks_n, dp->osc_aux_mix, tks);
+        algo_knob(ka_n, base_ka, ka_v);
         if (!lui_cap) {
-            if (dp->sel_viz == 0u) draw_riftia_viz(eb, et);
-            else draw_sel_waveform();
-        }
-    } else if (osc_is_rains(dp->osc_algo)) {
-        char ta[8];
-        float ea = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float base_b = (float)dp->rains_body * 0.01f;
-        float eb = fm_clampf(base_b + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        sel_pfx_int(ta, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
-        select_knob("ENV", dp->osc_aux_mix, ta);
-        algo_knob("BODY", base_b, rains_body_label(eb));
-        if (!lui_cap) {
-            if (dp->sel_viz == 0u) draw_rains_viz(ea, eb);
-            else draw_sel_waveform();
-        }
-    } else if (dp->osc_algo == OSC_DRYAD || dp->osc_algo == OSC_TRYAD) {
-        int is_try = (dp->osc_algo == OSC_TRYAD);
-        char tc[8];
-        float k[4];
-        float ec = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float base_m = (float)(is_try ? dp->tryad_morph : dp->dryad_morph) * 0.01f;
-        float em = fm_clampf(base_m + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        const char *mlbl = is_try ? tryad_morph_label(em) : dryad_morph_label(em);
-        sel_pfx_int(tc, 0, (int32_t)(dp->osc_aux_mix * 100.0f + 0.5f), "%");
-        select_knob("CYCLE", dp->osc_aux_mix, tc);
-        algo_knob("MORPH", base_m, mlbl);
-        if (!lui_cap) {
-            if (dp->sel_viz == 0u) {
+            if (dp->sel_viz != 0u) draw_sel_waveform();
+            else if (oa == OSC_RIFTIA) draw_riftia_viz(eks, eka);
+            else if (oa == OSC_SWARMZ) draw_swarmz_viz(eks, eka);
+            else if (osc_is_rains(oa)) draw_rains_viz(eks, eka);
+            else {
+                float k[4];
                 (void)pv_begin_frame(k, 1, 0);
-                if (is_try)
-                    draw_tryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
-                else
-                    draw_dryad_viz(k[0], k[1], k[2], k[3], ec, em, pv_hit_env, 0);
-            } else {
-                draw_sel_waveform();
+                if (oa == OSC_TRYAD) draw_tryad_viz(k[0], k[1], k[2], k[3], eks, eka, pv_hit_env, 0);
+                else draw_dryad_viz(k[0], k[1], k[2], k[3], eks, eka, pv_hit_env, 0);
             }
         }
-        draw_subtitle(mlbl, em != ((float)(is_try ? patch.tryad_morph : patch.dryad_morph) * 0.01f) ? CR_GREEN : CR_WHITE);
+        if (oa == OSC_DRYAD || oa == OSC_TRYAD)
+            draw_subtitle(ka_v, eka != ((float)ka_p * 0.01f) ? CR_GREEN : CR_WHITE);
     } else if (!lui_cap) {
         if (dp->sel_viz == 0u && osc_is_plaits(dp->osc_algo))
             draw_plaity_viz(eff_plaits);
@@ -11691,6 +11662,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "rains_mode")) *got = patch.rains_mode;
     else if (!strcmp(what, "dryad_morph")) *got = patch.dryad_morph;
     else if (!strcmp(what, "tryad_morph")) *got = patch.tryad_morph;
+    else if (!strcmp(what, "swarmz_mod")) *got = patch.swarmz_mod;
     else if (!strcmp(what, "sampler_inst")) *got = patch.sampler_inst;
     else if (!strcmp(what, "sampler_n_inst")) *got = (int)sampler_bank_n_inst(sampler_active_bank());
     else if (!strcmp(what, "sampler_bank_user")) {

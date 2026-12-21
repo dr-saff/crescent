@@ -65,6 +65,8 @@ void voice_riftia_preview(float k0, float k1, float k2, float k3,
                           float bumps, float twist, float *out, int n);
 void voice_riftia_spectrum(float k0, float k1, float k2, float k3, float bumps,
                            float out_ratio[16], float out_amp[16]);
+void voice_swarmz_preview(float k0, float k1, float k2, float k3,
+                          float tilt, float mod, float *out, int n);
 void voice_rains_preview(float k0, float k1, float k2, float k3,
                          float attack, float body01, float *out, int n);
 void voice_dryad_preview(void *storage, float k0, float k1, float k2, float k3,

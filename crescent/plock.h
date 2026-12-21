@@ -171,6 +171,7 @@ static __attribute__((noinline)) uint8_t plock_base_val(uint8_t dest)
         if (osc_is_rains(patch.osc_algo)) return plock_from01((float)patch.rains_body * 0.01f);
         if (patch.osc_algo == OSC_DRYAD) return plock_from01((float)patch.dryad_morph * 0.01f);
         if (patch.osc_algo == OSC_TRYAD) return plock_from01((float)patch.tryad_morph * 0.01f);
+        if (patch.osc_algo == OSC_SWARMZ) return plock_from01((float)patch.swarmz_mod * 0.01f);
         return 0u;
     case LFODEST_ENV_ATK:
         return patch.env_mode == ENVMODE_GATE
@@ -336,6 +337,7 @@ static __attribute__((noinline)) void plock_apply_dest_patch_u(patch_t *p, uint8
         else if (osc_is_rains(p->osc_algo)) p->rains_body = (uint8_t)clampi((int32_t)(u * 100.0f + 0.5f), 0, 100);
         else if (p->osc_algo == OSC_DRYAD) p->dryad_morph = (uint8_t)clampi((int32_t)(u * 100.0f + 0.5f), 0, 100);
         else if (p->osc_algo == OSC_TRYAD) p->tryad_morph = (uint8_t)clampi((int32_t)(u * 100.0f + 0.5f), 0, 100);
+        else if (p->osc_algo == OSC_SWARMZ) p->swarmz_mod = (uint8_t)clampi((int32_t)(u * 100.0f + 0.5f), 0, 100);
         break;
     case LFODEST_ENV_ATK:
         if (p->env_mode == ENVMODE_GATE) p->gate_rise = plock_log_f(u, 0.001f, PLOCK_GRIS_LOG2, 1.0f);
