@@ -6817,21 +6817,15 @@ static void sel_render_preview(void)
         const patch_t *dp = ui_patch();
         voice_sampler_preview(sampler_active_bank(), dp->sampler_inst,
                               k[0], k[1], k[2], k[3], sel_preview, SEL_PREVIEW_N);
-    } else if (patch.osc_algo == OSC_RIFTIA) {
+    } else if (patch.osc_algo == OSC_RIFTIA || patch.osc_algo == OSC_SWARMZ || osc_is_rains(patch.osc_algo)) {
         const patch_t *dp = ui_patch();
-        float eb = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float et = fm_clampf((float)dp->riftia_twist * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        voice_riftia_preview(k[0], k[1], k[2], k[3], eb, et, sel_preview, SEL_PREVIEW_N);
-    } else if (patch.osc_algo == OSC_SWARMZ) {
-        const patch_t *dp = ui_patch();
-        float eti = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float em = fm_clampf((float)dp->swarmz_mod * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        voice_swarmz_preview(k[0], k[1], k[2], k[3], eti, em, sel_preview, SEL_PREVIEW_N);
-    } else if (osc_is_rains(patch.osc_algo)) {
-        const patch_t *dp = ui_patch();
-        float ea = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
-        float eb = fm_clampf((float)dp->rains_body * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
-        voice_rains_preview(k[0], k[1], k[2], k[3], ea, eb, sel_preview, SEL_PREVIEW_N);
+        uint8_t oa = patch.osc_algo;
+        uint8_t ka = (oa == OSC_RIFTIA) ? dp->riftia_twist : (oa == OSC_SWARMZ ? dp->swarmz_mod : dp->rains_body);
+        float eks = fm_clampf(dp->osc_aux_mix + mod_now(LFODEST_OSCKS), 0.0f, 1.0f);
+        float eka = fm_clampf((float)ka * 0.01f + mod_now(LFODEST_OSCKA), 0.0f, 1.0f);
+        if (oa == OSC_RIFTIA) voice_riftia_preview(k[0], k[1], k[2], k[3], eks, eka, sel_preview, SEL_PREVIEW_N);
+        else if (oa == OSC_SWARMZ) voice_swarmz_preview(k[0], k[1], k[2], k[3], eks, eka, sel_preview, SEL_PREVIEW_N);
+        else voice_rains_preview(k[0], k[1], k[2], k[3], eks, eka, sel_preview, SEL_PREVIEW_N);
     } else if (patch.osc_algo == OSC_DRYAD || patch.osc_algo == OSC_TRYAD) {
         uint32_t saved_age = 0u;
         voice_t *pv = sel_claim_voice(&saved_age);

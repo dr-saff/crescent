@@ -45,7 +45,7 @@ static SWARMZ_MINSIZE void swarmz_eval_params(osc_swarmz_t *s)
     float shape = s->k[0], spread = s->k[1], xmod = s->k[3], tilt = s->tilt, mod = s->mod;
     float ft = s->k[2] * (float)(RIFTIA_N_TUNINGS - 1);
     int i0 = (int)ft, k;
-    float tf, sup, int_sp, det_sp, side_fade, fm_a, sum_sq = 0.0f;
+    float tf, sup, u_lo, sp_hi, det_sp, side_fade, fm_a, sum_sq = 0.0f;
 
     if (i0 >= RIFTIA_N_TUNINGS - 1) { i0 = RIFTIA_N_TUNINGS - 2; tf = 1.0f; }
     else { tf = ft - (float)i0; }
@@ -56,14 +56,19 @@ static SWARMZ_MINSIZE void swarmz_eval_params(osc_swarmz_t *s)
     s->rm_amt = xmod * fm_clampf((mod - 0.25f) * 2.0f, 0.0f, 1.0f);
     s->chaos_amt = xmod * fm_clampf((mod - 0.65f) * 2.857f, 0.0f, 1.0f);
     s->fm_u32 = fm_a * fm_a * (1.65f * 683565275.0f);
-    s->fb_u32 = (s->chaos_amt * 1.25f + (spread < 0.02f ? xmod * 0.85f : 0.0f)) * 683565275.0f;
-    s->drift_d = spread * spread * 0.009f;
-    s->drift_s = (0.14f + spread * 1.10f) * (24.0f / 44100.0f);
+    s->fb_u32 = (s->chaos_amt * 1.25f + (spread < 0.015f ? xmod * 0.85f : 0.0f)) * 683565275.0f;
+    s->drift_d = spread * spread * (0.0025f + 0.0075f * tilt);
+    s->drift_s = (0.14f + spread * 1.05f) * (24.0f / 44100.0f);
 
+    /* Sculpted SPREAD:
+     *   0..28% : fine unison / micro-detune supersaw zone (~14 clicks of subtle beating & chorus)
+     *  28..100%: Option 1 voice-by-voice unfurl onto exact Riftia intervals with wide sticky locks */
     sup = 1.0f - fm_fabsf(shape * 2.0f - 1.0f);
-    int_sp = spread * (1.0f - sup * 0.65f * (1.0f - spread));
-    det_sp = spread * (0.28f + 0.72f * spread) * (0.012f + 0.058f * sup);
-    side_fade = fm_clampf(spread * 12.5f, 0.0f, 1.0f);
+    u_lo = fm_clampf(spread * (1.0f / 0.28f), 0.0f, 1.0f);
+    sp_hi = fm_clampf((spread - 0.28f) * (1.0f / 0.72f), 0.0f, 1.0f);
+    /* Musical micro-detune: ultra-fine at low spread, bounded on intervals, wilder only at high tilt */
+    det_sp = u_lo * (0.20f + 0.80f * u_lo) * (0.006f + 0.009f * sup + 0.012f * tilt * sp_hi);
+    side_fade = fm_clampf(spread * 6.25f, 0.0f, 1.0f);
 
     for (k = 0; k < SWARMZ_N; k++) {
         uint8_t ri = SWARMZ_RIDX[k];
@@ -72,18 +77,23 @@ static SWARMZ_MINSIZE void swarmz_eval_params(osc_swarmz_t *s)
         float w;
         if (k == 0) {
             s->ratios[0] = 1.0f;
-            w = fm_clampf(1.12f - tilt * 0.62f, 0.35f, 1.0f);
+            /* Strong root dominance at low tilt, receding smoothly at high tilt */
+            w = fm_clampf(1.15f - tilt * 0.91f, 0.24f, 1.0f);
         } else {
             float tr = r0 + (r1 - r0) * tf;
             float u = (float)k * (1.0f / 7.0f);
-            s->ratios[k] = (1.0f + (tr - 1.0f) * int_sp) * (1.0f + (float)SWARMZ_DET[k] * 0.01f * det_sp);
-            w = side_fade * ((1.0f - 0.72f * u) + ((0.22f + 0.92f * u) - (1.0f - 0.72f * u)) * tilt);
+            float tk = fm_clampf((sp_hi - (float)(k - 1) * (1.0f / 7.5f)) * (1.0f / 0.09f), 0.0f, 1.0f);
+            float lock = tk * tk * (3.0f - 2.0f * tk);
+            float lo_w = 0.34f * (1.0f - 0.80f * u) * (1.0f - 0.50f * u);
+            float hi_w = 0.32f + 0.78f * u;
+            s->ratios[k] = (1.0f + (tr - 1.0f) * lock) * (1.0f + (float)SWARMZ_DET[k] * 0.01f * det_sp);
+            w = side_fade * (lo_w + (hi_w - lo_w) * tilt);
         }
         s->weights[k] = w;
         sum_sq += w * w;
     }
     {
-        float norm = 0.56f * fm_rsqrtf(sum_sq + 0.20f);
+        float norm = 0.58f * fm_rsqrtf(sum_sq + 0.18f);
         for (k = 0; k < SWARMZ_N; k++) s->weights[k] *= norm;
     }
 }
