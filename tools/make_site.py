@@ -29,6 +29,7 @@ fm1.toml: name, tagline, repo (the source's URL), licence, credits (a sentence f
 backup = true, backup_ext (the files' extension, default "bak") and backup_holds (what a backup holds, a phrase for
 the page: "the songs and the settings"). tool_pages(APP_DIR) gives those two pages filled in, for a firmware's own
 site tool."""
+import base64
 import hashlib
 import html as html_mod
 import json
@@ -288,15 +289,34 @@ def main(app, pkg, version, out, prev_dir=None, prev_site=None):
     html = (SRC / "web" / "installer.html").read_text(encoding="utf-8")
     lib = "\n".join(strip_module((SRC / "web" / f).read_text(encoding="utf-8"))
                     for f in ("fm1ports.js", "fm1pkg.js", "fm1ota.js"))
+    # Optional factory presets bundle (parsed from APP_DIR/factory_bank_web.h when present -> firmware/factory-presets.json)
+    factory_presets_url = None
+    fb_hdr = app / "factory_bank_web.h"
+    if fb_hdr.is_file():
+        fb_text = fb_hdr.read_text(encoding="utf-8")
+        tlvs = {}
+        for m in re.finditer(r"static const uint8_t (FACTORY_WEB_TLV_\d+)\[\d+\]\s*=\s*\{([^}]*)\}", fb_text):
+            tlvs[m.group(1)] = bytes(int(h, 16) for h in re.findall(r"0x([0-9A-Fa-f]{2})u?", m.group(2)))
+        entries = []
+        for m in re.finditer(r"\{\s*(\d+)u?\s*,\s*\"([^\"]+)\"\s*,\s*(FACTORY_WEB_TLV_\d+)\s*,", fb_text):
+            raw_tlv = tlvs.get(m.group(3))
+            if raw_tlv:
+                entries.append({"slot": int(m.group(1)), "name": m.group(2),
+                                "tlv": base64.b64encode(raw_tlv).decode("ascii")})
+        if entries:
+            (out / "firmware" / "factory-presets.json").write_text(json.dumps(entries), encoding="utf-8")
+            factory_presets_url = "../firmware/factory-presets.json"
     boot_meta = {"pkg": "../firmware/" + boot_name, "version": MBOOT_VERSION,
                  "sha256": hashlib.sha256(boot.read_bytes()).hexdigest()}
     meta_stable = json.dumps({"channel": "stable", "version": primary["version"], "hash": primary["hash"],
                               "product": primary["product"], "pkg": primary["pkg"], "backup": bool(conf.get("backup")),
-                              "res": primary["res"], "releases": releases, "boot": boot_meta})
+                              "res": primary["res"], "releases": releases, "boot": boot_meta,
+                              "factoryPresets": factory_presets_url})
     meta_dev = json.dumps({"channel": "dev", "version": unstable_entry["version"], "hash": unstable_entry["hash"],
                            "product": unstable_entry["product"], "pkg": unstable_entry["pkg"],
                            "backup": bool(conf.get("backup")), "res": unstable_entry["res"],
-                           "releases": releases, "boot": boot_meta})
+                           "releases": releases, "boot": boot_meta,
+                           "factoryPresets": factory_presets_url})
     for mark in ("/*LIB*/", "/*META*/"):
         if html.count(mark) != 1:
             raise SystemExit(f"web/installer.html must contain {mark} once")

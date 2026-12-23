@@ -95,6 +95,10 @@
     <p class="small"><span data-t="mbootwhy"></span>
       <a href="https://github.com/jvitkauskas/m-bootloader" target="_blank" rel="noopener">github.com/jvitkauskas/m-bootloader<span class="sr" data-t="newtab"> (opens in a new tab)</span></a></p>
   </div>
+  <div id="fpresetsopt" hidden>
+    <p class="opt"><input type="checkbox" id="fpresets"><label for="fpresets" data-t="fpresets"></label></p>
+    <p class="small" data-t="fpresetswhy"></p>
+  </div>
   <p class="backup"><strong data-t="bakh">Back up first.</strong> <span data-t="confirmbak"></span>
     <a class="baklink" href="../backup/" target="_blank" rel="noopener"><span data-t="backuplink"></span><span class="sr" data-t="newtab"> (opens in a new tab)</span></a></p>
   <p><button type="button" id="go" disabled data-t="install">Install</button></p>
@@ -142,6 +146,7 @@
     <p class="opt"><input type="checkbox" id="bakok"><label for="bakok" data-t="bakok"></label></p>
     <p data-t="confirm1"></p>
     <p id="confirmboot" data-t="confirmboot"></p>
+    <p id="confirmfpresets" hidden></p>
     <div class="row"><button type="submit" class="plain" value="cancel" data-t="confirmcancel"></button>
       <button type="submit" id="confirmgo" value="go" disabled data-t="confirmgo"></button></div>
   </form>
@@ -223,6 +228,13 @@ const TEXT = {
     resother: "エラーコード ",
     verlabel: "ファームウェアバージョン", verlatest: "（最新）", verolder: "（以前のバージョン）",
     verpick: "バージョン:", verloading: "読み込み中", confirmver: "書き込み対象: {ver}",
+    fpresets: "16 個のファクトリープリセットも書き込む（スロット 01–16 を上書きします）",
+    fpresetswhy: "チェックを外したままにすると、FM-1 に保存されているプリセットはそのまま残ります。チェックを入れると、ファームウェア書き込み後に {{NAME}} の 16 個のファクトリープリセットをスロット 01–16 に書き込み、スロット 01 を読み込みます。",
+    confirmfpresets: "ファームウェアの後にファクトリープリセットをスロット 01–16 に書き込みます（それらのスロットのプリセットは上書きされます）。",
+    confirmfpresetskeep: "FM-1 に保存されているプリセットはそのまま残ります。",
+    fp: "ファクトリープリセットを書き込み中",
+    fpdone: "完了しました（ファクトリープリセット 16 個も書き込みました）",
+    fpfail: "{{NAME}} はインストールされ、動きます。ただしファクトリープリセットは書き込めませんでした: ",
   },
   en: {
     intro: "Connect the FM-1 by USB, then press Install. It works in Chrome or Edge; the browser asks once to allow MIDI: allow it.",
@@ -292,13 +304,20 @@ const TEXT = {
     resother: "error code ",
     verlabel: "Firmware version", verlatest: "(latest)", verolder: "(previous release)",
     verpick: "Version:", verloading: "Loading", confirmver: "Installing: {ver}",
+    fpresets: "Install the 16 factory presets (overwrites slots 01–16)",
+    fpresetswhy: "Leave unchecked to preserve the presets already saved on your FM-1. Check to write {{NAME}}'s 16 factory presets into slots 01–16 and load slot 01 after the firmware installs.",
+    confirmfpresets: "Factory presets will be written to slots 01–16 (overwriting any presets currently in those slots).",
+    confirmfpresetskeep: "Your existing presets on the FM-1 will be preserved.",
+    fp: "Writing factory presets",
+    fpdone: "Done, with 16 factory presets installed.",
+    fpfail: "{{NAME}} is installed and works, but the factory presets could not be written: ",
   },
 };
 let lang = "en";                                 /* English first; 日本語 is a click away */
 const t = (k) => TEXT[lang][k];
 /* what happens goes to two regions: #status (polite) the steps and the progress, #alert a failure */
 const FAILS = new Set(["nomidi", "loadfail", "stopped", "error", "denied", "notfound", "model", "lost", "noloader",
-                       "noreturn", "mismatch", "badpkg", "stockbad", "stockmodified", "bootrefused", "resfail", "foreign"]);
+                       "noreturn", "mismatch", "badpkg", "stockbad", "stockmodified", "bootrefused", "resfail", "fpfail", "foreign"]);
 let lastKey = null, lastArg = "", lastPct = null;
 let activeRel = null;
 const fmtVer = (v) => (/^\d/.test(v) ? `v${v}` : v);
@@ -336,7 +355,7 @@ const log = (t) => {
   el.append(t + "\n");
   if (atEnd) el.scrollTop = el.scrollHeight;
 };
-let image = null, boot = null, res = null;
+let image = null, boot = null, res = null, factoryPresets = null;
 const meta = /*META*/;
 const releases = Array.isArray(meta.releases) && meta.releases.length
   ? meta.releases
@@ -450,16 +469,37 @@ async function loadRelease(rel) {
   loadRelease(releases[defaultIdx]);
   if (!navigator.requestMIDIAccess) return;
   /* m-bootloader: offered only when its package is here and is the one the site was made with */
-  try {
-    if (!meta.boot) return;
-    const r = await fetch(meta.boot.pkg);
-    if (!r.ok) return;
-    const raw = new Uint8Array(await r.arrayBuffer());
-    const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", raw))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    if (hex !== meta.boot.sha256 || productOf(raw) !== "FM-1_099") return;
-    boot = logicalImage(raw);
-    $("mbootopt").hidden = false;
-  } catch (_) { /* no option, then */ }
+  if (meta.boot) {
+    try {
+      const r = await fetch(meta.boot.pkg);
+      if (r.ok) {
+        const raw = new Uint8Array(await r.arrayBuffer());
+        const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", raw))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        if (hex === meta.boot.sha256 && productOf(raw) === "FM-1_099") {
+          boot = logicalImage(raw);
+          $("mbootopt").hidden = false;
+        }
+      }
+    } catch (_) { /* no option, then */ }
+  }
+  /* factory presets: optional post-install SysEx bank write (unchecked by default to preserve user presets) */
+  if (meta.factoryPresets) {
+    try {
+      const r = await fetch(meta.factoryPresets, { cache: "no-store" });
+      if (r.ok) {
+        const arr = await r.json();
+        if (Array.isArray(arr) && arr.length) {
+          factoryPresets = arr.map((p) => {
+            const bin = atob(p.tlv);
+            const u8 = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+            return { slot: p.slot, name: String(p.name || ""), tlv: u8 };
+          });
+          $("fpresetsopt").hidden = false;
+        }
+      }
+    } catch (_) { /* no factory presets option */ }
+  }
 })();
 
 /* stock firmware: M-VAVE's FM-1 firmware, any version, chosen by the user (M-VAVE's server allows no cross-site
@@ -532,10 +572,17 @@ async function tryPort(midi, name, button) {
 }
 
 /* before anything is written: the screen, the cable, the time, a backup */
-function confirmed(withBoot, verLabel) {
+function confirmed(withBoot, withPresets, verLabel) {
   const d = $("confirm");
   $("confirmver").textContent = t("confirmver").replace("{ver}", verLabel);
   $("confirmboot").hidden = !withBoot;
+  const fpEl = $("confirmfpresets");
+  if (withPresets === null) {
+    fpEl.hidden = true;
+  } else {
+    fpEl.textContent = t(withPresets ? "confirmfpresets" : "confirmfpresetskeep");
+    fpEl.hidden = false;
+  }
   $("bakok").checked = false;                    /* asked every time */
   $("confirmgo").disabled = true;
   d.returnValue = "";
@@ -545,8 +592,10 @@ function confirmed(withBoot, verLabel) {
 
 async function run(img, product, isStock, sha256, rel) {
   const withBoot = !isStock && !!boot && $("mboot").checked;
+  const withPresets = !isStock && !!factoryPresets && $("fpresets").checked;
+  const confirmPresets = (!isStock && !!factoryPresets) ? withPresets : null;
   const verLabel = isStock ? product : `{{NAME}} ${fmtVerHash(rel)}`;
-  if (!(await confirmed(withBoot, verLabel))) return;
+  if (!(await confirmed(withBoot, confirmPresets, verLabel))) return;
   let midi;
   try { midi = await navigator.requestMIDIAccess({ sysex: true }); }
   catch (e) { sayK("denied"); return; }
@@ -558,7 +607,7 @@ async function run(img, product, isStock, sha256, rel) {
   }
   writing = true;
   $("portpick").hidden = true;
-  $("go").disabled = $("stockgo").disabled = $("verpick").disabled = true;
+  $("go").disabled = $("stockgo").disabled = $("verpick").disabled = $("fpresets").disabled = true;
   let installed = false, up = null;
   try {
     up = updater(midi, log);
@@ -614,6 +663,7 @@ async function run(img, product, isStock, sha256, rel) {
     window.goatcounter.count({ path: `install-complete/${vtag}`, title: `Installed ${vtag}`, event: true });
   }
   if (installed && rel && rel.res && !isStock) await writeRes(midi, product, rel.res);
+  if (installed && !isStock && withPresets) await writeFactoryPresets(midi);
   if (installed && APP && APP.after && !isStock) {
     try { await APP.after(midi, appUi, appState); }
     catch (e) { say(String(e && e.message || e)); log(String(e && e.stack || e)); }
@@ -622,6 +672,7 @@ async function run(img, product, isStock, sha256, rel) {
   $("go").disabled = !image;
   $("stockgo").disabled = !stock;
   $("verpick").disabled = false;
+  $("fpresets").disabled = false;
 }
 
 /* the resource region (device/res.c) once the new firmware runs: Updater.installRes (fm1ota.js; after Melodee's
@@ -641,6 +692,120 @@ async function writeRes(midi, product, resUrl) {
   log(`resources ${why == null ? "done" : why}`);
   if (why == null) { $("bar").value = 100; sayK("resdone"); }
   else sayK("resfail", RES_WHY[why] ? t(RES_WHY[why]) : t("resother") + why);
+}
+
+/* Crescent preset SysEx framing (F0 7D 43 52 <cmd> <seq> <crPack7(body)> F7): MIDI 7-to-8 MSB-byte-prefix
+   packing, distinct from fm1ota.js's bitstream pack7 used for the OTA bootloader */
+function crPack7(src) {
+  const out = [];
+  for (let si = 0; si < src.length; si += 7) {
+    const n = Math.min(7, src.length - si);
+    let hi = 0;
+    const chunk = [];
+    for (let k = 0; k < n; k++) {
+      const b = src[si + k];
+      if (b & 0x80) hi |= (1 << k);
+      chunk.push(b & 0x7F);
+    }
+    out.push(hi, ...chunk);
+  }
+  return out;
+}
+function crUnpack7(src) {
+  const out = [];
+  let si = 0;
+  while (si < src.length) {
+    const hi = src[si++];
+    const n = Math.min(7, src.length - si);
+    for (let k = 0; k < n; k++) {
+      let b = src[si + k] & 0x7F;
+      if (hi & (1 << k)) b |= 0x80;
+      out.push(b);
+    }
+    si += n;
+  }
+  return new Uint8Array(out);
+}
+function crName16(s) {
+  const out = new Uint8Array(16);
+  for (let i = 0; i < Math.min(16, s.length); i++) {
+    const c = s.charCodeAt(i);
+    out[i] = (c >= 32 && c <= 126) ? c : 32;
+  }
+  return out;
+}
+async function writeFactoryPresets(midi) {
+  log("factory presets");
+  $("bar").value = 0;
+  sayPct("fp", 0);
+  let dev = null;
+  try {
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      const fup = updater(midi);
+      dev = await fup.findAny((id) => !IS_OTA(id));
+      remember(fup.answered);
+      if (dev) break;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    if (!dev) throw new Error(t("resnoreturn"));
+    let seq = 1;
+    const crCmd = async (cmd, body, timeout = 2500) => {
+      const s = seq;
+      seq = (seq + 1) & 0x7F;
+      if (seq === 0) seq = 1;
+      const frame = [0xF0, 0x7D, 0x43, 0x52, cmd & 0x3F, s, ...crPack7(body), 0xF7];
+      dev.link.drain();
+      dev.link.send(frame);
+      const end = Date.now() + timeout;
+      while (Date.now() < end) {
+        const p = await dev.link.read(end - Date.now());
+        if (!p) break;
+        if (p.length >= 7 && p[1] === 0x7D && p[2] === 0x43 && p[3] === 0x52 &&
+            (p[4] & 0x40) && (p[4] & 0x3F) === (cmd & 0x3F) && p[5] === s) {
+          return crUnpack7(p.slice(6, -1));
+        }
+      }
+      throw new Error(`timeout on cmd 0x${cmd.toString(16)}`);
+    };
+    const CHUNK = 160;
+    for (let i = 0; i < factoryPresets.length; i++) {
+      const p = factoryPresets[i];
+      const begin = new Uint8Array(19);
+      begin[0] = p.slot & 0xFF;
+      begin[1] = p.tlv.length & 0xFF;
+      begin[2] = (p.tlv.length >>> 8) & 0xFF;
+      begin.set(crName16(p.name), 3);
+      const r0 = await crCmd(0x04, begin);
+      if (!r0.length || r0[0] !== 0) throw new Error(`slot ${p.slot + 1} PUT_BEGIN rejected`);
+      for (let off = 0; off < p.tlv.length; off += CHUNK) {
+        const slice = p.tlv.subarray(off, Math.min(p.tlv.length, off + CHUNK));
+        const body = new Uint8Array(2 + slice.length);
+        body[0] = off & 0xFF;
+        body[1] = (off >>> 8) & 0xFF;
+        body.set(slice, 2);
+        const rc = await crCmd(0x05, body);
+        if (!rc.length || rc[0] !== 0) throw new Error(`slot ${p.slot + 1} PUT_CHUNK rejected`);
+      }
+      const c = crc32(p.tlv);
+      const commit = Uint8Array.from([c & 0xFF, (c >>> 8) & 0xFF, (c >>> 16) & 0xFF, (c >>> 24) & 0xFF]);
+      const r2 = await crCmd(0x06, commit, 4000);
+      if (!r2.length || r2[0] !== 0) throw new Error(`slot ${p.slot + 1} PUT_COMMIT rejected`);
+      const pct = ((i + 1) / factoryPresets.length) * 100;
+      $("bar").value = pct;
+      sayPct("fp", pct);
+      log(`preset ${String(p.slot + 1).padStart(2, "0")} ${p.name}`);
+    }
+    try { await crCmd(0x07, Uint8Array.from([factoryPresets[0].slot & 0xFF])); } catch (_) { /* non-fatal */ }
+    $("bar").value = 100;
+    sayK("fpdone");
+    log("factory presets done");
+  } catch (e) {
+    log(`factory presets failed: ${e && e.message || e}`);
+    sayK("fpfail", e && e.message || String(e));
+  } finally {
+    if (dev) dev.link.close();
+  }
 }
 
 $("go").addEventListener("click", () => { if (image && activeRel) run(image, activeRel.product, false, null, activeRel); });
