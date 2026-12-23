@@ -872,9 +872,13 @@ static void env_set_mode_raw(uint8_t next)
     if (next >= N_ENVMODE) next = ENVMODE_ADSR;
     if (next == patch.env_mode) return;
     patch.env_mode = next;
-    /* Entering GATE with AMT still at 0%: default to +75% so the vactrol filter sweep works immediately. */
-    if (next == ENVMODE_GATE && fm_fabsf(patch.filter_env_amt) < 0.005f)
+    /* Entering GATE with AMT still at 0%: default to +75% and pull a wide-open cutoff down to a closed
+     * vactrol baseline (120 Hz) so the LPG sweep works immediately, while CUTOFF=18 kHz stays wide open. */
+    if (next == ENVMODE_GATE && fm_fabsf(patch.filter_env_amt) < 0.005f) {
         patch.filter_env_amt = 0.75f;
+        if (patch.filter_cutoff_hz > 15000.0f)
+            patch.filter_cutoff_hz = 120.0f;
+    }
     voice_apply_env_mode(voices, &patch);
 }
 
@@ -2435,7 +2439,15 @@ static int input_edit(uint32_t k, int32_t e)
         touch_param(FDRV_NAMES[patch.filter_drive_type]);
         return 1;
     }
-    if (k == EN_K1) { patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * 0.03f), 5.0f, 18000.0f); touch_param("CUTOFF"); return 1; }
+    if (k == EN_K1) {
+        static uint32_t cutoff_last_ms;
+        uint32_t now = plat_ms(), dt = now - cutoff_last_ms;
+        float step = dt < 28u ? 0.28f : (dt < 75u ? 0.16f : 0.08f);
+        cutoff_last_ms = now;
+        patch.filter_cutoff_hz = fm_clampf(patch.filter_cutoff_hz * fm_exp2f((float)e * step), 5.0f, 18000.0f);
+        touch_param("CUTOFF");
+        return 1;
+    }
     if (k == EN_K2) {
         patch.filter_reso = filter_has_bipolar_reso(patch.filter_type)
             ? step_bipolar(patch.filter_reso, e, 0.02f)
@@ -7621,18 +7633,17 @@ static void draw_gate_shape(void)
     int32_t px = x0, py_v = y1, py_f = y1, i;
     float live_v = 0.0f, live_f = 0.0f;
 
-    /* Baseline + subtle dotted resting-cutoff floor when positive AMT pulls filter closed */
+    /* Baseline + subtle dotted resting-cutoff floor at dp->filter_cutoff_hz */
+    float base01 = log2_norm01(dp->filter_cutoff_hz, 2.321928f, 1.0f / 11.813781f);
+    float flt_span = amt >= 0.0f ? (amt * (11.5f / 11.813781f)) : (amt * (6.0f / 11.813781f));
     cv_line(x0, y1, x1, y1, C_DIM);
-    if (amt > 0.02f) {
-        int32_t y_rest = y1 - (int32_t)((1.0f - amt) * (float)h + 0.5f);
+    if (base01 > 0.02f && base01 < 0.98f) {
+        int32_t y_rest = y1 - (int32_t)(base01 * (float)h + 0.5f);
         int32_t dx;
         for (dx = x0; dx < x1; dx += 6) cv_line(dx, y_rest, dx + 1, y_rest, C_DIM);
     }
 
-    {
-        float f_y01 = amt >= 0.0f ? (1.0f - amt) : 1.0f;
-        py_f = y1 - (int32_t)(fm_clampf(f_y01, 0.0f, 1.0f) * (float)h + 0.5f);
-    }
+    py_f = y1 - (int32_t)(base01 * (float)h + 0.5f);
 
     for (i = 1; i <= 56; i++) {
         int32_t x = x0 + i * 4;
@@ -7660,7 +7671,7 @@ static void draw_gate_shape(void)
             }
         }
         {
-            float f_y01 = amt >= 0.0f ? ((1.0f - amt) + amt * f) : (1.0f + amt * f);
+            float f_y01 = base01 + flt_span * f;
             int32_t yv = y1 - (int32_t)(fm_clampf(v, 0.0f, 1.0f) * (float)h + 0.5f);
             int32_t yf = y1 - (int32_t)(fm_clampf(f_y01, 0.0f, 1.0f) * (float)h + 0.5f);
             cv_line(px, py_f, x, yf, C_GRAY);
@@ -7694,7 +7705,7 @@ static void draw_gate_shape(void)
         }
     }
     if (live_v > 0.005f || live_f > 0.005f) {
-        float lf_y01 = amt >= 0.0f ? ((1.0f - amt) + amt * live_f) : (1.0f + amt * live_f);
+        float lf_y01 = base01 + flt_span * live_f;
         int32_t lyv = y1 - (int32_t)(fm_clampf(live_v, 0.0f, 1.0f) * (float)h + 0.5f);
         int32_t lyf = y1 - (int32_t)(fm_clampf(lf_y01, 0.0f, 1.0f) * (float)h + 0.5f);
         cv_line(x0, y1, x0, lyv, CR_YELLOW_DIM);

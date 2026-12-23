@@ -22,7 +22,7 @@ wait 30
 tap EDIT
 wait 30
 expect filter_type 0
-turn K1 -125
+turn K1 -47
 turn K2 30
 wait 1050
 shot filter_lp12.png
@@ -128,7 +128,7 @@ expect peak_db_min -40
 turn PRESET 3
 wait 1050
 expect filter_type 5
-turn K1 -45
+turn K1 -17
 turn K2 95
 wait 1050
 shot filter_comb.png
@@ -181,7 +181,7 @@ wait 30
 expect filter_env_amt_pct 0
 
 # Bipolar ENV AMOUNT (-100%): cutoff ducks smoothly downward while envelope is active
-turn K1 275
+turn K1 103
 turn SELECT -64
 wait 30
 expect filter_env_amt_pct -100

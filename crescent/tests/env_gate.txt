@@ -69,11 +69,24 @@ wait 500
 expect peak_db_max -0.3
 expect peak_db_min -48
 
-# Back to LP 12 and check negative AMT (-76%): rests at 18 kHz, ducks downward on strike
+# Back to LP 12: opening CUTOFF to 18 kHz stays wide open even at +100% AMT
 turn PRESET 2
 wait 30
 expect filter_type 0
-turn SELECT -103
+turn K1 100
+turn SELECT 15
+wait 30
+expect filter_cutoff_hz 18000
+expect filter_env_amt_pct 100
+expect edit_live_cutoff_hz >17000
+key 7 down
+wait 120
+expect edit_live_cutoff_hz >17000
+key 7 up
+wait 300
+
+# Negative AMT (-76%) from wide-open 18 kHz: rests at 18 kHz, ducks downward on strike
+turn SELECT -116
 wait 30
 expect filter_env_amt_pct -76
 expect edit_live_cutoff_hz >17000
