@@ -62,12 +62,12 @@ typedef struct {
     uint16_t flags;       /* SAMPLER_FLAG_* */
 } sampler_zone_t;
 
-#define SAMPLER_MODE_CLASSIC 0u        /* Classic sustaining sampler (START, L.START, L.END, XFADE) */
+#define SAMPLER_MODE_CLASSIC 0u        /* Classic sustaining sampler (START, L.START, L.LEN, XFADE) */
 #define SAMPLER_MODE_SCAN    1u        /* Scan Grains: time-stretch / scrub cursor (SPEED, SIZE, DENS, CHAOS) */
 #define SAMPLER_MODE_CLOUD   2u        /* Cloud Grains: ambient droplet scatter (POS, SIZE, DENS, SPRAY) */
 #define SAMPLER_MODE_HIT     3u        /* Hit Grains: percussive impact bursts (POS, DECAY, RATE, RAND) */
 #define N_SAMPLER_MODE       4u
-#define SAMPLER_MAX_GRAINS   4u
+#define SAMPLER_MAX_GRAINS   6u
 
 typedef struct {
     float    pos;         /* fractional read position in zone frames */
@@ -398,6 +398,17 @@ static inline void osc_sampler_set_pitch(osc_sampler_t *s, float note_f, float o
     s->step = fm_clampf(ratio, 0.03125f, 8.0f);
 }
 
+/* Bipolar SCAN speed curve: 50% (±4% deadzone) = FRZ (0x), 0..100% -> -4.0x .. +4.0x (~1.0x at 75%). */
+static inline float sampler_scan_speed(float k_start)
+{
+    float sp = (k_start - 0.5f) * 2.0f;
+    float a, u;
+    if (sp > -0.04f && sp < 0.04f) return 0.0f;
+    a = (sp > 0.0f ? (sp - 0.04f) : (-sp - 0.04f)) * (1.0f / 0.96f);
+    u = a * (0.25f + 3.75f * a);
+    return sp < 0.0f ? -u : u;
+}
+
 static inline float osc_sampler_rng_f(osc_sampler_t *s)
 {
     uint32_t x = s->rng;
@@ -411,15 +422,15 @@ static inline float osc_sampler_rng_f(osc_sampler_t *s)
 
 static __attribute__((noinline)) void osc_sampler_spawn_grain(osc_sampler_t *s)
 {
-    uint32_t i, slot = 0u;
-    float max_ph = -1.0f;
-    float nf, sr, len_ms, len_samp, gpos, gstep, r1, r2, r3;
+    uint32_t i, slot = SAMPLER_MAX_GRAINS;
+    float nf, sr, len_ms, len_samp, gpos, gstep, span, r1, r2, r3;
     sampler_grain_t *g;
     if (!s->zone) return;
+    /* Never hard-steal a mid-envelope grain (prevents cutoff clicks); 6 slots cover high density cleanly */
     for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) {
         if (!s->grains[i].active) { slot = i; break; }
-        if (s->grains[i].phase > max_ph) { max_ph = s->grains[i].phase; slot = i; }
     }
+    if (slot >= SAMPLER_MAX_GRAINS) return;
     g = &s->grains[slot];
     nf = (float)s->zone->num_frames;
     sr = s->out_sr > 1000.0f ? s->out_sr : 44100.0f;
@@ -455,6 +466,12 @@ static __attribute__((noinline)) void osc_sampler_spawn_grain(osc_sampler_t *s)
     while (gpos >= nf - 1.0f) gpos -= (nf - 1.0f);
     len_samp = len_ms * (sr * 0.001f);
     if (len_samp < 64.0f) len_samp = 64.0f;
+    /* Keep the grain inside [0, nf-2] for its full envelope so it never wraps tail->attack mid-grain */
+    span = len_samp * (gstep < 0.0f ? -gstep : gstep);
+    if (span < nf - 4.0f) {
+        if (gstep >= 0.0f && gpos > nf - 2.0f - span) gpos = nf - 2.0f - span;
+        else if (gstep < 0.0f && gpos < span) gpos = span;
+    }
     g->pos = gpos;
     g->step = gstep;
     g->phase = 0.0f;
@@ -481,7 +498,14 @@ static inline SAMPLER_MINSIZE void osc_sampler_note_on_glide(osc_sampler_t *s, f
     }
     osc_sampler_set_pitch(s, pitch_note_f, out_sr);
     s->pos = (float)s->start_f;
-    s->scan_pos = (s->mode == SAMPLER_MODE_SCAN && s->k_start < 0.48f) ? (float)(z->num_frames - 2u) : 0.0f;
+    if (s->mode == SAMPLER_MODE_SCAN) {
+        float sp = sampler_scan_speed(s->k_start);
+        if (sp == 0.0f) s->scan_pos = 0.25f * (float)(z->num_frames - 2u);      /* frozen: start inside sustain body */
+        else if (sp < 0.0f) s->scan_pos = 0.90f * (float)(z->num_frames - 2u);  /* reverse: start near tail */
+        else s->scan_pos = 0.0f;                                                /* forward: start at attack */
+    } else {
+        s->scan_pos = 0.0f;
+    }
     s->spawn_acc = 0.0f;
     s->rng ^= (uint32_t)(note_i * 2654435761u) ^ 0x9E3779B9u;
     for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) s->grains[i].active = 0u;
@@ -506,21 +530,18 @@ static inline void osc_sampler_note_on(osc_sampler_t *s, float note_f, float out
 
 static __attribute__((noinline)) float osc_sampler_process_granular(osc_sampler_t *s)
 {
-    static const float NORM[SAMPLER_MAX_GRAINS + 1u] = { 1.0f, 1.0f, 0.72f, 0.59f, 0.51f };
     const sampler_zone_t *z = s->zone;
     const uint8_t *p = s->zdata ? s->zdata : (s->bank + z->data_offset);
     uint8_t fmt = z->format;
     uint32_t nf_u = z->num_frames;
     float nf = (float)nf_u;
     float sr = s->out_sr > 1000.0f ? s->out_sr : 44100.0f;
-    float sum = 0.0f;
-    uint32_t i, n_act = 0u;
+    float sum = 0.0f, w_sum = 0.0f;
+    uint32_t i;
 
-    /* SCAN mode: advance scan cursor at bipolar SPEED (50% = freeze, 0% = -2x, 100% = +2x) */
+    /* SCAN mode: advance scan cursor at bipolar SPEED (-4x .. FRZ .. +4x) */
     if (s->mode == SAMPLER_MODE_SCAN) {
-        float sp = (s->k_start - 0.5f) * 2.0f;
-        if (sp > -0.04f && sp < 0.04f) sp = 0.0f;
-        else sp = (sp > 0.0f ? (sp - 0.04f) : (sp + 0.04f)) * (2.0f / 0.96f);
+        float sp = sampler_scan_speed(s->k_start);
         s->scan_pos += sp * ((float)z->sample_rate / sr);
         if (s->scan_pos < 0.0f) s->scan_pos += (nf - 1.0f);
         else if (s->scan_pos >= nf - 1.0f) s->scan_pos -= (nf - 1.0f);
@@ -559,16 +580,17 @@ static __attribute__((noinline)) float osc_sampler_process_granular(osc_sampler_
         }
         smp = sampler_read_lin(p, fmt, nf_u, g->pos);
         sum += smp * w * g->gain;
-        n_act++;
+        w_sum += w;
 
         g->pos += g->step;
-        if (g->pos < 0.0f) g->pos += (nf - 1.0f);
-        else if (g->pos >= nf - 1.0f) g->pos -= (nf - 1.0f);
+        if (g->pos < 0.0f) { g->pos = 0.0f; g->step = -g->step; }
+        else if (g->pos >= nf - 1.0f) { g->pos = nf - 1.001f; g->step = -g->step; }
         ph += g->inv_len;
         if (ph >= 1.0f) g->active = 0u;
         else g->phase = ph;
     }
-    return sum * NORM[n_act] * s->gain;
+    /* C1-continuous RMS-like normalization from window weights: zero step clicks on grain birth/death */
+    return sum * (1.0f / fm_sqrtf(0.5f + 0.5f * w_sum)) * s->gain;
 }
 
 /* Render one mono sample: classic Hermite cubic self-loop OR granular (SCAN / CLOUD / HIT). */

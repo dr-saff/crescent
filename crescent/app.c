@@ -2330,10 +2330,10 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
         if (next_m == SAMPLER_MODE_CLASSIC && prev_m != SAMPLER_MODE_CLASSIC) {
             sampler_load_inst_defaults(patch.sampler_inst);
         } else if (next_m == SAMPLER_MODE_SCAN && prev_m != SAMPLER_MODE_SCAN) {
-            patch.osc_k[0] = 0.62f; /* gentle forward scan */
-            patch.osc_k[1] = 0.45f; /* ~56 ms smooth grain */
-            patch.osc_k[2] = 0.60f; /* lush overlap */
-            patch.osc_k[3] = 0.20f; /* subtle chaos */
+            patch.osc_k[0] = 0.72f; /* clearly audible +0.8x forward scan */
+            patch.osc_k[1] = 0.50f; /* ~65 ms lush smooth grain */
+            patch.osc_k[2] = 0.65f; /* rich continuous overlap */
+            patch.osc_k[3] = 0.08f; /* tight around scan head so SPEED is immediately audible */
         } else if (next_m == SAMPLER_MODE_CLOUD && prev_m != SAMPLER_MODE_CLOUD) {
             patch.osc_k[0] = 0.35f; /* sustain body pos */
             patch.osc_k[1] = 0.55f; /* ~78 ms ambient bell */
@@ -7007,22 +7007,35 @@ static void draw_sel_sampler(void)
     }
 
     if (dp->sampler_mode != SAMPLER_MODE_CLASSIC) {
+        typedef struct { float x_norm; float amp; uint8_t rev; uint8_t perc; } g_trail_t;
+        static g_trail_t g_trails[16];
+        static uint8_t g_trail_wr;
         uint8_t sm = dp->sampler_mode;
-        int32_t vi, gi;
-        float anchor_f = dp->osc_k[0] * (float)(n > 1u ? n - 1u : 1u);
+        int32_t vi, gi, ti;
+        float anchor_norm = (sm == SAMPLER_MODE_SCAN)
+                          ? (sampler_scan_speed(dp->osc_k[0]) == 0.0f ? 0.25f : (sampler_scan_speed(dp->osc_k[0]) < 0.0f ? 0.90f : 0.0f))
+                          : dp->osc_k[0];
         int32_t x_anc, x_lo, x_hi;
         float spread = (sm == SAMPLER_MODE_SCAN) ? (dp->osc_k[3] * 0.25f)
                      : (sm == SAMPLER_MODE_CLOUD ? (dp->osc_k[3] * 0.45f) : (dp->osc_k[3] * 0.50f));
-        /* In SCAN mode, follow the most recently active voice's moving scan cursor */
+        /* Decay phosphor grain trails each frame so fast grains stay crisp & readable */
+        for (ti = 0; ti < 16; ti++) {
+            g_trails[ti].amp *= 0.76f;
+            if (g_trails[ti].amp < 0.06f) g_trails[ti].amp = 0.0f;
+        }
+        /* In SCAN mode, follow the active voice's moving scan cursor (any zone of this instrument) */
         if (sm == SAMPLER_MODE_SCAN) {
             for (vi = 0; vi < POLY; vi++) {
-                if (voices[vi].note != NOTE_NONE && voices[vi].sampler.active && voices[vi].sampler.zone == z) {
-                    anchor_f = voices[vi].sampler.scan_pos;
+                const sampler_zone_t *vz = voices[vi].sampler.zone;
+                if (voices[vi].note != NOTE_NONE && voices[vi].sampler.active &&
+                    voices[vi].sampler.inst_idx == dp->sampler_inst && vz && vz->num_frames > 1u) {
+                    anchor_norm = voices[vi].sampler.scan_pos / (float)vz->num_frames;
                     break;
                 }
             }
         }
-        x_anc = x0 + (int32_t)(anchor_f / (float)n * (float)w);
+        anchor_norm = fm_clampf(anchor_norm, 0.0f, 1.0f);
+        x_anc = x0 + (int32_t)(anchor_norm * (float)w);
         x_lo = x_anc - (int32_t)(spread * (float)w);
         x_hi = x_anc + (int32_t)(spread * (float)w);
         if (x_lo < x0) x_lo = x0;
@@ -7049,13 +7062,14 @@ static void draw_sel_sampler(void)
             cv_line(x_hi, y1 - 3, x_hi, y1 + 1, CR_YELLOW);
         }
 
-        /* Live active grains across all 4 polyphonic voices */
+        /* Stamp live active grains across all 4 polyphonic voices into phosphor trails */
         for (vi = 0; vi < POLY; vi++) {
-            if (!voices[vi].sampler.active || voices[vi].sampler.zone != z) continue;
+            const sampler_zone_t *vz = voices[vi].sampler.zone;
+            if (!voices[vi].sampler.active || voices[vi].sampler.inst_idx != dp->sampler_inst ||
+                !vz || vz->num_frames < 2u) continue;
             for (gi = 0; gi < (int32_t)SAMPLER_MAX_GRAINS; gi++) {
                 const sampler_grain_t *g = &voices[vi].sampler.grains[gi];
-                int32_t gx, gh;
-                float ph, env;
+                float ph, env, xn;
                 if (!g->active) continue;
                 ph = g->phase;
                 if (g->perc) {
@@ -7064,29 +7078,67 @@ static void draw_sel_sampler(void)
                     float om = 1.0f - ph;
                     env = 16.0f * ph * ph * om * om;
                 }
-                gx = x0 + (int32_t)(g->pos / (float)n * (float)w);
-                if (gx < x0) gx = x0;
-                if (gx > x1) gx = x1;
-                gh = (int32_t)(env * half_h * 0.95f);
-                if (gh < 2) gh = 2;
-                if (sm == SAMPLER_MODE_HIT) {
-                    cv_line(gx, cy - gh, gx, cy + gh, env > 0.55f ? CR_WHITE : CR_YELLOW);
-                    if (gx + 3 <= x1) cv_line(gx, cy - gh, gx + 3, cy, CR_GREEN);
-                } else {
-                    uint16_t gc = (g->step < 0.0f) ? CR_GREEN : CR_YELLOW;
-                    cv_line(gx, cy - gh, gx, cy + gh, gc);
-                    if (gx > x0 + 2 && gx < x1 - 2) {
-                        cv_line(gx - 2, cy, gx, cy - gh, gc);
-                        cv_line(gx, cy - gh, gx + 2, cy, gc);
-                    }
+                if (env < 0.15f) env = 0.15f; /* ensure newborn grains flash visibly */
+                xn = fm_clampf(g->pos / (float)vz->num_frames, 0.0f, 1.0f);
+                g_trails[g_trail_wr].x_norm = xn;
+                g_trails[g_trail_wr].amp = env;
+                g_trails[g_trail_wr].rev = g->step < 0.0f ? 1u : 0u;
+                g_trails[g_trail_wr].perc = g->perc;
+                g_trail_wr = (uint8_t)((g_trail_wr + 1u) & 15u);
+            }
+        }
+
+        /* Render phosphor grain trails (older ghosts dim -> live grains bright + white crest) */
+        for (ti = 0; ti < 16; ti++) {
+            int32_t gx, gh;
+            float a = g_trails[ti].amp;
+            uint16_t gc;
+            if (a < 0.06f) continue;
+            gx = x0 + (int32_t)(g_trails[ti].x_norm * (float)w);
+            if (gx < x0) gx = x0;
+            if (gx > x1) gx = x1;
+            gh = (int32_t)(a * half_h * 0.96f);
+            if (gh < 2) gh = 2;
+            if (g_trails[ti].perc) {
+                gc = a > 0.60f ? CR_WHITE : (a > 0.28f ? CR_YELLOW : CR_YELLOW_DIM);
+                cv_line(gx, cy - gh, gx, cy + gh, gc);
+                if (a > 0.35f && gx + 3 <= x1) cv_line(gx, cy - gh, gx + 3, cy, CR_GREEN);
+            } else {
+                gc = g_trails[ti].rev ? (a > 0.35f ? CR_GREEN : CR_GREEN_DIM)
+                                      : (a > 0.35f ? CR_YELLOW : CR_YELLOW_DIM);
+                cv_line(gx, cy - gh, gx, cy + gh, gc);
+                if (a > 0.40f && gx > x0 + 2 && gx < x1 - 2) {
+                    cv_line(gx - 2, cy, gx, cy - gh, gc);
+                    cv_line(gx, cy - gh, gx + 2, cy, gc);
                     cv_rect(gx - 1, cy - gh - 1, 2, 2, CR_WHITE);
                 }
             }
         }
 
-        /* Anchor / scan cursor in crisp white */
-        cv_line(x_anc, y0, x_anc, y1, CR_WHITE);
-        cv_pset(x_anc - 1, y0 - 2, CR_WHITE); cv_pset(x_anc, y0 - 1, CR_WHITE); cv_pset(x_anc + 1, y0 - 2, CR_WHITE);
+        /* Anchor / scan cursor in crisp white (+ directional motion tail or freeze bars in SCAN) */
+        if (sm == SAMPLER_MODE_SCAN) {
+            float sp = sampler_scan_speed(dp->osc_k[0]);
+            if (sp == 0.0f) {
+                /* Frozen: crisp double-bar || pause cursor */
+                cv_line(x_anc - 1, y0, x_anc - 1, y1, CR_WHITE);
+                cv_line(x_anc + 1, y0, x_anc + 1, y1, CR_WHITE);
+            } else {
+                int32_t dir = sp > 0.0f ? 1 : -1;
+                int32_t tail = (int32_t)(3.0f + (sp < 0.0f ? -sp : sp) * 3.0f);
+                int32_t xt = x_anc - dir * tail;
+                if (xt < x0) xt = x0;
+                if (xt > x1) xt = x1;
+                cv_line(xt, y0, x_anc, y0, CR_YELLOW_DIM);
+                cv_line(xt, y1, x_anc, y1, CR_YELLOW_DIM);
+                cv_line(x_anc, y0, x_anc, y1, CR_WHITE);
+                cv_pset(x_anc - dir, y0 - 2, CR_WHITE);
+                cv_pset(x_anc, y0 - 1, CR_WHITE);
+                cv_pset(x_anc + dir, y0 - 2, CR_WHITE);
+            }
+        } else {
+            cv_line(x_anc, y0, x_anc, y1, CR_WHITE);
+            cv_pset(x_anc - 1, y0 - 2, CR_WHITE); cv_pset(x_anc, y0 - 1, CR_WHITE); cv_pset(x_anc + 1, y0 - 2, CR_WHITE);
+        }
         return;
     }
 
@@ -7376,11 +7428,10 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
             }
         } else if (sm == SAMPLER_MODE_SCAN) {
             if (col == 0) {
-                float sp = (v - 0.5f) * 2.0f;
+                float r = sampler_scan_speed(v);
                 bp = 1;
-                if (sp > -0.04f && sp < 0.04f) txt = "FRZ";
+                if (r == 0.0f) txt = "FRZ";
                 else {
-                    float r = (sp > 0.0f ? (sp - 0.04f) : (sp + 0.04f)) * (2.0f / 0.96f);
                     int32_t d10 = (int32_t)fm_floorf((r < 0.0f ? -r : r) * 10.0f + 0.5f);
                     t[0] = r < 0.0f ? '-' : '+';
                     t[1] = (char)('0' + (d10 / 10));
