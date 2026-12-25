@@ -398,12 +398,20 @@ static inline SAMPLER_MINSIZE void osc_sampler_set_params(osc_sampler_t *s, uint
 
 static inline void osc_sampler_set_pitch(osc_sampler_t *s, float note_f, float out_sr)
 {
-    float semi, ratio;
+    float semi, ratio, old_step;
     if (!s->zone) return;
     s->out_sr = out_sr;
+    old_step = s->step;
     semi = (note_f - (float)s->zone->root_note) + (float)s->zone->fine_cents * 0.01f;
     ratio = ((float)s->zone->sample_rate / out_sr) * fm_exp2f(semi * (1.0f / 12.0f));
     s->step = fm_clampf(ratio, 0.03125f, 8.0f);
+    /* Glide all live grains smoothly during portamento, pitch bend & LFO pitch mod (preserving rev/shimmer ratios) */
+    if (s->mode != SAMPLER_MODE_CLASSIC && old_step > 1e-6f) {
+        float scale = s->step / old_step;
+        uint32_t i;
+        for (i = 0u; i < SAMPLER_MAX_GRAINS; i++)
+            if (s->grains[i].active) s->grains[i].step *= scale;
+    }
 }
 
 /* Bipolar SCAN speed curve: 50% (±4% deadzone) = FRZ (0x), 0..100% -> -4.0x .. +4.0x (~1.0x at 75%). */
