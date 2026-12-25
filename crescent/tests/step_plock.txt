@@ -9,7 +9,7 @@ turn PRESET -4
 wait 30
 expect arp_mode 0
 
-tap EDIT
+tap SEL
 wait 30
 # Base cutoff is ~18000 Hz, base reso = 0%
 expect filter_reso_pct 0
@@ -387,7 +387,7 @@ turn K4 -50
 turn K4 5
 wait 30
 expect seq_cursor_lock_val 20
-tap EDIT
+tap SEL
 wait 30
 shot edit_step_plock_base.png
 tap PLAY

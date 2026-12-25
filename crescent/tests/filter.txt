@@ -9,7 +9,7 @@ wait 30
 turn PRESET -4
 wait 30
 expect arp_mode 0
-tap SEL
+tap EDIT
 wait 30
 turn ALGO 12
 wait 1100
@@ -19,7 +19,7 @@ turn K3 40
 wait 30
 
 # EDIT: default is LP 12 (0)
-tap EDIT
+tap SEL
 wait 30
 expect filter_type 0
 turn K1 -47
@@ -218,7 +218,7 @@ expect filter_reso_pct -80
 expect filter_env_amt_pct -60
 
 # EDIT ALGORITHM (KA): 4 filter drive types (0=DRYAD, 1=FOLD, 2=TUBE, 3=FUZZ)
-tap EDIT
+tap SEL
 wait 30
 # Switch back to LP 24 (from COMB pos 1 -> +3 = LP24 pos 4; +4 from closed list)
 turn PRESET 4

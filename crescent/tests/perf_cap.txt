@@ -29,7 +29,7 @@ spin K1 4
 wait 50
 key 0 up
 wait 30
-tap EDIT
+tap SEL
 wait 40
 midi USB 90 3C 64
 wait 40

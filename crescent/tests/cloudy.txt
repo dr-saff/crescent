@@ -43,7 +43,7 @@ expect fx_freeze 1
 expect fx2_freeze 0
 expect oct_both_lit 1
 
-tap SEL
+tap EDIT
 wait 30
 expect oct_both_lit 0
 press OCT+
@@ -76,7 +76,7 @@ expect oct_both_lit 0
 tap ARP
 turn PRESET -3
 wait 30
-tap SEL
+tap EDIT
 turn PRESET 15
 wait 30
 tap ENV
@@ -415,7 +415,7 @@ tap FX
 wait 30
 expect fx_page 1
 # Leaving SCR_FX resets fx_page back to 0
-tap SEL
+tap EDIT
 wait 30
 expect fx_page 0
 tap FX
@@ -448,7 +448,7 @@ expect fx2_page 0
 expect fx2_freeze 0
 
 # Navigating into HOME from another screen must NOT flip fx2_page
-tap SEL
+tap EDIT
 wait 30
 tap HOME
 wait 30

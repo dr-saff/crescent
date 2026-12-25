@@ -11,7 +11,7 @@ expect preset_occ_1 0
 expect active_preset_slot 0
 
 # --- 1. Build Patch A: SEL osc, EDIT reso=40%, ENV GATE, ARP TURING range=3 ---
-tap EDIT
+tap SEL
 wait 30
 expect screen 5
 turn K2 20
@@ -26,7 +26,7 @@ wait 30
 expect tm_range 3
 
 # Long-press SAVE (>= 450 ms) -> glitch-free Quick-Save
-tap EDIT
+tap SEL
 wait 30
 press SAVE
 wait 500
@@ -138,7 +138,7 @@ wait 30
 expect seq_cursor_note 53
 
 # --- 5. Build Patch B (EDIT reso=80%, ARP tm_range=4) and store to slot 02 ---
-tap EDIT
+tap SEL
 wait 30
 turn K2 20
 wait 30
@@ -283,7 +283,7 @@ expect_sysex F0 7D 43 52 49 03 00 00 00 F7
 
 # --- 14. Default/Template Patch: K4 NEW on empty slots + SELECT TEMPLATE picker & persistence ---
 # Create a distinctive template patch (filter_reso = 50%) and store in slot 01
-tap EDIT
+tap SEL
 turn K2 25
 wait 30
 expect filter_reso_pct 50
@@ -297,7 +297,7 @@ wait 30
 expect preset_occ_0 1
 expect default_preset_slot 0
 # Modify current patch (filter_reso = 90%) so we can verify K4 NEW resets from template
-tap EDIT
+tap SEL
 turn K2 20
 wait 30
 expect filter_reso_pct 90
@@ -349,7 +349,7 @@ wait 30
 turn PRESET -4
 wait 30
 expect arp_mode 0
-tap SEL
+tap EDIT
 wait 30
 turn ALGO 12
 wait 30
@@ -357,7 +357,7 @@ tap ENV
 wait 30
 turn K3 40
 wait 30
-tap EDIT
+tap SEL
 wait 30
 turn K2 -40
 wait 30

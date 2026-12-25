@@ -6,7 +6,7 @@ wait 30
 tap SEQ
 turn K4 -1
 wait 30
-tap SEL
+tap EDIT
 turn PRESET -4
 wait 30
 tap GLO
@@ -74,7 +74,7 @@ turn SELECT 2
 expect voice_mode 0
 
 # Heavy engine (Modal) caps gracefully at 3 voices to protect Core 1 headroom.
-tap SEL
+tap EDIT
 turn PRESET 2
 wait 100
 key 0 down

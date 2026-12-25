@@ -1,7 +1,7 @@
 # All 24 Plaity live visuals + Ringy SEL visual + GLO VISUALS (LIVE/WAVE) toggle & persistence
 wait 2500
 expect sel_viz 0
-tap SEL
+tap EDIT
 wait 100
 turn K1 10
 turn K2 15
@@ -167,7 +167,7 @@ turn SELECT 1
 wait 50
 expect sel_viz 1
 shot glo_visuals_wave.png
-tap SEL
+tap EDIT
 wait 120
 shot sel_wave_mode.png
 press SAVE
@@ -179,7 +179,7 @@ reboot
 wait 2500
 expect sel_viz 1
 # Plaity Virtual Analog K3 DETUNE: symmetric sub-semitone stops (±5c, ±12c, ±25c, ±50c) around UNI
-tap SEL
+tap EDIT
 midi B0 14 00
 midi B0 17 40
 wait 50

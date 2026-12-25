@@ -12,7 +12,7 @@ expect arp_mode 0
 tap SEQ
 turn K4 -1
 wait 30
-tap EDIT
+tap SEL
 turn K1 40
 wait 30
 tap ENV
@@ -21,7 +21,7 @@ turn K4 15
 wait 30
 
 # Select RIFTIA on SEL: from default PLAITY (fam 0), PRESET 3 (peek + 2 steps across RAINS) -> RIFTIA (OSC_RIFTIA = 26)
-tap SEL
+tap EDIT
 turn PRESET 3
 wait 1100
 expect osc_algo 26

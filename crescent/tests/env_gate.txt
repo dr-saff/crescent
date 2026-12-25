@@ -29,7 +29,7 @@ shot env_gate_default.png
 turn SELECT 5
 wait 30
 expect filter_env_amt_pct 85
-tap EDIT
+tap SEL
 expect filter_env_amt_pct 85
 turn SELECT -5
 wait 30

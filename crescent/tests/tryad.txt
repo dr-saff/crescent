@@ -6,7 +6,7 @@
 #   3. Live 3D equilateral-triangle host rendering (W3 + W2 + W1) produces clean bounded audio and zero crashes.
 
 # Start on SEL
-press SEL
+press EDIT
 wait 80
 
 # --- 1. OSC_TRYAD (30) on SEL ---
@@ -49,7 +49,7 @@ expect tryad_morph 100
 
 # --- 2. FX_TRYAD (13) on FX1 ---
 # Switch SEL back to PLAITY (fam 6 -> +3 -> DRYAD 0 -> PLAITY 1) so FX_TRYAD processes an external synth voice
-press SEL
+press EDIT
 wait 80
 turn PRESET 3
 wait 80

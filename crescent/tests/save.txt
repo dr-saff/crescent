@@ -8,7 +8,7 @@ expect save_erases 0
 expect save_writes 0
 
 # First edit + SAVE: 1 write, 0 sector erases
-tap EDIT
+tap SEL
 wait 30
 turn K2 5
 wait 30
@@ -48,7 +48,7 @@ expect save_writes 2
 expect save_erases 0
 
 # 10 more consecutive saves (crossing from sector 0 into sector 1): still 0 runtime erases!
-tap EDIT
+tap SEL
 wait 30
 turn K2 1
 press SAVE
@@ -106,7 +106,7 @@ expect filter_reso_pct 30
 
 # Fill all remaining 28 pre-erased slots (4 left in sector 1 + 24 across sectors 2, 3, 0 = 28 -> 0 erases),
 # then one more (29th after reboot) recycles the oldest sector cleanly (1 erase) and survives reboot!
-tap EDIT
+tap SEL
 wait 30
 turn K2 1
 press SAVE

@@ -29,7 +29,7 @@ screen with live visualizations and four always-visible performance dials (`K1`�
 ### HOME — FX2 (Series / Parallel Stereo FX Slot, Defaults to Cloudy Reverb)
 Full second stereo FX slot running after `FX` (FX1; routing configurable via `GLO → FX ROUTE`), defaulting to **Cloudy Reverb** (`SELECT` Mix, `K1` Decay, `K2` Lo Damp, `K3` Hi Damp, `K4` Diffuse, `ALGORITHM` Width). Turn `PRESET` to pick any algorithm from the alphabetical 14-mode FX suite — with **`NONE`** bypass at the top, **Beady**, **Cloudy**, **Distort**, **Dryads**, **Ping Pong**, **Ring Mod**, **Ringy**, **Tape Delay**, and **Tryads** — with `ALGORITHM` for sub-modes / Morph / Pitch (`-24..+24 st`) and `HOME` re-press or `OCT-` + `OCT+` for Freeze / Cycle. *(Cloudy Spectral and Ringy FX can run in either `FX` or `HOME`, one slot at a time — enabling classic **Plaity → Ringy → Cloudy** chains.)*
 
-### SEL — Oscillators (7 Instruments, 30 Engines)
+### EDIT — Oscillators (7 Instruments, 30 Engines)
 ![Plaity Particle oscillator](img/plaity_particle.png)
 ![Ringy Modal resonator](img/ringy_modal.png)
 ![Rains oscillator](img/rains.png)
@@ -63,10 +63,10 @@ Full second stereo FX slot running after `FX` (FX1; routing configurable via `GL
 ### ENV — Amplifier/Filter Envelope, Vactrol Gate & Portamento
 `PRESET` switches between **`ADSR`** and **`GATE`**:
 - **`ADSR`:** `K1`–`K4` set Attack, Decay, Sustain, Release (with fine 1 ms low-end stepping below 20 ms); `SELECT` continuously morphs curve shape from exponential through linear to logarithmic.
-- **`GATE`:** Buchla 292-inspired, filter-agnostic vactrol gate driving both the VCA and whichever filter is selected on `EDIT` (`LP 12`, `LP 24`, `BP 12`, `HP 12`, `NOTCH`, or `COMB`). `K1` `RISE` (`1 ms – 1.0 s`), `K2` `FALL` (`15 ms – 4.0 s`), `K3` `HOLD` (`0%` pure percussive strike/ping → `100%` sustained gate), `K4` `RING` (nonlinear two-stage luminescent CdS tail & subtle organic filter knock). `SELECT` sets bipolar **`AMT` (`-100%..+100%`)** synced directly with `EDIT`'s `AMT` (auto-defaults to `+75%` when switching from `ADSR` at `0%`), pulling the cutoff closed toward rest for positive `AMT` (so it works immediately even at `18 kHz`) and ducking downward on strike for negative `AMT`.
+- **`GATE`:** Buchla 292-inspired, filter-agnostic vactrol gate driving both the VCA and whichever filter is selected on `SEL` (`LP 12`, `LP 24`, `BP 12`, `HP 12`, `NOTCH`, or `COMB`). `K1` `RISE` (`1 ms – 1.0 s`), `K2` `FALL` (`15 ms – 4.0 s`), `K3` `HOLD` (`0%` pure percussive strike/ping → `100%` sustained gate), `K4` `RING` (nonlinear two-stage luminescent CdS tail & subtle organic filter knock). `SELECT` sets bipolar **`AMT` (`-100%..+100%`)** synced directly with `SEL`'s `AMT` (auto-defaults to `+75%` when switching from `ADSR` at `0%`), pulling the cutoff closed toward rest for positive `AMT` (so it works immediately even at `18 kHz`) and ducking downward on strike for negative `AMT`.
 - **`ALGORITHM` (`KA`):** Sets **Portamento / Glide** time (`OFF`, `5 ms – 1.5 s`) across both `ADSR` and `GATE` in Poly, Mono, and Unison modes.
 
-### EDIT — 6-Mode Resonant Filter & Analogue Overdrive
+### SEL — 6-Mode Resonant Filter & Analogue Overdrive
 `PRESET` picks `BP 12`, `COMB`, `HP 12`, `LP 12`, `LP 24`, or `NOTCH`. `K1` Cutoff (`5 Hz – 18 kHz`, closing all the
 way below the audible band on `LP 12`/`LP 24`), `K2` Resonance (pushes into
 screaming self-oscillation at high settings, lighting the filter curve electric green with live key-tracked resonance

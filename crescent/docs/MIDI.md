@@ -26,7 +26,7 @@ System Real-Time messages (`0xF8` Clock, `0xFA` Start, `0xFB` Continue, `0xFC` S
 
 Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log**, **bipolar**, or **discrete**.
 
-### Oscillator (`SEL`)
+### Oscillator (`EDIT`)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Continuous parameters map `0–127` linearly to `0–100%` unless noted as **log
 | **24** | Osc `K4` (`AUX MIX` / Ringy `POS` / Sampler `XFADE` / Rains `FLOW` / Riftia `DETUNE` / Dryads & Tryads `FILTER`) | `0–127` → `0–100%` |
 | **25** | Sampler Instrument / Ringy Model (`SELECT` / `ALGORITHM`) | **Sampler:** `0–N-1` (clamped to active sample bank) · **Ringy:** `0` Modal, `1` Sympath, `2` String, `3` FM Voice |
 
-### Filter (`EDIT`)
+### Filter (`SEL`)
 
 | CC | Parameter | Mapping |
 | --- | --- | --- |

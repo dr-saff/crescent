@@ -13,7 +13,7 @@ expect arp_mode 0
 tap SEQ
 turn K4 -1
 wait 30
-tap EDIT
+tap SEL
 turn K1 40
 wait 30
 tap ENV
@@ -22,7 +22,7 @@ turn K4 15
 wait 30
 
 # Select RAINS on SEL: from default PLAITY (fam 0), PRESET 2 (peek + 1 step) -> RAINS (OSC_RAINS = 27)
-tap SEL
+tap EDIT
 turn PRESET 2
 wait 1100
 expect osc_algo 27

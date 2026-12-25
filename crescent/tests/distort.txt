@@ -6,7 +6,7 @@ wait 30
 tap SEQ
 turn K4 -1
 wait 30
-tap SEL
+tap EDIT
 turn PRESET 15
 wait 30
 tap FX

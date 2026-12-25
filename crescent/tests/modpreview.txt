@@ -4,7 +4,7 @@ tap LFO
 turn SELECT -10
 turn K4 25
 wait 30
-tap SEL
+tap EDIT
 wait 300
 expect sel_prev_mark 0
 wait 700
@@ -13,6 +13,6 @@ shot modpreview.png
 # no modulation: the preview is the knob's own again
 tap LFO
 turn SELECT 10
-tap SEL
+tap EDIT
 wait 300
 expect sel_prev_mod_pmil 0

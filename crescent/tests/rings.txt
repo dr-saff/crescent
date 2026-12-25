@@ -18,7 +18,7 @@ wait 30
 
 # --- 1. Rings Voice Mode (OSC_RINGS = 25) ---
 # From default PLAITY (fam 0), turn PRESET 4 (peek + 3 steps across RAINS, RIFTIA) -> RINGY (25)
-tap SEL
+tap EDIT
 turn PRESET 4
 wait 1100
 expect osc_algo 25
@@ -150,7 +150,7 @@ wait 30
 expect fx2_algo 14
 
 # Switch SEL back to OSC_RINGS (model 1 SYMPATH), SAVE + reboot, and confirm full persistence
-tap SEL
+tap EDIT
 turn PRESET 4
 wait 30
 expect osc_algo 25

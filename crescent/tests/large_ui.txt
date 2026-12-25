@@ -25,7 +25,7 @@ wait 2200
 expect large_ui 1
 
 # R1 2x2 resting screen on EDIT (Filter)
-tap EDIT
+tap SEL
 wait 60
 shot lui_edit_r1.png
 
@@ -53,7 +53,7 @@ wait 3000
 shot lui_fx_kska_reverted.png
 
 # L1 5-row FONT_M menu list (OSC family selector)
-tap SEL
+tap EDIT
 wait 60
 turn PRESET 1
 wait 60

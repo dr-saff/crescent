@@ -10,7 +10,7 @@ expect arp_mode 0
 tap SEQ
 turn K4 -1
 wait 30
-tap EDIT
+tap SEL
 turn K1 40
 wait 30
 tap ENV
@@ -19,7 +19,7 @@ turn K4 15
 wait 30
 
 # Select SWARMZ on SEL: from PLAITY (fam 1), PRESET -4 (peek + -3 steps: DRYAD 0 -> TRYAD 7 -> SWARMZ 6 = algo 31)
-tap SEL
+tap EDIT
 turn PRESET -4
 wait 1100
 expect osc_algo 31

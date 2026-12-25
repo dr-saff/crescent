@@ -54,11 +54,11 @@ key 12 up
 wait 35
 
 # Also record live filter cutoff & OSC K1 automation while playing
-tap EDIT
+tap SEL
 wait 20
 turn K1 -32
 wait 40
-tap SEL
+tap EDIT
 wait 20
 turn K1 14
 wait 40
@@ -79,7 +79,7 @@ expect eff_cutoff_hz <14000
 shot tape_playing.png
 
 # Verify PARCH automation reflects live on SCR_SEL (waveform preview & knobs move away from resting patch!)
-tap SEL
+tap EDIT
 wait 20
 # Return resting patch K1 down while REC is OFF so recorded OSC K1 clearly diverges from resting patch.osc_k[0]
 turn K1 -14
@@ -210,7 +210,7 @@ wait 80
 key 7 down
 wait 160
 key 7 up
-tap EDIT
+tap SEL
 wait 20
 turn K1 -12
 wait 30

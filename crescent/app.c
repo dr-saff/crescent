@@ -266,7 +266,7 @@ static volatile int8_t midi_pending_osc = -1;     /* deferred from audio ISR to 
 static volatile int8_t midi_pending_sampler = -1; /* deferred from audio ISR to app_frame(): sampler instrument */
 static volatile int8_t midi_pending_rt_topo = -1; /* deferred from audio ISR to app_frame(): Raintree regrow */
 
-static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "SEL", "ENV", "EDIT", "LFO", "FX", "GLO", "PRESET"};
+static const char *const SCR_NAMES[N_SCREEN] = {"HOME", "SEQ", "ARP", "EDIT", "ENV", "SEL", "LFO", "FX", "GLO", "PRESET"};
 static const char *const OSC_NAMES[N_OSC] = {
     "PLAITY VIRT AN", "PLAITY WAVSHP", "PLAITY FM", "PLAITY GRAIN", "PLAITY WAVTBL",
     "PLAITY STRING", "PLAITY SWARM", "PLAITY MODAL", "PLAITY ADDITIVE", "PLAITY CHORD",
@@ -3157,7 +3157,7 @@ static APP_MINSIZE __attribute__((noinline)) void ui_enter_screen(uint8_t next)
 static APP_MINSIZE void input(void)
 {
     static const uint8_t SCR_BTN[N_SCREEN] = {
-        B_HOME, B_SEQ, B_ARP, B_SEL, B_ENV, B_EDIT, B_LFO, B_FX, B_GLO, B_SAVE
+        B_HOME, B_SEQ, B_ARP, B_EDIT, B_ENV, B_SEL, B_LFO, B_FX, B_GLO, B_SAVE
     };
     uint32_t keys = plat_keys(), btn = plat_buttons(), live_keys = ui_keys, k;
     uint32_t now = plat_ms();
