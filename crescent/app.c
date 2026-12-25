@@ -178,6 +178,7 @@ static void patch_defaults(patch_t *p)
     p->large_ui = 0;    /* GLO LARGE UI: 0=OFF, 1=ON (high-contrast Large UI + zero animations) */
     p->scale = SCALE_12TET;
     p->scale_root = 0;  /* C */
+    p->lfo_rand_smooth = 0; /* 0..100%: crisp S&H by default */
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -194,7 +195,7 @@ static fx_state_t fx PLAT_POOL;
 
 static float lfo_phase;    /* 0..1 turns */
 static float lfo_asr_t;    /* LFO_ASR: seconds into the attack + hold + release loop */
-static float lfo_fade_env = 1.0f; /* TRIANGLE/SQUARE: live fade-in/fade-out envelope (0..1) */
+static float lfo_fade_env = 1.0f; /* TRIANGLE/SQUARE/RANDOM: live fade-in/fade-out envelope (0..1) */
 static uint32_t lfo_last_events;  /* voice_note_events snapshot for every-note LFO reset/trigger */
 static uint32_t lfo_last_attacks; /* voice_attacks snapshot so ASR LFO skips legato overlaps and glides */
 static uint32_t lfo_last_phrase;  /* voice_phrase_starts snapshot for legato-respecting LFO reset/trigger */
@@ -208,6 +209,10 @@ static uint8_t cs_mod_n;
 static float lfo_step_phase; /* WARBLY/STEPS: 0..1 of one LFO_DIV step */
 static uint8_t lfo_st_pos, lfo_st_cursor; /* STEPS: the step playing, the one K3 points at */
 static float lfo_step_target, lfo_step_out; /* the stepped value (-1..1, before depth), and it slewed ~3 ms */
+static uint32_t lfo_rand_rng = 0x6D2B79F5u; /* LFO_RANDOM: xorshift32 PRNG */
+static float lfo_rand_target, lfo_rand_out; /* LFO_RANDOM: held target & smoothed output (-1..1, before depth) */
+static int8_t lfo_rand_hist[96];            /* LFO_RANDOM: scrolling live trace for draw_lfo_waveform */
+static uint8_t lfo_rand_hist_wr;
 static marbles_rseq_t lfo_mb_seq; /* WARBLY: a Deja Vu loop of uniforms */
 static uint32_t lfo_mb_rng = 0x4C464F4Du;
 static uint8_t lfo_mb_beat;  /* WARBLY: cell of the last step, for the drawing */
@@ -417,9 +422,9 @@ static const char *const ARPSUBDIV_NAMES[N_ARPSUBDIV] = {"1/4", "1/8", "1/16", "
 static const char *const SEQMODE_NAMES[N_SEQMODE] = {"KEYS", "STEP", "PARCH", "COSTERIA"};
 static const uint8_t SEQ_ORDER[N_SEQMODE] = { SEQ_COSTERIA, SEQ_KEYS, SEQ_TAPE, SEQ_STEP };
 static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
-static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS"};
-#define N_LFO_MENU 5
-static const uint8_t LFO_MENU_ORDER[N_LFO_MENU] = { LFO_ASR, LFO_SQUARE, LFO_STEPS, LFO_TRIANGLE, LFO_MARBLES };
+static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS", "RANDOM"};
+#define N_LFO_MENU 6
+static const uint8_t LFO_MENU_ORDER[N_LFO_MENU] = { LFO_ASR, LFO_RANDOM, LFO_SQUARE, LFO_STEPS, LFO_TRIANGLE, LFO_MARBLES };
 static const char *const LFOMODE_NAMES[N_LFOMODE] = {"FREE", "NOTE", "NOTE LEG", "FREE RST", "FREE LEG"};
 static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
 static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
@@ -1519,7 +1524,7 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         voice_apply_osc_k(voices, &patch);
         break;
     case 83:
-        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE) {
+        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE || patch.lfo_shape == LFO_RANDOM) {
             if (patch.lfo_sync) patch.lfo_sync_div = (uint8_t)clampi((int32_t)val, 0, N_LFOSYNC - 1);
             else patch.lfo_rate_hz = fm_clampf(0.02f * fm_exp2f(v01 * 9.965784f), 0.02f, 20.0f);
         } else if (patch.lfo_shape == LFO_ASR)
@@ -1534,13 +1539,15 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE) {
             patch.lfo_trig = val < N_LFOMODE ? val : (uint8_t)(val >= 64u);
             lfo_oneshot_done = 0;
+        } else if (patch.lfo_shape == LFO_RANDOM) {
+            patch.lfo_rand_smooth = (uint8_t)((val * 100u + 63u) / 127u);
         } else if (patch.lfo_shape == LFO_MARBLES) patch.lfo_mb_dejavu = v01;
         else if (patch.lfo_shape == LFO_ASR) patch.lfo_asr_sustain = val ? midi_log_time(val) : 0.0f;
         else if (patch.lfo_shape == LFO_STEPS)
             patch.lfo_st_val[lfo_st_cursor % LFO_STEPS_MAX] = (int8_t)clampi(((int32_t)val - 64) * 100 / 63, -100, 100);
         break;
     case 85:
-        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE)
+        if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE || patch.lfo_shape == LFO_RANDOM)
             patch.lfo_fade = midi_bipolar(val);
         else if (patch.lfo_shape == LFO_MARBLES) patch.lfo_mb_length = (uint8_t)clampi((int32_t)val, 1, MARBLES_MAX_LEN);
         else if (patch.lfo_shape == LFO_STEPS) {
@@ -2605,9 +2612,14 @@ static int input_lfo(uint32_t k, int32_t e)
         return 1;
     }
     if (k == EN_K2 && e) {
-        patch.lfo_trig = (uint8_t)clampi((int32_t)patch.lfo_trig + e, 0, N_LFOMODE - 1);
-        lfo_oneshot_done = 0; lfo_phase = 0.0f; lfo_asr_t = 0.0f;
-        touch_param(LFOMODE_NAMES[patch.lfo_trig]);
+        if (sh == LFO_RANDOM) {
+            patch.lfo_rand_smooth = (uint8_t)clampi((int32_t)patch.lfo_rand_smooth + 2 * e, 0, 100);
+            touch_param("SMOOTH");
+        } else {
+            patch.lfo_trig = (uint8_t)clampi((int32_t)patch.lfo_trig + e, 0, N_LFOMODE - 1);
+            lfo_oneshot_done = 0; lfo_phase = 0.0f; lfo_asr_t = 0.0f;
+            touch_param(LFOMODE_NAMES[patch.lfo_trig]);
+        }
         return 1;
     }
     if (k == EN_K3 && e) {
@@ -3456,7 +3468,7 @@ static inline void lfo_check_trigger(void)
 typedef struct {
     float step_inc, rate_inc, fade_inc, depth;
     float asr_a, asr_s, asr_r, asr_per;
-    float dv, bias;
+    float dv, bias, rand_sm;
     uint8_t len;
 } lfo_eff_t;
 
@@ -3500,6 +3512,7 @@ static void lfo_eval_eff(lfo_eff_t *e, const patch_t *p, uint8_t lfo_dest, float
     }
     e->dv = fm_clampf(p->lfo_mb_dejavu + m2, 0.0f, 1.0f);
     e->bias = fm_clampf(p->lfo_mb_bias + m3 * 0.5f, 0.0f, 1.0f);
+    e->rand_sm = fm_clampf((float)p->lfo_rand_smooth * 0.01f + m2, 0.0f, 1.0f);
     if (p->lfo_shape == LFO_STEPS)
         e->len = (uint8_t)dr_mod_step((int)p->lfo_st_length, ma, 8.0f, 1, LFO_STEPS_MAX);
     else
@@ -3548,7 +3561,26 @@ static float lfo_process_n(const lfo_eff_t *e, uint32_t step_n)
         /* WARBLY: SPREAD is the depth (0% holds still), as on the module */
         return lfo_step_out * (patch.lfo_shape == LFO_MARBLES ? 1.0f : e->depth);
     }
-    if (oneshot) {
+    if (patch.lfo_shape == LFO_RANDOM) {
+        float alpha;
+        lfo_phase += e->rate_inc * sn;
+        if (lfo_phase >= 1.0f) {
+            uint32_t x = lfo_rand_rng;
+            lfo_phase -= fm_floorf(lfo_phase);
+            if (!x) x = 0x6D2B79F5u;
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            lfo_rand_rng = x;
+            lfo_rand_target = ((float)(x & 0xFFFFu) * (1.0f / 32768.0f)) - 1.0f;
+        }
+        if (e->rand_sm <= 0.005f) {
+            alpha = (step_n == 8u) ? 0.09f : fm_clampf(0.011f * sn, 0.0f, 1.0f); /* ~2 ms anti-click S&H */
+        } else {
+            float tau_cyc = 0.012f + e->rand_sm * e->rand_sm * 0.85f;
+            alpha = fm_clampf((e->rate_inc * sn) / tau_cyc, 0.0001f, 0.5f);
+        }
+        lfo_rand_out += (lfo_rand_target - lfo_rand_out) * alpha;
+        v = lfo_rand_out;
+    } else if (oneshot) {
         if (lfo_oneshot_done) return 0.0f;
         v = patch.lfo_shape == LFO_SQUARE
             ? (lfo_phase < 0.5f ? 1.0f : -1.0f)
@@ -4833,14 +4865,15 @@ static int lfodest_desc(uint8_t d, char *out)
         return 1;
     }
     if (d >= LFODEST_LFOK1 && d <= LFODEST_LFOKA) {
-        static const char *const LFO_LBL[4][5] = {
+        static const char *const LFO_LBL[5][5] = {
             {"LFO RATE",    "-",           "LFO FADE",    "LFO DEPTH",   "-"},
             {"WARBLY RATE", "WARBLY DEJA", "WARBLY BIAS", "WARBLY SPRD", "WARBLY LEN"},
             {"ASR ATK",     "ASR SUS",     "ASR REL",     "ASR DEPTH",   "-"},
-            {"STEPS RATE",  "-",           "-",           "STEPS DEPTH", "STEPS LEN"}
+            {"STEPS RATE",  "-",           "-",           "STEPS DEPTH", "STEPS LEN"},
+            {"RAND RATE",   "RAND SMOOTH", "RAND FADE",   "RAND DEPTH",  "-"}
         };
         uint8_t sh = patch.lfo_shape;
-        int row = sh == LFO_MARBLES ? 1 : (sh == LFO_ASR ? 2 : (sh == LFO_STEPS ? 3 : 0));
+        int row = sh == LFO_MARBLES ? 1 : (sh == LFO_ASR ? 2 : (sh == LFO_STEPS ? 3 : (sh == LFO_RANDOM ? 4 : 0)));
         const char *lbl = LFO_LBL[row][d - LFODEST_LFOK1];
         str_set(out, lbl);
         return lbl[0] != '-';
@@ -8479,10 +8512,30 @@ static void draw_lfo_waveform(void)
     float asr_per = dp->lfo_asr_attack + dp->lfo_asr_sustain + dp->lfo_asr_release;
     float inv_per = 1.0f / (asr_per > 1e-4f ? asr_per : 1e-4f);
     float cursor_frac = dp->lfo_shape == LFO_ASR ? fm_clampf(lfo_asr_t * inv_per, 0.0f, 1.0f) : lfo_phase;
-    float fade = (dp->lfo_shape == LFO_TRIANGLE || dp->lfo_shape == LFO_SQUARE) ? dp->lfo_fade : 0.0f;
+    float fade = (dp->lfo_shape == LFO_TRIANGLE || dp->lfo_shape == LFO_SQUARE || dp->lfo_shape == LFO_RANDOM) ? dp->lfo_fade : 0.0f;
     int has_fade = fm_fabsf(fade) > 0.005f;
     float span = 0.20f + 0.78f * fm_fabsf(fade);
     cv_line(x0, cy, x1, cy, C_LINE);
+    if (dp->lfo_shape == LFO_RANDOM) {
+        const int32_t n = 96;
+        float live_v = fm_clampf(lfo_rand_out * (has_fade ? lfo_fade_env : 1.0f), -1.0f, 1.0f);
+        float px = fx0, py = fcy, cursor_fy = fcy;
+        lfo_rand_hist[lfo_rand_hist_wr] = (int8_t)(live_v * 127.0f);
+        lfo_rand_hist_wr = (uint8_t)((lfo_rand_hist_wr + 1u) % (uint32_t)n);
+        for (i = 0; i < n; i++) {
+            uint32_t idx = (lfo_rand_hist_wr + (uint32_t)i) % (uint32_t)n;
+            float frac = (float)i * (1.0f / (float)(n - 1));
+            float fx = fx0 + frac * fw;
+            float fy = fcy - ((float)lfo_rand_hist[idx] * (1.0f / 127.0f)) * amp;
+            if (i > 0) draw_aa_ribbon(px, py, fx, fy);
+            px = fx; py = fy;
+            cursor_fy = fy;
+        }
+        cv_dot_aa(fx1, cursor_fy, 2.5f, CR_GREEN_DIM);
+        cv_dot_aa(fx1, cursor_fy, 1.6f, CR_GREEN);
+        cv_dot_aa(fx1, cursor_fy, 0.7f, CR_WHITE);
+        return;
+    }
     if (dp->lfo_shape == LFO_ASR) {
         float y_bot = lfo_is_oneshot(dp->lfo_trig) ? fcy : (fcy + amp);
         float y_top = fcy - amp;
@@ -8610,7 +8663,13 @@ static APP_MINSIZE __attribute__((noinline)) void draw_lfo_screen(void)
                 knob(0, "RATE", rate01, t);
                 mod_dot_s(0, LFODEST_LFOK1, rate01, 0.30103f);
             }
-            knob(1, "MODE", lm01, LFOMODE_NAMES[lm]);
+            if (sh == LFO_RANDOM) {
+                float sm01 = (float)dp->lfo_rand_smooth * 0.01f;
+                knob_pct(1, "SMOOTH", sm01);
+                mod_dot_1(1, LFODEST_LFOK2, sm01);
+            } else {
+                knob(1, "MODE", lm01, LFOMODE_NAMES[lm]);
+            }
             if (fm_fabsf(dp->lfo_fade) <= 0.005f) {
                 knob_at_ex(knob_col_cx(2), KNOB_CY, KNOB_R, "FADE", 0.0f, "OFF", 1);
             } else {

@@ -70,6 +70,7 @@ enum {
     PTAG_SCALE          = 0x34,
     PTAG_SCALE_ROOT     = 0x35,
     PTAG_SAMPLER_MODE   = 0x36,
+    PTAG_LFO_RAND_SM    = 0x37,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -358,6 +359,7 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_P(PTAG_SCALE,         scale),
     PD_P(PTAG_SCALE_ROOT,    scale_root),
     PD_P(PTAG_LFO_SHAPE,     lfo_shape),
+    PD_P(PTAG_LFO_RAND_SM,   lfo_rand_smooth),
     PD_P(PTAG_LFO_DEST,      lfo_dest),
     PD_P(PTAG_LFO_DIV,       lfo_div),
     PD_P(PTAG_LFO_TM_LEN,    lfo_tm_length),

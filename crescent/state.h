@@ -63,7 +63,7 @@ enum { RAINS_MODE_DRIZZLE, RAINS_MODE_CASCADE, RAINS_MODE_SHAKER, RAINS_MODE_GUS
  * Release/Slope while it's selected; see docs/ALPHA.md). */
 /* TURING and MARBLES: the arps' generators as stepped modulation, one step per LFO_DIV of the tempo. MARBLES took
  * RANDOM's place: with DEJA VU fully right and SPREAD at 50% it is a plain sample & hold. */
-enum { LFO_TRIANGLE, LFO_SQUARE, LFO_TURING, LFO_MARBLES, LFO_ASR, LFO_STEPS, N_LFOSHAPE };
+enum { LFO_TRIANGLE, LFO_SQUARE, LFO_TURING, LFO_MARBLES, LFO_ASR, LFO_STEPS, LFO_RANDOM, N_LFOSHAPE };
 /* LFO trigger / reset modes for ASR, TRIANGLE, and SQUARE (stored in patch.lfo_trig, backward-compatible with 0/1):
  * FREE: continuous loop, never resets; NOTE: one-shot on every note; NOTE_LEG: one-shot respecting legato;
  * FREE_RST: continuous loop, resets phase on every note; FREE_LEG: continuous loop, resets except on legato. */
@@ -613,6 +613,8 @@ typedef struct {
     /* GLO SCALE (per-patch): microtonal / non-tempered scale (SCALE_*, 0 = 12-TET) and root (0..11 = C..B). */
     uint8_t scale;
     uint8_t scale_root;
+    /* LFO_RANDOM K2 SMOOTH / glide amount: 0..100% (0 = crisp S&H, 100 = liquid random drift). */
+    uint8_t lfo_rand_smooth;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)
