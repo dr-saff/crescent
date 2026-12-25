@@ -62,25 +62,49 @@ typedef struct {
     uint16_t flags;       /* SAMPLER_FLAG_* */
 } sampler_zone_t;
 
-/* Per-voice sampler state (~64 B) */
+#define SAMPLER_MODE_CLASSIC 0u        /* Classic sustaining sampler (START, L.START, L.END, XFADE) */
+#define SAMPLER_MODE_SCAN    1u        /* Scan Grains: time-stretch / scrub cursor (SPEED, SIZE, DENS, CHAOS) */
+#define SAMPLER_MODE_CLOUD   2u        /* Cloud Grains: ambient droplet scatter (POS, SIZE, DENS, SPRAY) */
+#define SAMPLER_MODE_HIT     3u        /* Hit Grains: percussive impact bursts (POS, DECAY, RATE, RAND) */
+#define N_SAMPLER_MODE       4u
+#define SAMPLER_MAX_GRAINS   4u
+
+typedef struct {
+    float    pos;         /* fractional read position in zone frames */
+    float    step;        /* signed frames per output sample (negative = reverse) */
+    float    phase;       /* 0..1 grain window phase */
+    float    inv_len;     /* 1 / grain_length_in_output_samples */
+    float    gain;        /* per-grain amplitude */
+    uint8_t  active;      /* 1 while sounding */
+    uint8_t  perc;        /* 0 = smooth Hann bell (SCAN/CLOUD), 1 = sharp percussive decay (HIT) */
+    uint8_t  _pad[2];
+} sampler_grain_t;
+
+/* Per-voice sampler state (classic + 4-grain granular engine) */
 typedef struct {
     const uint8_t *bank;       /* pointer to active CRSB bank blob (in Flash XIP) */
     const sampler_zone_t *zone;/* active keyzone for the current note (NULL if none) */
+    const uint8_t *zdata;      /* active zone byte pointer (SRAM cache if <=12 KiB, else bank + data_offset) */
     uint8_t  inst_idx;         /* selected instrument index in bank */
+    uint8_t  mode;             /* SAMPLER_MODE_* (0=CLASSIC, 1=SCAN, 2=CLOUD, 3=HIT) */
     uint8_t  zc_snap;          /* 1 = snap loop/start to rising zero crossings (default ON) */
     uint8_t  active;           /* 1 while playing a valid zone */
-    uint8_t  _pad;
-    float    k_start;          /* 0..1 (K1) */
-    float    k_lstart;         /* 0..1 (K2) */
-    float    k_lend;           /* 0..1 (K3) */
-    float    k_xfade;          /* 0..1 (K4) */
+    float    k_start;          /* 0..1 (K1: START / SPEED / POS / POS) */
+    float    k_lstart;         /* 0..1 (K2: L.START / SIZE / SIZE / DECAY) */
+    float    k_lend;           /* 0..1 (K3: L.END / DENS / DENS / RATE) */
+    float    k_xfade;          /* 0..1 (K4: XFADE / CHAOS / SPRAY / RAND) */
     uint32_t start_f;          /* resolved (snapped) start frame */
     uint32_t lstart_f;         /* resolved (snapped) loop start frame */
     uint32_t lend_f;           /* resolved (snapped) loop end frame */
     float    xfade_f;          /* resolved crossfade length in frames (0 .. 0.45 * loop_len) */
-    float    pos;              /* fractional playhead frame position */
+    float    pos;              /* fractional playhead frame position (classic) */
     float    step;             /* frames per output sample */
     float    gain;             /* resolved zone gain */
+    float    out_sr;           /* output sample rate (44100 Hz) */
+    float    scan_pos;         /* SCAN mode moving cursor in zone frames */
+    float    spawn_acc;        /* countdown in output samples until next grain spawn */
+    uint32_t rng;              /* xorshift32 per-voice grain PRNG */
+    sampler_grain_t grains[SAMPLER_MAX_GRAINS];
 } osc_sampler_t;
 
 /* Standard ITU G.711 mu-law byte -> linear float in [-1, 1] (branch-light, zero RAM table) */
@@ -94,18 +118,36 @@ static inline float sampler_ulaw_decode(uint8_t u)
     return (float)val * (1.0f / 32768.0f);
 }
 
-static inline float sampler_read_raw(const uint8_t *bank, const sampler_zone_t *z, uint32_t idx)
+static inline float sampler_read_ptr(const uint8_t *p, uint8_t fmt, uint32_t nframes, uint32_t idx)
 {
-    const uint8_t *p = bank + z->data_offset;
-    if (idx >= z->num_frames) idx = z->num_frames - 1u;
-    if (z->format == SAMPLER_FMT_ULAW8)
+    if (idx >= nframes) idx = nframes - 1u;
+    if (fmt == SAMPLER_FMT_ULAW8)
         return sampler_ulaw_decode(p[idx]);
-    /* SAMPLER_FMT_PCM16 little-endian */
     {
         uint32_t b = idx << 1;
         int16_t s = (int16_t)((uint16_t)p[b] | ((uint16_t)p[b + 1u] << 8));
         return (float)s * (1.0f / 32768.0f);
     }
+}
+
+static inline float sampler_read_raw(const uint8_t *bank, const sampler_zone_t *z, uint32_t idx)
+{
+    return sampler_read_ptr(bank + z->data_offset, z->format, z->num_frames, idx);
+}
+
+/* Fast 2-point linear interpolation directly from zdata (SRAM cache or Flash XIP) for granular voices */
+static inline float sampler_read_lin(const uint8_t *p, uint8_t fmt, uint32_t n, float pos)
+{
+    uint32_t i0, i1;
+    float f, y0, y1;
+    if (pos < 0.0f) pos = 0.0f;
+    i0 = (uint32_t)pos;
+    if (i0 >= n - 1u) return sampler_read_ptr(p, fmt, n, n - 1u);
+    f = pos - (float)i0;
+    i1 = i0 + 1u;
+    y0 = sampler_read_ptr(p, fmt, n, i0);
+    y1 = sampler_read_ptr(p, fmt, n, i1);
+    return y0 + (y1 - y0) * f;
 }
 
 /* 4-point Hermite cubic interpolation at fractional frame position `pos` */
@@ -288,12 +330,14 @@ static inline SAMPLER_MINSIZE void sampler_resolve_points(const uint8_t *bank, c
 
 static inline SAMPLER_MINSIZE void osc_sampler_init(osc_sampler_t *s, const uint8_t *bank)
 {
+    uint32_t i;
     s->bank = bank;
     s->zone = 0;
+    s->zdata = 0;
     s->inst_idx = 0;
+    s->mode = SAMPLER_MODE_CLASSIC;
     s->zc_snap = 1;
     s->active = 0;
-    s->_pad = 0;
     s->k_start = 0.0f;
     s->k_lstart = 0.25f;
     s->k_lend = 0.90f;
@@ -305,11 +349,28 @@ static inline SAMPLER_MINSIZE void osc_sampler_init(osc_sampler_t *s, const uint
     s->pos = 0.0f;
     s->step = 0.5f;
     s->gain = 1.0f;
+    s->out_sr = 44100.0f;
+    s->scan_pos = 0.0f;
+    s->spawn_acc = 0.0f;
+    s->rng = 0x5A17C3E1u;
+    for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) s->grains[i].active = 0u;
+}
+
+static inline SAMPLER_MINSIZE void osc_sampler_set_mode(osc_sampler_t *s, uint8_t mode)
+{
+    if (mode >= N_SAMPLER_MODE) mode = SAMPLER_MODE_CLASSIC;
+    if (s->mode != mode) {
+        uint32_t i;
+        s->mode = mode;
+        s->spawn_acc = 0.0f;
+        for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) s->grains[i].active = 0u;
+    }
 }
 
 static inline SAMPLER_MINSIZE void osc_sampler_update_loop(osc_sampler_t *s)
 {
     if (!s->bank || !s->zone) return;
+    if (s->mode != SAMPLER_MODE_CLASSIC) return;
     sampler_resolve_points(s->bank, s->zone, s->k_start, s->k_lstart, s->k_lend, s->k_xfade,
                            s->zc_snap, &s->start_f, &s->lstart_f, &s->lend_f, &s->xfade_f);
     if (s->pos >= (float)s->lend_f) s->pos = (float)s->lstart_f;
@@ -330,26 +391,111 @@ static inline void osc_sampler_set_pitch(osc_sampler_t *s, float note_f, float o
 {
     float semi, ratio;
     if (!s->zone) return;
+    s->out_sr = out_sr;
     semi = (note_f - (float)s->zone->root_note) + (float)s->zone->fine_cents * 0.01f;
     ratio = ((float)s->zone->sample_rate / out_sr) * fm_exp2f(semi * (1.0f / 12.0f));
     s->step = fm_clampf(ratio, 0.03125f, 8.0f);
+}
+
+static inline float osc_sampler_rng_f(osc_sampler_t *s)
+{
+    uint32_t x = s->rng;
+    if (x == 0u) x = 0x5A17C3E1u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s->rng = x;
+    return (float)(x & 0xFFFFu) * (1.0f / 65536.0f);
+}
+
+static __attribute__((noinline)) void osc_sampler_spawn_grain(osc_sampler_t *s)
+{
+    uint32_t i, slot = 0u;
+    float max_ph = -1.0f;
+    float nf, sr, len_ms, len_samp, gpos, gstep, r1, r2, r3;
+    sampler_grain_t *g;
+    if (!s->zone) return;
+    for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) {
+        if (!s->grains[i].active) { slot = i; break; }
+        if (s->grains[i].phase > max_ph) { max_ph = s->grains[i].phase; slot = i; }
+    }
+    g = &s->grains[slot];
+    nf = (float)s->zone->num_frames;
+    sr = s->out_sr > 1000.0f ? s->out_sr : 44100.0f;
+    r1 = osc_sampler_rng_f(s);
+    r2 = osc_sampler_rng_f(s);
+    r3 = osc_sampler_rng_f(s);
+
+    gstep = s->step;
+    if (s->mode == SAMPLER_MODE_SCAN) {
+        len_ms = 14.0f + s->k_lstart * s->k_lstart * 206.0f;
+        gpos = s->scan_pos + (r1 - 0.5f) * 2.0f * s->k_xfade * 0.25f * nf;
+        if (s->k_xfade > 0.35f && r2 < (s->k_xfade - 0.35f) * 0.70f) gstep = -gstep;
+        g->perc = 0u;
+    } else if (s->mode == SAMPLER_MODE_CLOUD) {
+        len_ms = 16.0f + s->k_lstart * s->k_lstart * 204.0f;
+        gpos = s->k_start * (nf - 2.0f) + (r1 + r2 - 1.0f) * s->k_xfade * 0.45f * nf;
+        gstep *= 1.0f + (r3 - 0.5f) * 0.022f * s->k_xfade;
+        if (s->k_xfade > 0.65f) {
+            float sh = (s->k_xfade - 0.65f) * (1.0f / 0.35f);
+            float r4 = osc_sampler_rng_f(s);
+            if (r4 < sh * 0.25f) gstep *= 2.0f;
+            else if (r4 < sh * 0.50f) gstep = -gstep;
+        }
+        g->perc = 0u;
+    } else {
+        /* SAMPLER_MODE_HIT: crisp percussive impact grains */
+        len_ms = 8.0f + s->k_lstart * s->k_lstart * 132.0f;
+        gpos = s->k_start * (nf - 2.0f) + (r1 - 0.5f) * 2.0f * s->k_xfade * 0.50f * nf;
+        gstep *= 1.0f + (r2 - 0.5f) * 0.14f * s->k_xfade;
+        g->perc = 1u;
+    }
+    while (gpos < 0.0f) gpos += (nf - 1.0f);
+    while (gpos >= nf - 1.0f) gpos -= (nf - 1.0f);
+    len_samp = len_ms * (sr * 0.001f);
+    if (len_samp < 64.0f) len_samp = 64.0f;
+    g->pos = gpos;
+    g->step = gstep;
+    g->phase = 0.0f;
+    g->inv_len = 1.0f / len_samp;
+    g->gain = 1.0f;
+    g->active = 1u;
 }
 
 static inline SAMPLER_MINSIZE void osc_sampler_note_on_glide(osc_sampler_t *s, float zone_note_f, float pitch_note_f, float out_sr)
 {
     int note_i = (int)fm_floorf(zone_note_f + 0.5f);
     const sampler_zone_t *z;
-    if (!s->bank) { s->active = 0; s->zone = 0; return; }
+    uint32_t i;
+    if (!s->bank) { s->active = 0; s->zone = 0; s->zdata = 0; return; }
     z = sampler_bank_find_zone(s->bank, s->inst_idx, note_i);
-    if (!z) { s->active = 0; s->zone = 0; return; }
+    if (!z) { s->active = 0; s->zone = 0; s->zdata = 0; return; }
     s->zone = z;
+    s->zdata = s->bank + z->data_offset;
     s->zc_snap = (z->flags & SAMPLER_FLAG_ZC_SNAP) ? 1u : 0u;
     s->gain = (float)z->gain_q12 * (1.0f / 4096.0f);
-    sampler_resolve_points(s->bank, z, s->k_start, s->k_lstart, s->k_lend, s->k_xfade,
-                           s->zc_snap, &s->start_f, &s->lstart_f, &s->lend_f, &s->xfade_f);
+    if (s->mode == SAMPLER_MODE_CLASSIC) {
+        sampler_resolve_points(s->bank, z, s->k_start, s->k_lstart, s->k_lend, s->k_xfade,
+                               s->zc_snap, &s->start_f, &s->lstart_f, &s->lend_f, &s->xfade_f);
+    }
     osc_sampler_set_pitch(s, pitch_note_f, out_sr);
     s->pos = (float)s->start_f;
+    s->scan_pos = (s->mode == SAMPLER_MODE_SCAN && s->k_start < 0.48f) ? (float)(z->num_frames - 2u) : 0.0f;
+    s->spawn_acc = 0.0f;
+    s->rng ^= (uint32_t)(note_i * 2654435761u) ^ 0x9E3779B9u;
+    for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) s->grains[i].active = 0u;
     s->active = 1;
+    if (s->mode != SAMPLER_MODE_CLASSIC) {
+        osc_sampler_spawn_grain(s);
+        if (s->mode == SAMPLER_MODE_HIT && s->k_lend < 0.03f) {
+            s->spawn_acc = 1e9f;
+        } else {
+            float rate = (s->mode == SAMPLER_MODE_HIT)
+                       ? (1.5f + s->k_lend * s->k_lend * 30.5f)
+                       : (3.0f + s->k_lend * s->k_lend * 33.0f);
+            s->spawn_acc = out_sr / rate;
+        }
+    }
 }
 
 static inline void osc_sampler_note_on(osc_sampler_t *s, float note_f, float out_sr)
@@ -357,11 +503,80 @@ static inline void osc_sampler_note_on(osc_sampler_t *s, float note_f, float out
     osc_sampler_note_on_glide(s, note_f, note_f, out_sr);
 }
 
-/* Render one mono sample with 4-point Hermite cubic interpolation and clickless self-loop crossfade. */
+static __attribute__((noinline)) float osc_sampler_process_granular(osc_sampler_t *s)
+{
+    static const float NORM[SAMPLER_MAX_GRAINS + 1u] = { 1.0f, 1.0f, 0.72f, 0.59f, 0.51f };
+    const sampler_zone_t *z = s->zone;
+    const uint8_t *p = s->zdata ? s->zdata : (s->bank + z->data_offset);
+    uint8_t fmt = z->format;
+    uint32_t nf_u = z->num_frames;
+    float nf = (float)nf_u;
+    float sr = s->out_sr > 1000.0f ? s->out_sr : 44100.0f;
+    float sum = 0.0f;
+    uint32_t i, n_act = 0u;
+
+    /* SCAN mode: advance scan cursor at bipolar SPEED (50% = freeze, 0% = -2x, 100% = +2x) */
+    if (s->mode == SAMPLER_MODE_SCAN) {
+        float sp = (s->k_start - 0.5f) * 2.0f;
+        if (sp > -0.04f && sp < 0.04f) sp = 0.0f;
+        else sp = (sp > 0.0f ? (sp - 0.04f) : (sp + 0.04f)) * (2.0f / 0.96f);
+        s->scan_pos += sp * ((float)z->sample_rate / sr);
+        if (s->scan_pos < 0.0f) s->scan_pos += (nf - 1.0f);
+        else if (s->scan_pos >= nf - 1.0f) s->scan_pos -= (nf - 1.0f);
+    }
+
+    /* Grain scheduler */
+    s->spawn_acc -= 1.0f;
+    if (s->spawn_acc <= 0.0f) {
+        if (s->mode == SAMPLER_MODE_HIT && s->k_lend < 0.03f) {
+            s->spawn_acc = 1e9f;
+        } else {
+            float rate = (s->mode == SAMPLER_MODE_HIT)
+                       ? (1.5f + s->k_lend * s->k_lend * 30.5f)
+                       : (3.0f + s->k_lend * s->k_lend * 33.0f);
+            float period = sr / rate;
+            if (s->mode == SAMPLER_MODE_CLOUD)
+                period *= 0.80f + 0.40f * osc_sampler_rng_f(s);
+            else if (s->mode == SAMPLER_MODE_HIT && s->k_xfade > 0.1f)
+                period *= 1.0f + (osc_sampler_rng_f(s) - 0.5f) * 0.35f * s->k_xfade;
+            osc_sampler_spawn_grain(s);
+            s->spawn_acc = period > 64.0f ? period : 64.0f;
+        }
+    }
+
+    for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) {
+        sampler_grain_t *g = &s->grains[i];
+        float ph, w, smp;
+        if (!g->active) continue;
+        ph = g->phase;
+        if (g->perc) {
+            if (ph < 0.04f) w = ph * 25.0f;
+            else { float d = 1.0f - (ph - 0.04f) * (1.0f / 0.96f); w = d * d * d; }
+        } else {
+            float om = 1.0f - ph;
+            w = 16.0f * ph * ph * om * om; /* C1 Hann-like bell, peak 1.0, 0 trig calls */
+        }
+        smp = sampler_read_lin(p, fmt, nf_u, g->pos);
+        sum += smp * w * g->gain;
+        n_act++;
+
+        g->pos += g->step;
+        if (g->pos < 0.0f) g->pos += (nf - 1.0f);
+        else if (g->pos >= nf - 1.0f) g->pos -= (nf - 1.0f);
+        ph += g->inv_len;
+        if (ph >= 1.0f) g->active = 0u;
+        else g->phase = ph;
+    }
+    return sum * NORM[n_act] * s->gain;
+}
+
+/* Render one mono sample: classic Hermite cubic self-loop OR granular (SCAN / CLOUD / HIT). */
 static inline float osc_sampler_process(osc_sampler_t *s)
 {
     float out, pos, le, ls, xf, fade_start;
     if (!s->active || !s->bank || !s->zone) return 0.0f;
+    if (s->mode != SAMPLER_MODE_CLASSIC)
+        return osc_sampler_process_granular(s);
     pos = s->pos;
     ls = (float)s->lstart_f;
     le = (float)s->lend_f;

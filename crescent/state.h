@@ -495,7 +495,8 @@ typedef struct {
 typedef struct {
     uint32_t magic;
     uint8_t osc_algo;                 /* OSC_* */
-    uint8_t sampler_inst;             /* OSC_SAMPLER SELECT: instrument index in bank (fits in alignment padding) */
+    uint8_t sampler_inst;             /* OSC_SAMPLER SELECT: instrument index in bank */
+    uint8_t sampler_mode;             /* OSC_SAMPLER ALGO: SAMPLER_MODE_* (CLASSIC/SCAN/CLOUD/HIT) */
     float osc_k[4];                   /* 0..1, meaning depends on osc_algo (see screen.c's OSC_LABELS) */
     float osc_aux_mix;                /* 0..1, SEL's SELECT, Plaits engines only: how much of Engine::Render()'s
                                         * second ("aux") output blends into the voice, 0 = out only. Inert for

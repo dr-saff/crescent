@@ -69,6 +69,7 @@ enum {
     PTAG_SWARMZ_MOD     = 0x33,
     PTAG_SCALE          = 0x34,
     PTAG_SCALE_ROOT     = 0x35,
+    PTAG_SAMPLER_MODE   = 0x36,
     /* Global-only u8 tags (0x38..0x3F: saved in Working Patch save_log, omitted in presets) */
     PTAG_CLOCK_SRC      = 0x38,
     PTAG_MIDI_CH        = 0x39,
@@ -348,6 +349,7 @@ static const pdesc_t PDESC_TABLE[] = {
     /* u8 / i8 params (0x01..0x3F) */
     PD_P(PTAG_OSC_ALGO,      osc_algo),
     PD_P(PTAG_SAMPLER_INST,  sampler_inst),
+    PD_P(PTAG_SAMPLER_MODE,  sampler_mode),
     PD_P(PTAG_RINGS_MODEL,   rings_model),
     PD_P(PTAG_VOICE_MODE,    voice_mode),
     PD_P(PTAG_ENV_MODE,      env_mode),

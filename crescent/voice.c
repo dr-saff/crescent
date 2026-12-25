@@ -368,10 +368,67 @@ static V_MINSIZE int voice_expected_storage(int algo)
     return -1;
 }
 
+/* 24 KiB immutable SRAM cache for the entire active sampler instrument (holds ALL zones of
+ * every factory acoustic instrument simultaneously — max 21,016 B for 3-zone E.PIANO — and
+ * falls back seamlessly to XIP Flash for >24 KiB user instruments). Loaded once on instrument
+ * selection so all 4 voices x 4 granular grains across both cores read from 1-cycle SRAM with
+ * zero race conditions and zero SPI Flash stalls. */
+#define SAMPLER_ICACHE_BYTES 24576u
+static uint8_t sampler_icache[SAMPLER_ICACHE_BYTES];
+static const uint8_t *sampler_icache_bank = 0;
+static uint8_t sampler_icache_inst = 0xFFu;
+static uint32_t sampler_icache_base = 0u;
+static uint32_t sampler_icache_end = 0u;
+
+static V_NOINLINE V_MINSIZE void sampler_cache_inst(const uint8_t *bank, uint8_t inst_idx)
+{
+    const sampler_inst_t *inst;
+    const sampler_zone_t *z0, *z1;
+    uint32_t base_off, end_off, len, i;
+    if (!bank) { sampler_icache_bank = 0; sampler_icache_inst = 0xFFu; sampler_icache_end = 0u; return; }
+    if (sampler_icache_bank == bank && sampler_icache_inst == inst_idx) return;
+    inst = sampler_bank_inst(bank, inst_idx);
+    if (!inst || inst->zone_count == 0u) return;
+    z0 = sampler_bank_zone(bank, inst->zone_first);
+    z1 = sampler_bank_zone(bank, (uint32_t)inst->zone_first + (uint32_t)inst->zone_count - 1u);
+    if (!z0 || !z1) return;
+    base_off = z0->data_offset;
+    end_off = z1->data_offset + z1->num_frames * (z1->format == SAMPLER_FMT_ULAW8 ? 1u : 2u);
+    if (end_off <= base_off || (end_off - base_off) > SAMPLER_ICACHE_BYTES) {
+        sampler_icache_bank = bank;
+        sampler_icache_inst = inst_idx;
+        sampler_icache_base = 0u;
+        sampler_icache_end = 0u;
+        return;
+    }
+    len = end_off - base_off;
+    for (i = 0u; i < len; i++) sampler_icache[i] = bank[base_off + i];
+    sampler_icache_base = base_off;
+    sampler_icache_end = end_off;
+    sampler_icache_inst = inst_idx;
+    sampler_icache_bank = bank;
+}
+
+static V_NOINLINE V_MINSIZE void sampler_attach_cache(osc_sampler_t *s)
+{
+    const sampler_zone_t *z = s->zone;
+    uint32_t nb;
+    if (!s->bank || !z) return;
+    nb = z->num_frames * (z->format == SAMPLER_FMT_ULAW8 ? 1u : 2u);
+    if (s->bank == sampler_icache_bank && sampler_icache_end > sampler_icache_base &&
+        z->data_offset >= sampler_icache_base && z->data_offset + nb <= sampler_icache_end) {
+        s->zdata = sampler_icache + (z->data_offset - sampler_icache_base);
+    } else {
+        s->zdata = s->bank + z->data_offset;
+    }
+}
+
 static V_NOINLINE V_MINSIZE void voice_eng_trigger_ex(voice_t *vv, float start_f, float target_f)
 {
     if (cur_osc_algo == OSC_SAMPLER) {
+        sampler_cache_inst(vv->sampler.bank, vv->sampler.inst_idx);
         osc_sampler_note_on_glide(&vv->sampler, target_f, start_f, 44100.0f);
+        sampler_attach_cache(&vv->sampler);
         return;
     }
     if (!vv->eng) return;
@@ -475,8 +532,10 @@ V_MINSIZE void voice_set_osc_ka_mod(voice_t v[POLY], int on)
 static V_NOINLINE V_MINSIZE void voice_eng_set_params(voice_t *vv, const patch_t *p)
 {
     if (p->osc_algo == OSC_SAMPLER) {
+        osc_sampler_set_mode(&vv->sampler, p->sampler_mode);
         osc_sampler_set_params(&vv->sampler, p->sampler_inst,
                                p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
+        sampler_cache_inst(vv->sampler.bank, p->sampler_inst);
         return;
     }
     if (vv->engine_busy || !vv->eng) return;

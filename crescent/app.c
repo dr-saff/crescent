@@ -124,6 +124,7 @@ static void patch_defaults(patch_t *p)
     p->magic = PATCH_MAGIC;
     p->osc_algo = OSC_PLAITS_MODAL;
     p->sampler_inst = 0;
+    p->sampler_mode = SAMPLER_MODE_CLASSIC;
     p->osc_k[0] = 0.50f; /* TIMBRE (mallet brightness) */
     p->osc_k[1] = 0.55f; /* MORPH (resonator ring) */
     p->osc_k[2] = 0.30f; /* HARMONICS (warm marimba/bell structure) */
@@ -2197,8 +2198,25 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"SHAPE",   "SPREAD",  "TUNING", "XMOD"},   /* 31 SWARMZ */
 };
 
+static const char *const SAMPLER_MODE_NAMES[N_SAMPLER_MODE] = {
+    "CLASSIC", "SCAN", "CLOUD", "HIT"
+};
+
+static const patch_t *ui_patch(void);
+
 static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
 {
+    if (algo == OSC_SAMPLER) {
+        static const char *const SM_L[N_SAMPLER_MODE][4] = {
+            {"START", "L.START", "L.END", "XFADE"},
+            {"SPEED", "SIZE",    "DENS",  "CHAOS"},
+            {"POS",   "SIZE",    "DENS",  "SPRAY"},
+            {"POS",   "DECAY",   "RATE",  "RAND"},
+        };
+        uint8_t sm = ui_patch()->sampler_mode;
+        if (sm >= N_SAMPLER_MODE) sm = SAMPLER_MODE_CLASSIC;
+        return SM_L[sm][col];
+    }
     if (algo == OSC_RINGS) {
         if (rm == RINGS_MODEL_FM) return col == 0 ? "RATIO" : (col == 3 ? "FDBK" : SEL_K_LABELS[algo][col]);
         if (rm == RINGS_MODEL_SYMPATHETIC && col == 0) return "CHORD";
@@ -2281,7 +2299,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
         sel_preview_dirty = 1;
         return 1;
     }
-    if ((k == EN_ALGO || k == EN_SELECT) && e && patch.osc_algo == OSC_SAMPLER) {
+    if (k == EN_SELECT && e && patch.osc_algo == OSC_SAMPLER) {
         const uint8_t *bank = sampler_active_bank();
         uint8_t ord[32];
         int n_inst = sampler_menu_order(bank, ord);
@@ -2290,12 +2308,42 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
             if (!d) return 0;
             patch.sampler_inst = step_ordered(ord, n_inst, patch.sampler_inst, d);
             voice_set_sampler_bank(voices, bank);
-            sampler_load_inst_defaults(patch.sampler_inst);
-            patch.osc_aux_mix = patch.osc_k[3];
+            if (patch.sampler_mode == SAMPLER_MODE_CLASSIC) {
+                sampler_load_inst_defaults(patch.sampler_inst);
+                patch.osc_aux_mix = patch.osc_k[3];
+            }
             voice_apply_osc_k(voices, &patch);
             sel_preview_dirty = 1;
             return 1;
         }
+    }
+    if (k == EN_ALGO && e && patch.osc_algo == OSC_SAMPLER) {
+        uint8_t prev_m = patch.sampler_mode;
+        uint8_t next_m = (uint8_t)step_enum(prev_m, e, N_SAMPLER_MODE);
+        patch.sampler_mode = next_m;
+        if (next_m == SAMPLER_MODE_CLASSIC && prev_m != SAMPLER_MODE_CLASSIC) {
+            sampler_load_inst_defaults(patch.sampler_inst);
+        } else if (next_m == SAMPLER_MODE_SCAN && prev_m != SAMPLER_MODE_SCAN) {
+            patch.osc_k[0] = 0.62f; /* gentle forward scan */
+            patch.osc_k[1] = 0.45f; /* ~56 ms smooth grain */
+            patch.osc_k[2] = 0.60f; /* lush overlap */
+            patch.osc_k[3] = 0.20f; /* subtle chaos */
+        } else if (next_m == SAMPLER_MODE_CLOUD && prev_m != SAMPLER_MODE_CLOUD) {
+            patch.osc_k[0] = 0.35f; /* sustain body pos */
+            patch.osc_k[1] = 0.55f; /* ~78 ms ambient bell */
+            patch.osc_k[2] = 0.55f; /* smooth cloud density */
+            patch.osc_k[3] = 0.35f; /* organic spray */
+        } else if (next_m == SAMPLER_MODE_HIT && prev_m != SAMPLER_MODE_HIT) {
+            patch.osc_k[0] = 0.08f; /* near attack transient */
+            patch.osc_k[1] = 0.35f; /* crisp ~24 ms decay */
+            patch.osc_k[2] = 0.45f; /* ~8 Hz percussive burst */
+            patch.osc_k[3] = 0.25f; /* organic hit scatter */
+        }
+        patch.osc_aux_mix = patch.osc_k[3];
+        voice_apply_osc_k(voices, &patch);
+        touch_param(SAMPLER_MODE_NAMES[next_m]);
+        sel_preview_dirty = 1;
+        return 1;
     }
     if ((k == EN_ALGO || k == EN_SELECT) && e && patch.osc_algo == OSC_RINGS) {
         patch.rings_model = (uint8_t)step_enum(patch.rings_model, e, N_RINGS_MODEL);
@@ -2344,7 +2392,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
             patch.osc_k[2] = step_va_detune(patch.osc_k[2], e);
         } else {
             float step = 0.02f;
-            if (patch.osc_algo == OSC_SAMPLER)
+            if (patch.osc_algo == OSC_SAMPLER && patch.sampler_mode == SAMPLER_MODE_CLASSIC)
                 step = (k == EN_K2 || k == EN_K3) ? 0.005f : 0.01f; /* fine loop-point control (0.5% on L.START/L.END) */
             patch.osc_k[k - EN_K1] = step01(patch.osc_k[k - EN_K1], e, step);
         }
@@ -6952,6 +7000,90 @@ static void draw_sel_sampler(void)
         sampler_ov_zone = z;
     }
 
+    if (dp->sampler_mode != SAMPLER_MODE_CLASSIC) {
+        uint8_t sm = dp->sampler_mode;
+        int32_t vi, gi;
+        float anchor_f = dp->osc_k[0] * (float)(n > 1u ? n - 1u : 1u);
+        int32_t x_anc, x_lo, x_hi;
+        float spread = (sm == SAMPLER_MODE_SCAN) ? (dp->osc_k[3] * 0.25f)
+                     : (sm == SAMPLER_MODE_CLOUD ? (dp->osc_k[3] * 0.45f) : (dp->osc_k[3] * 0.50f));
+        /* In SCAN mode, follow the most recently active voice's moving scan cursor */
+        if (sm == SAMPLER_MODE_SCAN) {
+            for (vi = 0; vi < POLY; vi++) {
+                if (voices[vi].note != NOTE_NONE && voices[vi].sampler.active && voices[vi].sampler.zone == z) {
+                    anchor_f = voices[vi].sampler.scan_pos;
+                    break;
+                }
+            }
+        }
+        x_anc = x0 + (int32_t)(anchor_f / (float)n * (float)w);
+        x_lo = x_anc - (int32_t)(spread * (float)w);
+        x_hi = x_anc + (int32_t)(spread * (float)w);
+        if (x_lo < x0) x_lo = x0;
+        if (x_hi > x1) x_hi = x1;
+
+        cv_line(x0, cy, x1, cy, C_LINE);
+        for (i = 0; i < (uint32_t)SAMPLER_OV_COLS; i++) {
+            int32_t px = x0 + (int32_t)(i * 2u);
+            int32_t ya = cy - (int32_t)((float)sampler_ov_mx[i] * (1.0f / 127.0f) * half_h);
+            int32_t yb = cy - (int32_t)((float)sampler_ov_mn[i] * (1.0f / 127.0f) * half_h);
+            uint16_t col = (px >= x_lo && px <= x_hi) ? CR_YELLOW_DIM : C_DIM;
+            if (ya < y0) ya = y0;
+            if (yb > y1) yb = y1;
+            cv_rect(px, ya, 2, yb - ya + 1, col);
+        }
+
+        /* Spray / chaos / rand bracket */
+        if (x_hi > x_lo + 2) {
+            cv_line(x_lo, y0 - 1, x_hi, y0 - 1, CR_YELLOW_DIM);
+            cv_line(x_lo, y1 + 1, x_hi, y1 + 1, CR_YELLOW_DIM);
+            cv_line(x_lo, y0 - 1, x_lo, y0 + 3, CR_YELLOW);
+            cv_line(x_lo, y1 - 3, x_lo, y1 + 1, CR_YELLOW);
+            cv_line(x_hi, y0 - 1, x_hi, y0 + 3, CR_YELLOW);
+            cv_line(x_hi, y1 - 3, x_hi, y1 + 1, CR_YELLOW);
+        }
+
+        /* Live active grains across all 4 polyphonic voices */
+        for (vi = 0; vi < POLY; vi++) {
+            if (!voices[vi].sampler.active || voices[vi].sampler.zone != z) continue;
+            for (gi = 0; gi < (int32_t)SAMPLER_MAX_GRAINS; gi++) {
+                const sampler_grain_t *g = &voices[vi].sampler.grains[gi];
+                int32_t gx, gh;
+                float ph, env;
+                if (!g->active) continue;
+                ph = g->phase;
+                if (g->perc) {
+                    env = ph < 0.04f ? (ph * 25.0f) : ((1.0f - ph) * (1.0f - ph));
+                } else {
+                    float om = 1.0f - ph;
+                    env = 16.0f * ph * ph * om * om;
+                }
+                gx = x0 + (int32_t)(g->pos / (float)n * (float)w);
+                if (gx < x0) gx = x0;
+                if (gx > x1) gx = x1;
+                gh = (int32_t)(env * half_h * 0.95f);
+                if (gh < 2) gh = 2;
+                if (sm == SAMPLER_MODE_HIT) {
+                    cv_line(gx, cy - gh, gx, cy + gh, env > 0.55f ? CR_WHITE : CR_YELLOW);
+                    if (gx + 3 <= x1) cv_line(gx, cy - gh, gx + 3, cy, CR_GREEN);
+                } else {
+                    uint16_t gc = (g->step < 0.0f) ? CR_GREEN : CR_YELLOW;
+                    cv_line(gx, cy - gh, gx, cy + gh, gc);
+                    if (gx > x0 + 2 && gx < x1 - 2) {
+                        cv_line(gx - 2, cy, gx, cy - gh, gc);
+                        cv_line(gx, cy - gh, gx + 2, cy, gc);
+                    }
+                    cv_rect(gx - 1, cy - gh - 1, 2, 2, CR_WHITE);
+                }
+            }
+        }
+
+        /* Anchor / scan cursor in crisp white */
+        cv_line(x_anc, y0, x_anc, y1, CR_WHITE);
+        cv_pset(x_anc - 1, y0 - 2, CR_WHITE); cv_pset(x_anc, y0 - 1, CR_WHITE); cv_pset(x_anc + 1, y0 - 2, CR_WHITE);
+        return;
+    }
+
     voice_sampler_resolve(bank, z, dp->osc_k[0], dp->osc_k[1], dp->osc_k[2], dp->osc_k[3],
                           (z->flags & SAMPLER_FLAG_ZC_SNAP) ? 1 : 0, &sf, &ls, &le, &xf);
     x_sf = x0 + (int32_t)((float)sf / (float)n * (float)w);
@@ -7224,15 +7356,56 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
 
     if (algo == OSC_SAMPLER) {
         const patch_t *dp = ui_patch();
-        const uint8_t *bank = sampler_active_bank();
-        const sampler_inst_t *inst = sampler_bank_inst(bank, dp->sampler_inst);
-        const sampler_zone_t *z = (inst && inst->zone_count)
-                                ? sampler_bank_zone(bank, inst->zone_first + inst->zone_count / 2u) : 0;
-        if (col == 3 && v < 0.005f) txt = "OFF";
-        else if (z && z->sample_rate) {
-            float dur_s = (float)z->num_frames / (float)z->sample_rate;
-            fmt_time(t, (col == 3) ? (dur_s * 0.25f * v) : (dur_s * v));
-            txt = t;
+        uint8_t sm = dp->sampler_mode < N_SAMPLER_MODE ? dp->sampler_mode : SAMPLER_MODE_CLASSIC;
+        if (sm == SAMPLER_MODE_CLASSIC) {
+            const uint8_t *bank = sampler_active_bank();
+            const sampler_inst_t *inst = sampler_bank_inst(bank, dp->sampler_inst);
+            const sampler_zone_t *z = (inst && inst->zone_count)
+                                    ? sampler_bank_zone(bank, inst->zone_first + inst->zone_count / 2u) : 0;
+            if (col == 3 && v < 0.005f) txt = "OFF";
+            else if (z && z->sample_rate) {
+                float dur_s = (float)z->num_frames / (float)z->sample_rate;
+                fmt_time(t, (col == 3) ? (dur_s * 0.25f * v) : (dur_s * v));
+                txt = t;
+            }
+        } else if (sm == SAMPLER_MODE_SCAN) {
+            if (col == 0) {
+                float sp = (v - 0.5f) * 2.0f;
+                bp = 1;
+                if (sp > -0.04f && sp < 0.04f) txt = "FRZ";
+                else {
+                    float r = (sp > 0.0f ? (sp - 0.04f) : (sp + 0.04f)) * (2.0f / 0.96f);
+                    int32_t d10 = (int32_t)fm_floorf((r < 0.0f ? -r : r) * 10.0f + 0.5f);
+                    t[0] = r < 0.0f ? '-' : '+';
+                    t[1] = (char)('0' + (d10 / 10));
+                    t[2] = '.';
+                    t[3] = (char)('0' + (d10 % 10));
+                    t[4] = 'X'; t[5] = 0;
+                    txt = t;
+                }
+            } else if (col == 1) {
+                fmt_time(t, 0.014f + v * v * 0.206f);
+                txt = t;
+            } else if (col == 2) {
+                fmt_hz_short(t, 3.0f + v * v * 33.0f);
+                txt = t;
+            }
+        } else if (sm == SAMPLER_MODE_CLOUD) {
+            if (col == 1) {
+                fmt_time(t, 0.016f + v * v * 0.204f);
+                txt = t;
+            } else if (col == 2) {
+                fmt_hz_short(t, 3.0f + v * v * 33.0f);
+                txt = t;
+            }
+        } else { /* SAMPLER_MODE_HIT */
+            if (col == 1) {
+                fmt_time(t, 0.008f + v * v * 0.132f);
+                txt = t;
+            } else if (col == 2) {
+                if (v < 0.03f) txt = "1SHOT";
+                else { fmt_hz_short(t, 1.5f + v * v * 30.5f); txt = t; }
+            }
         }
     } else if (algo == OSC_RINGS) {
         if (col == 0 && rm == RINGS_MODEL_FM) fmt = KF_RATIO;
@@ -7378,8 +7551,9 @@ static APP_MINSIZE __attribute__((noinline)) void draw_sel_screen(void)
             int n_ord = sampler_menu_order(bank, ord);
             const sampler_inst_t *inst = sampler_bank_inst(bank, eff_inst);
             float frac = n_ord > 1 ? (float)order_pos(ord, n_ord, dp->sampler_inst) / (float)(n_ord - 1) : 0.0f;
+            uint8_t sm = dp->sampler_mode < N_SAMPLER_MODE ? dp->sampler_mode : SAMPLER_MODE_CLASSIC;
             select_knob("SAMPLE", frac, inst ? inst->name : "NONE");
-            algo_knob("SAMPLE", frac, inst ? inst->name : "NONE");
+            algo_knob("MODE", (float)sm / (float)(N_SAMPLER_MODE - 1u), SAMPLER_MODE_NAMES[sm]);
             if (!lui_cap) draw_sel_sampler();
             if (eff_inst != patch.sampler_inst && inst)
                 draw_subtitle(inst->name, CR_GREEN);
@@ -11502,6 +11676,7 @@ APP_MINSIZE void app_frame(void)
                 screen_animating = arp_anim || lfo_anim || fx_anim || home_anim || tape_anim ||
                     (sel_needs_prev && sel_preview_dirty) ||
                     (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && patch.sel_viz == 0u) ||
+                    (screen == SCR_SEL && patch.osc_algo == OSC_SAMPLER && patch.sampler_mode != SAMPLER_MODE_CLASSIC && v_live) ||
                     (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
                     (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (v_live || gate_vis_active)) ||
                     screen_has_mod(screen);
