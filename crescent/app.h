@@ -31,10 +31,10 @@ enum { OBJ_PATCH, OBJ_PANEL, OBJ_ARP, OBJ_NOBJ };
 #define APP_STORE_BUF         ui_scratch /* main-loop-only, disjoint from bu_buf[0..1023] & sysex[0..1879] */
 #define APP_STORE_BUF_OFF     2048u      /* uses ui_scratch[2048..3071] (-3,840 B static BSS) */
 
-/* Factory CRSB sample bank resource region (0xCB000..0xDFFFF = 21 sectors = 84 KiB, outside app Flash;
- * user-uploaded sample banks live at 0x9D000..0xCAFFF = 184 KiB and are never overwritten by firmware updates) */
-#define APP_RES_BASE    0xCB000u
-#define APP_RES_SECTORS 21u
+/* Factory CRSB sample bank resource region (0xBB000..0xDFFFF = 37 sectors = 148 KiB, outside app Flash;
+ * user-uploaded sample banks live at 0x9D000..0xBAFFF = 120 KiB and are never overwritten by firmware updates) */
+#define APP_RES_BASE    0xBB000u
+#define APP_RES_SECTORS 37u
 
 /* USB backup/restore (required by FM1B_RES; borrows Crescent's main-loop ui_scratch[3840] for 0 B extra pool SRAM) */
 #define APP_BACKUP_OBJS    {OBJ_PATCH, OBJ_ARP}

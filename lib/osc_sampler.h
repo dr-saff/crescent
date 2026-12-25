@@ -18,8 +18,8 @@
 
 #define SAMPLER_BANK_MAGIC 0x42535243u /* "CRSB" little-endian */
 #define SAMPLER_BANK_VER   1u
-#define SAMPLER_BANK_ADDR  0x9D000u    /* in PLAT_DATA (0x9D000..0xCAFFF = 184 KiB user bank; 0xCB000..0xDFFFF = factory res) */
-#define SAMPLER_BANK_MAX   (0xCB000u - 0x9D000u)
+#define SAMPLER_BANK_ADDR  0x9D000u    /* in PLAT_DATA (0x9D000..0xBAFFF = 120 KiB user bank; 0xBB000..0xDFFFF = factory res) */
+#define SAMPLER_BANK_MAX   (0xBB000u - 0x9D000u)
 
 #define SAMPLER_FMT_PCM16  0u          /* signed 16-bit little-endian mono PCM */
 #define SAMPLER_FMT_ULAW8  1u          /* 8-bit standard ITU G.711 mu-law mono */

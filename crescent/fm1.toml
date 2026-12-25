@@ -14,7 +14,7 @@ install = "https://dr-saff.github.io/crescent/install/"
 site = "https://dr-saff.github.io/crescent/"
 repo = "https://github.com/Dr-Saff/crescent"
 screenshot = "docs/img/crescent_logo.png"
-credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo), MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet), and CC0 1.0 acoustic factory samples from jlearman (jRhodes3c), Versilian Studios (VSCO 2 CE & VCSL), and FreePats (Kalimba)."
+credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo), MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet), and CC0 1.0 acoustic factory samples from jlearman (jRhodes3c), Versilian Studios (VSCO 2 CE & VCSL), FreePats (Kalimba), and Sonic Pi / Dolfeus (Amen break)."
 
 # The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2
 # mechanism), not folded into app.c's unity build like the template does, since there are several of them.
@@ -45,7 +45,7 @@ usb_audio_in = true
 usb_audio_out = false
 headphones = true              # PB5 headphone jack sense: mute internal speaker while USB audio is actively streaming
 crash_history = true           # crash records kept in flash (fm1_remote.py crashes): chasing a SIX-OP crash seen once
-# 83 KiB factory sample bank in PLAT_DATA 0xCB000..0xDFFFF (reclaims ~80 KiB app Flash; shares ui_scratch via APP_BACKUP_BUF -> 0 B extra SRAM)
+# 143 KiB 9-instrument factory sample bank in PLAT_DATA 0xBB000..0xDFFFF (0 B app Flash/SRAM; 120 KiB user bank preserved)
 backup = true
 resources = "factory_bank.crsb"
 resources_what = "the factory sample bank"
