@@ -292,25 +292,26 @@ static inline SAMPLER_MINSIZE uint32_t sampler_snap_zc(const uint8_t *bank, cons
     return target;
 }
 
-/* Resolve K1..K4 (0..1) into snapped frame bounds and safe self-loop crossfade length for `z`. */
+/* Resolve K1..K4 (0..1) into snapped frame bounds and safe self-loop crossfade length for `z`.
+ * K2 = L.START, K3 = L.LEN (loop length), so moving L.START slides the end point along with it. */
 static inline SAMPLER_MINSIZE void sampler_resolve_points(const uint8_t *bank, const sampler_zone_t *z,
-                                          float k_start, float k_lstart, float k_lend, float k_xfade,
+                                          float k_start, float k_lstart, float k_llen, float k_xfade,
                                           int zc_snap,
                                           uint32_t *out_start, uint32_t *out_lstart,
                                           uint32_t *out_lend, float *out_xfade)
 {
     uint32_t n = z->num_frames;
     uint32_t max_ls = n > SAMPLER_MIN_LOOP + 2u ? n - SAMPLER_MIN_LOOP - 2u : 0u;
+    uint32_t max_len = n > SAMPLER_MIN_LOOP + 1u ? n - 1u - SAMPLER_MIN_LOOP : 0u;
     uint32_t sf = (uint32_t)fm_floorf(fm_clampf(k_start, 0.0f, 1.0f) * (float)(n - SAMPLER_MIN_LOOP - 1u) + 0.5f);
     uint32_t ls = (uint32_t)fm_floorf(fm_clampf(k_lstart, 0.0f, 1.0f) * (float)max_ls + 0.5f);
-    uint32_t le = (uint32_t)fm_floorf(fm_clampf(k_lend, 0.0f, 1.0f) * (float)(n - 1u) + 0.5f);
+    uint32_t want_len = SAMPLER_MIN_LOOP + (uint32_t)fm_floorf(fm_clampf(k_llen, 0.0f, 1.0f) * (float)max_len + 0.5f);
+    uint32_t le = ls + want_len;
     uint32_t loop_len;
+    if (le >= n) le = n - 1u;
     if (le < ls + SAMPLER_MIN_LOOP) {
-        le = ls + SAMPLER_MIN_LOOP;
-        if (le >= n) {
-            le = n - 1u;
-            ls = le > SAMPLER_MIN_LOOP ? le - SAMPLER_MIN_LOOP : 0u;
-        }
+        le = n - 1u;
+        ls = le > SAMPLER_MIN_LOOP ? le - SAMPLER_MIN_LOOP : 0u;
     }
     if (zc_snap) {
         uint32_t win = (le - ls) / 4u;

@@ -244,7 +244,7 @@ static inline uint32_t param_popup_ms(void) { return patch.large_ui ? LUI_LIST_M
  * full-name popup already uses -- see touch_list below). Once that window elapses, or any other control is
  * touched, it collapses back to a small "current choice" label and the screen's normal content (knobs,
  * visualizations). */
-enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_PLAITY, LIST_SAMPLE, LIST_ENVMODE, LIST_FILTER,
+enum { LIST_NONE, LIST_SEQMODE, LIST_ARPMODE, LIST_RTTOPO, LIST_OSC, LIST_PLAITY, LIST_SAMPLER_MODE, LIST_SAMPLE, LIST_ENVMODE, LIST_FILTER,
        LIST_LFOSHAPE, LIST_FX, LIST_FX2, LIST_GLO, LIST_LFODEST, LIST_DRDEST, LIST_SEQDEST, LIST_CSDESTX, LIST_CSDESTY };
 static uint8_t hot_list;     /* LIST_*: which list draw_hot_list() shows while touch_is_list is live */
 static uint8_t touch_is_list; /* 1 if last_param_name/last_param_at's touch was a list control, not a plain knob */
@@ -652,10 +652,13 @@ static void sampler_load_inst_defaults(uint8_t idx)
 {
     const uint8_t *bank = sampler_active_bank();
     const sampler_inst_t *inst = sampler_bank_inst(bank, idx);
+    float ls, le;
     if (!inst) return;
+    ls = (float)inst->def_lstart * (1.0f / 65535.0f);
+    le = (float)inst->def_lend * (1.0f / 65535.0f);
     patch.osc_k[0] = (float)inst->def_start * (1.0f / 65535.0f);
-    patch.osc_k[1] = (float)inst->def_lstart * (1.0f / 65535.0f);
-    patch.osc_k[2] = (float)inst->def_lend * (1.0f / 65535.0f);
+    patch.osc_k[1] = ls;
+    patch.osc_k[2] = fm_clampf(le > ls ? (le - ls) : 0.5f, 0.05f, 1.0f);
     patch.osc_k[3] = (float)inst->def_xfade * (1.0f / 65535.0f);
 }
 
@@ -2188,7 +2191,7 @@ static const char *const SEL_K_LABELS[N_OSC][4] = {
     {"BRIGHT",  "ENV",     "PATCH",   "DRIVE"},  /* 21 SIX-OP 1 */
     {"BRIGHT",  "ENV",     "PATCH",   "DRIVE"},  /* 22 SIX-OP 2 */
     {"BRIGHT",  "ENV",     "PATCH",   "DRIVE"},  /* 23 SIX-OP 3 */
-    {"START",   "L.START", "L.END",   "XFADE"},  /* 24 SAMPLER */
+    {"START",   "L.START", "L.LEN",   "XFADE"},  /* 24 SAMPLER */
     {"STRUCT",  "BRIGHT",  "DAMP",    "POS"},    /* 25 RINGY */
     {"CENTR",   "SHAPE",   "TUNING",  "DETUNE"}, /* 26 RIFTIA */
     {"TONE",    "PITCH",   "SCATR",  "FLOW"},   /* 27 RAINS */
@@ -2208,7 +2211,7 @@ static const char *sel_k_label(uint8_t algo, uint8_t rm, int32_t col)
 {
     if (algo == OSC_SAMPLER) {
         static const char *const SM_L[N_SAMPLER_MODE][4] = {
-            {"START", "L.START", "L.END", "XFADE"},
+            {"START", "L.START", "L.LEN", "XFADE"},
             {"SPEED", "SIZE",    "DENS",  "CHAOS"},
             {"POS",   "SIZE",    "DENS",  "SPRAY"},
             {"POS",   "DECAY",   "RATE",  "RAND"},
@@ -2318,8 +2321,11 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
         }
     }
     if (k == EN_ALGO && e && patch.osc_algo == OSC_SAMPLER) {
-        uint8_t prev_m = patch.sampler_mode;
-        uint8_t next_m = (uint8_t)step_enum(prev_m, e, N_SAMPLER_MODE);
+        int32_t d = list_step_delta("SAMPLER", LIST_SAMPLER_MODE, e);
+        uint8_t prev_m, next_m;
+        if (!d) return 0;
+        prev_m = patch.sampler_mode;
+        next_m = (uint8_t)step_enum(prev_m, d, N_SAMPLER_MODE);
         patch.sampler_mode = next_m;
         if (next_m == SAMPLER_MODE_CLASSIC && prev_m != SAMPLER_MODE_CLASSIC) {
             sampler_load_inst_defaults(patch.sampler_inst);
@@ -2341,7 +2347,6 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
         }
         patch.osc_aux_mix = patch.osc_k[3];
         voice_apply_osc_k(voices, &patch);
-        touch_param(SAMPLER_MODE_NAMES[next_m]);
         sel_preview_dirty = 1;
         return 1;
     }
@@ -4927,6 +4932,7 @@ static APP_MINSIZE void draw_hot_list(void)
     case LIST_RTTOPO: list_options_ord(RT_TOPOLOGY_NAMES, RT_ORDER, N_RT_TOPOLOGY, arp.rt_topology, 0); break;
     case LIST_OSC: list_options_ord(OSCFAM_NAMES, 0, N_OSCFAM, (uint8_t)osc_family(patch.osc_algo), 0); break;
     case LIST_PLAITY: list_options_ord(OSC_NAMES, PLAITS_ORDER, N_PLAITS_ALGOS, patch.osc_algo, 7); break;
+    case LIST_SAMPLER_MODE: list_options_ord(SAMPLER_MODE_NAMES, 0, N_SAMPLER_MODE, patch.sampler_mode, 0); break;
     case LIST_SAMPLE: {
         const uint8_t *bank = sampler_active_bank();
         uint8_t ord[32];
