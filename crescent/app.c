@@ -7021,6 +7021,7 @@ static void draw_sel_waveform(void)
 #define SAMPLER_OV_COLS 113
 static const uint8_t *sampler_ov_bank;
 static const sampler_zone_t *sampler_ov_zone;
+static uint8_t sampler_trails_live;
 static int8_t sampler_ov_mn[SAMPLER_OV_COLS], sampler_ov_mx[SAMPLER_OV_COLS];
 
 /* Static full-sample waveform overview for OSC_SAMPLER: shows the stored sample's min/max envelope
@@ -7147,12 +7148,14 @@ static void draw_sel_sampler(void)
             }
         }
 
-        /* Render phosphor grain trails (older ghosts dim -> live grains bright + white crest) */
+        /* Render crisp vertical grain bars (dim ghost -> bright live bar) and track whether any trail remains */
+        sampler_trails_live = 0u;
         for (ti = 0; ti < 16; ti++) {
             int32_t gx, gh;
             float a = g_trails[ti].amp;
             uint16_t gc;
             if (a < 0.06f) continue;
+            sampler_trails_live = 1u;
             gx = x0 + (int32_t)(g_trails[ti].x_norm * (float)w);
             if (gx < x0) gx = x0;
             if (gx > x1) gx = x1;
@@ -7160,18 +7163,11 @@ static void draw_sel_sampler(void)
             if (gh < 2) gh = 2;
             if (g_trails[ti].perc) {
                 gc = a > 0.60f ? CR_WHITE : (a > 0.28f ? CR_YELLOW : CR_YELLOW_DIM);
-                cv_line(gx, cy - gh, gx, cy + gh, gc);
-                if (a > 0.35f && gx + 3 <= x1) cv_line(gx, cy - gh, gx + 3, cy, CR_GREEN);
             } else {
                 gc = g_trails[ti].rev ? (a > 0.35f ? CR_GREEN : CR_GREEN_DIM)
-                                      : (a > 0.35f ? CR_YELLOW : CR_YELLOW_DIM);
-                cv_line(gx, cy - gh, gx, cy + gh, gc);
-                if (a > 0.40f && gx > x0 + 2 && gx < x1 - 2) {
-                    cv_line(gx - 2, cy, gx, cy - gh, gc);
-                    cv_line(gx, cy - gh, gx + 2, cy, gc);
-                    cv_rect(gx - 1, cy - gh - 1, 2, 2, CR_WHITE);
-                }
+                                      : (a > 0.65f ? CR_WHITE : (a > 0.30f ? CR_YELLOW : CR_YELLOW_DIM));
             }
+            cv_line(gx, cy - gh, gx, cy + gh, gc);
         }
 
         /* Anchor / scan cursor in crisp white (+ directional motion tail or freeze bars in SCAN) */
@@ -11845,7 +11841,7 @@ APP_MINSIZE void app_frame(void)
                 screen_animating = arp_anim || lfo_anim || fx_anim || home_anim || tape_anim ||
                     (sel_needs_prev && sel_preview_dirty) ||
                     (screen == SCR_SEL && patch.osc_algo != OSC_SAMPLER && patch.sel_viz == 0u) ||
-                    (screen == SCR_SEL && patch.osc_algo == OSC_SAMPLER && patch.sampler_mode != SAMPLER_MODE_CLASSIC && v_live) ||
+                    (screen == SCR_SEL && patch.osc_algo == OSC_SAMPLER && patch.sampler_mode != SAMPLER_MODE_CLASSIC && (v_live || sampler_trails_live)) ||
                     (screen == SCR_EDIT && (v_live || edit_spec_active)) ||
                     (screen == SCR_ENV && patch.env_mode == ENVMODE_GATE && (v_live || gate_vis_active)) ||
                     screen_has_mod(screen);

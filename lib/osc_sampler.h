@@ -102,6 +102,8 @@ typedef struct {
     float    gain;             /* resolved zone gain */
     float    out_sr;           /* output sample rate (44100 Hz) */
     float    tempo_bpm;        /* global tempo for HIT mode synced subdivisions */
+    float    last_out;         /* previous rendered sample (for click-free voice stealing) */
+    float    steal_dc;         /* decaying de-click residual on voice steal (~1.5 ms tau) */
     float    scan_pos;         /* SCAN mode moving cursor in zone frames */
     float    spawn_acc;        /* countdown in output samples until next grain spawn */
     uint32_t rng;              /* xorshift32 per-voice grain PRNG */
@@ -353,6 +355,8 @@ static inline SAMPLER_MINSIZE void osc_sampler_init(osc_sampler_t *s, const uint
     s->gain = 1.0f;
     s->out_sr = 44100.0f;
     s->tempo_bpm = 120.0f;
+    s->last_out = 0.0f;
+    s->steal_dc = 0.0f;
     s->scan_pos = 0.0f;
     s->spawn_acc = 0.0f;
     s->rng = 0x5A17C3E1u;
@@ -541,6 +545,7 @@ static inline SAMPLER_MINSIZE void osc_sampler_note_on_glide(osc_sampler_t *s, f
     s->spawn_acc = 0.0f;
     s->rng ^= (uint32_t)(note_i * 2654435761u) ^ 0x9E3779B9u;
     for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) s->grains[i].active = 0u;
+    if (s->active) s->steal_dc = s->last_out;
     s->active = 1;
     if (s->mode != SAMPLER_MODE_CLASSIC) {
         osc_sampler_spawn_grain(s);
@@ -637,39 +642,48 @@ static __attribute__((noinline)) float osc_sampler_process_granular(osc_sampler_
 static inline float osc_sampler_process(osc_sampler_t *s)
 {
     float out, pos, le, ls, xf, fade_start;
-    if (!s->active || !s->bank || !s->zone) return 0.0f;
-    if (s->mode != SAMPLER_MODE_CLASSIC)
-        return osc_sampler_process_granular(s);
-    pos = s->pos;
-    ls = (float)s->lstart_f;
-    le = (float)s->lend_f;
-    xf = s->xfade_f;
-    fade_start = le - xf;
-
-    if (xf >= 1.0f && pos >= fade_start && pos < le) {
-        /* Self-loop smoothstep crossfade: blends [le - xf, le) into [ls, ls + xf), then wraps to ls + xf.
-         * C1-continuous at both entry and wrap, works even when ls == 0. */
-        float u = pos - fade_start;
-        float t = fm_clampf(u / xf, 0.0f, 1.0f);
-        float w = t * t * (3.0f - 2.0f * t); /* smoothstep (raised-cosine-like, 0 trig calls) */
-        float a = sampler_read_cubic(s->bank, s->zone, pos);
-        float b = sampler_read_cubic(s->bank, s->zone, ls + u);
-        out = a + (b - a) * w;
+    if (!s->active || !s->bank || !s->zone) { s->last_out = 0.0f; return 0.0f; }
+    if (s->mode != SAMPLER_MODE_CLASSIC) {
+        out = osc_sampler_process_granular(s);
     } else {
-        out = sampler_read_cubic(s->bank, s->zone, pos);
-    }
+        pos = s->pos;
+        ls = (float)s->lstart_f;
+        le = (float)s->lend_f;
+        xf = s->xfade_f;
+        fade_start = le - xf;
 
-    pos += s->step;
-    if (pos >= le) {
-        float wrap_to = ls + xf;
-        float eff_len = le - wrap_to;
-        if (eff_len < 1.0f) {
-            pos = ls;
+        if (xf >= 1.0f && pos >= fade_start && pos < le) {
+            /* Self-loop smoothstep crossfade: blends [le - xf, le) into [ls, ls + xf), then wraps to ls + xf.
+             * C1-continuous at both entry and wrap, works even when ls == 0. */
+            float u = pos - fade_start;
+            float t = fm_clampf(u / xf, 0.0f, 1.0f);
+            float w = t * t * (3.0f - 2.0f * t); /* smoothstep (raised-cosine-like, 0 trig calls) */
+            float a = sampler_read_cubic(s->bank, s->zone, pos);
+            float b = sampler_read_cubic(s->bank, s->zone, ls + u);
+            out = a + (b - a) * w;
         } else {
-            pos = wrap_to + (pos - le);
-            while (pos >= le) pos -= eff_len;
+            out = sampler_read_cubic(s->bank, s->zone, pos);
         }
+
+        pos += s->step;
+        if (pos >= le) {
+            float wrap_to = ls + xf;
+            float eff_len = le - wrap_to;
+            if (eff_len < 1.0f) {
+                pos = ls;
+            } else {
+                pos = wrap_to + (pos - le);
+                while (pos >= le) pos -= eff_len;
+            }
+        }
+        s->pos = pos;
+        out *= s->gain;
     }
-    s->pos = pos;
-    return out * s->gain;
+    if (s->steal_dc != 0.0f) {
+        out += s->steal_dc;
+        s->steal_dc *= 0.985f;
+        if (s->steal_dc > -1e-5f && s->steal_dc < 1e-5f) s->steal_dc = 0.0f;
+    }
+    s->last_out = out;
+    return out;
 }
