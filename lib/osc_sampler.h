@@ -492,8 +492,10 @@ static __attribute__((noinline)) void osc_sampler_spawn_grain(osc_sampler_t *s)
         gstep *= 1.0f + (r2 - 0.5f) * 0.14f * s->k_xfade;
         g->perc = 1u;
     }
-    while (gpos < 0.0f) gpos += (nf - 1.0f);
-    while (gpos >= nf - 1.0f) gpos -= (nf - 1.0f);
+    /* Reflect & clamp scattered positions at sample edges so low/high POS never wraps to the opposite end */
+    if (gpos < 0.0f) gpos = -gpos;
+    if (gpos > nf - 2.0f) gpos = (nf - 2.0f) - (gpos - (nf - 2.0f));
+    gpos = fm_clampf(gpos, 0.0f, nf - 2.0f);
     len_samp = len_ms * (sr * 0.001f);
     if (len_samp < 64.0f) len_samp = 64.0f;
     /* Keep the grain inside [0, nf-2] for its full envelope so it never wraps tail->attack mid-grain */
