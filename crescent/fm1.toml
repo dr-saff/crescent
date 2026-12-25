@@ -14,7 +14,7 @@ install = "https://dr-saff.github.io/crescent/install/"
 site = "https://dr-saff.github.io/crescent/"
 repo = "https://github.com/Dr-Saff/crescent"
 screenshot = "docs/img/crescent_logo.png"
-credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo) and MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet)."
+credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita / Hügelton Instruments), with second-core support from Melodee (keremimo), MIT-licensed synthesis & effects DSP from Mutable Instruments (Emilie Gillet), and CC0 1.0 acoustic factory samples from jlearman (jRhodes3c), Versilian Studios (VSCO 2 CE & VCSL), and FreePats (Kalimba)."
 
 # The synth engine, sequencer, arp/Turing generator and master effect: separate units (tools/build.py's o2
 # mechanism), not folded into app.c's unity build like the template does, since there are several of them.

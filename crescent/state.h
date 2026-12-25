@@ -403,10 +403,10 @@ float cr_powf(float a, float b);
  * Each slot owns a 96,000 B (48,000 16-bit samples = 1.09 s mono, 0.54 s stereo Ping Pong) workspace
  * unioned with clouds_reverb_t (~32 KiB) so both slots can run any of the 8 FX algorithms with nearly
  * zero extra SRAM compared to the old 155 KiB grain_buf + 32 KiB reverb split (192 KiB vs 191.5 KiB). */
-#define FX_GRAIN_BUF_LEN 48000 /* 96,000 B per slot (1.09 s mono 16-bit / 0.54 s stereo Ping Pong) */
+#define FX_GRAIN_BUF_LEN 60000 /* 120,000 B per slot (~117.2 KiB, matches original Clouds 118,784 B audio buffer on both slots) */
 #define FX_N_GRAINS 8
 #define FX_DIFF_LEN (113 + 162 + 241 + 399) /* CLOUD TEXTURE's diffuser, its four allpasses (fx.c) */
-#define FX_CLOUD_RING_LEN (FX_GRAIN_BUF_LEN - FX_DIFF_LEN) /* 47,085 samples (1.068 s); last 915 samples hold diff_buf */
+#define FX_CLOUD_RING_LEN (FX_GRAIN_BUF_LEN - FX_DIFF_LEN) /* 59,085 samples (1.340 s); last 915 samples hold diff_buf */
 typedef struct {
     float pos;        /* fractional read position into ring buffer, in buffer samples */
     float pitch;      /* signed playback rate (>0 forward, <0 reverse, scaled to buffer rate) */
@@ -422,15 +422,15 @@ typedef struct {
     uint8_t pad_[2];
 } fx_grain_t;
 
-#define FX_GRAIN_RING_LEN 46080 /* 92,160 B: 1.045 s @ 44.1k 16b, 2.09 s @ 22k 16b, 4.18 s @ 22k 8b u-law */
+#define FX_GRAIN_RING_LEN 58080 /* 116,160 B: 1.317 s @ 44.1k 16b, 1.756 s @ 33k 12b, 2.634 s @ 22k 16b, 5.268 s @ 22k 8b u-law */
 
 typedef struct {
-    int16_t buf[FX_GRAIN_RING_LEN]; /* 92,160 B: 16-bit ring OR 92,160-byte 8-bit u-law ring */
+    int16_t buf[FX_GRAIN_RING_LEN]; /* 116,160 B: 16-bit ring OR 116,160-byte 8-bit u-law ring */
     int16_t diff_buf[FX_DIFF_LEN];  /* 1,830 B: 4-allpass diffuser */
     fx_grain_t grains[FX_N_GRAINS]; /* 384 B: 8 stereo-panned grains with Beads GrainEnvelope */
     uint16_t diff_pos[4];
     uint32_t write_pos;             /* write cursor in active ring samples (0..buf_cap-1) */
-    uint32_t buf_cap;               /* active ring length in samples (46080 or 92160 for 8-bit u-law) */
+    uint32_t buf_cap;               /* active ring length in samples (58080 or 116160 for 8-bit u-law) */
     uint32_t last_note_seq;         /* last seen fx_state_t.note_seed_seq for NOTE grain seeding */
     float next_spawn;
     float gain;
