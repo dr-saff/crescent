@@ -179,6 +179,8 @@ static void patch_defaults(patch_t *p)
     p->scale = SCALE_12TET;
     p->scale_root = 0;  /* C */
     p->lfo_rand_smooth = 0; /* 0..100%: crisp S&H by default */
+    p->lfo_morph = 0.5f;    /* 0..1: 0.5 = symmetric TRI / 50% SQUARE / centered RANDOM */
+    p->lfo_rate_hyb = 0.6666f; /* dual-zone RATE: <0.495 SYNC 4BAR..1/64, >=0.495 FREE 20Hz..0.02Hz (~2.0 Hz default) */
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -469,6 +471,27 @@ static __attribute__((noinline)) float mod_hybrid_period_s(float k, float bpm)
 {
     if (k < 0.495f) return MOD_SYNC_QN[mod_hybrid_sync_idx(k)] * 60.0f / (bpm > 20.0f ? bpm : 20.0f);
     return 0.015f * fm_exp2f(fm_clampf((k - 0.50f) * 2.0f, 0.0f, 1.0f) * 9.058894f);
+}
+/* Dual-zone TRIANGLE/SQUARE/RANDOM K1 RATE (high rates towards noon, matching Beady TIME & Warbly RATE):
+ * Left half (<0.495): synced 4 BAR (7 o'clock) -> 1/64 (near noon); right half (>=0.495): free 20 Hz (noon) -> 0.02 Hz (5 o'clock). */
+static __attribute__((noinline)) float lfo_hybrid_rate_hz(float k, float bpm)
+{
+    if (k < 0.495f) return (bpm > 20.0f ? bpm : 20.0f) / (MOD_SYNC_QN[mod_hybrid_sync_idx(k)] * 60.0f);
+    return 20.0f * fm_exp2f(-fm_clampf((k - 0.50f) * 2.0f, 0.0f, 1.0f) * 9.965784f);
+}
+/* Continuous TRIANGLE <-> SAW morph (0 = falling saw +1->-1, 0.5 = symmetric triangle, 1 = rising saw -1->+1). */
+static inline float lfo_tri_eval(float frac, float morph, int oneshot)
+{
+    float p = 0.01f + fm_clampf(morph, 0.0f, 1.0f) * 0.98f;
+    if (oneshot) {
+        /* Bipolar single cycle starting & ending cleanly at 0: 0 -> +1 (at 0.5*p) -> -1 (at 0.5+0.5*p) -> 0 */
+        float a = 0.5f * p;
+        float b = 0.5f + 0.5f * p;
+        if (frac < a) return frac / a;
+        if (frac < b) return 1.0f - 2.0f * ((frac - a) / (b - a));
+        return -1.0f + (frac - b) / (1.0f - b);
+    }
+    return frac < p ? (-1.0f + 2.0f * (frac / p)) : (1.0f - 2.0f * ((frac - p) / (1.0f - p)));
 }
 static void knob_mod_hybrid_rate(int32_t col, float k01);
 static uint8_t fx_slot_freeze(int slot);
@@ -1525,8 +1548,9 @@ static void midi_cc(uint32_t cc, uint32_t val, uint32_t now_ms)
         break;
     case 83:
         if (patch.lfo_shape == LFO_TRIANGLE || patch.lfo_shape == LFO_SQUARE || patch.lfo_shape == LFO_RANDOM) {
-            if (patch.lfo_sync) patch.lfo_sync_div = (uint8_t)clampi((int32_t)val, 0, N_LFOSYNC - 1);
-            else patch.lfo_rate_hz = fm_clampf(0.02f * fm_exp2f(v01 * 9.965784f), 0.02f, 20.0f);
+            patch.lfo_rate_hyb = v01;
+            patch.lfo_sync = v01 < 0.495f ? 1u : 0u;
+            patch.lfo_rate_hz = lfo_hybrid_rate_hz(v01, patch.tempo_bpm);
         } else if (patch.lfo_shape == LFO_ASR)
             patch.lfo_asr_attack = midi_log_time(val);
         else {
@@ -2595,20 +2619,17 @@ static int input_lfo(uint32_t k, int32_t e)
         if (k == EN_K3) { patch.lfo_asr_release = lfo_time_step(patch.lfo_asr_release, e, 0.001f); touch_param("RELEASE"); return 1; }
         return 0;
     }
-    /* TRIANGLE / SQUARE: KA = CLOCK (HZ/SYNC), K1 = RATE (Hz or tempo division), K2 = MODE (5 modes), K3 = FADE, K4 = DEPTH */
+    /* TRIANGLE / SQUARE / RANDOM: KA = MORPH (tri<->saw / PW / bias), K1 = dual-zone RATE (SYNC | FREE), K2 = MODE/SMOOTH, K3 = FADE, K4 = DEPTH */
     if (k == EN_ALGO && e) {
-        patch.lfo_sync ^= 1u;
-        touch_param(patch.lfo_sync ? "TEMPO SYNC" : "FREE HZ");
+        patch.lfo_morph = step01(patch.lfo_morph, e, 0.02f);
+        touch_param(sh == LFO_SQUARE ? "PULSE WIDTH" : (sh == LFO_RANDOM ? "BIAS" : "MORPH"));
         return 1;
     }
     if (k == EN_K1 && e) {
-        if (patch.lfo_sync) {
-            patch.lfo_sync_div = (uint8_t)clampi((int32_t)patch.lfo_sync_div + e, 0, N_LFOSYNC - 1);
-            touch_param("LFO RATE");
-        } else {
-            patch.lfo_rate_hz = fm_clampf(patch.lfo_rate_hz * fm_exp2f((float)e * 0.05f), 0.02f, 20.0f);
-            touch_param("LFO RATE");
-        }
+        patch.lfo_rate_hyb = step01(patch.lfo_rate_hyb, e, 0.01f);
+        patch.lfo_sync = patch.lfo_rate_hyb < 0.495f ? 1u : 0u;
+        patch.lfo_rate_hz = lfo_hybrid_rate_hz(patch.lfo_rate_hyb, patch.tempo_bpm);
+        touch_param("LFO RATE");
         return 1;
     }
     if (k == EN_K2 && e) {
@@ -3468,7 +3489,7 @@ static inline void lfo_check_trigger(void)
 typedef struct {
     float step_inc, rate_inc, fade_inc, depth;
     float asr_a, asr_s, asr_r, asr_per;
-    float dv, bias, rand_sm;
+    float dv, bias, rand_sm, morph;
     uint8_t len;
 } lfo_eff_t;
 
@@ -3490,12 +3511,9 @@ static void lfo_eval_eff(lfo_eff_t *e, const patch_t *p, uint8_t lfo_dest, float
         int div = m1 != 0.0f ? dr_mod_step((int)p->lfo_div, m1, 3.0f, 0, N_LFODIV - 1) : (int)p->lfo_div;
         e->step_inc = p->tempo_bpm * LFODIV_INV_S[div % N_LFODIV];
     }
-    if (p->lfo_sync) {
-        int sd = m1 != 0.0f ? dr_mod_step((int)p->lfo_sync_div, m1, 4.0f, 0, N_LFOSYNC - 1) : (int)p->lfo_sync_div;
-        e->rate_inc = p->tempo_bpm / (LFO_SYNC_QN[sd % N_LFOSYNC] * 60.0f * 44100.0f);
-    } else {
-        float hz = m1 != 0.0f ? fm_clampf(p->lfo_rate_hz * fm_exp2f(m1 * 3.0f), 0.02f, 20.0f) : p->lfo_rate_hz;
-        e->rate_inc = hz * (1.0f / 44100.0f);
+    {
+        float rk = fm_clampf(p->lfo_rate_hyb + m1 * 0.5f, 0.0f, 1.0f);
+        e->rate_inc = lfo_hybrid_rate_hz(rk, p->tempo_bpm) * (1.0f / 44100.0f);
     }
     e->fade_inc = fm_fabsf(eff_fade) > 0.005f
         ? (eff_fade > 0.0f ? 1.0f : -1.0f) / (lfo_fade_time_s(eff_fade) * 44100.0f)
@@ -3513,6 +3531,7 @@ static void lfo_eval_eff(lfo_eff_t *e, const patch_t *p, uint8_t lfo_dest, float
     e->dv = fm_clampf(p->lfo_mb_dejavu + m2, 0.0f, 1.0f);
     e->bias = fm_clampf(p->lfo_mb_bias + m3 * 0.5f, 0.0f, 1.0f);
     e->rand_sm = fm_clampf((float)p->lfo_rand_smooth * 0.01f + m2, 0.0f, 1.0f);
+    e->morph = fm_clampf(p->lfo_morph + ma * 0.5f, 0.0f, 1.0f);
     if (p->lfo_shape == LFO_STEPS)
         e->len = (uint8_t)dr_mod_step((int)p->lfo_st_length, ma, 8.0f, 1, LFO_STEPS_MAX);
     else
@@ -3566,11 +3585,15 @@ static float lfo_process_n(const lfo_eff_t *e, uint32_t step_n)
         lfo_phase += e->rate_inc * sn;
         if (lfo_phase >= 1.0f) {
             uint32_t x = lfo_rand_rng;
+            float u, c;
             lfo_phase -= fm_floorf(lfo_phase);
             if (!x) x = 0x6D2B79F5u;
             x ^= x << 13; x ^= x >> 17; x ^= x << 5;
             lfo_rand_rng = x;
-            lfo_rand_target = ((float)(x & 0xFFFFu) * (1.0f / 32768.0f)) - 1.0f;
+            u = (float)(x & 0xFFFFu) * (1.0f / 65536.0f);
+            c = 2.0f * u - 1.0f;
+            /* KA BIAS (0..1, 0.5 = uniform): smoothly skews random targets low or high */
+            lfo_rand_target = fm_clampf(c + (e->morph - 0.5f) * 1.4f * (1.0f - c * c), -1.0f, 1.0f);
         }
         if (e->rand_sm <= 0.005f) {
             alpha = (step_n == 8u) ? 0.09f : fm_clampf(0.011f * sn, 0.0f, 1.0f); /* ~2 ms anti-click S&H */
@@ -3581,17 +3604,20 @@ static float lfo_process_n(const lfo_eff_t *e, uint32_t step_n)
         lfo_rand_out += (lfo_rand_target - lfo_rand_out) * alpha;
         v = lfo_rand_out;
     } else if (oneshot) {
+        float pw = 0.05f + e->morph * 0.90f;
         if (lfo_oneshot_done) return 0.0f;
         v = patch.lfo_shape == LFO_SQUARE
-            ? (lfo_phase < 0.5f ? 1.0f : -1.0f)
-            : (lfo_phase < 0.25f ? (4.0f * lfo_phase)
-               : (lfo_phase < 0.75f ? (2.0f - 4.0f * lfo_phase) : (4.0f * lfo_phase - 4.0f)));
+            ? (lfo_phase < pw ? 1.0f : -1.0f)
+            : lfo_tri_eval(lfo_phase, e->morph, 1);
         lfo_phase += e->rate_inc * sn;
         if (lfo_phase >= 1.0f) { lfo_phase = 1.0f; lfo_oneshot_done = 1; }
     } else {
+        float pw = 0.05f + e->morph * 0.90f;
         lfo_phase += e->rate_inc * sn;
-        if (lfo_phase >= 1.0f) lfo_phase -= 1.0f;
-        v = patch.lfo_shape == LFO_SQUARE ? (lfo_phase < 0.5f ? 1.0f : -1.0f) : 4.0f * fm_fabsf(lfo_phase - 0.5f) - 1.0f;
+        if (lfo_phase >= 1.0f) lfo_phase -= fm_floorf(lfo_phase);
+        v = patch.lfo_shape == LFO_SQUARE
+            ? (lfo_phase < pw ? 1.0f : -1.0f)
+            : lfo_tri_eval(lfo_phase, e->morph, 0);
     }
     if (e->fade_inc > 0.0f) {
         lfo_fade_env += e->fade_inc * sn;
@@ -4866,11 +4892,11 @@ static int lfodest_desc(uint8_t d, char *out)
     }
     if (d >= LFODEST_LFOK1 && d <= LFODEST_LFOKA) {
         static const char *const LFO_LBL[5][5] = {
-            {"LFO RATE",    "-",           "LFO FADE",    "LFO DEPTH",   "-"},
+            {"LFO RATE",    "-",           "LFO FADE",    "LFO DEPTH",   "LFO MORPH"},
             {"WARBLY RATE", "WARBLY DEJA", "WARBLY BIAS", "WARBLY SPRD", "WARBLY LEN"},
             {"ASR ATK",     "ASR SUS",     "ASR REL",     "ASR DEPTH",   "-"},
             {"STEPS RATE",  "-",           "-",           "STEPS DEPTH", "STEPS LEN"},
-            {"RAND RATE",   "RAND SMOOTH", "RAND FADE",   "RAND DEPTH",  "-"}
+            {"RAND RATE",   "RAND SMOOTH", "RAND FADE",   "RAND DEPTH",  "RAND BIAS"}
         };
         uint8_t sh = patch.lfo_shape;
         int row = sh == LFO_MARBLES ? 1 : (sh == LFO_ASR ? 2 : (sh == LFO_STEPS ? 3 : (sh == LFO_RANDOM ? 4 : 0)));
@@ -8408,16 +8434,16 @@ static float lfo_shape_value(float frac)
 {
     const patch_t *dp = ui_patch();
     int oneshot = lfo_is_oneshot(dp->lfo_trig);
-    if (dp->lfo_shape == LFO_SQUARE) return frac < 0.5f ? 1.0f : -1.0f;
+    if (dp->lfo_shape == LFO_SQUARE) {
+        float pw = 0.05f + fm_clampf(dp->lfo_morph, 0.0f, 1.0f) * 0.90f;
+        return frac < pw ? 1.0f : -1.0f;
+    }
     if (dp->lfo_shape == LFO_ASR) {
         float per = dp->lfo_asr_attack + dp->lfo_asr_sustain + dp->lfo_asr_release;
         float env = lfo_asr_at_ex(frac * per, dp->lfo_asr_attack, dp->lfo_asr_sustain, dp->lfo_asr_release);
         return oneshot ? env : (env * 2.0f - 1.0f);
     }
-    if (oneshot) /* bipolar single cycle: 0 -> +1 -> 0 -> -1 -> 0 */
-        return frac < 0.25f ? (4.0f * frac)
-             : (frac < 0.75f ? (2.0f - 4.0f * frac) : (4.0f * frac - 4.0f));
-    return 4.0f * fm_fabsf(frac - 0.5f) - 1.0f; /* triangle */
+    return lfo_tri_eval(frac, dp->lfo_morph, oneshot);
 }
 
 /* WARBLY / STEPS: the loop as a row of stepped levels that stay put, a green read head moving through them.
@@ -8639,30 +8665,51 @@ static APP_MINSIZE __attribute__((noinline)) void draw_lfo_screen(void)
             knob(2, "REL", dp->lfo_asr_release / 4.0f, t);
             if (lfo_mods(LFODEST_LFOK3)) mod_dot(2, fm_clampf(dp->lfo_asr_release * fm_exp2f(mod_now(LFODEST_LFOK3) * 3.0f), 0.005f, 4.0f) / 4.0f);
         } else {
-            const char *clk = dp->lfo_sync ? "SYNC" : "HZ";
+            float rk = fm_clampf(dp->lfo_rate_hyb, 0.0f, 1.0f);
+            float mp = fm_clampf(dp->lfo_morph, 0.0f, 1.0f);
+            const char *clk = rk < 0.495f ? "SYNC" : "HZ";
             draw_subtitle(clk, CR_YELLOW_DIM);
-            algo_knob("CLOCK", dp->lfo_sync ? 1.0f : 0.0f, clk);
-            if (dp->lfo_sync) {
-                uint8_t sd = dp->lfo_sync_div % N_LFOSYNC;
-                knob(0, "RATE", (float)sd / (float)(N_LFOSYNC - 1), LFO_SYNC_NAMES[sd]);
-                mod_dot_s(0, LFODEST_LFOK1, (float)sd / (float)(N_LFOSYNC - 1), 4.0f / (float)(N_LFOSYNC - 1));
+            if (sh == LFO_SQUARE) {
+                itoa_dec((int32_t)(5.0f + mp * 90.0f + 0.5f), t);
+                str_append(t, "%");
+                algo_knob("PW", mp, t);
+            } else if (sh == LFO_RANDOM) {
+                int32_t bp = (int32_t)((mp * 2.0f - 1.0f) * 100.0f + (mp >= 0.5f ? 0.5f : -0.5f));
+                t[0] = bp > 0 ? '+' : (bp < 0 ? '-' : ' ');
+                itoa_dec(bp < 0 ? -bp : bp, t + (bp ? 1 : 0));
+                str_append(t, "%");
+                algo_knob("BIAS", mp, t);
             } else {
-                float rate01 = log2_norm01(dp->lfo_rate_hz, -5.643856f, 1.0f / 9.965784f);
-                if (dp->lfo_rate_hz < 9.995f) {
-                    int32_t c = (int32_t)(dp->lfo_rate_hz * 100.0f + 0.5f);
+                const char *ml = mp < 0.04f ? "SAW DN" : (mp > 0.96f ? "SAW UP" : (mp > 0.46f && mp < 0.54f ? "TRI" : 0));
+                if (ml) {
+                    algo_knob("MORPH", mp, ml);
+                } else {
+                    int32_t bp = (int32_t)((mp * 2.0f - 1.0f) * 100.0f + (mp >= 0.5f ? 0.5f : -0.5f));
+                    t[0] = bp > 0 ? '+' : '-';
+                    itoa_dec(bp < 0 ? -bp : bp, t + 1);
+                    str_append(t, "%");
+                    algo_knob("MORPH", mp, t);
+                }
+            }
+            if (rk < 0.495f) {
+                str_set(t, MOD_SYNC_NAMES[mod_hybrid_sync_idx(rk)]);
+            } else {
+                float hz = lfo_hybrid_rate_hz(rk, dp->tempo_bpm);
+                if (hz < 9.995f) {
+                    int32_t c = (int32_t)(hz * 100.0f + 0.5f);
                     char f[4];
                     itoa_dec(c / 100, t); str_append(t, ".");
                     f[0] = (char)('0' + (c / 10) % 10); f[1] = (char)('0' + c % 10); f[2] = 0;
                     str_append(t, f); str_append(t, "Hz");
                 } else {
-                    int32_t d = (int32_t)(dp->lfo_rate_hz * 10.0f + 0.5f);
+                    int32_t d = (int32_t)(hz * 10.0f + 0.5f);
                     char f[4];
                     itoa_dec(d / 10, t); str_append(t, ".");
                     itoa_dec(d % 10, f); str_append(t, f); str_append(t, "Hz");
                 }
-                knob(0, "RATE", rate01, t);
-                mod_dot_s(0, LFODEST_LFOK1, rate01, 0.30103f);
             }
+            knob_at_ex(knob_col_cx(0), KNOB_CY, KNOB_R, "RATE", rk * 2.0f - 1.0f, t, 1);
+            mod_dot_s(0, LFODEST_LFOK1, rk, 0.5f);
             if (sh == LFO_RANDOM) {
                 float sm01 = (float)dp->lfo_rand_smooth * 0.01f;
                 knob_pct(1, "SMOOTH", sm01);

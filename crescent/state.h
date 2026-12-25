@@ -615,6 +615,10 @@ typedef struct {
     uint8_t scale_root;
     /* LFO_RANDOM K2 SMOOTH / glide amount: 0..100% (0 = crisp S&H, 100 = liquid random drift). */
     uint8_t lfo_rand_smooth;
+    /* LFO TRIANGLE/SQUARE/RANDOM KA MORPH (0..1, default 0.5: tri<->saw / square PW / rand bias)
+     * and hybrid dual-zone K1 RATE (0..1: <0.495 SYNC 4BAR..1/64, >=0.495 FREE 20Hz..0.02Hz; high rates at noon). */
+    float lfo_morph;
+    float lfo_rate_hyb;
 } patch_t;
 #define PATCH_SIZE_V1 ((__builtin_offsetof(patch_t, filter_type) + 1u + 3u) & ~3u)
 #define PATCH_SIZE_V2 ((__builtin_offsetof(patch_t, lfo_st_length) + 1u + 3u) & ~3u)

@@ -141,6 +141,8 @@ enum {
     PTAG_ARP_CS_GROW    = 0x7A,
     PTAG_ARP_CS_SLEW    = 0x7B,
     PTAG_ARP_CS_DEPTH   = 0x7C,
+    PTAG_LFO_MORPH      = 0x7D,
+    PTAG_LFO_RATE_HYB   = 0x7E,
     /* Global-only f32 tags (0xB8..0xBF: Working Patch save_log only) */
     PTAG_TEMPO_BPM      = 0xB8,
 
@@ -459,6 +461,8 @@ static const pdesc_t PDESC_TABLE[] = {
     PD_A(PTAG_ARP_DR_DEPTH,  dr_depth),
     PD_P(PTAG_LFO_MB_BIAS,   lfo_mb_bias),
     PD_P(PTAG_LFO_FADE,      lfo_fade),
+    PD_P(PTAG_LFO_MORPH,     lfo_morph),
+    PD_P(PTAG_LFO_RATE_HYB,  lfo_rate_hyb),
     PD_P(PTAG_FX_WIDTH,      fx_width),
     PD_P(PTAG_FX2_WIDTH,     fx2_width),
     PD_A(PTAG_ARP_DR_BIAS,   dr_bias),
