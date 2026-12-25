@@ -101,6 +101,7 @@ typedef struct {
     float    step;             /* frames per output sample */
     float    gain;             /* resolved zone gain */
     float    out_sr;           /* output sample rate (44100 Hz) */
+    float    tempo_bpm;        /* global tempo for HIT mode synced subdivisions */
     float    scan_pos;         /* SCAN mode moving cursor in zone frames */
     float    spawn_acc;        /* countdown in output samples until next grain spawn */
     uint32_t rng;              /* xorshift32 per-voice grain PRNG */
@@ -351,6 +352,7 @@ static inline SAMPLER_MINSIZE void osc_sampler_init(osc_sampler_t *s, const uint
     s->step = 0.5f;
     s->gain = 1.0f;
     s->out_sr = 44100.0f;
+    s->tempo_bpm = 120.0f;
     s->scan_pos = 0.0f;
     s->spawn_acc = 0.0f;
     s->rng = 0x5A17C3E1u;
@@ -385,6 +387,8 @@ static inline SAMPLER_MINSIZE void osc_sampler_set_params(osc_sampler_t *s, uint
     s->k_lstart = fm_clampf(k_lstart, 0.0f, 1.0f);
     s->k_lend = fm_clampf(k_lend, 0.0f, 1.0f);
     s->k_xfade = fm_clampf(k_xfade, 0.0f, 1.0f);
+    if (s->mode == SAMPLER_MODE_HIT && s->spawn_acc > 1e8f && (s->k_lend < 0.495f || s->k_lend >= 0.525f))
+        s->spawn_acc = 0.0f;
     osc_sampler_update_loop(s);
 }
 
@@ -407,6 +411,32 @@ static inline float sampler_scan_speed(float k_start)
     a = (sp > 0.0f ? (sp - 0.04f) : (-sp - 0.04f)) * (1.0f / 0.96f);
     u = a * (0.25f + 3.75f * a);
     return sp < 0.0f ? -u : u;
+}
+
+/* Dual-zone HIT rate knob (consistent with Crescent hybrid SYNC/FREE knobs):
+ * Left half (<0.495): tempo-synced subdivisions 1 BAR (7 o'clock) -> 1/64 (near noon);
+ * Noon (0.495..0.525): 1SHOT (returns 0.0f); right half (>0.525): free 1.5 Hz -> 32 Hz. */
+#define SAMPLER_HIT_SYNC_N 12
+static inline int sampler_hit_sync_idx(float k)
+{
+    int i = (int)((1.0f - fm_clampf(k * (1.0f / 0.49f), 0.0f, 1.0f)) * (float)(SAMPLER_HIT_SYNC_N - 1) + 0.5f);
+    return i < 0 ? 0 : (i >= SAMPLER_HIT_SYNC_N ? SAMPLER_HIT_SYNC_N - 1 : i);
+}
+static inline float sampler_hit_period_s(float k, float bpm)
+{
+    static const float QN[SAMPLER_HIT_SYNC_N] = {
+        0.0625f, 0.125f, 1.0f / 6.0f, 0.25f, 1.0f / 3.0f, 0.375f,
+        0.5f, 2.0f / 3.0f, 0.75f, 1.0f, 2.0f, 4.0f
+    };
+    if (k < 0.495f) {
+        float b = bpm > 20.0f ? bpm : 20.0f;
+        return QN[sampler_hit_sync_idx(k)] * (60.0f / b);
+    }
+    if (k < 0.525f) return 0.0f; /* 1SHOT */
+    {
+        float u = fm_clampf((k - 0.525f) * (1.0f / 0.475f), 0.0f, 1.0f);
+        return 1.0f / (1.5f + u * u * 30.5f);
+    }
 }
 
 static inline float osc_sampler_rng_f(osc_sampler_t *s)
@@ -512,12 +542,11 @@ static inline SAMPLER_MINSIZE void osc_sampler_note_on_glide(osc_sampler_t *s, f
     s->active = 1;
     if (s->mode != SAMPLER_MODE_CLASSIC) {
         osc_sampler_spawn_grain(s);
-        if (s->mode == SAMPLER_MODE_HIT && s->k_lend < 0.03f) {
-            s->spawn_acc = 1e9f;
+        if (s->mode == SAMPLER_MODE_HIT) {
+            float ps = sampler_hit_period_s(s->k_lend, s->tempo_bpm);
+            s->spawn_acc = ps <= 0.0f ? 1e9f : (ps * out_sr);
         } else {
-            float rate = (s->mode == SAMPLER_MODE_HIT)
-                       ? (1.5f + s->k_lend * s->k_lend * 30.5f)
-                       : (3.0f + s->k_lend * s->k_lend * 33.0f);
+            float rate = 3.0f + s->k_lend * s->k_lend * 33.0f;
             s->spawn_acc = out_sr / rate;
         }
     }
@@ -550,17 +579,22 @@ static __attribute__((noinline)) float osc_sampler_process_granular(osc_sampler_
     /* Grain scheduler */
     s->spawn_acc -= 1.0f;
     if (s->spawn_acc <= 0.0f) {
-        if (s->mode == SAMPLER_MODE_HIT && s->k_lend < 0.03f) {
-            s->spawn_acc = 1e9f;
+        if (s->mode == SAMPLER_MODE_HIT) {
+            float ps = sampler_hit_period_s(s->k_lend, s->tempo_bpm);
+            if (ps <= 0.0f) {
+                s->spawn_acc = 1e9f;
+            } else {
+                float period = ps * sr;
+                if (s->k_xfade > 0.1f)
+                    period *= 1.0f + (osc_sampler_rng_f(s) - 0.5f) * 0.35f * s->k_xfade;
+                osc_sampler_spawn_grain(s);
+                s->spawn_acc = period > 64.0f ? period : 64.0f;
+            }
         } else {
-            float rate = (s->mode == SAMPLER_MODE_HIT)
-                       ? (1.5f + s->k_lend * s->k_lend * 30.5f)
-                       : (3.0f + s->k_lend * s->k_lend * 33.0f);
+            float rate = 3.0f + s->k_lend * s->k_lend * 33.0f;
             float period = sr / rate;
             if (s->mode == SAMPLER_MODE_CLOUD)
                 period *= 0.80f + 0.40f * osc_sampler_rng_f(s);
-            else if (s->mode == SAMPLER_MODE_HIT && s->k_xfade > 0.1f)
-                period *= 1.0f + (osc_sampler_rng_f(s) - 0.5f) * 0.35f * s->k_xfade;
             osc_sampler_spawn_grain(s);
             s->spawn_acc = period > 64.0f ? period : 64.0f;
         }
@@ -572,8 +606,12 @@ static __attribute__((noinline)) float osc_sampler_process_granular(osc_sampler_
         if (!g->active) continue;
         ph = g->phase;
         if (g->perc) {
-            if (ph < 0.04f) w = ph * 25.0f;
-            else { float d = 1.0f - (ph - 0.04f) * (1.0f / 0.96f); w = d * d * d; }
+            /* Snappy percussive hit with >=1.5 ms (~66 samples) smooth ramp to eliminate sample-edge clicks */
+            float atk = 66.0f * g->inv_len;
+            if (atk < 0.04f) atk = 0.04f;
+            if (atk > 0.25f) atk = 0.25f;
+            if (ph < atk) w = ph / atk;
+            else { float d = 1.0f - (ph - atk) / (1.0f - atk); w = d * d * d; }
         } else {
             float om = 1.0f - ph;
             w = 16.0f * ph * ph * om * om; /* C1 Hann-like bell, peak 1.0, 0 trig calls */

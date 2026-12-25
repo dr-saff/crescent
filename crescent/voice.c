@@ -533,6 +533,7 @@ static V_NOINLINE V_MINSIZE void voice_eng_set_params(voice_t *vv, const patch_t
 {
     if (p->osc_algo == OSC_SAMPLER) {
         osc_sampler_set_mode(&vv->sampler, p->sampler_mode);
+        vv->sampler.tempo_bpm = p->tempo_bpm;
         osc_sampler_set_params(&vv->sampler, p->sampler_inst,
                                p->osc_k[0], p->osc_k[1], p->osc_k[2], p->osc_k[3]);
         sampler_cache_inst(vv->sampler.bank, p->sampler_inst);
@@ -1664,6 +1665,11 @@ V_MINSIZE void voice_render_range(voice_t v[POLY], int v0, int v1, const patch_t
     base_sm.pmk = 0;
 
     if (plaits && v0 == 0) plaits_voice_set_tempo(p->tempo_bpm);
+    if (algo == OSC_SAMPLER) {
+        int vi;
+        for (vi = v0 < 0 ? 0 : v0; vi < (v1 > POLY ? POLY : v1); vi++)
+            v[vi].sampler.tempo_bpm = p->tempo_bpm;
+    }
     if (p->portamento > 0.001f) {
         float tau = voice_porta_time_s(p->portamento) * 0.35f;
         float dt = 8.0f / sr;

@@ -2342,7 +2342,7 @@ static APP_MINSIZE __attribute__((noinline)) int input_sel(uint32_t k, int32_t e
         } else if (next_m == SAMPLER_MODE_HIT && prev_m != SAMPLER_MODE_HIT) {
             patch.osc_k[0] = 0.08f; /* near attack transient */
             patch.osc_k[1] = 0.35f; /* crisp ~24 ms decay */
-            patch.osc_k[2] = 0.45f; /* ~8 Hz percussive burst */
+            patch.osc_k[2] = 0.35f; /* 1/16 synced burst (left half = sync, noon = 1SHOT, right = free Hz) */
             patch.osc_k[3] = 0.25f; /* organic hit scatter */
         }
         patch.osc_aux_mix = patch.osc_k[3];
@@ -7460,8 +7460,14 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
                 fmt_time(t, 0.008f + v * v * 0.132f);
                 txt = t;
             } else if (col == 2) {
-                if (v < 0.03f) txt = "1SHOT";
-                else { fmt_hz_short(t, 1.5f + v * v * 30.5f); txt = t; }
+                bp = 1;
+                if (v < 0.495f) txt = MOD_SYNC_NAMES[sampler_hit_sync_idx(v)];
+                else if (v < 0.525f) txt = "1SHOT";
+                else {
+                    float ps = sampler_hit_period_s(v, dp->tempo_bpm);
+                    fmt_hz_short(t, ps > 0.0f ? (1.0f / ps) : 0.0f);
+                    txt = t;
+                }
             }
         }
     } else if (algo == OSC_RINGS) {
