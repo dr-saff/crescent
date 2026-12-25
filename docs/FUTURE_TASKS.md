@@ -139,6 +139,15 @@ Port one or two engines' optimisations (e.g. **Speech**, **Filter Noise**) onto 
 - Measure: per-engine CPU (GLO PERF / perf_cap), Flash delta (headroom only ~1.7 KB: his DSP units are `-O3` with unrolling), and sound vs stock (his Harmonic/Modal render in 24-sample chunks).
 - Wait for the licence answer (task 4) before shipping anything taken from his files.
 
+### `[TODO]` 6. Further Flash Reclamation (if needed beyond Boot-Generated SRAM LUTs)
+Boot-generating `rings` + `clouds` pure-math LUTs into SRAM (`crescent/lut_ram.cc`) already reclaimed **~28.7 KiB** of main app Flash while speeding up DSP. If future features (e.g., Granular Sampler mode or additional engines) need more Flash headroom, two clean options remain:
+
+- **Option A — LZ4 On-Demand Compression of Single-Engine Tables (~40–47 KiB Flash, 0 B permanent SRAM):**
+  - We already ship `tools/lz4blk.py`. Compress `plaits::syx_bank_0/1/2` (`12,288 B`, ~2× → ~6 KiB saved) and `plaits::bank_0..4` (`~10.5 KiB`, ~2× → ~5 KiB saved), unpacking only the active patch/bank into existing scratch/arena memory on demand.
+  - Compress `plaits::wav_integrated_waves` (`50,688 B`, 192 integrated 128-sample `int16_t` wavetables) with delta + LZ4 (~2.5–3× → **~30–35 KiB Flash saved**), unpacking only when `OSC_PLAITS_WAVETABLE` is active (into scratch/arena or an on-demand SRAM buffer).
+- **Option B — Offload Static Tables to the Resource Region (`crescent-res.bin`):**
+  - `crescent.bin` has a `581,564 B` partition cap, whereas `PLAT_DATA` (`0x9D000..0xDFFFF`) has `268 KiB` (`184 KiB` user sample bank + `84 KiB` factory resource region). Large read-only engine tables (like `wav_integrated_waves`) can be moved into `crescent-res.bin` (with a small resource-region expansion if needed) at 0 B permanent SRAM cost.
+
 ---
 
 ## 3. Longer-Horizon Research (`[RESEARCH]`)

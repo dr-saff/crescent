@@ -850,7 +850,10 @@ static_assert(sizeof(SpectralState) + 16 <= 96000, "SpectralState exceeds FX slo
 
 }  // namespace
 
+extern "C" void crescent_lut_ram_init(void);
+
 extern "C" CW_MINSIZE void cloudy_fx_init(void *workspace, size_t workspace_bytes, int mode) {
+  crescent_lut_ram_init();
   uintptr_t raw = reinterpret_cast<uintptr_t>(workspace);
   uintptr_t aligned = align8(raw);
   size_t avail = workspace_bytes - (aligned - raw);

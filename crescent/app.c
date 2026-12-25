@@ -11602,9 +11602,12 @@ void app_say(const char *a, const char *b)
     app_say_dur(a, b, 900u);
 }
 
+extern void crescent_lut_ram_init(void);
+
 void app_init(void)
 {
     int i;
+    crescent_lut_ram_init();
     voice_init_all(voices);
     seq_init(&seq);
     arp_init(&arp);
