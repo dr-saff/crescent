@@ -269,22 +269,23 @@ static APP_MINSIZE __attribute__((noinline)) uint8_t plock_base_val(uint8_t dest
         if (patch.lfo_shape == LFO_MARBLES) return plock_from01(mod_rate_k01(patch.lfo_mb_rate, patch.lfo_div));
         if (patch.lfo_shape == LFO_STEPS) return plock_idx_to_u((int)patch.lfo_div, N_LFODIV);
         if (patch.lfo_shape == LFO_ASR) return plock_log_to_u(patch.lfo_asr_attack, 0.005f, PLOCK_LASR_LOG2, 4.0f);
-        if (patch.lfo_sync) return plock_idx_to_u((int)patch.lfo_sync_div, N_LFOSYNC);
-        return plock_log_to_u(patch.lfo_rate_hz, 0.02f, PLOCK_LFOR_LOG2, 20.0f);
+        return plock_from01(patch.lfo_rate_hyb);
     case LFODEST_LFOK2:
         if (patch.lfo_shape == LFO_MARBLES) return plock_from01(patch.lfo_mb_dejavu);
         if (patch.lfo_shape == LFO_ASR) return plock_from01(patch.lfo_asr_sustain * 0.25f);
-        return plock_from01(patch.lfo_depth);
+        return plock_idx_to_u((int)patch.lfo_trig, N_LFOMODE);
     case LFODEST_LFOK3:
         if (patch.lfo_shape == LFO_MARBLES) return plock_from01(patch.lfo_mb_bias);
         if (patch.lfo_shape == LFO_ASR) return plock_log_to_u(patch.lfo_asr_release, 0.005f, PLOCK_LASR_LOG2, 4.0f);
         return plock_from01(0.5f + 0.5f * patch.lfo_fade);
     case LFODEST_LFOK4:
-        if (patch.lfo_shape == LFO_ASR) return plock_from01(patch.lfo_asr_slope);
+        if (lfo_is_basic_shape(patch.lfo_shape)) return plock_from01(0.5f + 0.5f * patch.lfo_depth);
         return plock_from01(patch.lfo_depth);
     case LFODEST_LFOKA:
         if (patch.lfo_shape == LFO_STEPS) return plock_idx_to_u((int)patch.lfo_st_length - 1, LFO_STEPS_MAX);
         if (patch.lfo_shape == LFO_MARBLES) return plock_idx_to_u((int)patch.lfo_mb_length - 1, MARBLES_MAX_LEN);
+        if (patch.lfo_shape == LFO_RANDOM) return plock_from01((float)patch.lfo_rand_smooth * 0.01f);
+        if (lfo_is_basic_shape(patch.lfo_shape)) return plock_from01(patch.lfo_morph);
         return 0u;
     case LFODEST_SEQ_LEN:  return plock_idx_to_u((int)seq.length - 2, NSTEPS - 1);
     case LFODEST_SEQ_RATE: return plock_idx_to_u((int)seq.rate, N_SEQRATE);
@@ -403,13 +404,12 @@ static APP_MINSIZE __attribute__((noinline)) void plock_apply_dest_patch_u(patch
         if (p->lfo_shape == LFO_MARBLES) p->lfo_mb_rate = (uint8_t)(1 + clampi((int32_t)(u * 100.0f + 0.5f), 0, 100));
         else if (p->lfo_shape == LFO_STEPS) p->lfo_div = (uint8_t)plock_u_to_idx(val, N_LFODIV);
         else if (p->lfo_shape == LFO_ASR) p->lfo_asr_attack = plock_log_f(u, 0.005f, PLOCK_LASR_LOG2, 4.0f);
-        else if (p->lfo_sync) p->lfo_sync_div = (uint8_t)plock_u_to_idx(val, N_LFOSYNC);
-        else p->lfo_rate_hz = plock_log_f(u, 0.02f, PLOCK_LFOR_LOG2, 20.0f);
+        else { p->lfo_rate_hyb = u; p->lfo_sync = u < 0.495f ? 1u : 0u; p->lfo_rate_hz = lfo_hybrid_rate_hz(u, p->tempo_bpm); }
         break;
     case LFODEST_LFOK2:
         if (p->lfo_shape == LFO_MARBLES) p->lfo_mb_dejavu = u;
         else if (p->lfo_shape == LFO_ASR) p->lfo_asr_sustain = u * 4.0f;
-        else p->lfo_depth = u;
+        else p->lfo_trig = (uint8_t)plock_u_to_idx(val, N_LFOMODE);
         break;
     case LFODEST_LFOK3:
         if (p->lfo_shape == LFO_MARBLES) p->lfo_mb_bias = u;
@@ -417,12 +417,14 @@ static APP_MINSIZE __attribute__((noinline)) void plock_apply_dest_patch_u(patch
         else p->lfo_fade = 2.0f * u - 1.0f;
         break;
     case LFODEST_LFOK4:
-        if (p->lfo_shape == LFO_ASR) p->lfo_asr_slope = u;
+        if (lfo_is_basic_shape(p->lfo_shape)) p->lfo_depth = 2.0f * u - 1.0f;
         else p->lfo_depth = u;
         break;
     case LFODEST_LFOKA:
         if (p->lfo_shape == LFO_STEPS) p->lfo_st_length = (uint8_t)(1 + plock_u_to_idx(val, LFO_STEPS_MAX));
         else if (p->lfo_shape == LFO_MARBLES) p->lfo_mb_length = (uint8_t)(1 + plock_u_to_idx(val, MARBLES_MAX_LEN));
+        else if (p->lfo_shape == LFO_RANDOM) p->lfo_rand_smooth = (uint8_t)clampi((int32_t)(u * 100.0f + 0.5f), 0, 100);
+        else if (lfo_is_basic_shape(p->lfo_shape)) p->lfo_morph = u;
         break;
     case LFODEST_PITCH:
         plock_pitch_st = voice_pitch_plock_st(u);
