@@ -10947,6 +10947,7 @@ static float glo_value(int item, char *t)
         t[0] = 'C'; t[1] = 'H'; t[2] = ' '; itoa_dec(patch.midi_channel + 1, t + 3);
         return (float)patch.midi_channel / 16.0f;
     case GLO_PANIC: str_append(t, "TURN"); return 0.0f;
+    case GLO_PERF: str_append(t, "VIEW"); return 0.0f;
     default: return 0.0f;
     }
 }
