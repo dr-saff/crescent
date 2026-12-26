@@ -139,7 +139,7 @@ static void patch_defaults(patch_t *p)
     p->lfo_trig = 0; p->lfo_fade = 0.0f;
     p->lfo_sync = 0; p->lfo_sync_div = LFOSYNC_4TH; /* 1/4 = 1x tempo (2.00 Hz at 120 BPM) */
     p->lfo_asr_attack = 0.1f; p->lfo_asr_sustain = 0.2f; p->lfo_asr_release = 0.3f; p->lfo_asr_slope = 0.5f;
-    p->lfo_div = LFODIV_4TH; p->lfo_mb_rate = 16u; p->lfo_tm_length = 8; p->lfo_mb_length = 8;
+    p->lfo_div = LFODIV_4TH; p->lfo_mb_rate = 35u; p->lfo_tm_length = 8; p->lfo_mb_length = 8;
     p->lfo_tm_prob = 0.2f; p->lfo_mb_dejavu = 0.5f; p->lfo_mb_bias = 0.5f; p->reverb_send = 0.3f;
     p->fx_algo = FX_GRAIN_CLOUD;
     p->fx_dist_type = DIST_SCURVE;
@@ -180,7 +180,7 @@ static void patch_defaults(patch_t *p)
     p->scale_root = 0;  /* C */
     p->lfo_rand_smooth = 0; /* 0..100%: crisp S&H by default */
     p->lfo_morph = 0.5f;    /* 0..1: 0.5 = symmetric TRI / 50% SQUARE */
-    p->lfo_rate_hyb = 0.768f; /* dual-zone RATE: <0.495 SYNC 4BAR..1/64, >=0.495 FREE 400Hz..0.02Hz (~2.0 Hz default) */
+    p->lfo_rate_hyb = 0.7325f; /* dual-zone RATE: <0.495 SYNC 1/64..4BAR (slow near noon), >=0.495 FREE 0.02Hz..400Hz (~2.0 Hz default) */
 }
 
 /* -------------------------------------------------------------------- state --- */
@@ -427,7 +427,7 @@ static const char *const HOLDMODE_NAMES[N_HOLDMODE] = {"OFF", "NOTE", "CHORD"};
 static const char *const LFOSHAPE_NAMES[N_LFOSHAPE] = {"TRIANGLE", "SQUARE", "WARBLY", "WARBLY", "ASR", "STEPS", "RANDOM"};
 #define N_LFO_MENU 6
 static const uint8_t LFO_MENU_ORDER[N_LFO_MENU] = { LFO_ASR, LFO_RANDOM, LFO_SQUARE, LFO_STEPS, LFO_TRIANGLE, LFO_MARBLES };
-static const char *const LFOMODE_NAMES[N_LFOMODE] = {"FREE", "NOTE", "NOTE LEG", "FREE RST", "FREE LEG"};
+static const char *const LFOMODE_NAMES[N_LFOMODE] = {"FREE", "1SHOT", "1SHOT LG", "TRIG", "TRIG LEG"};
 static const char *const LFODIV_NAMES[N_LFODIV] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BAR", "4 BAR"};
 static const float LFODIV_QN[N_LFODIV] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
 static const float LFODIV_INV_S[N_LFODIV] = {
@@ -457,7 +457,7 @@ static inline int lfo_is_basic_shape(uint8_t sh)
 }
 static uint8_t mod_rate_from_legacy_div(uint8_t d)
 {
-    static const uint8_t LEG[N_LFODIV] = {39u, 27u, 16u, 12u, 9u, 5u, 1u};
+    static const uint8_t LEG[N_LFODIV] = {12u, 24u, 35u, 39u, 42u, 46u, 50u};
     return LEG[d < N_LFODIV ? d : LFODIV_4TH];
 }
 static __attribute__((noinline)) float mod_rate_k01(uint8_t rate_p1, uint8_t legacy_div)
@@ -472,16 +472,16 @@ static __attribute__((noinline)) uint8_t mod_rate_step(uint8_t cur_p1, uint8_t l
 }
 static __attribute__((noinline)) int mod_hybrid_sync_idx(float k)
 {
-    int i = (int)((1.0f - fm_clampf(k * (1.0f / 0.49f), 0.0f, 1.0f)) * (float)(MOD_SYNC_N - 1) + 0.5f);
+    int i = (int)(fm_clampf(k * (1.0f / 0.49f), 0.0f, 1.0f) * (float)(MOD_SYNC_N - 1) + 0.5f);
     return i < 0 ? 0 : (i >= MOD_SYNC_N ? MOD_SYNC_N - 1 : i);
 }
 static __attribute__((noinline)) float mod_hybrid_period_s(float k, float bpm)
 {
     if (k < 0.495f) return MOD_SYNC_QN[mod_hybrid_sync_idx(k)] * 60.0f / (bpm > 20.0f ? bpm : 20.0f);
-    return 0.015f * fm_exp2f(fm_clampf((k - 0.50f) * 2.0f, 0.0f, 1.0f) * 9.058894f);
+    return 8.0f * fm_exp2f(-fm_clampf((k - 0.50f) * 2.0f, 0.0f, 1.0f) * 9.058894f);
 }
-/* Dual-zone TRIANGLE/SQUARE/RANDOM K1 RATE (high rates towards noon, matching Beady TIME & Warbly RATE):
- * Left half (<0.495): synced 4 BAR (7 o'clock) -> 1/64 (near noon); right half (>=0.495): free 400 Hz (noon) -> 0.02 Hz (5 o'clock). */
+/* Dual-zone TRIANGLE/SQUARE/RANDOM K1 RATE (slow rates near noon, high rates away from noon):
+ * Left half (<0.495): synced 1/64 (7 o'clock) -> 4 BAR (near noon); right half (>=0.495): free 0.02 Hz (noon) -> 400 Hz (5 o'clock). */
 static __attribute__((noinline)) float lfo_hybrid_rate_hz(float k, float bpm)
 {
     if (k < 0.495f) {
@@ -489,20 +489,15 @@ static __attribute__((noinline)) float lfo_hybrid_rate_hz(float k, float bpm)
         float b = bpm > 20.0f ? bpm : 20.0f;
         return b * (1.0f / 60.0f) * MOD_SYNC_INV_QN[idx];
     }
-    return 400.0f * fm_exp2f(-fm_clampf((k - 0.50f) * 2.0f, 0.0f, 1.0f) * 14.2877124f);
+    return 0.02f * fm_exp2f(fm_clampf((k - 0.50f) * 2.0f, 0.0f, 1.0f) * 14.2877124f);
 }
 /* Continuous TRIANGLE <-> SAW morph (0 = falling saw +1->-1, 0.5 = symmetric triangle, 1 = rising saw -1->+1). */
 static inline float lfo_tri_eval(float frac, float morph, int oneshot)
 {
-    float p = 0.01f + fm_clampf(morph, 0.0f, 1.0f) * 0.98f;
-    if (oneshot) {
-        /* Bipolar single cycle starting & ending cleanly at 0: 0 -> +1 (at 0.5*p) -> -1 (at 0.5+0.5*p) -> 0 */
-        float a = 0.5f * p;
-        float b = 0.5f + 0.5f * p;
-        if (frac < a) return frac / a;
-        if (frac < b) return 1.0f - 2.0f * ((frac - a) / (b - a));
-        return -1.0f + (frac - b) / (1.0f - b);
-    }
+    float p = fm_clampf(morph, 0.0f, 1.0f);
+    (void)oneshot;
+    if (p <= 0.005f) return 1.0f - 2.0f * frac;
+    if (p >= 0.995f) return -1.0f + 2.0f * frac;
     return frac < p ? (-1.0f + 2.0f * (frac / p)) : (1.0f - 2.0f * ((frac - p) / (1.0f - p)));
 }
 static void knob_mod_hybrid_rate(int32_t col, float k01);
@@ -4829,16 +4824,10 @@ static int lfodest_desc(uint8_t d, char *out)
         str_append(out, " FREQ");
         return 1;
     }
-    if (d >= LFODEST_OSCK1 && d <= LFODEST_OSCK3) {
+    if (d >= LFODEST_OSCK1 && d <= LFODEST_OSCK4) {
         str_set(out, fam);
         str_append(out, " ");
-        str_append(out, SEL_K_LABELS[patch.osc_algo][d - LFODEST_OSCK1]);
-        return 1;
-    }
-    if (d == LFODEST_OSCK4) {
-        str_set(out, fam);
-        str_append(out, " ");
-        str_append(out, SEL_K_LABELS[patch.osc_algo][3]);
+        str_append(out, sel_k_label(patch.osc_algo, patch.rings_model, (int32_t)(d - LFODEST_OSCK1)));
         return 1;
     }
     if (d == LFODEST_OSCKS) {
@@ -4858,7 +4847,7 @@ static int lfodest_desc(uint8_t d, char *out)
                         : (patch.osc_algo == OSC_TRYAD ? "TRYADS MORPH"
                         : (patch.osc_algo == OSC_SWARMZ ? "SWARMZ MOD"
                         : (patch.osc_algo == OSC_RIFTIA ? "RIFTIA TWIST"
-                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER SMPL"))))));
+                        : (patch.osc_algo == OSC_RINGS ? "RINGY MODEL" : "SAMPLER MODE"))))));
         return 1;
     }
     if ((d >= LFODEST_FXK1 && d <= LFODEST_FXKA) ||
@@ -7548,8 +7537,8 @@ static void draw_sel_knob(uint8_t algo, uint8_t rm, int32_t col, float v)
                 txt = t;
             } else if (col == 2) {
                 bp = 1;
-                if (v < 0.495f) txt = MOD_SYNC_NAMES[sampler_hit_sync_idx(v)];
-                else if (v < 0.525f) txt = "1SHOT";
+                if (v < 0.485f) txt = MOD_SYNC_NAMES[sampler_hit_sync_idx(v)];
+                else if (v < 0.515f) txt = "1SHOT";
                 else {
                     float ps = sampler_hit_period_s(v, dp->tempo_bpm);
                     fmt_hz_short(t, ps > 0.0f ? (1.0f / ps) : 0.0f);
@@ -9739,26 +9728,44 @@ static void draw_fx_pingpong(int slot)
     float time_s = fx_pp_time_s(fx_slot_k_eff(slot, 0), patch.tempo_bpm), fb = 0.95f * fx_slot_k_eff(slot, 1);
     float width = fx_slot_width_eff(slot), tone = fx_slot_k_eff(slot, 3);
     float gap = 8.0f + 104.0f * fm_clampf(time_s / 0.544f, 0.0f, 1.0f) / 4.0f;
-    int32_t y_shift = -(int32_t)((tone - 0.5f) * 2.0f * (float)(hmax / 2));
+    float lp_amt = tone < 0.48f ? ((0.48f - tone) * (1.0f / 0.48f)) : 0.0f;
+    float hp_amt = tone > 0.52f ? ((tone - 0.52f) * (1.0f / 0.48f)) : 0.0f;
     int live = fs->env_wet > 0.004f;
     int32_t now = live ? (int32_t)(fx_wet_phase[slot] / (time_s > 0.01f ? time_s : 0.01f)) % 8 : -1, k;
     float a = 1.0f;
+    cv_line(FX_VIZ_X0 + 8, cy, FX_VIZ_X1 - 8, cy, C_LINE);
     cv_line(120, cy - hmax, 120, cy + hmax, C_LINE); /* the dry, in the middle */
     for (k = 1; k <= 8; k++) {
         int side = (k & 1) ? -1 : 1;                  /* odd echoes left, even right (at full WIDTH) */
         float dist = gap * (float)((k + 1) / 2) * (0.25f + 0.75f * width) + 4.0f;
-        int32_t x = 120 + side * (int32_t)dist, h, ty0, ty1;
+        int32_t x = 120 + side * (int32_t)dist, h, ty0, ty1, shift;
+        float prog = fm_clampf(0.35f + 0.13f * (float)k, 0.0f, 1.0f);
         uint16_t col;
         if (k == 1) a = 0.5f + 0.5f * width; else a *= fb;
         h = (int32_t)(a * (float)hmax);
         if (x < FX_VIZ_X0 || x > FX_VIZ_X1 || h < 1) break;
-        ty0 = cy + y_shift - h;
-        ty1 = cy + y_shift + h;
+        if (lp_amt > 0.0f) {
+            /* LP: trim highs from top & sink progressively downward into bass register */
+            shift = (int32_t)(lp_amt * prog * (float)(hmax * 2 / 3));
+            ty0 = cy + shift - (int32_t)((float)h * (1.0f - 0.65f * lp_amt * prog));
+            ty1 = cy + shift + h;
+        } else if (hp_amt > 0.0f) {
+            /* HP: trim lows from bottom & rise progressively upward into treble register */
+            shift = -(int32_t)(hp_amt * prog * (float)(hmax * 2 / 3));
+            ty0 = cy + shift - h;
+            ty1 = cy + shift + (int32_t)((float)h * (1.0f - 0.65f * hp_amt * prog));
+        } else {
+            ty0 = cy - h;
+            ty1 = cy + h;
+        }
         if (ty0 < ymin) ty0 = ymin;
         if (ty1 > ymax) ty1 = ymax;
-        col = (k - 1) == now ? CR_GREEN : (tone > 0.5f || k < 3 ? CR_YELLOW : CR_YELLOW_DIM);
-        if (ty1 >= ty0)
-            cv_rect(x - 1, ty0, 3, ty1 - ty0 + 1, col);
+        if (ty1 < ty0) ty1 = ty0;
+        if ((k - 1) == now) col = CR_GREEN;
+        else if (hp_amt > 0.25f) col = (k <= 4 || hp_amt > 0.6f) ? CR_WHITE : CR_YELLOW;
+        else if (lp_amt > 0.25f) col = (k < 3) ? CR_YELLOW : CR_YELLOW_DIM;
+        else col = CR_YELLOW;
+        cv_rect(x - 1, ty0, 3, ty1 - ty0 + 1, col);
     }
 }
 
@@ -10664,12 +10671,10 @@ static void draw_pingpong_knobs(int slot)
     float k0 = fx_slot_k(slot, 0), k1 = fx_slot_k(slot, 1), k3 = fx_slot_k(slot, 3);
     knob_fx_hybrid_time(0, "TIME", k0, fx_pp_time_s(k0, patch.tempo_bpm));
     knob_pct(1, "FEEDBACK", k1);
-    if (k3 >= 0.96f) str_set(t, "OPEN");
-    else {
-        float c = 0.06f + 0.94f * k3 * k3;
-        fmt_filter_hz(t, 0, 7018.7f * c / fm_sqrtf(1.0f - c));
-    }
-    knob(3, "TONE", k3, t);
+    if (k3 < 0.48f) fmt_filter_hz(t, 0, 300.0f * fm_exp2f((k3 * (1.0f / 0.48f)) * 5.3219f));
+    else if (k3 > 0.52f) fmt_filter_hz(t, 1, 80.0f * fm_exp2f(((k3 - 0.52f) * (1.0f / 0.48f)) * 5.8138f));
+    else str_set(t, "OPEN");
+    knob_at_ex(knob_col_cx(3), KNOB_CY, KNOB_R, "TONE", k3 * 2.0f - 1.0f, t, 1);
 }
 
 /* Approved V1C Dryads / Equilateral-Ring Tryads visualization for FX_DRYAD & FX_TRYAD (FX1 / FX2). */

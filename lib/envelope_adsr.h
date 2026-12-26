@@ -84,7 +84,11 @@ static inline void envelope_adsr_set(envelope_adsr_t *e, float attack_s, float d
     e->sh_rem = 0;
 }
 
-static inline void envelope_adsr_gate_on(envelope_adsr_t *e) { e->stage = ENV_ATTACK; e->t = 0.0f; e->sh_rem = 0; }
+static inline void envelope_adsr_gate_on(envelope_adsr_t *e)
+{
+    e->release_start = (e->stage != ENV_IDLE) ? e->value : 0.0f;
+    e->stage = ENV_ATTACK; e->t = 0.0f; e->sh_rem = 0;
+}
 static inline void envelope_adsr_gate_off(envelope_adsr_t *e)
 {
     if (e->stage != ENV_IDLE) { e->release_start = e->value; e->stage = ENV_RELEASE; e->t = 0.0f; e->sh_rem = 0; }
@@ -157,7 +161,7 @@ static inline float envelope_adsr_process(envelope_adsr_t *e)
     case ENV_ATTACK:
         e->t += e->attack_inc;
         if (e->t >= 1.0f) { e->t = 0.0f; e->sh_rem = 0; e->value = 1.0f; e->stage = ENV_DECAY; }
-        else e->value = envelope_adsr_eval_shape(e, e->attack_inc);
+        else e->value = e->release_start + (1.0f - e->release_start) * envelope_adsr_eval_shape(e, e->attack_inc);
         break;
     case ENV_DECAY:
         e->t += e->decay_inc;

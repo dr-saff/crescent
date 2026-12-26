@@ -391,7 +391,7 @@ static inline SAMPLER_MINSIZE void osc_sampler_set_params(osc_sampler_t *s, uint
     s->k_lstart = fm_clampf(k_lstart, 0.0f, 1.0f);
     s->k_lend = fm_clampf(k_lend, 0.0f, 1.0f);
     s->k_xfade = fm_clampf(k_xfade, 0.0f, 1.0f);
-    if (s->mode == SAMPLER_MODE_HIT && s->spawn_acc > 1e8f && (s->k_lend < 0.495f || s->k_lend >= 0.525f))
+    if (s->mode == SAMPLER_MODE_HIT && s->spawn_acc > 1e8f && (s->k_lend < 0.485f || s->k_lend >= 0.515f))
         s->spawn_acc = 0.0f;
     osc_sampler_update_loop(s);
 }
@@ -425,13 +425,13 @@ static inline float sampler_scan_speed(float k_start)
     return sp < 0.0f ? -u : u;
 }
 
-/* Dual-zone HIT rate knob (consistent with Crescent hybrid SYNC/FREE knobs):
- * Left half (<0.495): tempo-synced subdivisions 1 BAR (7 o'clock) -> 1/64 (near noon);
- * Noon (0.495..0.525): 1SHOT (returns 0.0f); right half (>0.525): free 1.5 Hz -> 32 Hz. */
+/* Dual-zone HIT rate knob (slow/0 near noon, high rates away from noon):
+ * Left half (<0.485): tempo-synced subdivisions 1/64 (7 o'clock) -> 1 BAR (near noon);
+ * Noon (0.485..0.515): 1SHOT (returns 0.0f); right half (>=0.515): free 1.5 Hz (near noon) -> 32 Hz (5 o'clock). */
 #define SAMPLER_HIT_SYNC_N 12
 static inline int sampler_hit_sync_idx(float k)
 {
-    int i = (int)((1.0f - fm_clampf(k * (1.0f / 0.49f), 0.0f, 1.0f)) * (float)(SAMPLER_HIT_SYNC_N - 1) + 0.5f);
+    int i = (int)(fm_clampf(k * (1.0f / 0.48f), 0.0f, 1.0f) * (float)(SAMPLER_HIT_SYNC_N - 1) + 0.5f);
     return i < 0 ? 0 : (i >= SAMPLER_HIT_SYNC_N ? SAMPLER_HIT_SYNC_N - 1 : i);
 }
 static inline float sampler_hit_period_s(float k, float bpm)
@@ -440,13 +440,13 @@ static inline float sampler_hit_period_s(float k, float bpm)
         0.0625f, 0.125f, 1.0f / 6.0f, 0.25f, 1.0f / 3.0f, 0.375f,
         0.5f, 2.0f / 3.0f, 0.75f, 1.0f, 2.0f, 4.0f
     };
-    if (k < 0.495f) {
+    if (k < 0.485f) {
         float b = bpm > 20.0f ? bpm : 20.0f;
         return QN[sampler_hit_sync_idx(k)] * (60.0f / b);
     }
-    if (k < 0.525f) return 0.0f; /* 1SHOT */
+    if (k < 0.515f) return 0.0f; /* 1SHOT */
     {
-        float u = fm_clampf((k - 0.525f) * (1.0f / 0.475f), 0.0f, 1.0f);
+        float u = fm_clampf((k - 0.515f) * (1.0f / 0.485f), 0.0f, 1.0f);
         return 1.0f / (1.5f + u * u * 30.5f);
     }
 }
@@ -532,6 +532,7 @@ static inline SAMPLER_MINSIZE void osc_sampler_note_on_glide(osc_sampler_t *s, f
     if (!s->bank) { s->active = 0; s->zone = 0; s->zdata = 0; return; }
     z = sampler_bank_find_zone(s->bank, s->inst_idx, note_i);
     if (!z) { s->active = 0; s->zone = 0; s->zdata = 0; return; }
+    int same_zone = (s->active && s->zone == z && s->mode != SAMPLER_MODE_CLASSIC && s->mode != SAMPLER_MODE_HIT);
     s->zone = z;
     s->zdata = s->bank + z->data_offset;
     s->zc_snap = (z->flags & SAMPLER_FLAG_ZC_SNAP) ? 1u : 0u;
@@ -552,8 +553,10 @@ static inline SAMPLER_MINSIZE void osc_sampler_note_on_glide(osc_sampler_t *s, f
     }
     s->spawn_acc = 0.0f;
     s->rng ^= (uint32_t)(note_i * 2654435761u) ^ 0x9E3779B9u;
-    for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) s->grains[i].active = 0u;
-    if (s->active) s->steal_dc = s->last_out;
+    if (!same_zone) {
+        for (i = 0u; i < SAMPLER_MAX_GRAINS; i++) s->grains[i].active = 0u;
+        if (s->active) s->steal_dc = s->last_out;
+    }
     s->active = 1;
     if (s->mode != SAMPLER_MODE_CLASSIC) {
         osc_sampler_spawn_grain(s);
@@ -689,7 +692,7 @@ static inline float osc_sampler_process(osc_sampler_t *s)
     }
     if (s->steal_dc != 0.0f) {
         out += s->steal_dc;
-        s->steal_dc *= 0.985f;
+        s->steal_dc *= 0.994f;
         if (s->steal_dc > -1e-5f && s->steal_dc < 1e-5f) s->steal_dc = 0.0f;
     }
     s->last_out = out;

@@ -346,7 +346,7 @@ static const float FX_SYNC_QN[FX_SYNC_N] = {0.125f, 0.16667f, 0.25f, 0.33333f, 0
 FX_MINSIZE int fx_hybrid_is_sync(float k1) { return k1 < 0.495f; }
 FX_MINSIZE int fx_hybrid_sync_idx(float k1)
 {
-    int i = (int)((1.0f - fm_clampf(k1 * (1.0f / 0.49f), 0.0f, 1.0f)) * (float)(FX_SYNC_N - 1) + 0.5f);
+    int i = (int)(fm_clampf(k1 * (1.0f / 0.49f), 0.0f, 1.0f) * (float)(FX_SYNC_N - 1) + 0.5f);
     return i < 0 ? 0 : (i >= FX_SYNC_N ? FX_SYNC_N - 1 : i);
 }
 FX_MINSIZE float fx_hybrid_time_s(float k1, float bpm, float min_s, float max_s)
@@ -357,7 +357,7 @@ FX_MINSIZE float fx_hybrid_time_s(float k1, float bpm, float min_s, float max_s)
     }
     {
         float u = fm_clampf((k1 - 0.50f) * 2.0f, 0.0f, 1.0f);
-        return min_s * fm_exp2f(u * fm_log2f(max_s / min_s));
+        return max_s * fm_exp2f(-u * fm_log2f(max_s / min_s));
     }
 }
 FX_MINSIZE float fx_pp_time_s(float k1, float bpm)
@@ -381,22 +381,32 @@ static inline int16_t fx_pp_sat(float x)
 {
     return (int16_t)(fx_soft_clip(x) * 32767.0f);
 }
-static FX_NOINLINE FX_MINSIZE void fx_pingpong(fx_slot_t *s, float target, float fb, float c, float width, float mix,
+static FX_NOINLINE FX_MINSIZE void fx_pingpong(fx_slot_t *s, float target, float fb, float c_lp, float c_hp, float width, float mix,
                         float dry_l, float dry_r, float in_m, float *l_out, float *r_out, float *wet_aud)
 {
     int16_t *bl = s->mem.grain_buf, *br = s->mem.grain_buf + FX_PP_LEN;
-    float dl, dr;
+    float dl, dr, wl, wr;
     s->pp_back += (target - s->pp_back) * 0.0004f; /* a new time glides there (no click), as a tape would */
     dl = fx_pp_read(bl, s->pp_write, s->pp_back);
     dr = fx_pp_read(br, s->pp_write, s->pp_back);
-    s->pp_lp[0] += c * (dl - s->pp_lp[0]);
-    s->pp_lp[1] += c * (dr - s->pp_lp[1]);
-    bl[s->pp_write] = fx_pp_sat(in_m * (0.5f + 0.5f * width) + fb * s->pp_lp[1]);
-    br[s->pp_write] = fx_pp_sat(in_m * (0.5f - 0.5f * width) + fb * s->pp_lp[0]);
+    s->pp_lp[0] += c_lp * (dl - s->pp_lp[0]);
+    s->pp_lp[1] += c_lp * (dr - s->pp_lp[1]);
+    if (c_hp > 0.0f) {
+        s->rm_lp[0] += c_hp * (s->pp_lp[0] - s->rm_lp[0]);
+        s->rm_lp[1] += c_hp * (s->pp_lp[1] - s->rm_lp[1]);
+        wl = s->pp_lp[0] - s->rm_lp[0];
+        wr = s->pp_lp[1] - s->rm_lp[1];
+    } else {
+        s->rm_lp[0] = s->rm_lp[1] = 0.0f;
+        wl = s->pp_lp[0];
+        wr = s->pp_lp[1];
+    }
+    bl[s->pp_write] = fx_pp_sat(in_m * (0.5f + 0.5f * width) + fb * wr);
+    br[s->pp_write] = fx_pp_sat(in_m * (0.5f - 0.5f * width) + fb * wl);
     if (++s->pp_write >= FX_PP_LEN) s->pp_write = 0;
-    *wet_aud = fm_fabsf(s->pp_lp[0]) + fm_fabsf(s->pp_lp[1]);
-    *l_out = dry_l + (s->pp_lp[0] - dry_l) * mix;
-    *r_out = dry_r + (s->pp_lp[1] - dry_r) * mix;
+    *wet_aud = fm_fabsf(wl) + fm_fabsf(wr);
+    *l_out = dry_l + (wl - dry_l) * mix;
+    *r_out = dry_r + (wr - dry_r) * mix;
 }
 
 /* ------------------------------------------------------------- granular (Clouds/Beads in spirit) --- */
@@ -1302,6 +1312,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_ensure_mode(fx_slot_t *s, uint8_t alg
         s->pp_back = fx_pp_time_s(k0, bpm) * 44100.0f;
         s->pp_write = 0;
         s->pp_lp[0] = s->pp_lp[1] = 0.0f;
+        s->rm_lp[0] = s->rm_lp[1] = 0.0f;
         s->td_back = fx_td_time_s(k0, bpm) * 44100.0f;
         s->td_wow_ph = 0.0f;
         s->td_flut_ph = 0.0f;
@@ -1367,7 +1378,7 @@ static FX_NOINLINE FX_MINSIZE void fx_dist_prep(uint8_t dt, float k0, float k2, 
 
 typedef struct {
     float c_rate, c_back_s, c_pitch_st, c_pitch;
-    float pp_target, pp_fb, pp_c, pp_w;
+    float pp_target, pp_fb, pp_c, pp_c_hp, pp_w;
     fx_td_p_t td;
     float rm_inc, rm_wave, rm_spread, rm_mix;
     int d_hp, rm_post;
@@ -1415,7 +1426,20 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_prep(fx_prep_t *pr, uint8_t fx_algo, 
         float tone = fm_clampf(k[3], 0.0f, 1.0f);
         pr->pp_target = fx_pp_time_s(k[0], tempo_bpm) * 44100.0f;
         pr->pp_fb = 0.95f * fm_clampf(k[1], 0.0f, 1.0f);
-        pr->pp_c = 0.06f + 0.94f * tone * tone;
+        if (tone < 0.48f) {
+            float fc = 300.0f * fm_exp2f((tone * (1.0f / 0.48f)) * 5.3219f); /* 300 Hz .. 12 kHz LP */
+            float w = 6.2831853f * fc * (1.0f / 44100.0f);
+            pr->pp_c = w / (1.0f + w);
+            pr->pp_c_hp = 0.0f;
+        } else if (tone > 0.52f) {
+            float fc = 80.0f * fm_exp2f(((tone - 0.52f) * (1.0f / 0.48f)) * 5.8138f); /* 80 Hz .. 4.5 kHz HP */
+            float w = 6.2831853f * fc * (1.0f / 44100.0f);
+            pr->pp_c = 1.0f;
+            pr->pp_c_hp = w / (1.0f + w);
+        } else {
+            pr->pp_c = 1.0f;
+            pr->pp_c_hp = 0.0f;
+        }
         pr->pp_w = fm_clampf(base_width + ma, 0.0f, 1.0f);
     } else if (fx_algo == FX_TAPE_DELAY) {
         fx_td_prep(&pr->td, k[0], k[1], k[2], k[3], fm_clampf(base_width + ma, 0.0f, 1.0f),
@@ -1921,7 +1945,7 @@ static FX_NOINLINE FX_MINSIZE void fx_slot_process_block(fx_state_t *fx, const p
                 }
             }
             if (fx_algo == FX_PINGPONG)
-                fx_pingpong(s, pr.pp_target, pr.pp_fb, pr.pp_c, pr.pp_w, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
+                fx_pingpong(s, pr.pp_target, pr.pp_fb, pr.pp_c, pr.pp_c_hp, pr.pp_w, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
             else
                 fx_tape_delay(s, &pr.td, cur_mix, dl, dr, in_m, &ol, &or_, &wet_aud);
             if ((i & 7u) == 0u) {

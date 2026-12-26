@@ -931,8 +931,9 @@ V_MINSIZE int voice_note_on(voice_t v[POLY], int8_t note, float velocity01, uint
  * oscillators' actual frequency sees the offset. */
 V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, float velocity01, uint32_t now_ms)
 {
-    int i, free_i = -1, oldest_i = 0, lim = voice_eff_poly_cap();
+    int i, free_i = -1, rel_i = -1, oldest_i = 0, lim = voice_eff_poly_cap();
     uint32_t oldest_age = 0xFFFFFFFFu;
+    float rel_env = 2.0f;
     int16_t base_c = (int16_t)(cents >= 0.0f ? cents + 0.5f : cents - 0.5f);
     float note_f = voice_note_pitch_f(note, cents);
     int was_active, any_held = 0;
@@ -949,9 +950,13 @@ V_MINSIZE int voice_note_on_bend(voice_t v[POLY], int8_t note, float cents, floa
         if (v[i].gate_on) any_held = 1;
         if (v[i].note == NOTE_NONE && free_i < 0)
             free_i = i;
+        if (!v[i].gate_on && v[i].note != NOTE_NONE) {
+            float ev = v[i].env.value > v[i].gate_vca ? v[i].env.value : v[i].gate_vca;
+            if (rel_i < 0 || ev < rel_env) { rel_env = ev; rel_i = i; }
+        }
         if (v[i].age < oldest_age) { oldest_age = v[i].age; oldest_i = i; }
     }
-    i = free_i >= 0 ? free_i : oldest_i;
+    i = free_i >= 0 ? free_i : (rel_i >= 0 ? rel_i : oldest_i);
     was_active = (v[i].note != NOTE_NONE && v[i].pitch_cur >= 0.0f);
     v[i].note = note;
     v[i].base_bend_c = base_c;

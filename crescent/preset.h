@@ -325,7 +325,7 @@ static void arp_saved_defaults(arp_saved_t *s)
     s->rt_spread = 0.3f;
     s->rt_bend = 0.2f;
     s->dr_div = LFODIV_1BAR;
-    s->dr_rate = 9u;
+    s->dr_rate = 42u;
     s->dr_length = 8u;
     s->dr_dest = LFODEST_CUTOFF;
     s->dr_dejavu = 0.5f;
