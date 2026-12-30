@@ -502,11 +502,15 @@ static FX_NOINLINE FX_MINSIZE void fx_td_prep(fx_td_p_t *p, float k0, float k1, 
     float tone = fm_clampf(tone_in, 0.0f, 1.0f);
     float eff_tone = tone * (1.0f - 0.18f * wear);
     float hp_tilt = tone > 0.50f ? ((tone - 0.50f) * 2.0f) : 0.0f;
-    float clp, chp, dark_comp;
+    float clp, chp, dark_comp, fb_drive0, inv_norm0;
     p->target = fx_td_time_s(k0, tempo_bpm) * 44100.0f;
-    p->fb_gain = fbk * (0.98f + 0.42f * fbk * fbk);
+    fb_drive0 = 1.0f + 1.8f * fbk * fbk;
+    inv_norm0 = 1.0f / (1.0f + 0.25f * (fb_drive0 - 1.0f));
+    /* Calibrated so small-signal loop gain = 1.25 * fbk with WEAR=0, DRIVE=0:
+     * k1=0.80 (100% readout) is exact unity / self-oscillation threshold; >100% (up to 125%) self-oscillates. */
+    p->fb_gain = (1.25f * fbk) / (fb_drive0 * inv_norm0);
     p->in_drive = fx_td_drive(drv) + 0.35f * wear;
-    p->fb_drive = 1.0f + 1.8f * fbk * fbk + 8.0f * drv * drv + 4.5f * wear * wear;
+    p->fb_drive = fb_drive0 + 8.0f * drv * drv + 4.5f * wear * wear;
     p->inv_fb_norm = fm_clampf(1.0f / (1.0f + 0.25f * (p->fb_drive - 1.0f)), 0.58f, 1.0f);
     p->wear = wear;
     if (wear > 0.25f) {

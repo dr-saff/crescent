@@ -9898,7 +9898,7 @@ static void draw_tape_delay_knobs(int slot)
     char t1[12], t3[12];
     int32_t db;
     knob_fx_hybrid_time(0, "TIME", k0, fx_td_time_s(k0, patch.tempo_bpm));
-    sel_pfx_int(t1, 0, (int32_t)(fm_clampf(k1, 0.0f, 1.0f) * 110.0f + 0.5f), "%");
+    sel_pfx_int(t1, 0, (int32_t)(fm_clampf(k1, 0.0f, 1.0f) * 125.0f + 0.5f), "%");
     knob(1, "FEEDBACK", k1, t1);
     knob_pct(2, "WEAR", fx_slot_k(slot, 2));
     db = (int32_t)(6.0206f * fm_log2f(fx_td_drive(k3)) + 0.5f);
