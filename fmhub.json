@@ -1,5 +1,5 @@
 {
-  "what": "4-voice generative poly synth & granular sampler for the FM-1 with 31 engines, 14 microtonal scales, live wireframe visuals & 18 factory presets: drive self-evolving patches with living Costeria bacterial colonies, branching Raintree canopies, Marbles, Turing, Drone, Parch tape loops & 64-step Elektron P-Locks. Pairs Swarmz, Riftia, Dryads/Tryads, Rains, 24 Plaits engines, Rings & a 4-mode Granular Sampler with dual 120 KB Core-2 stereo FX (Clouds, Beads, varispeed Tape Delay, Ping Pong HP, Sap, Bark & Reverb).",
+  "what": "4-voice generative poly synth & granular sampler: 31 engines (Swarmz, Riftia, Dryads/Tryads, Rains, 24 Plaits, Rings, 4-mode Sampler), 14 microtonal scales, Costeria, Raintree, Marbles, Turing, Parch & 64-step P-Locks into dual 120 KB stereo FX (Clouds, Beads, Tape Delay, Sap & Bark).",
   "author": "Dr. Saff",
   "kinds": ["synth"],
   "video": "https://youtu.be/Nj_DXsI5r6w",
@@ -7,6 +7,6 @@
   "cheat": "https://dr-saff.github.io/crescent/manual/",
   "image": "docs/img/crescent_logo.png",
   "color": "#FFB800",
-  "sounds": "none – all synthesised",
+  "sounds": "CC0: jlearman (jRhodes3c), Versilian Studios (VSCO 2 CE & VCSL), FreePats (Kalimba), Sonic Pi / Dolfeus (Amen break)",
   "verify": "hub-f249f19f"
 }
