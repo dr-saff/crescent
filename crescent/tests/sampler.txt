@@ -21,13 +21,13 @@ turn PRESET -5
 wait 1550
 expect osc_algo 24
 expect sampler_inst 0
-expect sampler_n_inst 6
+expect sampler_n_inst 9
 expect sampler_bank_user 0
-# Switching directly from Plaits must load E.PIANO defaults (not Plaits L.START 55% > L.END 30%)
+# Switching directly from Plaits must load E.PIANO defaults (0/34/60/90%)
 expect osc_k1_pct 0
-expect osc_k2_pct 32
-expect osc_k3_pct 92
-expect osc_k4_pct 35
+expect osc_k2_pct 34
+expect osc_k3_pct 60
+expect osc_k4_pct 90
 shot sampler_epiano_idle.png
 
 # Play sustained C4 note on multi-sampled E.PIANO (>800ms -> crosses loop wrap cleanly)
@@ -35,7 +35,7 @@ peakreset
 key 12 down
 wav sampler_epiano.wav
 wait 450
-expect sampler_v0_root 60
+expect sampler_v0_root 62
 expect sampler_v0_loop_frames >1000
 shot sampler_epiano_live.png
 wait 450
@@ -45,8 +45,8 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 wait 400
 
-# Portamento across E.PIANO keyzones: MONO + glide from F3 (key 0, root 48) to C5 (key 19, root 72)
-# must select the target note's keyzone (root 72) while gliding up from pitch_cur
+# Portamento across E.PIANO keyzones: MONO + glide from F3 (key 0, root 50) to C5 (key 19, root 71)
+# must select the target note's keyzone (root 71) while gliding up from pitch_cur
 tap GLO
 wait 30
 turn PRESET 2
@@ -61,12 +61,12 @@ wait 30
 expect portamento_pct 80
 key 0 down
 wait 100
-expect sampler_v0_root 48
+expect sampler_v0_root 50
 key 0 up
 wait 30
 key 19 down
 wait 60
-expect sampler_v0_root 72
+expect sampler_v0_root 71
 expect voice0_pitch_cent >5350
 expect voice0_pitch_cent <7150
 wait 600
@@ -101,8 +101,8 @@ expect peak_db_max -0.3
 expect peak_db_min -40
 wait 400
 
-# Switch through alphabetically sorted instruments with ALGO (0 CHOIR(3), 1 E.PIANO(0), 2 FLUTE(2), 3 KALIMBA(5), 4 ORGAN(1), 5 STRINGS(4))
-turn ALGO -2
+# Switch through alphabetically sorted instruments with SELECT (0 AMEN(6), 1 BRASS(8), 2 E.PIANO(0), 3 GLASS(3), 4 HARP(4), 5 KALIMBA(5), 6 ORGAN(1), 7 RECORDER(2), 8 UPRIGHT(7))
+turn SELECT 2
 wait 1550
 expect sampler_inst 3
 peakreset
@@ -153,5 +153,5 @@ expect sampler_n_inst 0
 shot sampler_missing_res.png
 res 1
 wait 50
-expect sampler_n_inst 6
+expect sampler_n_inst 9
 

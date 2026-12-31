@@ -116,7 +116,7 @@ wait 10
 expect lfo_depth_pct 50
 expect lfo_shape 0
 expect lfo_dest 1
-expect lfo_rate_chz 2000
+expect lfo_rate_chz 40000
 expect lfo_trig 1
 expect lfo_fade_pct 100
 midi B0 54 00

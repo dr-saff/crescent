@@ -30,9 +30,9 @@ wait 300
 expect drone_notes 1
 expect drone_note0 55
 
-# the modulator moves (hybrid K1 RATE: +41 from 1 BAR (8%) -> 49% = 1/64 synced, full depth, no deja vu lock); SELECT is DEST, ALGO is LENGTH, K3 is BIAS
-turn K1 41
-expect dr_rate_pct 49
+# the modulator moves (hybrid K1 RATE: -41 from 1 BAR (41%) -> 0% = 1/64 synced, full depth, no deja vu lock); SELECT is DEST, ALGO is LENGTH, K3 is BIAS
+turn K1 -41
+expect dr_rate_pct 0
 turn K4 20
 turn K2 -50
 expect drone_mark 0
@@ -53,9 +53,9 @@ wait 200
 shot drone_lfo_menu.png
 turn SELECT 3
 expect drone_dest 39
-# Drop base LFO DEPTH to 0%: Drone targeting LFO K4 (39) still drives LFO output and lights K4's green mod_dot
+# Drop base LFO DEPTH to 0% (-29 clicks on bipolar K4): Drone targeting LFO K4 (39) still drives LFO output and lights K4's green mod_dot
 tap LFO
-turn K4 -40
+turn K4 -29
 wait 50
 expect lfo_mark 0
 wait 500
@@ -104,7 +104,7 @@ expect drone_notes 0
 turn PRESET -1
 wait 1200
 expect arp_mode 5
-turn K1 16
+turn K1 65
 expect dr_rate_pct 65
 turn K3 15
 expect dr_bias_pct 80

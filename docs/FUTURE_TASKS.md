@@ -158,3 +158,10 @@ A **completely separate firmware idea** (sibling to Crescent on `fm1-base`), tra
 - Replaces separate modal screens/components (`OSC`, `FILTER`, `ENV`, `SEQ`) with a **single unified organic system**.
 - Components act as **DNA** dropped into the mix that alters the whole organism with **no untangling**: each combination produces its own bespoke set of controls, and mutating a combination mutates the controls too.
 - Two main implementation paths to research: (1) start with a small limited set of oscillator/filter/sequencer genes and **pre-compute** how combinations work, vs. (2) a **dynamic runtime-emergent** engine (more open-ended, more challenging under FM-1 CPU/SRAM constraints) — or a fixed-CPU hybrid chassis.
+
+---
+
+## 4. Diagnostics / Watchlist
+
+- **Step Sequencer Stop-at-End-of-Sequence (Unconfirmed):** One-off report of `STEP SEQ` stopping at the end of a sequence; has not recurred and could not be reproduced.
+- Likely user error (accidental `PLAY/STOP` tap) or an incoming MIDI `0xFC` Stop message received while `GLO CLOCK = INT`; keep an eye out if it ever recurs.

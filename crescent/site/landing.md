@@ -1,16 +1,16 @@
 # Crescent
 
-Crescent is an OP-1-style modal polyphonic synthesizer firmware for the M-VAVE FM-1, by **Dr. Saff**. It packs 7
-instruments / 30 oscillator engines (24 Plaity engines from Mutable Instruments Plaits, Ringy from Mutable Instruments
-Rings, Rains stochastic material drops, Riftia 16-partial exotic-tuning additive, Dryads & Tryads coupled overdriven
-resonators, and a flash multi-sampler), a 6-mode self-oscillating 4-character overdrive filter, continuous-shape ADSR & Buchla-style
-vactrol Gate with portamento, a 5-shape LFO (43 modulation destinations including FX Freeze), four sequencers
+Crescent is a **4-voice** generative polyphonic synthesizer & granular sampler firmware for the M-VAVE FM-1, by **Dr. Saff**. It packs 8
+instruments / 31 oscillator engines (**Swarmz** 8-voice flocking saw→supersaw→additive/chaos, a **4-mode Granular Sampler** (`SCAN`/`CLOUD`/`HIT`/`CLASSIC`) with 9 CC0 acoustic instruments, 24 Plaity engines from Mutable Instruments Plaits, Ringy from Mutable Instruments
+Rings, Rains stochastic material drops, Riftia 16-partial exotic-tuning additive, and Dryads & Tryads coupled overdriven
+resonators), **14 microtonal scales**, a 6-mode self-oscillating 4-character overdrive filter, continuous-shape ADSR & upward Buchla-style
+vactrol Gate with portamento, a 6-shape LFO (adding **Random**, bipolar depth, 400 Hz ceiling, and 44 modulation destinations including `OSC PITCH`), four sequencers
 (**Costeria** bacterial colonies, **Parch** unquantized tape loop recorder, **Keys**, and a **64-step Parameter-Lock**
 chord sequencer), generative arpeggiators (free-running Arp with 16 rhythmic patterns, 64-step Turing, Raintree, 64-step
-Marbly, 64-step Drone), dual series/parallel Core-2 stereo FX slots (`FX` + `HOME` — Bark 2-page distortion + Ring Mod,
+Marbly, 64-step Drone), dual series/parallel Core-2 **120 KB** stereo FX slots (`FX` + `HOME` — Bark 2-page distortion + Ring Mod,
 Beady 4-quality Beads granular & delay with Page 2 attenurandomizers, Cloudy Granular/Looping Delay/2048-pt
-Spectral/Stretch, Ping Pong & Tape Delay, Dryads & Tryads, Cloudy Reverb, Ringy, **Sap** 5-mode botanical phase/chorus
-hybrid, and None bypass), a high-readability **Large UI** mode, a glitch-free 64-slot OTA-safe preset bank, and 44.1 kHz
+Spectral/Stretch, Ping Pong with bipolar LP/HP tone, Tape Delay with Page 2 varispeed/width/freeze & calibrated 0–125% feedback, Dryads & Tryads, Cloudy Reverb, Ringy, **Sap** 5-mode botanical phase/chorus
+hybrid, and None bypass), USB MIDI Clock In + `OMNI` channel, a high-readability **Large UI** mode, a glitch-free 64-slot OTA-safe preset bank (18 factory presets), and 44.1 kHz
 stereo USB audio recording.
 
 ![Crescent Home screen on the FM-1](manual/img/screen.png "Crescent on the FM-1's screen")

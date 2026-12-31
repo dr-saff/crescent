@@ -40,8 +40,8 @@ expect lfo_trig 1
 turn SELECT -4
 wait 30
 expect lfo_dest 43
-# Zero depth first (default 30% -> -40 clicks = 0%)
-turn K4 -40
+# Zero depth first (default 30% -> -29 clicks = 0% on bipolar step_bipolar_fine_zero)
+turn K4 -29
 wait 30
 expect lfo_depth_pct 0
 

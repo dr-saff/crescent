@@ -158,16 +158,16 @@ turn SELECT 16
 wait 50
 expect lfo_dest 0
 
-# LFO WARBLY: KA = LENGTH (1..64), K1 = hybrid RATE (SYNC 4BAR..1/64 / FREE 15ms..8s), K2 = DEJA VU, K3 = BIAS, K4 = SPREAD
+# LFO WARBLY: KA = LENGTH (1..64), K1 = hybrid RATE (SYNC 1/64..4BAR / FREE 8s..15ms), K2 = DEJA VU, K3 = BIAS, K4 = SPREAD
 turn PRESET 2
 wait 1200
 expect lfo_shape 3
-expect lfo_mb_rate_pct 15
-turn K1 34
-expect lfo_mb_rate_pct 49
+expect lfo_mb_rate_pct 34
+turn K1 -34
+expect lfo_mb_rate_pct 0
 wait 100
 shot lfo_warbly_1_64.png
-turn K1 6
+turn K1 55
 expect lfo_mb_rate_pct 55
 turn ALGO 56
 wait 30
@@ -191,20 +191,18 @@ turn K3 3
 wait 1100
 shot lfo_steps.png
 
-# TRI / SQUARE tempo-synced mode via KA: CLOCK (HZ / SYNC) and K1 musical divisions (8 BAR .. 1/32)
+# TRI / SQUARE dual-zone K1 RATE (left half SYNC 1/64..4 BAR, right half FREE 0.02..400 Hz)
 # From STEPS (menu pos 2) -> +2 = TRI (menu pos 3)
 turn PRESET 2
 wait 50
 expect lfo_shape 0
 expect lfo_sync 0
-expect lfo_sync_div 7
-turn ALGO 1
+expect lfo_rate_chz 200
+# 1 BAR (0.4125 = -32 clicks from 0.7325) at 120 BPM = 0.50 Hz (2000 ms/cycle) -> 500 ms advances ~25% of phase
+turn K1 -32
 wait 30
 expect lfo_sync 1
-# 1 BAR (idx 3) at 120 BPM = 2000 ms per cycle -> 500 ms advances ~25% of phase
-turn K1 -4
-wait 30
-expect lfo_sync_div 3
+expect lfo_rate_chz 50
 turn K2 1
 wait 30
 expect lfo_trig 1
@@ -214,23 +212,25 @@ expect lfo_phase_pct >20
 expect lfo_phase_pct <30
 shot lfo_tri_sync.png
 key 7 up
-# SQUARE (menu pos 1, -2 from TRI pos 3 -> -3 from closed) at 1/8 (idx 10, 250 ms/cycle @ 120 BPM) -> 125 ms advances ~50%
+# SQUARE (menu pos 1, -2 from TRI pos 3 -> -3 from closed) at 1/8 (0.2225 = -19 clicks, 4.00 Hz, 250 ms/cycle @ 120 BPM) -> 125 ms advances ~50%
 turn PRESET -3
 wait 50
 expect lfo_shape 1
-turn K1 7
+turn K1 -19
 wait 30
-expect lfo_sync_div 10
+expect lfo_sync 1
+expect lfo_rate_chz 400
 key 7 down
 wait 125
 expect lfo_phase_pct >44
 expect lfo_phase_pct <56
 shot lfo_sq_sync.png
 key 7 up
-# Return to HZ mode
-turn ALGO -1
+# Return to 2.00 Hz FREE mode (+51 clicks -> 0.7325)
+turn K1 51
 wait 30
 expect lfo_sync 0
+expect lfo_rate_chz 200
 
 # OSC KA (dest 7, pos 39; -5 from NONE pos 0) live-modulates Plaity algorithm across PLAITS_ORDER and restores cleanly
 # Currently on SQUARE (shape 1), TRIG (1), 2 Hz (500ms period), base osc_algo = MODAL (7, PLAITS_ORDER pos 7)
@@ -274,9 +274,9 @@ shot fx_mod_freeze_on.png
 wait 230
 expect fx1_frz_eff 0
 shot fx_mod_freeze_off.png
-# Depth 0% -> modulation is 0.0 (null): freeze ON
+# Depth 0% (-49 clicks from 70% on bipolar K4) -> modulation is 0.0 (null): freeze ON
 tap LFO
-turn K4 -60
+turn K4 -49
 wait 60
 expect lfo_out_pct 0
 expect fx1_frz_eff 1
@@ -288,8 +288,8 @@ expect fx1_frz_eff 0
 key 7 up
 wait 30
 
-# 5-mode LFO trigger / reset tests: NOTE (1), NOTE LEG (2), FREE RST (3), FREE LEG (4) on SQUARE, TRIANGLE, and ASR
-# SQUARE (shape 1) in NOTE (1) at 2 Hz (500ms cycle), depth 100%: bipolar +1 -> -1 -> rests at 0; overlapping legato retriggers
+# 5-mode LFO trigger / reset tests: 1SHOT (1), 1SHOT LG (2), TRIG (3), TRIG LEG (4) on SQUARE, TRIANGLE, and ASR
+# SQUARE (shape 1) in 1SHOT (1) at 2 Hz (500ms cycle), depth 100%: bipolar +1 -> -1 -> rests at 0; overlapping legato retriggers
 turn K4 80
 wait 30
 expect lfo_shape 1
@@ -304,7 +304,7 @@ expect lfo_out_pct -100
 wait 250
 expect lfo_oneshot_done 1
 expect lfo_out_pct 0
-# Overlapping key retriggers in NOTE mode
+# Overlapping key retriggers in 1SHOT mode
 key 9 down
 wait 60
 expect lfo_oneshot_done 0
@@ -313,7 +313,7 @@ key 9 up
 key 7 up
 wait 30
 
-# SQUARE in NOTE LEG (2): overlapping legato key does NOT retrigger; fresh note after release DOES retrigger
+# SQUARE in 1SHOT LG (2): overlapping legato key does NOT retrigger; fresh note after release DOES retrigger
 turn K2 1
 wait 30
 expect lfo_trig 2
@@ -335,21 +335,24 @@ expect lfo_out_pct 100
 key 7 up
 wait 30
 
-# TRIANGLE (shape 0) in NOTE (1): bipolar single cycle 0 -> +1 (25%) -> 0 (50%) -> -1 (75%) -> 0 (100% done)
+# TRIANGLE (shape 0) in 1SHOT (1): bipolar single cycle -1 (0%) -> +1 (50%) -> -1 (100% done -> 0)
 midi B0 51 00
 midi B0 54 01
 wait 30
 expect lfo_shape 0
 expect lfo_trig 1
 key 7 down
-wait 125
+wait 25
+expect lfo_oneshot_done 0
+expect lfo_out_pct <-70
+wait 225
 expect lfo_oneshot_done 0
 expect lfo_out_pct >80
 shot lfo_tri_note.png
-wait 250
+wait 225
 expect lfo_oneshot_done 0
-expect lfo_out_pct <-80
-wait 250
+expect lfo_out_pct <-70
+wait 100
 expect lfo_oneshot_done 1
 expect lfo_out_pct 0
 key 7 up

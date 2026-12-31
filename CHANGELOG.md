@@ -4,6 +4,35 @@ Full release history for Crescent firmware on the M-VAVE FM-1. Previous releases
 
 ---
 
+## `v3.0.0`
+
+- **UI Unification (`EDIT` = Oscillator, `SEL` = Filter) & 4-Voice Polyphony:**
+  - Unified button layout with Flare 3.0: **Oscillators** now live on **`EDIT`** and the **6-Mode Filter** lives on **`SEL`**.
+  - Reclaimed ~95 KiB of SRAM (8-bit palette canvas, shared voice arena, control-rate LFO, compact arp/marbles) and 24.3 KiB of Flash (boot-generated Rings/Clouds SRAM LUTs), supporting **4-voice polyphony** across most engines (`PLAITY`, `RAINS`, `RIFTIA`, `SAMPLER`, `SWARMZ`; heaviest physical-modeling/drum/6-op engines cap cleanly at 3 voices, `PARTICLE` at 2) while expanding both FX slots to full Clouds-spec buffers.
+- **New `SWARMZ` Oscillator (`EDIT`, 8 Instruments / 31 Engines Total):**
+  - Added 4-voice, 8-oscillator **`SWARMZ`** morphing continuously from **Saw → Supersaw → Additive** (`K1 SHAPE`, fine low-spread `K2 SPREAD` with sticky unfurl, `K3 TUNING` across all 18 Riftia tuning worlds, `K4 XMOD`, root-heavy low `SELECT TILT`, and `ALGORITHM MOD` sweeping **Chain FM → Ring Mod → Feedback Chaos**) paired with the **Migrating Flock** wireframe visualizer (15× frozen shadows & phosphor thread).
+- **Granular `SAMPLER` (`SCAN` / `CLOUD` / `HIT`) & 9-Instrument CC0 Factory Sample Bank:**
+  - Added MicroFreak-inspired **Granular modes** selectable via `ALGORITHM`: **`CLASSIC`** (`START`, `L.START`, `L.LEN`, `XFADE`), **`SCAN`** (bipolar `±4.0X` scrub with noon `FRZ` sustain freeze, click-free grain norm & phosphor trails), **`CLOUD`** (ambient droplet scatter with clean edge reflection & de-clicked 5th-note voice steal), and **`HIT`** (percussive bursts with click-free 1.5 ms attack ramp & dual-zone `SYNC | 1SHOT | HZ` rate), backed by a 24 KiB SRAM instrument cache and live grain pitch glide during portamento, pitch bend, and vibrato.
+  - Replaced the factory sample bank with a **143 KiB** denoised 12-TET CC0 bank of **9 instruments** (`AMEN`, `BRASS`, `E.PIANO`, `GLASS`, `HARP`, `KALIMBA`, `ORGAN`, `RECORDER`, `UPRIGHT`; 120 KiB user bank space preserved).
+- **14 Global Microtonal Scales (`GLO → SCALE`) & `OSC PITCH` Mod Destination:**
+  - Added **`GLO → SCALE`** with 14 selectable microtonal & non-tempered tuning systems (`12-TET`, `19-EDO`, `24-EDO`, `31-EDO`, `BOHLEN-P`, `CARLOS A`, `HARMONIC`, `JUST`, `MAQAM`, `MEANTONE`, `PELOG`, `PYTHAG`, `SLENDRO`, `WERCK 3`) and selectable **`ROOT`** (`C..B`), saved per patch and applied uniformly to keyboard, MIDI, sequencers, arps, keytracking, and note-tracked FX.
+  - Added **`OSC PITCH`** as the 44th modulation destination (`±24 ST` with symmetric fine-cent stops `±5c / ±12c / ±25c / ±50c / ±1 ST` around `0`) across `LFO`, `DRONE`, `COSTERIA`, and `STEP` P-Locks.
+- **`LFO` Overhaul (`RANDOM`, Bipolar `DEPTH`, `400 Hz` Ceiling & Unified Slow-at-Noon Dual-Zone Rates):**
+  - Added **`RANDOM`** (S&H → liquid glide via `ALGORITHM SMOOTH`, live trace) alongside `TRIANGLE` (`ALGORITHM MORPH` `SAW DN ↔ TRI ↔ SAW UP`) and `SQUARE` (`ALGORITHM PW` `5–95%`).
+  - Unified `K1 RATE` across `TRIANGLE`, `SQUARE`, `RANDOM`, `WARBLY`, and `DRONE` onto a **slow-at-noon dual-zone `SYNC | FREE` knob** (`SYNC` `1/64..4 BAR` left of noon, free `0.02–400 Hz` audio-rate ceiling right of noon on `TRI`/`SQR`/`RND` and `8.0 s..15 ms` on `WARBLY`/`DRONE`).
+  - Renamed & unified the 5 LFO trigger modes to **`FREE`**, **`1SHOT`**, **`1SHOT LG`**, **`TRIG`**, and **`TRIG LEG`** (fixing ASR legato and adding Wu AA envelope curves), and made **`K4 DEPTH`** bipolar (**`-100%..+100%`**) on `TRIANGLE`, `SQUARE`, and `RANDOM`.
+- **120 KB Clouds-Spec FX1/FX2 Buffers, `TAPE DELAY` Page 2 & `PING PONG` Bipolar `TONE`:**
+  - Expanded both FX1 and FX2 audio buffers to **120 KB** (matching Mutable Instruments Clouds spec; longer `BEADY` recording times up to `5.27 s` in `SCORCH` and `680 ms` free `PING PONG` delay).
+  - Added **`TAPE DELAY` Page 2** (`FX`/`HOME` re-tap) with varispeed **`SPEED`** (`-24..+24 st`), stereo **`WIDTH`** (`0–100%`), and lossless **`FREEZE`**, plus calibrated **`0–125%` `FEEDBACK`** (`100%` = clean unity self-oscillation threshold).
+  - Upgraded **`PING PONG`** `K4 TONE` to a bipolar **`LP` (`300 Hz–12 kHz`) | `OPEN` | `HP` (`80 Hz–4.5 kHz`)** filter.
+  - Upgraded **`RAINS`** visuals with a seamless Tectonic Jigsaw + Seam Glow morph from Metal plates into the faceted Geode hull.
+- **Filter, `GATE`, MIDI Clock, `GLO → PERF` & 18-Preset Factory Bank:**
+  - Upgraded **`ENV → GATE`** to intuitive upward V/Oct cutoff modulation matching `ADSR` (auto-setting `AMT = +75%` and pulling wide-open cutoff down to `120 Hz` on entry from `0%`) and added **velocity-accelerated** stepping on `SEL` `K1 CUTOFF`.
+  - Added external **MIDI Clock (`0xF8`, 24 ppqn)** when `GLO → CLOCK = MIDI`, **MIDI Continue (`0xFB`)**, **`OMNI`** MIDI channel, and moved **`GLO → PERF`** (labeled **`VIEW`** in the list) to a live telemetry strip right under the `GLO` list.
+  - Migrated all 16 existing factory presets to match their v2.2.0 sound under the updated knob curves and expanded the **[Web Preset Manager (`/presets/`)](https://dr-saff.github.io/crescent/presets/)** Factory Bank to **18 presets** (adding **`17 HIVE RUSH`** and **`18 CLOUD LAMENT`**), plus an optional factory presets toggle in the Web Installer.
+
+---
+
 ## `v2.2.0`
 
 - **`SAP` Botanical Phase / Chorus Hybrid FX (`FX` / `HOME`):**
